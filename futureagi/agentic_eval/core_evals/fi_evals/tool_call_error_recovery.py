@@ -152,7 +152,11 @@ def score_tool_call_recovery(trace_context: dict) -> tuple[float | None, str]:
 
 
 class ToolCallErrorRecovery(BaseEvaluator):
-    """Score explicit recovery from failed tool calls using linked spans."""
+    """Score explicit recovery from failed tool calls using linked spans.
+
+    JSON-RPC errors and non-HTTPX exceptions without status/retry evidence
+    remain unscored.
+    """
 
     @property
     def name(self) -> str:

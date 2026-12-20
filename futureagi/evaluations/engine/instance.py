@@ -1176,7 +1176,23 @@ def create_eval_instance(
         config, criteria = apply_version_overrides(
             config, resolved_version, criteria, override_model=False
         )
+    if jev_selection:
+        config["model"] = effective_model
 
+    from agentic_eval.core_evals.fi_evals.eval_type import is_function_eval
+
+    _template_config = effective_template.config or {}
+    if not _template_config.get("function_eval") and not is_function_eval(
+        _template_config.get("eval_type_id", "")
+    ):
+        config["pass_threshold"] = resolve_pass_threshold(
+            effective_template, runtime_config
+        )
+
+    # Runtime override merge.
+    #
+    # Priority (lowest to highest): template default -> binding run_config
+    #                              -> API-level runtime_config.run_config
     #
     # The caller passes the merged binding config (UserEvalMetric.config /
     # CustomEvalConfig.config / SimulateEvalConfig.config) as `runtime_config`,

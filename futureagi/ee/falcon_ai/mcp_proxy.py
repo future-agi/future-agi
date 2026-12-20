@@ -5,8 +5,8 @@ import inspect
 import json
 import threading
 import time
-from typing import Any
 from contextlib import contextmanager, nullcontext
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -70,6 +70,8 @@ def _safe_endpoint_error(exc: Exception) -> Exception:
             ConnectorAddressRefused,
         ),
     ):
+        # Their text is fixed and names why the answer was not read, so the
+        # caller's failure_message() can still tell them apart.
         return exc
     message = outbound.failure_message(exc)
     if isinstance(exc, httpx.HTTPStatusError):
@@ -115,6 +117,7 @@ def _safe_telemetry_context(context, default=None):
                 "mcp_telemetry_context_exit_failed",
                 error_type=type(error).__name__,
             )
+
 
 def _mcp_request_error_message(error: BaseException) -> str:
     """User-facing error message for a failed MCP discovery/test call."""
@@ -358,7 +361,6 @@ class MCPConnectorProxy:
     def _next_id(self):
         MCPConnectorProxy._request_id += 1
         return MCPConnectorProxy._request_id
-
 
 
     def _get_endpoint_urls(self, connector):
@@ -1479,7 +1481,11 @@ class MCPConnectorProxy:
             return {"success": False, "error": msg}
 
     async def execute_tool(self, connector, tool_name, params, before_send=None):
-        """Execute a tool on an external MCP server."""
+        """Execute a tool on an external MCP server.
+
+        Returns a ToolResult-like dict with content and is_error.
+        Tries streamable HTTP first, falls back to SSE endpoint.
+        """
         tracer = self._get_telemetry_tracer()
         try:
             parent_context = (
@@ -1516,6 +1522,8 @@ class MCPConnectorProxy:
 
                     post_before_send = _post_before_send
 
+                # OAuth refresh is synchronous. Keep it off the loop so Django
+                # allows the save and the background deadline can cancel promptly.
                 headers = await self._async_build_headers(
                     connector, before_save=self._check_background
                 )
@@ -1595,6 +1603,7 @@ class MCPConnectorProxy:
                                 raise
 
                             result = _result_carrying(data, "content")
+                            # MCP returns content as array of {type, text} blocks
                             content_blocks = result.get("content", [])
                             text_content = "\n".join(
                                 block.get("text", "")

@@ -1036,6 +1036,13 @@ def build_trace_context(
         from tracer.services.clickhouse.query_builders.trace_usage import (
             repeated_usage_summary_ids,
         )
+        # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
+        # deleted=False).aggregate(...) + .order_by("start_time").values(...)).
+        # CHSpanReader.list_by_trace already filters is_deleted=0 and orders
+        # by start_time, id; we aggregate in Python so we can preserve the
+        # Count(filter=Q(status='ERROR')) shape without a new reader method.
+        # Per-trace span count is bounded (UI/agent already caps display at
+        # 200) so a single pass over the rows is cheap.
         from tracer.services.clickhouse.v2 import get_reader
         from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
 
@@ -1044,6 +1051,8 @@ def build_trace_context(
         _ch_spans: list = []
 
         if trace_id is None or not project_id:
+            # Without the trace's project there is no tenant to read in: the
+            # same trace id can exist in another project or organization.
             _agg, _spans = {}, []
             _read_failed = True
         else:
@@ -1163,6 +1172,8 @@ def build_trace_context(
     if digest:
         if _read_note:
             payload["span_read_truncated"] = _read_note
+        # Clipped span inputs/outputs (tool spans first), bounded; see
+        # build_span_io_digest.
         payload["span_io"] = build_span_io_digest(
             _ch_spans,
             source_clip_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
