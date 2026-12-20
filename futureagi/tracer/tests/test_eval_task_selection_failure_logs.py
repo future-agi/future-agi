@@ -1,6 +1,7 @@
 """A failed reconcile has no entry to log; the task itself owns the reason."""
 
 import dataclasses
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -108,6 +109,10 @@ def test_failed_selection_reason_in_empty_logs(
     monkeypatch.setattr(activities, "notify_eval_task_failed", AsyncMock())
     monkeypatch.setattr(workflows.workflow, "execute_activity", execute)
     monkeypatch.setattr(workflows.workflow, "patched", lambda _: True)
+    # Called outside a workflow, workflow.now() has no event loop to read.
+    monkeypatch.setattr(
+        workflows.workflow, "now", lambda: datetime(2026, 1, 1, tzinfo=UTC)
+    )
     monkeypatch.setattr(workflows, "_apply_labels", AsyncMock())
     monkeypatch.setattr(workflows, "_set_status", lambda _: None)
     monkeypatch.setattr(
