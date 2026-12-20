@@ -570,24 +570,24 @@ def resume_states(executions: list[TestExecution]) -> dict[Any, ResumeState]:
     for job in _resumable_jobs([execution.id for execution in executions]):
         jobs.setdefault(job.test_execution_id, job)
     terminal_job_ids = [
-        job.id
+        run_job.id
         for execution in executions
         if execution.status in SETTLED_RUN_STATUSES
-        and (job := jobs.get(execution.id)) is not None
-        and job.state in TERMINAL_JOB_STATES
+        and (run_job := jobs.get(execution.id)) is not None
+        and run_job.state in TERMINAL_JOB_STATES
     ]
     totals, finished_counts = _batched_job_execution_counts(terminal_job_ids)
     states: dict[Any, ResumeState] = {}
     for execution in executions:
-        job = jobs.get(execution.id)
+        run_job = jobs.get(execution.id)
         if (
             execution.status in SETTLED_RUN_STATUSES
-            and job is not None
-            and job.state in TERMINAL_JOB_STATES
+            and run_job is not None
+            and run_job.state in TERMINAL_JOB_STATES
         ):
             history = list((execution.execution_metadata or {}).get(RESUMES) or [])
-            total = totals.get(job.id, 0)
-            finished = finished_counts.get(job.id, 0)
+            total = totals.get(run_job.id, 0)
+            finished = finished_counts.get(run_job.id, 0)
             unfinished = total - finished
             states[execution.id] = (
                 ResumeState(True, finished, unfinished, history)
@@ -595,7 +595,7 @@ def resume_states(executions: list[TestExecution]) -> dict[Any, ResumeState]:
                 else ResumeState(False, None, None, history)
             )
         else:
-            states[execution.id] = resume_state(execution, job)
+            states[execution.id] = resume_state(execution, run_job)
     return states
 
 
