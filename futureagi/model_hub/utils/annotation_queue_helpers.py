@@ -5507,7 +5507,7 @@ def _evaluate_filter_mode_rule(
 
     # Custom queue scope is authoritative for trace/span/session/call_execution
     # too. Default queues are flexible and prefer the rule's selected scope.
-    resolver = None
+    resolver: Any = None
     scope_project_id = scope.get("project_id")
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
         if (
@@ -5548,7 +5548,6 @@ def _evaluate_filter_mode_rule(
             if queue_scope_locked and queue.project_id
             else scope_project_id or queue.project_id
         )
-    resolver: Any = None
     if source_type == QueueItemSourceType.TRACE.value:
         from model_hub.services.bulk_selection import resolve_filtered_trace_ids
 
