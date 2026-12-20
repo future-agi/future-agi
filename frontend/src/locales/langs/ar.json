@@ -158,6 +158,9 @@
     "marketplaceResumeNotice": "لا يزال تسجيلك في Google Cloud Marketplace مفتوحًا. لإكماله، تابع مرة أخرى باستخدام Google أو GitHub، أو سجّل باسمك وبريدك الإلكتروني.",
     "marketplaceOtherAccountNotice": "لا يزال تسجيلك في Google Cloud Marketplace مفتوحًا. لإكماله، تابع باستخدام حساب Google أو GitHub مختلف، أو سجّل ببريد إلكتروني مختلف.",
     "marketplaceUnverifiedNotice": "لا يزال تسجيلك في Google Cloud Marketplace مفتوحًا. لإكماله، تحقق من العنوان لدى مزود الخدمة ثم تابع باستخدام Google أو GitHub، أو سجّل باسمك وبريدك الإلكتروني.",
-    "marketplaceSignInNotice": "لن يكمل تسجيل الدخول إلى حساب موجود تسجيلك في Google Cloud Marketplace."
+    "marketplaceSignInNotice": "لن يكمل تسجيل الدخول إلى حساب موجود تسجيلك في Google Cloud Marketplace.",
+    "accountDeactivatedAdmin": "تم إلغاء تنشيط حسابك. يرجى التواصل مع المسؤول.",
+    "passwordResetSuccess": "تم تعيين كلمة المرور الجديدة بنجاح",
+    "passwordInviteSetSuccess": "تم تعيين كلمة المرور بنجاح. يرجى تسجيل الدخول."
   }
 }
