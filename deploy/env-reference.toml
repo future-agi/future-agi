@@ -1366,10 +1366,24 @@ sends and when (nothing when it is off), and how to see what your install sent:
 '''
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_ANALYTICS"]
+    default = { "S D" = "unset", H = "`false`; `true` with `config.telemetry=true` unless `global.airgap` is on" }
+    setups = ["S", "D", "H"]
+    text = '`true` turns telemetry on (`1`, `yes` and `on` also work); it is the only way to opt in. Unset, empty or any other value keeps telemetry off. An off switch still wins: `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `DO_NOT_TRACK` set to anything other than `0`, keeps it off even when this is `true`, so on Docker Compose set `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env` with it (`./bin/install --no-telemetry` writes `true` there). Turning it on does not share any email address; that is `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS`. Helm sets it from `config.telemetry`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
     text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["DO_NOT_TRACK"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = 'Any value other than `0` keeps telemetry off, even with `FUTURE_AGI_ANALYTICS=true`: nothing is sent, not even a registration. Unset, empty or `0` leaves the choice to `FUTURE_AGI_ANALYTICS` and `FUTURE_AGI_TELEMETRY_DISABLED`. Set it in `.env`; on Helm, in `config.extraEnv`.'
     tag = "telemetry"
 
     [[part.section.row]]
