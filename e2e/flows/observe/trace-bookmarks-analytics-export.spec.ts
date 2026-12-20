@@ -79,7 +79,8 @@ test(
       const todayId = seeded.today.traceId;
       const yId = seeded.yesterday.traceId;
 
-      // Numeric score label with one score on each trace plus a default annotation queue.
+      // Numeric score label and default annotation queue; scores are seeded right before
+      // Score analytics so inline score writes do not pre-attach traces to the default queue.
       const label = await actor.api.post<{ result: { id: string } }>(LABELS, {
         name: `${suffix}-quality`,
         type: 'numeric',
@@ -88,20 +89,6 @@ test(
         allow_notes: false,
       });
       const labelId = label.result.id;
-      for (const [tid, v] of [
-        [todayId, 80],
-        [yId, 30],
-      ] as const) {
-        const r = await actor.api.request('post', SCORES, {
-          data: {
-            source_type: 'trace',
-            source_id: tid,
-            label_id: labelId,
-            value: { value: v },
-          },
-        });
-        expect(r.status).toBeLessThan(300);
-      }
 
       const createdQueue = await actor.api.post<{
         result: { queue: { id: string; name: string } };
@@ -298,6 +285,23 @@ test(
         await expect(unstar.first()).toBeVisible({ timeout: UI_READY });
         await expect(page.getByRole('button', { name: 'Bookmark trace' }).first()).toBeVisible();
         await page.setViewportSize({ width: 1440, height: 900 });
+      });
+
+      await test.step('seed scores on both traces for Score analytics', async () => {
+        for (const [tid, v] of [
+          [todayId, 80],
+          [yId, 30],
+        ] as const) {
+          const r = await actor.api.request('post', SCORES, {
+            data: {
+              source_type: 'trace',
+              source_id: tid,
+              label_id: labelId,
+              value: { value: v },
+            },
+          });
+          expect(r.status).toBeLessThan(300);
+        }
       });
 
       await test.step('score analytics from the Evaluate menu shows the real scores', async () => {
