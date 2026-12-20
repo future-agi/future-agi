@@ -1614,10 +1614,42 @@ def test_reference_passes_belongs_to_the_current_version_pair(
     )
     assert _preview(auth_client, environment)["proved"] is True
 
+    current_env_version = HarnessEnvironmentVersion.no_workspace_objects.get(
+        id=environment.environment_version_id
+    )
+    env_fields = {
+        field.name: getattr(current_env_version, field.name)
+        for field in HarnessEnvironmentVersion._meta.concrete_fields
+        if field.name not in ("id", "created_at", "updated_at")
+    }
+    env_fields.update(
+        version_number=(current_env_version.version_number or 0) + 1,
+        hash="sha256:" + "b" * 64,
+        parent=current_env_version,
+    )
+    next_env_version = HarnessEnvironmentVersion._base_manager.create(**env_fields)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        environment_version=next_env_version
+    )
+    environment.refresh_from_db()
+    assert _preview(auth_client, environment)["proved"] is False
+
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=second_suite,
+        environment_version=next_env_version,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PASSED,
+            "proved_at": timezone.now(),
+        },
+    )
+    assert _preview(auth_client, environment)["proved"] is True
+
 
 def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
     auth_client, user, workspace, storage
 ):
+    from simulate.services.harness_scenarios import index_scenarios
+
     environment = _environment(user, workspace, storage)
     _suite(environment, _scenarios(20))
     first = _lock(auth_client, environment)
@@ -1625,11 +1657,42 @@ def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
 
     initial_splits = _splits(environment)
     test_key = next(key for key, split in initial_splits.items() if split == "test")
-
-    HostedHarnessScenario.no_workspace_objects.filter(
+    original_scenario = HostedHarnessScenario.no_workspace_objects.get(
         job=environment, scenario_key=test_key
-    ).update(deleted=True)
-    assert _splits(environment)[test_key] == "test"
+    )
+    original_split = HarnessTaskSplit.no_workspace_objects.get(
+        environment=environment, scenario_id=original_scenario.id
+    )
+
+    docs = [
+        {"name": key, "scenario_key": key, "tests": "t"}
+        for key in sorted(initial_splits)
+    ]
+    index_scenarios(
+        environment,
+        [doc for doc in docs if doc["scenario_key"] != test_key],
+        prune=True,
+    )
+    pruned = HostedHarnessScenario.all_objects.get(id=original_scenario.id)
+    assert pruned.deleted is True
+    assert pruned.deleted_at is not None
+    split_while_pruned = HarnessTaskSplit.no_workspace_objects.get(
+        environment=environment, scenario_id=original_scenario.id
+    )
+    assert split_while_pruned.id == original_split.id
+    assert split_while_pruned.split == "test"
+
+    index_scenarios(environment, docs, prune=True)
+    readded = HostedHarnessScenario.no_workspace_objects.get(
+        job=environment, scenario_key=test_key
+    )
+    assert readded.id == original_scenario.id
+    assert readded.deleted is False
+    split_after_readd = HarnessTaskSplit.no_workspace_objects.get(
+        environment=environment, scenario_id=original_scenario.id
+    )
+    assert split_after_readd.id == original_split.id
+    assert split_after_readd.split == "test"
 
     _suite(environment, _scenarios(22))
     second = _lock(auth_client, environment)
