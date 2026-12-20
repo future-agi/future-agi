@@ -64106,6 +64106,7 @@ export interface TestExecutionDebugAnalysisResponseApi {
   summary: DebugAnalysisSummaryApi;
   goals: DebugAnalysisGoalApi[];
   one_offs: DebugAnalysisWayApi[];
+  eval_disagreements: DebugAnalysisWayApi[];
   scoring_warning: DebugAnalysisScoringWarningApi;
 }
 
@@ -75238,12 +75239,21 @@ export interface SimulationEvidenceGoalsApi {
   expected_outcome: string | null;
 }
 
+export type SimulationEvidenceEvaluationApiCategory =
+  (typeof SimulationEvidenceEvaluationApiCategory)[keyof typeof SimulationEvidenceEvaluationApiCategory];
+
+export const SimulationEvidenceEvaluationApiCategory = {
+  sub_goal: "sub_goal",
+  evaluation: "evaluation",
+} as const;
+
 export interface SimulationEvidenceEvaluationApi {
   /** @minLength 1 */
   name: string;
   value: string | null;
   passed: boolean | null;
   reason: string | null;
+  category?: SimulationEvidenceEvaluationApiCategory;
 }
 
 export type SimulationEvidenceToolApiArguments = JsonValueApi;

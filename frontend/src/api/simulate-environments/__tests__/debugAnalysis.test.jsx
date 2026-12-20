@@ -322,7 +322,9 @@ describe("useDebugAnalysis", () => {
   it("does not poll while poll is false even when diagnosis is running", async () => {
     vi.useFakeTimers();
     try {
-      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+      axios.get.mockResolvedValue({
+        data: { status: "running", findings: [] },
+      });
 
       const { result } = renderHook(
         () => useDebugAnalysis("ex1", { poll: false }),
@@ -347,7 +349,9 @@ describe("useDebugAnalysis", () => {
   it("polls every 3s while poll is true and diagnosis is running", async () => {
     vi.useFakeTimers();
     try {
-      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+      axios.get.mockResolvedValue({
+        data: { status: "running", findings: [] },
+      });
 
       const { result } = renderHook(
         () => useDebugAnalysis("ex1", { poll: true }),

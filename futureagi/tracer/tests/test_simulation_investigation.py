@@ -436,7 +436,11 @@ def test_debug_evidence_tags_eval_category_only_when_the_worker_reads_it(
         workspace=workspace,
     )
     execution, call = _execution(
-        organization, workspace, scenario, "category", CallExecution.CallStatus.COMPLETED
+        organization,
+        workspace,
+        scenario,
+        "category",
+        CallExecution.CallStatus.COMPLETED,
     )
     call.eval_outputs = {
         "harness-check": {
@@ -1416,9 +1420,9 @@ def test_debug_diagnosis_counts_broken_goals_from_the_evals(
         "It never quoted the fare.",
         "It read the caller's PIN back as 'seven sixty two'.",
     ]
-    assert [
-        (way["title"], way["call_ids"]) for way in body["eval_disagreements"]
-    ] == [("It asked for the PIN twice.", [str(greeted.id)])]
+    assert [(way["title"], way["call_ids"]) for way in body["eval_disagreements"]] == [
+        ("It asked for the PIN twice.", [str(greeted.id)])
+    ]
     # Shown once: never also a one-off, and never counted as a broken goal.
     assert "spoken_pin_guidance" not in goals
     assert body["summary"]["one_off_count"] == 3
