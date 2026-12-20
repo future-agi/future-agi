@@ -555,9 +555,7 @@ def run_issue_job(
                 .select_related("evidence_import")
                 .get(id=job.id)
             )
-            if repeated := _idempotent_repeat(
-                locked, case_ids=case_ids, launch=launch
-            ):
+            if repeated := _idempotent_repeat(locked, case_ids=case_ids, launch=launch):
                 return repeated
             raise _not_in_review()
     _require_review(job)

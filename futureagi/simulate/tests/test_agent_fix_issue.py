@@ -528,9 +528,7 @@ class TestSample:
             q["sql"] for q in queries if "evidence_import_case" in q["sql"]
         ]
         assert review_queries
-        assert all(
-            reviewed in sql and unrelated not in sql for sql in review_queries
-        )
+        assert all(reviewed in sql and unrelated not in sql for sql in review_queries)
 
     @pytest.mark.parametrize("error_cls", ["clickhouse", "timeout"])
     def test_member_units_raises_retryable_503_on_clickhouse_failure(
@@ -539,7 +537,9 @@ class TestSample:
         from tracer.services.clickhouse.client import CHError
 
         traces = _members(issue, 2)
-        exc = CHError("clickhouse down") if error_cls == "clickhouse" else TimeoutError()
+        exc = (
+            CHError("clickhouse down") if error_cls == "clickhouse" else TimeoutError()
+        )
         with _roots(_sdk(traces)) as reader:
             reader.return_value.trace_units.side_effect = exc
             with pytest.raises(HostedHarnessError) as refused:
@@ -1580,9 +1580,7 @@ class TestRunEpoch:
         ).get(id=job.id)
 
         with (
-            patch.object(
-                jobs, "add_to_suite", wraps=jobs.add_to_suite
-            ) as add_spy,
+            patch.object(jobs, "add_to_suite", wraps=jobs.add_to_suite) as add_spy,
             django_capture_on_commit_callbacks(execute=True),
         ):
             first = jobs.run_issue_job(
