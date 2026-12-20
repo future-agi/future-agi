@@ -568,8 +568,7 @@ describe("Worth your attention on live Topics", () => {
       action: { id: "open_topic", label: "Open topic" },
       cardTitle: "Frustrated peaks on fix ci",
       cardValue: { now: 0.1, before: 0.03, unit: "pct", delta: null },
-      tooltip:
-        "10% of Fix CI runs end frustrated, against 3% across all runs.",
+      tooltip: "10% of Fix CI runs end frustrated, against 3% across all runs.",
     };
     renderCards({ ranked: [refund, peak] });
     const card = screen.getByRole("button", { name: "Open topic: Frustrated" });

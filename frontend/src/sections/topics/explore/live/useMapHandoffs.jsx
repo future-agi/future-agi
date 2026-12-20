@@ -336,6 +336,16 @@ export function useMapHandoffs({
       if (client && projectId) invalidateTopics(client, projectId);
       const id = result?.topic_ids?.[0];
       const added = { id, topic_id: id, name, lens: editLens };
+      // Drawn on its dots at once, before the map's next read draws it.
+      if (id && editLens === lens)
+        onMoved?.(
+          {
+            key: `add:${id}`,
+            ids: new Set(points.map((p) => p.id)),
+            into: { id, name, added: true },
+          },
+          true,
+        );
       say(
         `Added “${name}” to ${lensName} · sorting 30 days${seededFromDots(points)}`,
         "success",

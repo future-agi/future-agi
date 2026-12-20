@@ -269,8 +269,7 @@ export function joinSelection(current, ids, add) {
  * the dots' own weights count it.
  */
 export function wholePart(picked, part) {
-  if (!picked?.size || !part?.ids || picked.size !== part.ids.size)
-    return null;
+  if (!picked?.size || !part?.ids || picked.size !== part.ids.size) return null;
   for (const id of part.ids) if (!picked.has(id)) return null;
   return { size: part.size, mix: part.mix };
 }

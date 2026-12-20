@@ -1233,6 +1233,10 @@ describe("a group's panel and a selection", () => {
         expect.anything(),
       ),
     );
+    // QA: the new topic showed on the map only after its next read, 3-5 s
+    // on: it is drawn on its dots at once, sorting.
+    const sorting = await screen.findAllByText(/Late · Sorting/);
+    expect(sorting.length).toBeGreaterThan(0);
   });
 
   it("adds selected dots to a topic and says how many units moved", async () => {

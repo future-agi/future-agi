@@ -1086,9 +1086,20 @@ export function MapView({
       return more.length ? [...now, ...more] : now;
     });
   }, [drawerMerged]);
+  // A topic named from a selection is drawn on its dots at once (ringed,
+  // "<name> · Sorting") until a read draws it as a group of its own.
+  const ownMoves = useMemo(
+    () =>
+      moves.filter(
+        (m) =>
+          !m.into.added ||
+          !sources.some((g) => (g.topic.topic_id ?? g.topic.id) === m.into.id),
+      ),
+    [moves, sources],
+  );
   const shownMoves = useMemo(
-    () => (drawerMerged.length ? [...moves, ...drawerMerged] : moves),
-    [moves, drawerMerged],
+    () => (drawerMerged.length ? [...ownMoves, ...drawerMerged] : ownMoves),
+    [ownMoves, drawerMerged],
   );
   // The islands merged here: their sessions go to the target, not Other.
   const mergedIslands = useMemo(
