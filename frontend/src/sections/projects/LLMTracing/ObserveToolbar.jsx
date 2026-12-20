@@ -224,7 +224,8 @@ const ObserveToolbar = ({
   groupBy,
   hiddenGroupByOptions,
   onGroupByChange,
-  // Grid
+  // Grid: the rows in view, when known (Evaluate's Ask tip names them).
+  rowCount,
   // Compare
   onCompareToggle,
   isCompareActive,
@@ -1072,6 +1073,7 @@ const ObserveToolbar = ({
               onFindPatterns={canAsk && !isSpansView ? onInsights : undefined}
               onAddEvaluators={onAddEvals}
               topicsHref={topicsHref}
+              count={rowCount}
             />
           )}
           {!oneRowTraceToolbar && endActions}

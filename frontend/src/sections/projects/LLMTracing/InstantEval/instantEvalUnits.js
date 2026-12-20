@@ -41,6 +41,25 @@ export function splitScopeFilters(scopeFilters = []) {
 export const formatCount = (count, lowerBound) =>
   `${Number(count || 0).toLocaleString()}${lowerBound ? "+" : ""}`;
 
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+/**
+ * What Ask reads of the rows in view, as Evaluate's tip names it: "a random
+ * 1,000 of these 2.1k or every one" past 5,000 rows, "every one of these
+ * 340" up to it, and "a sample or every session in view" while the count
+ * is not known.
+ */
+export function askScopeWords(count, noun) {
+  if (!Number.isFinite(count) || count <= 0)
+    return `a sample or every ${noun} in view`;
+  if (count > 5000)
+    return `a random 1,000 of these ${COMPACT.format(count).toLowerCase()} or every one`;
+  return `every one of these ${count.toLocaleString()}`;
+}
+
 export const emptyDraft = () => ({
   question: "",
   answerType: ANSWER_TYPES.YES_NO,
