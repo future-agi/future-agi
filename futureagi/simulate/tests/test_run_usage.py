@@ -301,16 +301,8 @@ def test_run_usage_row_parser_marks_partial_call_cost_unknown(monkeypatch):
         (mixed_call, ["gpt-4o-mini"], 1, 1, 0.015, 0, [], 1),
         (clean_call, ["gpt-4o-mini"], 1, 1, 0.025, 0, [], 0),
     ]
-    fake_ch = SimpleNamespace(execute_read=lambda *_a, **_kw: rows)
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_v2_config",
-        lambda: SimpleNamespace(native_client=fake_ch),
-    )
-    monkeypatch.setattr(
-        run_traces_v3,
-        "run_usage_sql",
-        run_traces_v3.run_usage_sql,
-    )
+    fake_ch = SimpleNamespace(execute_read=lambda *_a, **_kw: (rows, [], 0.0))
+    monkeypatch.setattr(run_traces_v3, "get_clickhouse_client", lambda: fake_ch)
     assert run_traces_v3.UNMEASURED_KEY in run_traces_v3.run_usage_sql()
 
     usage = run_traces_v3.run_usage(SimpleNamespace())
