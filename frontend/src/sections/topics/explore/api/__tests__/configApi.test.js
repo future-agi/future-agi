@@ -34,6 +34,7 @@ import axios from "src/utils/axios";
 import { invalidateTopics } from "../topicsKeys";
 import {
   SETUP_POLL_MS,
+  isConfigSorting,
   setupPollInterval,
   topicsModeFrom,
   unitWords,
@@ -105,6 +106,29 @@ describe("topicsModeFrom", () => {
     expect(
       topicsModeFrom({ configError: { statusCode: code }, hasReport: false }),
     ).toBe("bridge");
+  });
+});
+
+// On the live stack a split's rows went 10% to 55% while the toolbar kept
+// "Sorting 0%": the settings, where the toolbar reads it, were not read
+// again during a re-sort after an edit.
+describe("isConfigSorting", () => {
+  it("polls the settings while a re-sort after an edit runs", () => {
+    expect(
+      isConfigSorting({
+        status: "live",
+        lenses: [{ id: "want", sorting: null }],
+        coverage: { sorting: { done: 49, total: 512, pct: 0.1 } },
+      }),
+    ).toBe(true);
+    expect(
+      isConfigSorting({
+        status: "live",
+        lenses: [{ id: "want", sorting: null }],
+        coverage: { sorting: null },
+      }),
+    ).toBe(false);
+    expect(isConfigSorting({ status: "backfilling" })).toBe(true);
   });
 });
 

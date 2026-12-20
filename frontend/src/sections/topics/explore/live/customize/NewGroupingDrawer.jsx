@@ -322,7 +322,7 @@ export default function NewGroupingDrawer({
             sx={{ px: 1.5, pt: 1.25, pb: 1 }}
           >
             <Typography variant="s1" sx={{ fontWeight: 500 }}>
-              {`${title} · ${found.length} groups`}
+              {`${title} · ${found.length} ${found.length === 1 ? "group" : "groups"}`}
             </Typography>
             <Box sx={{ flex: 1 }} />
             <Typography variant="s3" color="text.secondary">

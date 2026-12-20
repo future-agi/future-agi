@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -540,6 +541,38 @@ describe("Live Topics workspace", () => {
     expect(
       screen.getByRole("checkbox", { name: "Redact personal data" }),
     ).not.toBeChecked();
+  });
+  // The base re-read the live page's overview and alerts once Topics was
+  // off, and each answered 409: the page goes to setup with no such read.
+  it("turns Topics off without the live page reading again", async () => {
+    serveLive();
+    setup();
+    await ready();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Settings/ }));
+    const drawer = await screen.findByRole("dialog", {
+      name: "Topics settings",
+    });
+    fireEvent.click(
+      within(drawer).getByRole("checkbox", { name: "Topics for this project" }),
+    );
+    state.post.mockImplementation((url) => {
+      if (url.endsWith("/setup/disable/")) {
+        state.config = { ...state.config, status: "off", enabled: false };
+        return ok({ status: "off" });
+      }
+      return ok({ status: "running" });
+    });
+    const before = state.get.mock.calls.length;
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: /Turn off Topics/ }),
+    );
+    expect(
+      await screen.findByText("What users want, where your AI falls short."),
+    ).toBeVisible();
+    const after = state.get.mock.calls.slice(before).map(([url]) => url);
+    const reread = after.filter((url) => /\/(overview|alerts)\/$/.test(url));
+    expect(reread).toEqual([]);
   });
   // The design's Alerts toast passes section "alerts": Change in Settings
   // opens Settings at its Alerts section, not at the top.

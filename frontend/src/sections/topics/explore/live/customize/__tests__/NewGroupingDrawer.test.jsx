@@ -254,6 +254,20 @@ describe("New grouping", () => {
     });
   });
 
+  // The live stack's mock model found one group: "1 groups" read wrong.
+  it("counts one group in the singular", async () => {
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [{ lens: "preview", name: "orders", sessions: 500 }],
+      },
+    };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText("Product area · 1 group")).toBeVisible();
+  });
+
   it("says where a pick comes from on hover, keeping its name", async () => {
     h.pricing = {
       data: {
