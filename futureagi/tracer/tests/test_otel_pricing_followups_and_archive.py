@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -100,7 +102,7 @@ def test_experiment_custom_rate_override_on_provider_alias_uses_per_million() ->
     assert cost == pytest.approx(30.0)
 
 
-def test_experiment_custom_rate_override_on_archived_model_uses_per_million() -> None:
+def test_experiment_custom_rate_override_on_archive_only_keeps_legacy_units() -> None:
     with (
         patch.object(otel, "model_cost", {}),
         patch(
@@ -108,15 +110,23 @@ def test_experiment_custom_rate_override_on_archived_model_uses_per_million() ->
             return_value={"input_cost": 1.0, "output_cost": 5.0},
         ),
     ):
-        cost = otel.calculate_cost_from_tokens(
-            prompt_tokens=1_000_000,
-            completion_tokens=1_000_000,
-            model="claude-3-5-haiku-20241022",
+        exp_cost = otel.calculate_cost_from_tokens(
+            prompt_tokens=1_000,
+            completion_tokens=1_000,
+            model="claude-2.1",
             organization_id="org-1",
             project_type="experiment",
         )
+        obs_cost = otel.calculate_cost_from_tokens(
+            prompt_tokens=1_000_000,
+            completion_tokens=1_000_000,
+            model="claude-2.1",
+            organization_id="org-1",
+            project_type="observe",
+        )
 
-    assert cost == pytest.approx(6.0)
+    assert exp_cost == pytest.approx(6.0)
+    assert obs_cost == pytest.approx(6.0)
 
 
 def test_standard_azure_opus_5_does_not_match_opus_55_fast_tariff() -> None:
@@ -185,3 +195,40 @@ def test_provider_prefixed_non_claude_uses_live_model_cost_over_archive() -> Non
         model="o1-mini", prompt_tokens=1000, completion_tokens=100
     )
     assert cost == pytest.approx(0.00154)
+
+
+def test_archived_model_cost_matches_bundled_collector_model_prices_json() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    prices_path = repo_root / "fi-collector" / "pkg" / "pricing" / "model_prices.json"
+    bundled = json.loads(prices_path.read_text(encoding="utf-8"))
+
+    checked = 0
+    for model_name, archived in otel._ARCHIVED_MODEL_COST.items():
+        if model_name not in bundled:
+            continue
+        checked += 1
+        live = bundled[model_name]
+        assert archived["input_cost_per_token"] == pytest.approx(
+            live["input_cost_per_token"]
+        ), f"input rate mismatch for {model_name}"
+        assert archived["output_cost_per_token"] == pytest.approx(
+            live["output_cost_per_token"]
+        ), f"output rate mismatch for {model_name}"
+    assert checked >= 20
+
+
+def test_archived_model_fallback_matches_dotted_claude_2_names() -> None:
+    with patch.object(otel, "model_cost", {}):
+        c21 = otel.calculate_cost_from_tokens(
+            prompt_tokens=1000,
+            completion_tokens=100,
+            model="anthropic/claude-2.1",
+        )
+        c20 = otel.calculate_cost_from_tokens(
+            prompt_tokens=1000,
+            completion_tokens=100,
+            model="anthropic/claude-2.0",
+        )
+
+    assert c21 == pytest.approx(0.0104)
+    assert c20 == pytest.approx(0.0104)

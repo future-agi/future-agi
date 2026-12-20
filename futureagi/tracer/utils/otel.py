@@ -2397,8 +2397,8 @@ _ARCHIVED_MODEL_COST: dict[str, dict[str, Any]] = {
         "litellm_provider": "anthropic",
     },
     "claude-3-5-haiku-latest": {
-        "input_cost_per_token": 0.0000008,
-        "output_cost_per_token": 0.000004,
+        "input_cost_per_token": 0.000001,
+        "output_cost_per_token": 0.000005,
         "litellm_provider": "anthropic",
     },
     "claude-3-5-sonnet-20240620": {
@@ -2522,8 +2522,8 @@ _ARCHIVED_MODEL_COST: dict[str, dict[str, Any]] = {
         "litellm_provider": "gemini",
     },
     "gemini-1.5-pro-001": {
-        "input_cost_per_token": 0.0000035,
-        "output_cost_per_token": 0.0000105,
+        "input_cost_per_token": 0.00000125,
+        "output_cost_per_token": 0.000005,
         "litellm_provider": "gemini",
     },
     "gemini-1.5-flash-001": {
@@ -2542,8 +2542,8 @@ _ARCHIVED_MODEL_COST: dict[str, dict[str, Any]] = {
         "litellm_provider": "openai",
     },
     "o1-mini": {
-        "input_cost_per_token": 0.000003,
-        "output_cost_per_token": 0.000012,
+        "input_cost_per_token": 0.0000011,
+        "output_cost_per_token": 0.0000044,
         "litellm_provider": "openai",
     },
     "o1-mini-2024-09-12": {
@@ -2581,14 +2581,18 @@ def _archived_model_rates(model: str) -> dict[str, float] | None:
     if entry is None:
         normalized = claude_price_key(model)
         entry = _ARCHIVED_MODEL_COST.get(normalized)
-        if entry is None and "/" in normalized:
-            provider, _, bare = normalized.partition("/")
-            candidate = _ARCHIVED_MODEL_COST.get(bare) if provider and bare else None
-            if (
-                isinstance(candidate, dict)
-                and candidate.get("litellm_provider") == provider
-            ):
-                entry = candidate
+        if entry is None and "/" in model:
+            for candidate_key in (model, normalized):
+                provider, _, bare = candidate_key.partition("/")
+                candidate = (
+                    _ARCHIVED_MODEL_COST.get(bare) if provider and bare else None
+                )
+                if (
+                    isinstance(candidate, dict)
+                    and candidate.get("litellm_provider") == provider
+                ):
+                    entry = candidate
+                    break
     if entry is None:
         return None
     return {
@@ -2641,7 +2645,6 @@ def calculate_cost_from_tokens(
         catalogued = isinstance(model, str) and (
             _catalogue_key(model) is not None
             or _provider_prefixed_key(model) is not None
-            or _archived_model_rates(model) is not None
         )
         unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
         total = prompt_tokens * (custom_pricing["input_cost"] / unit) + (
