@@ -31,15 +31,18 @@ function parseConcurrency(raw) {
   return { value: parsed };
 }
 
-// The server's own message when it sent one (a refused value, missing
+// The server's own message when it answered (a refused value, missing
 // permission), otherwise a generic save failure such as a network error.
+// src/utils/axios.js rejects with the response body plus statusCode.
 function saveErrorMessage(error) {
-  const data = error?.response?.data;
-  if (typeof data?.message === "string" && data.message.trim()) {
-    return data.message;
-  }
-  if (typeof data?.result === "string" && data.result.trim()) {
-    return data.result;
+  const payload = error?.response?.data || error;
+  const serverAnswered =
+    Boolean(error?.response) || typeof payload?.statusCode === "number";
+  if (serverAnswered) {
+    for (const key of ["message", "result", "detail"]) {
+      const text = payload?.[key];
+      if (typeof text === "string" && text.trim()) return text;
+    }
   }
   return MAX_CONCURRENT_NODES_SAVE_FAILED;
 }

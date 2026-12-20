@@ -116,10 +116,10 @@ describe("StepConcurrencyControl", () => {
 
     const { onError } = mockUpdateGraph.mock.calls[0][1];
     act(() => {
+      // src/utils/axios.js rejects with the response body plus statusCode.
       onError({
-        response: {
-          data: { message: "You do not have permission to edit this agent." },
-        },
+        statusCode: 403,
+        message: "You do not have permission to edit this agent.",
       });
     });
 
@@ -133,7 +133,7 @@ describe("StepConcurrencyControl", () => {
     ).toBe(10);
   });
 
-  it("shows a generic save failure when the server sent no message", () => {
+  it("shows a generic save failure when the server did not answer", () => {
     renderControl();
     const input = screen.getByLabelText("Concurrent steps");
     fireEvent.change(input, { target: { value: "4" } });
@@ -141,7 +141,7 @@ describe("StepConcurrencyControl", () => {
 
     const { onError } = mockUpdateGraph.mock.calls[0][1];
     act(() => {
-      onError(new Error("Network Error"));
+      onError({ message: "Network Error", transportCode: "ERR_NETWORK" });
     });
 
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
