@@ -796,9 +796,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         breakdowns and filters match both span-level and trace-level saved
         tags (string or ``{"name", "color"}`` object entries).
         """
-        saved_scope = (
-            "project_id IN %(project_ids)s" if self.project_ids else "0 = 1"
-        )
+        saved_scope = "project_id IN %(project_ids)s" if self.project_ids else "0 = 1"
         saved_span_sql = saved_tags_select_sql(
             project_predicate=saved_scope,
             entity_type_sql=f"'{ENTITY_SPAN}'",

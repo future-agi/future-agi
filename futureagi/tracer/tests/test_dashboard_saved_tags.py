@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -17,7 +17,7 @@ def _dashboard_config(
     filters: list[dict] | None = None,
     metrics: list[dict] | None = None,
 ) -> dict:
-    end = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     start = end - timedelta(days=7)
     return {
         "workflow": "observability",
