@@ -339,9 +339,7 @@ def _log_key_lookup_failure(event: str, **fields: str) -> None:
     """Log a failed credential lookup (no secrets); the caller fails closed."""
     import structlog
 
-    structlog.get_logger(__name__).exception(
-        f"vapi_backfill.{event}", **fields
-    )
+    structlog.get_logger(__name__).exception(f"vapi_backfill.{event}", **fields)
 
 
 def _project_organization_id(project_id: str) -> str | None:
@@ -835,9 +833,9 @@ def vapi_simulation_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult
                 )
                 out.processed += 1
                 continue
-            api_key_provider = lambda row=row, project_id=project_id: _api_key(
-                row, project_id
-            )
+            def api_key_provider(row=row, project_id=project_id):
+                return _api_key(row, project_id)
+
             for kind, old in artifacts.items():
                 activity.heartbeat(out.processed, out.changed, out.fatal)
                 if inp.dry_run:
@@ -1398,9 +1396,9 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                         old,
                         str(call_id),
                         kind,
-                        lambda attrs=attrs, project_id=str(project_id), call_id=str(
-                            call_id
-                        ): (_api_key_for_attributes(attrs, project_id, call_id)),
+                        lambda attrs=attrs, project_id=str(project_id), call_id=str(call_id): (
+                            _api_key_for_attributes(attrs, project_id, call_id)
+                        ),
                     )
                 try:
                     new = _stored(
@@ -1718,25 +1716,27 @@ class VapiMinimalBackfillWorkflow:
                     snap_cursor_time=state.snap_cursor_time,
                     snap_cursor_id=state.snap_cursor_id,
                 )
-            fn = (
-                vapi_simulation_backfill_batch
-                if state.source == "simulation"
-                else vapi_observability_backfill_batch
-            )
-            started_at = workflow.now()
-            batch = await workflow.execute_activity(
-                fn,
-                state,
-                task_queue="backfill",
-                start_to_close_timeout=timedelta(minutes=20),
-                heartbeat_timeout=timedelta(minutes=2),
-                retry_policy=RetryPolicy(
+            batch_options: dict[str, Any] = {
+                "task_queue": "backfill",
+                "start_to_close_timeout": timedelta(minutes=20),
+                "heartbeat_timeout": timedelta(minutes=2),
+                "retry_policy": RetryPolicy(
                     initial_interval=timedelta(seconds=2),
                     backoff_coefficient=2.0,
                     maximum_interval=timedelta(minutes=2),
                     maximum_attempts=5,
                 ),
-            )
+            }
+            started_at = workflow.now()
+            # Name each activity at its call so the worker registry can read it.
+            if state.source == "simulation":
+                batch = await workflow.execute_activity(
+                    vapi_simulation_backfill_batch, state, **batch_options
+                )
+            else:
+                batch = await workflow.execute_activity(
+                    vapi_observability_backfill_batch, state, **batch_options
+                )
             elapsed = max((workflow.now() - started_at).total_seconds(), 0.001)
             totals = {
                 "processed": state.processed + batch.processed,

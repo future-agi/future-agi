@@ -935,7 +935,9 @@ def test_stored_reuses_carried_audio_ext_without_redetection(monkeypatch):
     monkeypatch.setattr(storage_helpers, "_detected_audio_extension", boom_detect)
     monkeypatch.setattr(
         "tfc.utils.storage.upload_audio_to_s3",
-        lambda payload, object_key=None: f"https://fi-content-dev.s3.amazonaws.com/{object_key}",
+        lambda payload, object_key=None: (
+            f"https://fi-content-dev.s3.amazonaws.com/{object_key}"
+        ),
     )
 
     class Storage:
@@ -1199,13 +1201,13 @@ def test_proof_rows_uses_prewhere_and_scan_settings(monkeypatch):
 
 
 def test_observability_activity_builds_mapping_and_mutation(monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
 
     from tfc.temporal.backfill import minimal_backfill as mb
 
     old = "https://storage.vapi.ai/call.wav"
     new = "https://fi-content.s3.amazonaws.com/mono_combined.wav"
-    start = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    start = datetime(2026, 1, 2, tzinfo=UTC)
     queries = []
     inserts = []
 
@@ -1221,7 +1223,7 @@ def test_observability_activity_builds_mapping_and_mutation(monkeypatch):
                         start,
                         7,
                         {"recording_url": old, "keep_me": "yes"},
-                        '{"recording_url":"%s","note":"keep"}' % old,
+                        f'{{"recording_url":"{old}","note":"keep"}}',
                     )
                 ]
             if "system.columns" in query and "default_kind" in query:

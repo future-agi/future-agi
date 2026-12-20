@@ -71,8 +71,7 @@ def test_start_fail_closed_no_terminate(mocker):
     assert kwargs["cancel_existing"] is False
     assert kwargs["task_queue"] == "backfill"
     assert (
-        kwargs["id_reuse_policy"]
-        is WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY
+        kwargs["id_reuse_policy"] is WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY
     )
 
 
@@ -121,3 +120,16 @@ def test_reconcile_passes_source_and_project(mocker):
     inp = sample.call_args.args[0]
     assert inp.source == "observability"
     assert inp.project_id == "11111111-1111-1111-1111-111111111111"
+
+
+def test_backfill_commands_are_allowed_by_the_startup_guard():
+    from model_hub.apps import (
+        OPERATOR_STARTUP_MUTATION_COMMANDS,
+        STARTUP_SAFE_MANAGEMENT_COMMANDS,
+    )
+
+    # The operator command writes through its workflow: operator mode only.
+    assert "backfill_vapi_minimal" in OPERATOR_STARTUP_MUTATION_COMMANDS
+    assert "backfill_vapi_minimal" not in STARTUP_SAFE_MANAGEMENT_COMMANDS
+    # The dedicated worker only polls Temporal, like start_temporal_worker.
+    assert "start_vapi_backfill_worker" in STARTUP_SAFE_MANAGEMENT_COMMANDS

@@ -3,7 +3,6 @@ import re
 import uuid
 
 from django.core.management.base import BaseCommand, CommandError
-
 from temporalio.common import WorkflowIDReusePolicy
 
 from tfc.temporal import start_workflow_sync
