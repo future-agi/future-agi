@@ -51,6 +51,8 @@ vi.mock("src/utils/axios", () => ({
       versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
+      versionValues: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/values/`,
     },
     project: { getCodeBlockTracer: "/tracer/project/project_sdk_code/" },
   },
