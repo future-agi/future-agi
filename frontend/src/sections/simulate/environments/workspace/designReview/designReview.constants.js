@@ -339,13 +339,24 @@ export const REVIEW_COPY = {
   undoNamed: (label) => `Undo removing ${label}`,
   removed: "Removed",
   removeTitle: (name) => `Remove ${name}?`,
-  removeContent: ({ tools, rules }) =>
+  removeAffectedTools: (count) =>
+    `${plural(count, "tool")} ${count === 1 ? "depends" : "depend"} on it`,
+  removeAffectedRules: (count) =>
+    `${plural(count, "rule")} ${count === 1 ? "names" : "name"} it`,
+  removeAffectedUseCases: (count) =>
+    `${plural(count, "use case")} ${count === 1 ? "needs" : "need"} it`,
+  removeImpactFootnote:
+    "The scenarios that use these won't work well once it's removed.",
+  removeContent: ({ tools, rules, use_cases: useCases = [] }) =>
     [
       tools.length
         ? `${tools.map((tool) => `${tool.name} ${tool.reason}`).join("; ")}.`
         : "",
       rules.length
         ? `${plural(rules.length, "rule")} ${rules.length === 1 ? "names" : "name"} it.`
+        : "",
+      useCases.length
+        ? `${plural(useCases.length, "use case")} ${useCases.length === 1 ? "needs" : "need"} it.`
         : "",
       "The scenarios that use these won't work well once it's removed.",
     ]

@@ -420,3 +420,98 @@ describe("DesignReviewStage removed items", () => {
     ).toBeNull();
   });
 });
+
+describe("DesignReviewStage remove impact warnings", () => {
+  it("always warns before removing a tool called by agent code even when impact is empty", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "lookup_order", source: "agent_code" }],
+      use_cases: [{ id: "u1", text: "Greet the caller.", planned_scenarios: 1 }],
+    };
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("lookup_order"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(REVIEW_COPY.removeTitle("lookup_order")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.agentStillCalls)).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: REVIEW_COPY.removeAnyway }),
+    );
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/edits/"),
+        expect.objectContaining({ op: "remove", kind: "tool", id: "t1" }),
+      ),
+    );
+  });
+
+  it("lists affected rules and matching use cases in the remove impact dialog", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "cancel_booking", source: "agent_prompt" }],
+      rules: [
+        { id: "r1", text: "Verify identity before calling cancel_booking." },
+      ],
+      use_cases: [
+        {
+          id: "u1",
+          text: "Customer asks to cancel booking after checkout.",
+          planned_scenarios: 1,
+        },
+        {
+          id: "u2",
+          text: "Customer checks store hours.",
+          planned_scenarios: 1,
+        },
+      ],
+    };
+    axios.get.mockImplementation(async (url) =>
+      String(url).includes("impact")
+        ? {
+            data: {
+              tools: [],
+              rules: [
+                {
+                  id: "r1",
+                  text: "Verify identity before calling cancel_booking.",
+                },
+              ],
+            },
+          }
+        : { data: review },
+    );
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("cancel_booking"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(REVIEW_COPY.removeTitle("cancel_booking")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(REVIEW_COPY.removeAffectedRules(1)),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(REVIEW_COPY.removeAffectedUseCases(1)),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Verify identity before calling cancel_booking."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Customer asks to cancel booking after checkout."),
+    ).toBeInTheDocument();
+  });
+});

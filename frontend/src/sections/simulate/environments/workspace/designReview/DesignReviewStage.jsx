@@ -200,17 +200,51 @@ export default function DesignReviewStage({
   const commitRemove = ({ kind, item }) =>
     addEdit.mutate({ op: "remove", kind, id: item.id }, { onError: showError });
 
+  const mentionsAny = (text, names) => {
+    const haystack = String(text || "");
+    return names.some((name) => {
+      const aliases = [name, name.replace(/_/g, " ")].filter(Boolean);
+      return aliases.some((alias) => {
+        const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`\\b${escaped}\\b`, "i").test(haystack);
+      });
+    });
+  };
+
   const remove = async (kind, item) => {
-    if (kind !== "tool") {
+    if (kind !== "tool" && kind !== "table") {
       commitRemove({ kind, item });
       return;
     }
     setChecking(true);
     try {
       const impact = await getDesignImpact(envId, kind, item.id);
-      if (impact.tools.length || impact.rules.length)
-        setConfirmRemove({ kind, item, impact });
-      else commitRemove({ kind, item });
+      const affectedNames = [
+        item.name || item.id,
+        ...(impact.tools || []).map((tool) => tool.name),
+      ].filter(Boolean);
+      const matchedUseCases = Array.isArray(impact.use_cases)
+        ? impact.use_cases
+        : useCases
+            .filter((useCase) => mentionsAny(useCase.text, affectedNames))
+            .map((useCase) => ({ id: useCase.id, text: useCase.text }));
+      const agentCalled =
+        kind === "tool" && AGENT_TOOL_SOURCES.has(item.source);
+      const fullImpact = {
+        ...impact,
+        use_cases: matchedUseCases,
+        agentCalled,
+      };
+      if (
+        fullImpact.tools.length ||
+        fullImpact.rules.length ||
+        fullImpact.use_cases.length ||
+        fullImpact.agentCalled
+      ) {
+        setConfirmRemove({ kind, item, impact: fullImpact });
+      } else {
+        commitRemove({ kind, item });
+      }
     } catch (error) {
       showError(error);
     } finally {
