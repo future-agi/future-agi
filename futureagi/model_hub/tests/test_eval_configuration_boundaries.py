@@ -244,13 +244,13 @@ def assert_names_retired_model(message):
     assert "retry" not in message.lower(), message
 
 
+@pytest.mark.parametrize("path", ["playground", "template-test"])
 @pytest.mark.parametrize("kind", ["rate", "budget"])
-def test_template_test_preserves_policy_denial(
-    auth_client, configured_runner, monkeypatch, kind
+def test_live_runs_preserve_policy_denial(
+    auth_client, organization, workspace, configured_runner, monkeypatch, kind, path
 ):
-    """The template-test run is the live path that keeps typed policy denials
-    (429/402) after the configuration handlers merged; the playground catches
-    every exception and would flatten them into a 400."""
+    """Both live run paths keep typed policy denials (429/402) after the
+    configuration handlers merged, instead of flattening them into a 400."""
     from ee.usage.exceptions import UsageLimitExceeded
     from ee.usage.schemas.events import CheckResult
     from model_hub.views import separate_evals
@@ -268,12 +268,21 @@ def test_template_test_preserves_policy_denial(
     runner_mock = MagicMock(side_effect=denial)
     monkeypatch.setattr(separate_evals, "run_eval_func", runner_mock)
 
+    if path == "playground":
+        template = template_for(organization, workspace, "Grade {{input}}")
+        url = "/model-hub/eval-playground/"
+        payload = {
+            "template_id": str(template.id),
+            "model": "turing_large",
+            "mapping": {"input": "Synthetic content"},
+            "config": {},
+        }
+    else:
+        url = "/model-hub/test-evaluation/"
+        payload = template_test_payload("gpt-4o-mini", "gpt-4o-mini")
+
     with capture_logs() as logs:
-        response = auth_client.post(
-            "/model-hub/test-evaluation/",
-            template_test_payload("gpt-4o-mini", "gpt-4o-mini"),
-            format="json",
-        )
+        response = auth_client.post(url, payload, format="json")
     runner_mock.assert_called_once()
     assert response.status_code == (429 if kind == "rate" else 402)
     assert response.data["code"] == (
