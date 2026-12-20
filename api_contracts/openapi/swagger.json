@@ -13505,6 +13505,31 @@
                 }
             ]
         },
+        "/agentcc/decisions/models/": {
+            "get": {
+                "operationId": "agentcc_decisions_models_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccDecisionModelListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
         "/agentcc/email-alerts/": {
             "get": {
                 "operationId": "agentcc_email-alerts_list",
@@ -22272,6 +22297,79 @@
                     "type": "string"
                 }
             ]
+        },
+        "/agentcc/request-logs/volume/": {
+            "get": {
+                "operationId": "agentcc_request-logs_volume",
+                "description": "Requests, errors and refusals per time bucket, under the list's own filters.",
+                "parameters": [
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "description": "Window start; 24 hours before end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "description": "Window end; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "granularity",
+                        "in": "query",
+                        "description": "Bucket size; hour by default.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "minute",
+                            "hour",
+                            "day",
+                            "week",
+                            "month"
+                        ]
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "description": "IANA zone day buckets start in (the viewer's); UTC by default.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccRequestVolumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/agentcc/request-logs/{id}/": {
             "get": {
@@ -105997,6 +106095,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -113876,8 +113975,8 @@
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
-                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
-                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "summary": "The provider's health, and whether a private GitHub source is offered.",
+                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -120529,6 +120628,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123098,6 +123198,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123226,6 +123327,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123873,6 +123975,7 @@
                         "required": false,
                         "type": "integer",
                         "default": 30,
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -178812,6 +178915,12 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Maximum number of this agent's nodes that may run at the same time.",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -178868,6 +178977,12 @@
                     "title": "Description",
                     "type": "string",
                     "x-nullable": true
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -178951,6 +179066,13 @@
                     "type": "string",
                     "default": "tasks_l",
                     "minLength": 1
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -179180,6 +179302,12 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Maximum number of this agent's nodes that may run at the same time.",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -179212,6 +179340,12 @@
                     "title": "Description",
                     "type": "string",
                     "x-nullable": true
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -181712,6 +181846,14 @@
             ],
             "type": "object",
             "properties": {
+                "key_type": {
+                    "title": "Key type",
+                    "type": "string",
+                    "enum": [
+                        "byok",
+                        "internal"
+                    ]
+                },
                 "id": {
                     "title": "Id",
                     "type": "string",
@@ -184138,6 +184280,95 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccDecisionModelPricing": {
+            "description": "Absent when the gateway has no price for the model.",
+            "required": [
+                "input_per_mtok",
+                "output_per_mtok"
+            ],
+            "type": "object",
+            "properties": {
+                "input_per_mtok": {
+                    "title": "Input per mtok",
+                    "type": "number"
+                },
+                "output_per_mtok": {
+                    "title": "Output per mtok",
+                    "type": "number"
+                }
+            }
+        },
+        "AgentccDecisionModel": {
+            "required": [
+                "id",
+                "object",
+                "provider",
+                "format"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "Provider key/name used by the gateway, not a database UUID.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pricing": {
+                    "$ref": "#/definitions/AgentccDecisionModelPricing"
+                }
+            }
+        },
+        "AgentccDecisionModelList": {
+            "required": [
+                "object",
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccDecisionModel"
+                    }
+                }
+            }
+        },
+        "AgentccDecisionModelListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccDecisionModelList"
                 }
             }
         },
@@ -194205,6 +194436,79 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AgentccRequestLogMetadataValues"
+                }
+            }
+        },
+        "AgentccRequestVolumePoint": {
+            "required": [
+                "bucket",
+                "request_count",
+                "error_count",
+                "refused_count"
+            ],
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+                    "type": "integer"
+                },
+                "refused_count": {
+                    "title": "Refused count",
+                    "description": "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccRequestVolume": {
+            "required": [
+                "granularity",
+                "time_zone",
+                "series"
+            ],
+            "type": "object",
+            "properties": {
+                "granularity": {
+                    "title": "Granularity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "description": "The zone day buckets start in: the tz asked for, or UTC.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccRequestVolumePoint"
+                    }
+                }
+            }
+        },
+        "AgentccRequestVolumeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccRequestVolume"
                 }
             }
         },
@@ -335984,7 +336288,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
@@ -340074,7 +340379,7 @@
                 "model": {
                     "title": "Model",
                     "type": "string",
-                    "default": "gpt-4",
+                    "default": "gpt-4o",
                     "maxLength": 100,
                     "minLength": 1
                 },
@@ -343789,7 +344094,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
