@@ -36,6 +36,9 @@ vi.mock("src/utils/axios", () => ({
         `/simulate/agent-definitions/${id}/versions/${v}/retry/`,
       discardVersion: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/discard/`,
+      versionDiff: (id) =>
+        `/simulate/agent-definitions/${id}/versions/diff/`,
+      runs: (id) => `/simulate/agent-definitions/${id}/runs/`,
     },
   },
 }));
@@ -83,8 +86,66 @@ const renderTab = (search = "") =>
 const [V2, V1] = [...HOSTED_AGENT_DETAIL.versions].sort(
   (a, b) => b.version_number - a.version_number,
 );
+const DEFAULT_VERSION_DIFF = {
+  base_version: { id: V1.id, version_number: 1, version_name: "v1" },
+  target_version: { id: V2.id, version_number: 2, version_name: "v2" },
+  prompt_diff: {
+    has_changes: true,
+    added_lines: 1,
+    removed_lines: 1,
+    unified_diff: "",
+    chunks: [
+      { type: "removed", line: "Always ask for order ID." },
+      { type: "added", line: "Always verify order ID and email." },
+    ],
+  },
+  parameter_diffs: [
+    {
+      key: "model",
+      change_type: "modified",
+      base_value: "gpt-4o-mini",
+      target_value: "gpt-4o",
+    },
+  ],
+  performance_delta: {
+    score: { base: 0.7, target: 0.85, delta: 0.15 },
+    pass_rate: { base: 70, target: 85, delta: 15 },
+    test_count: { base: 10, target: 10, delta: 0 },
+  },
+  summary: ["Prompt updated (+1/-1 lines)", "model changed"],
+};
+
+const DEFAULT_AGENT_RUNS = {
+  results: [
+    {
+      kind: "run",
+      test_execution_id: "run-v2",
+      run_number: 2,
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      agent_version: { id: V2.id, version_number: 2, label: "v2" },
+      graded_pass_rate: 85,
+    },
+    {
+      kind: "run",
+      test_execution_id: "run-v1",
+      run_number: 1,
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      agent_version: { id: V1.id, version_number: 1, label: "v1" },
+      graded_pass_rate: 70,
+    },
+  ],
+};
+
 const servePages = (pages) =>
   axios.get.mockImplementation((url, config) => {
+    if (url.endsWith("/versions/diff/")) {
+      return Promise.resolve({ data: DEFAULT_VERSION_DIFF });
+    }
+    if (url.endsWith("/runs/")) {
+      return Promise.resolve({ data: DEFAULT_AGENT_RUNS });
+    }
     if (url.endsWith("/versions/")) {
       const page = config.params.page;
       return Promise.resolve({
@@ -488,14 +549,30 @@ describe("AgentVersionsTab", () => {
     expect(currentLocation.search).toBe("");
   });
 
-  it("shows Compare as a plain Coming soon card", async () => {
+  it("shows non-code version diff and links Compare scores to same-scenario run compare", async () => {
     renderTab();
     const region = await screen.findByRole("region", { name: "Compare" });
+    expect(within(region).queryByLabelText("Coming soon")).toBeNull();
+    expect(await within(region).findByText("model")).toBeInTheDocument();
+    expect(within(region).getByText("gpt-4o-mini")).toBeInTheDocument();
+    expect(within(region).getByText("gpt-4o")).toBeInTheDocument();
     expect(
-      within(region).getByText(/Compare any two versions/),
+      within(region).getByText("+ Always verify order ID and email."),
     ).toBeInTheDocument();
-    expect(within(region).getByLabelText("Coming soon")).toBeInTheDocument();
-    expect(within(region).queryByText(/prompts\/system\.md/)).toBeNull();
+    expect(
+      within(region).getByText("- Always ask for order ID."),
+    ).toBeInTheDocument();
+
+    const compareScoresBtn = within(region).getByRole("button", {
+      name: "Compare scores",
+    });
+    fireEvent.click(compareScoresBtn);
+    await waitFor(() => {
+      expect(currentLocation.pathname).toBe(
+        "/dashboard/simulate/environments/env-1/compare",
+      );
+      expect(currentLocation.search).toBe("?runs=run-v1,run-v2");
+    });
   });
 
   describe("a version whose check failed", () => {
