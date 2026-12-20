@@ -550,16 +550,16 @@ def test_merge_allowed_models_dedups_by_model_key_and_enforces_cap() -> None:
 
 def test_source_run_usage_fail_closed_503_on_clickhouse_error() -> None:
     import pytest
-    from clickhouse_connect.driver.exceptions import ClickHouseError
 
     from simulate.selectors.agent_fix import source_run_usage
     from simulate.services.hosted_harness import HostedHarnessError
+    from tracer.services.clickhouse.client import CHError
 
     fake_run = SimpleNamespace(id=uuid.uuid4())
     with (
         patch(
             "simulate.selectors.agent_fix._read_usage",
-            side_effect=ClickHouseError("ch down"),
+            side_effect=CHError("ch down"),
         ),
         pytest.raises(HostedHarnessError) as exc_info,
     ):
