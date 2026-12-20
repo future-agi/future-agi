@@ -341,7 +341,15 @@ function setupDifferences(run, baseline, baselineName, metricDefOf) {
   const details = [];
   const version = run?.dataset_version?.number;
   const baseVersion = baseline?.dataset_version?.number;
-  if (version != null && baseVersion != null && version !== baseVersion) {
+  const runHash = run?.dataset_version?.content_hash || null;
+  const baseHash = baseline?.dataset_version?.content_hash || null;
+  const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
+  if (
+    version != null &&
+    baseVersion != null &&
+    version !== baseVersion &&
+    !sameContent
+  ) {
     attributes.push("dataset version");
     details.push(
       `it ran on dataset v${version} and ${baselineName} on v${baseVersion}`,
