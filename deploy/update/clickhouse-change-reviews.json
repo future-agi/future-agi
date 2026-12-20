@@ -698,8 +698,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
-      "after_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
+      "before_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
+      "after_sha256": "481e62504efc349fa6349c0694029edf71a3ba2e5019d26484613977d58e6daa",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -727,9 +727,9 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "Release-span row, v1.68.0 blob to dev head, for the dev -> main release, whose pull request compares with main and reads no review history. Reviewed the whole v1.68.0-to-head diff: no ClickHouse statement or step change; the only statement keyword is the DROP DATABASE text in an operator log hint, unchanged (moved, line 559 -> 604). Changes: the boot banner's Traces row names FI_TRACES_URL; startup_detail()/phase_message() show a redacted, 300-character first line of an ImproperlyConfigured refusal while retrying; telemetry_summary() wording and the event retry interval; migrate_and_seed() removes the boot fingerprint before migrate, returns no fingerprint when an advisory step fails (next boot reruns migrate and seeds) and runs ensure_known_migrations() on the skip path (a Postgres django_migrations read). No ClickHouse schema or data change; rollback is code-only.",
+        "mitigation": "No statement changes; the single DROP DATABASE text in the operator log hint is untouched. Only telemetry_summary() changes: the boot-summary telemetry line reads config.telemetry_shares_admin_emails() to say whether the registration carries owner, admin and staff emails. No ClickHouse schema, step or data change. Rollback: revert the file.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540386",
+        "review": "https://github.com/future-agi/future-agi/pull/13593#discussion_r4993864891",
         "large_volume_rehearsal": true
       }
     },
