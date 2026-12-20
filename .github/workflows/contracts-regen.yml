@@ -270,12 +270,6 @@ jobs:
             exit 1
           fi
 
-      - name: Regenerate OpenAPI 3.0
-        working-directory: .
-        run: |
-          yarn --cwd scripts/openapi-v3 install --frozen-lockfile --ignore-scripts
-          node scripts/openapi-v3/generate.mjs
-
       - name: Regenerate the MCP tool manifest
         run: |
           if ! uv run python ../scripts/generate-mcp-tools.py > "$RUNNER_TEMP/mcp-tools-generation.log" 2>&1; then
@@ -308,7 +302,6 @@ jobs:
           mkdir -p "$out"
           generated=(
             'api_contracts/openapi/swagger.json'
-            'api_contracts/openapi/openapi.json'
             'futureagi/mcp_server/catalog/tools.generated.json'
             'frontend/src/generated/'
             ':(glob)frontend/src/**/*.generated.*'
@@ -327,7 +320,7 @@ jobs:
               futureagi/ee/*)
                 echo "::error::Refusing to publish an EE path"
                 exit 1 ;;
-              api_contracts/openapi/swagger.json|api_contracts/openapi/openapi.json|futureagi/mcp_server/catalog/tools.generated.json) ;;
+              api_contracts/openapi/swagger.json|futureagi/mcp_server/catalog/tools.generated.json) ;;
               frontend/src/generated/*|frontend/src/*.generated.*) ;;
               api_contracts/openapi/management-api-contract-debt.generated.json) ;;
               api_contracts/openapi/runtime-management-api-contract-debt.generated.json) ;;

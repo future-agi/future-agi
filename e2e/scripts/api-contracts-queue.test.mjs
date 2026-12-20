@@ -355,8 +355,10 @@ test('fork validation is read-only and a failed client build blocks the aggregat
   const fork = jobs['fork-openapi'];
   assert.equal(fork.permissions.contents, 'read');
   assert.doesNotMatch(JSON.stringify(fork), /secrets\.|checkout-ee/);
-  assert.match(fork.steps.at(-1).run, /node --test generate.test.mjs/);
-  assert.match(fork.steps.at(-1).run, /bash check-go.sh/);
+  const build = fork.steps.find(step => step.name === 'Convert the committed Swagger and build a Go client');
+  assert.match(build.run, /node --test generate.test.mjs/);
+  assert.match(build.run, /node generate.mjs\n/);
+  assert.match(build.run, /bash check-go.sh/);
   const run = jobs['contracts-pass'].steps[0].run;
   for (const [FORK, expected] of [['success', 0], ['failure', 1], ['cancelled', 1]]) {
     const env = { ...process.env, CHANGES: 'success', CONTRACTS: 'false', FRONTEND: 'skipped', BACKEND: 'skipped', FORK };
@@ -369,15 +371,22 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   const regen = jobs['frontend-contracts-regen'];
   const generate = backend.steps.find(step => step.id === 'swagger');
   const check = backend.steps.find(step => step.name === 'Check generated Swagger schema');
-  assert.match(check.run, /git diff --exit-code -- api_contracts\/openapi\/swagger\.json/);
+  assert.match(check.run, /git diff --exit-code api_contracts\/openapi\/swagger\.json/);
   assert.equal(check.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_swagger_check }}');
   const mcpCheck = backend.steps.find(step => step.name === 'Check generated MCP tool manifest');
   assert.equal(mcpCheck.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_mcp_check }}');
-  const convert = backend.steps[backend.steps.indexOf(generate) + 1];
+  assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(generate) + 1);
+  // openapi.json is generated from the regenerated Swagger, never committed or
+  // diffed, and published as an artifact after both drift checks.
+  assert.doesNotMatch(check.run, /openapi\.json/);
+  const convert = backend.steps.find(step => step.name === 'Generate OpenAPI 3.0 and compile the client');
   assert.match(convert.run, /node generate.mjs/);
   assert.match(convert.run, /bash check-go.sh/);
-  assert.match(check.run, /api_contracts\/openapi\/openapi\.json/);
-  assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(convert) + 1);
+  assert.ok(backend.steps.indexOf(convert) > backend.steps.indexOf(mcpCheck));
+  const publish = backend.steps[backend.steps.indexOf(convert) + 1];
+  assert.match(publish.uses, /^actions\/upload-artifact@[0-9a-f]{40} /);
+  assert.equal(publish.with.name, 'openapi-v3');
+  assert.equal(publish.with.path, 'api_contracts/openapi/openapi.json');
   assert.equal(backend.outputs.swagger_stale, '${{ steps.swagger.outputs.stale }}');
 
   // Both steps, in order, against a stand-in generator that writes GENERATED.

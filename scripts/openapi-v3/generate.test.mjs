@@ -2,7 +2,13 @@ import Ajv from "ajv";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { convert, check, swaggerPath, outputPath } from "./generate.mjs";
+import { convert, check, swaggerPath } from "./generate.mjs";
+
+// openapi.json is generated, not committed. Convert the checked-in Swagger
+// once and share the result between the full-contract tests.
+let full;
+const fullContract = () =>
+  (full ??= convert(readFileSync(swaggerPath, "utf8")));
 
 const fixture = {
   swagger: "2.0",
@@ -112,10 +118,9 @@ test("invalid input, dangling and remote references fail closed", async () => {
 test("full checked-in contract keeps every operation and response and is byte stable", async () => {
   const text = readFileSync(swaggerPath, "utf8");
   const src = JSON.parse(text);
-  const bytes = await convert(text);
+  const bytes = await fullContract();
   check(bytes, await convert(text));
-  check(bytes, readFileSync(outputPath, "utf8"));
-  assert.throws(() => check(bytes, bytes + " "), /stale/);
+  assert.throws(() => check(bytes, bytes + " "), /byte stable/);
   const d = JSON.parse(bytes);
   assert.match(d.openapi, /^3\.0\.\d+$/);
   assert.deepEqual(Object.keys(d.paths), Object.keys(src.paths));
@@ -245,8 +250,8 @@ test("int64 bounds survive JSON conversion without rounding", async () => {
   );
 });
 
-test("nullable references keep the shared models and non-null constraints intact", () => {
-  const { components } = JSON.parse(readFileSync(outputPath));
+test("nullable references keep the shared models and non-null constraints intact", async () => {
+  const { components } = JSON.parse(await fullContract());
   const models = components.schemas;
   const ajv = new Ajv({ strict: false, validateFormats: false });
   const validate = (schema) => ajv.compile({ components, ...schema });
@@ -336,8 +341,8 @@ test("nullable references keep the shared models and non-null constraints intact
   }
 });
 
-test("nullable unions accept null and exactly the intended non-null alternatives", () => {
-  const { components } = JSON.parse(readFileSync(outputPath));
+test("nullable unions accept null and exactly the intended non-null alternatives", async () => {
+  const { components } = JSON.parse(await fullContract());
   const ajv = new Ajv({ strict: false, validateFormats: false });
   function checkNullableTypes(node) {
     if (!node || typeof node !== "object") return;

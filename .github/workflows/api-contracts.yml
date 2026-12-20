@@ -10,14 +10,7 @@ on:
     branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
-      - "futureagi/**"
       - "scripts/openapi-v3/**"
-      - "package.json"
-      - "yarn.lock"
-      - "frontend/package.json"
-      - "frontend/yarn.lock"
-      - ".github/workflows/api-contracts-sync.yml"
-      - ".github/workflows/contracts-regen.yml"
       - "frontend/src/api/contracts/**"
       - "frontend/src/generated/api-contracts/**"
       - "frontend/src/api/annotation-queues/**"
@@ -238,14 +231,7 @@ jobs:
           # Compare the event trees, including deletions, against the push paths.
           contract_paths=(
             'api_contracts/**'
-            'futureagi/**'
             'scripts/openapi-v3/**'
-            'package.json'
-            'yarn.lock'
-            'frontend/package.json'
-            'frontend/yarn.lock'
-            '.github/workflows/api-contracts-sync.yml'
-            '.github/workflows/contracts-regen.yml'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
             'frontend/src/api/annotation-queues/**'
@@ -351,8 +337,6 @@ jobs:
             exit 0
           fi
           swagger_paths=(
-            'scripts/openapi-v3/**'
-            'scripts/generate-openapi-schema.sh'
             'api_contracts/**'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
@@ -718,7 +702,7 @@ jobs:
         with:
           go-version-file: scripts/openapi-v3/go.mod
           cache: false
-      - name: Verify checked-in OpenAPI pair before regeneration
+      - name: Test the OpenAPI 3.0 converter
         working-directory: scripts/openapi-v3
         run: |
           yarn install --frozen-lockfile --ignore-scripts
@@ -739,18 +723,12 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Generate OpenAPI 3.0 and compile the client
-        working-directory: scripts/openapi-v3
-        run: |
-          node generate.mjs
-          bash check-go.sh
-
       - name: Check generated Swagger schema
         working-directory: .
         env:
           STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_swagger_check }}
         run: |
-          if ! git diff --exit-code -- api_contracts/openapi/swagger.json api_contracts/openapi/openapi.json; then
+          if ! git diff --exit-code api_contracts/openapi/swagger.json; then
             if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
               echo "::notice::OpenAPI schema generated cleanly; committed api_contracts/openapi/swagger.json differs from dev and will be reconciled post-merge by api-contracts-sync.yml."
             else
@@ -770,13 +748,27 @@ jobs:
             fi
           fi
 
+      # openapi.json is not committed: it derives from the regenerated
+      # swagger.json left in the working tree and is published as an artifact.
+      - name: Generate OpenAPI 3.0 and compile the client
+        working-directory: scripts/openapi-v3
+        run: |
+          node generate.mjs
+          bash check-go.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openapi-v3
+          path: api_contracts/openapi/openapi.json
+          if-no-files-found: error
+          retention-days: 30
+
       # The Swagger check leaves the regenerated schema in the working tree;
-      # refresh the MCP manifest from it and publish only those three files.
+      # refresh the MCP manifest from it and publish only those two files.
       - name: Collect regenerated backend contracts
         if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
           uv run python ../scripts/generate-mcp-tools.py > /dev/null 2>&1 || true
-          git diff --binary -- ../api_contracts/openapi/swagger.json ../api_contracts/openapi/openapi.json mcp_server/catalog/tools.generated.json > "$RUNNER_TEMP/backend-contracts.patch"
+          git diff --binary -- ../api_contracts/openapi/swagger.json mcp_server/catalog/tools.generated.json > "$RUNNER_TEMP/backend-contracts.patch"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         with:
@@ -956,7 +948,8 @@ jobs:
           retention-days: 7
 
   # No private checkout or credentials on forks. Compare the PR merge tree
-  # with its first parent before installing tools for relevant changes.
+  # with its first parent before installing tools for relevant changes, then
+  # convert the committed Swagger and build a Go client from the result.
   fork-openapi:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
@@ -970,7 +963,7 @@ jobs:
           persist-credentials: false
       - id: scope
         run: |
-          if ! git diff --quiet HEAD^ HEAD -- futureagi api_contracts scripts/openapi-v3 scripts/generate-openapi-schema.sh package.json yarn.lock frontend/package.json frontend/yarn.lock .github/workflows; then
+          if ! git diff --quiet HEAD^ HEAD -- api_contracts scripts/openapi-v3 .github/workflows/api-contracts.yml; then
             echo 'check=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v4
@@ -982,12 +975,13 @@ jobs:
         with:
           go-version-file: scripts/openapi-v3/go.mod
           cache: false
-      - name: Check the full committed contract and build a Go client
+      - name: Convert the committed Swagger and build a Go client
         if: steps.scope.outputs.check == 'true'
         working-directory: scripts/openapi-v3
         run: |
           yarn install --frozen-lockfile --ignore-scripts
           node --test generate.test.mjs
+          node generate.mjs
           bash check-go.sh
 
   contracts-pass:

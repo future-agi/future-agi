@@ -8,6 +8,7 @@ export const swaggerPath = new URL(
   "../../api_contracts/openapi/swagger.json",
   import.meta.url,
 );
+// Generated, not committed (see .gitignore). CI publishes it as an artifact.
 export const outputPath = new URL("openapi.json", swaggerPath);
 
 function walk(node, visit) {
@@ -17,8 +18,8 @@ function walk(node, visit) {
 }
 
 // Use only exact matches. Short, content-derived component names keep the
-// single-file contract within the repository's 5 MiB limit without renumbering
-// unrelated components when an endpoint changes.
+// generated contract compact without renumbering unrelated components when an
+// endpoint changes.
 function share(doc, kind, containers) {
   const groups = new Map();
   for (const container of containers) {
@@ -255,15 +256,15 @@ export async function convert(text) {
 
 export function check(expected, actual) {
   if (expected !== actual)
-    throw Error(
-      "openapi.json is stale. Run node scripts/openapi-v3/generate.mjs",
-    );
+    throw Error("OpenAPI 3.0 conversion is not byte stable for the same input");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const bytes = await convert(readFileSync(swaggerPath, "utf8"));
-  if (process.argv.includes("--check"))
-    check(bytes, readFileSync(outputPath, "utf8"));
+  const text = readFileSync(swaggerPath, "utf8");
+  const bytes = await convert(text);
+  // --check converts twice and compares without writing: the output is
+  // derived from swagger.json and never committed, so there is nothing to diff.
+  if (process.argv.includes("--check")) check(bytes, await convert(text));
   else writeFileSync(outputPath, bytes);
   console.log(
     "Validated OpenAPI 3.0 and local references:",

@@ -5,14 +5,6 @@ on:
     branches: [dev]
     paths:
       - "api_contracts/**"
-      - "futureagi/**"
-      - "scripts/openapi-v3/**"
-      - "package.json"
-      - "yarn.lock"
-      - "frontend/package.json"
-      - "frontend/yarn.lock"
-      - ".github/workflows/api-contracts-sync.yml"
-      - ".github/workflows/contracts-regen.yml"
       - "frontend/src/api/contracts/**"
       - "frontend/src/generated/api-contracts/**"
       - "frontend/scripts/generate-*.mjs"
@@ -134,8 +126,6 @@ jobs:
             echo "::error::OpenAPI schema generation failed on dev. Logs are suppressed to avoid printing private EE source context."
             exit 1
           fi
-          yarn --cwd scripts/openapi-v3 install --frozen-lockfile --ignore-scripts
-          node scripts/openapi-v3/generate.mjs
           if ! (cd futureagi && uv run python ../scripts/generate-mcp-tools.py) > /tmp/mcp-sync.log 2>&1; then
             echo "::error::MCP tool manifest generation failed on dev."
             exit 1
@@ -152,7 +142,6 @@ jobs:
         run: |
           set -euo pipefail
           git add -- \
-            api_contracts/openapi/openapi.json \
             api_contracts/openapi/swagger.json \
             api_contracts/openapi/management-api-contract-debt.generated.json \
             api_contracts/openapi/runtime-management-api-contract-debt.generated.json \
@@ -165,7 +154,7 @@ jobs:
             exit 0
           fi
           git checkout -B "$SYNC_BRANCH"
-          commit_body="$(printf 'Regenerates swagger.json, openapi.json, MCP tool catalog, and frontend API contract artifacts from dev (%s).\n\nAI use: none\nTicket: A' "$DEV_SHA")"
+          commit_body="$(printf 'Regenerates swagger.json, MCP tool catalog, and frontend API contract artifacts from dev (%s).\n\nAI use: none\nTicket: A' "$DEV_SHA")"
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -m "chore(contracts): sync generated API contracts with dev" \
