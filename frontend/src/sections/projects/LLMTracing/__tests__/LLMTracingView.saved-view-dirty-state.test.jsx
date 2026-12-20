@@ -657,11 +657,13 @@ describe("LLMTracingView filter chip removal localStorage sync", () => {
   const storageKey = "observe-filters-project-1";
 
   it("clears persisted localStorage entry when removing the last active chip via onRemoveFilter", async () => {
-    window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
-    harness.observeHeader.activeViewConfig = null;
+    const oneFilter = canonicalFilter("only");
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: oneFilter,
+    });
     window.localStorage.setItem(
       storageKey,
-      JSON.stringify({ extra_filters: canonicalFilter("only") }),
+      JSON.stringify({ extra_filters: oneFilter }),
     );
     await mountView();
     await waitFor(() =>
@@ -677,10 +679,13 @@ describe("LLMTracingView filter chip removal localStorage sync", () => {
   });
 
   it("keeps persisted localStorage entry when removing 1 of 2 active chips via onRemoveFilter", async () => {
-    window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
-    harness.observeHeader.activeViewConfig = null;
-    const seededPayload = JSON.stringify({
-      extra_filters: [...canonicalFilter("first"), ...canonicalFilter("second")],
+    const twoFilters = [
+      ...canonicalFilter("first"),
+      ...canonicalFilter("second"),
+    ];
+    const seededPayload = JSON.stringify({ extra_filters: twoFilters });
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: twoFilters,
     });
     window.localStorage.setItem(storageKey, seededPayload);
     await mountView();
@@ -697,16 +702,16 @@ describe("LLMTracingView filter chip removal localStorage sync", () => {
   });
 
   it("clears persisted localStorage entry when removing all chips via onRemoveFilters([0, 1])", async () => {
-    window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
-    harness.observeHeader.activeViewConfig = null;
+    const twoFilters = [
+      ...canonicalFilter("first"),
+      ...canonicalFilter("second"),
+    ];
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: twoFilters,
+    });
     window.localStorage.setItem(
       storageKey,
-      JSON.stringify({
-        extra_filters: [
-          ...canonicalFilter("first"),
-          ...canonicalFilter("second"),
-        ],
-      }),
+      JSON.stringify({ extra_filters: twoFilters }),
     );
     await mountView();
     await waitFor(() =>
