@@ -2448,6 +2448,10 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/",
         { agent_id: id, version_id: version },
       ),
+    versionDiff: (id) =>
+      apiPath("/simulate/agent-definitions/{agent_id}/versions/diff/", {
+        agent_id: id,
+      }),
     environmentAgentPolicy: (environmentId) =>
       apiPath("/simulate/api/harness-environments/{id}/agent-policy/", {
         id: environmentId,
