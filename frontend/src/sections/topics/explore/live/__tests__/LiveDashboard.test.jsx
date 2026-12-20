@@ -32,6 +32,9 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveDashboard from "../LiveDashboard";
 import { createLiveCohorts } from "../liveCohort";
+import { landingReads } from "../earlyOverviewRead";
+import { liveReadKey } from "../liveApi";
+import { openingWindow } from "../liveModel";
 
 // The live Topics page on a project sorted with a model: its reads, what it
 // keeps on screen while a newer window loads or a refresh fails, and its
@@ -248,6 +251,33 @@ beforeEach(() => {
 });
 
 describe("Live Topics reads", () => {
+  // The hub starts the landing's reads as it opens (earlyOverviewRead), on
+  // the keys this page reads under: a page that finds them held reads
+  // none of them again. A key that drifted would read each twice.
+  it("reads nothing the hub's early reads already hold", async () => {
+    const client = newClient();
+    const early = landingReads({
+      projectId: "one",
+      config: configOf(),
+      lens: null,
+      withWhy: true,
+      now: openingWindow("one"),
+    });
+    const held = {
+      measures: { groups: [{ items: [MEASURE] }], default: "resolution_rate" },
+      overview: overviewOf(),
+      changes: { hero_id: "c1", cards: [DROP] },
+    };
+    for (const [kind, params] of early)
+      client.setQueryData(liveReadKey(kind, params), held[kind]);
+    setup({ client });
+    await table();
+    expect(await lead("Refunds dropped")).toBeVisible();
+    expect(readsOf("measures")).toBe(0);
+    expect(readsOf("overview")).toBe(0);
+    expect(readsOf("changes")).toBe(0);
+  });
+
   it("reads what changed beside the topics, not after them", async () => {
     serve({ overview: never });
     setup();

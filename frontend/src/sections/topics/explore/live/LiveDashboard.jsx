@@ -1375,7 +1375,24 @@ function ReadyDashboard({
   // topic with none saved starts a new one for the filtered sessions; the
   // lead card names its button by the same rule.
   const narrowed = filters.length > 0;
+  // A new grouping's first sort ({done, total}), or none.
+  const lensSorting = (config.lenses ?? []).find(
+    (entry) => entry?.id === lensId,
+  )?.sorting;
+  // A grouping you added, still on its first sort, has too little sorted
+  // for a topic page: opening one of its topics says so instead
+  // (overview.js:1899-1903). The page opens once that sort has finished.
+  const youngGrouping = Boolean(lens && !lens.builtin && lensSorting);
+  const sayYoung = () =>
+    enqueueSnackbar(
+      `Topic pages for ${lens?.name} open once this grouping has a full week of data.`,
+      { variant: "info" },
+    );
   const open = (topic, action, example, more) => {
+    if (youngGrouping) {
+      sayYoung();
+      return;
+    }
     if (
       action === "why" &&
       (opensSavedWhy(topic, narrowed) || opensUnfilteredWhy(topic, narrowed))
@@ -1515,22 +1532,12 @@ function ReadyDashboard({
   const stale = overview.isError && source && <StaleNote onRetry={reread} />;
   // The other views, under the topics and under the map (marked there).
   // While a new grouping is first sorted they wait, and say how far it is.
-  const lensSorting = (config.lenses ?? []).find(
-    (entry) => entry?.id === lensId,
-  )?.sorting;
   const sortedPct =
     lensSorting && lensSorting.total
       ? Math.min(99, Math.floor((100 * lensSorting.done) / lensSorting.total))
       : null;
-  // A grouping you added, still on its first sort, has too little sorted
-  // for a topic page: a click on one of its topics says so instead of
-  // opening it (overview.js:1899-1903).
-  const youngGrouping = Boolean(lens && !lens.builtin && lensSorting);
-  const sayYoung = () =>
-    enqueueSnackbar(
-      `Topic pages for ${lens?.name} open once this grouping has a full week of data.`,
-      { variant: "info" },
-    );
+  // A click on a topic page's link in the list of a grouping still on its
+  // first sort says so instead of opening it (see `youngGrouping`).
   const guardYoung = (event) => {
     if (!youngGrouping) return;
     // A topic page's link (a row, a segment, a menu's Open topic); the
@@ -1839,7 +1846,7 @@ function ReadyDashboard({
               view={view}
               lens={lens}
               topicPath={topicPath}
-              onOpen={(t) => (youngGrouping ? sayYoung() : open(t))}
+              onOpen={(t) => open(t)}
               handoffs={handoffs}
               releases={releases}
               highlight={hovered}
