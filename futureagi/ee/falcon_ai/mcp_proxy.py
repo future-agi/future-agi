@@ -340,6 +340,8 @@ class MCPConnectorProxy:
 
     def _get_attempt_span_id(self, span):
         """Return the current span ID in hexadecimal format."""
+        if span is None:
+            return None
         try:
             span_context = span.get_span_context()
             if span_context.is_valid:
