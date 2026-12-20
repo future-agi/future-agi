@@ -15971,17 +15971,11 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
 
 
 _STAGE_MONOTONIC_COUNTERS = (
-    "input_tokens",
-    "output_tokens",
-    "total_tokens",
-    "cached_tokens",
-    "cache_read_tokens",
-    "cache_creation_tokens",
+    "tokens_in",
+    "tokens_out",
+    "tokens_cached",
+    "usd",
     "turns",
-    "calls",
-    "unpriced_turns",
-    "cost_usd",
-    "total_usd",
 )
 
 
