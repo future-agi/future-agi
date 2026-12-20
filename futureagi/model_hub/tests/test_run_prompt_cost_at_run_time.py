@@ -169,3 +169,28 @@ def test_a_model_without_a_schedule_is_priced_as_before(
             {"prompt_tokens": 2_000_000, "completion_tokens": 2_000_000},
         )["total_cost"]
     )
+
+
+def test_a_model_without_a_schedule_is_priced_from_the_callers_sums(
+    django_assert_num_queries,
+):
+    from model_hub.services.run_prompt_cost import run_prompt_cells_cost
+
+    with django_assert_num_queries(0):
+        cost = run_prompt_cells_cost(
+            Cell.objects.none(), UNSCHEDULED, totals=dict(TOKENS)
+        )
+
+    assert cost == pytest.approx(_cost(UNSCHEDULED, None))
+
+
+def test_stats_without_cells_price_nothing(run_prompt_column, monkeypatch):
+    from tfc.utils import functions
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("priced a column with no cells")
+
+    monkeypatch.setattr(functions, "run_prompt_cells_cost", unexpected)
+    dataset, prompter, _ = run_prompt_column(SCHEDULED)
+
+    assert get_prompt_stats([prompter], dataset.id)["avg_cost"] == 0

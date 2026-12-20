@@ -1195,7 +1195,18 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
         }
 
         # Each cell at the rates in force when it was last run.
-        calculated_cost = run_prompt_cells_cost(cells, run_prompter.model)
+        calculated_cost = (
+            run_prompt_cells_cost(
+                cells,
+                run_prompter.model,
+                totals={
+                    "prompt_tokens": total_prompt_tokens or 0,
+                    "completion_tokens": total_completion_tokens or 0,
+                },
+            )
+            if cells_count
+            else 0.0
+        )
 
         return {
             "prompt_result": prompt_result,

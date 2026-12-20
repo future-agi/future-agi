@@ -8,7 +8,9 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_
 from agentic_eval.core_evals.run_prompt.model_pricing import price_changes
 
 
-def run_prompt_cells_cost(cells: QuerySet, model_name: str) -> float:
+def run_prompt_cells_cost(
+    cells: QuerySet, model_name: str, *, totals: dict[str, int] | None = None
+) -> float:
     """The cost of ``cells``' prompt and completion tokens at ``model_name``'s
     rates, each cell priced at the rates in force at its ``updated_at``.
 
@@ -21,8 +23,15 @@ def run_prompt_cells_cost(cells: QuerySet, model_name: str) -> float:
     One query, with one pair of sums for each stretch between the model's price
     changes (a stretch starts at a change, inclusive). A model with no
     scheduled price is one stretch, priced as before.
+
+    ``totals``: the cells' prompt and completion token sums, when the caller
+    has them. A model with no scheduled price is then priced from them with
+    no query.
     """
     changes = price_changes(model_name)
+    if not changes and totals is not None:
+        result = calculate_total_cost(model_name, dict(totals))
+        return (result or {}).get("total_cost") or 0
     starts = [None, *changes]
     aggregates: dict[str, Sum] = {}
     for index, start in enumerate(starts):

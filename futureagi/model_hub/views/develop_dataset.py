@@ -3315,7 +3315,12 @@ class GetDatasetTableView(APIView):
                                     # Each cell at the rates in force when it
                                     # was last run.
                                     total_cost = run_prompt_cells_cost(
-                                        cells, model_name
+                                        cells,
+                                        model_name,
+                                        totals={
+                                            "prompt_tokens": total_prompt,
+                                            "completion_tokens": total_completion,
+                                        },
                                     )
 
                                     metadata["average_latency"] = (
