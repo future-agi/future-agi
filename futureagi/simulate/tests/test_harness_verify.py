@@ -18,6 +18,7 @@ from simulate.models import (
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
+    HostedHarnessExecution,
     HostedHarnessJob,
     SimulateEvalConfig,
 )
@@ -855,9 +856,7 @@ class TestVerifyApi:
                 return verify_result(run)
 
         # Two cases × 5 trials = 10 decided trials, still below MIN_INTERVAL_SCENARIOS.
-        small_execs = [
-            _exec(f"case-{c}", True) for c in range(2) for _ in range(5)
-        ]
+        small_execs = [_exec(f"case-{c}", True) for c in range(2) for _ in range(5)]
         small = _run_with(small_execs, 2, 5)
         assert (small["passed"], small["failed"], small["total"]) == (10, 0, 10)
         assert small["held_back_pass_rate"] is None
