@@ -498,6 +498,19 @@ class TestGraphUpdateSerializer:
         assert not serializer.is_valid()
         assert "greater than zero" in str(serializer.errors)
 
+    def test_accepts_largest_storable_max_concurrent_nodes(self):
+        serializer = GraphUpdateSerializer(
+            data={"max_concurrent_nodes": 2_147_483_647}, partial=True
+        )
+        assert serializer.is_valid(), serializer.errors
+
+    def test_rejects_too_large_max_concurrent_nodes(self):
+        serializer = GraphUpdateSerializer(
+            data={"max_concurrent_nodes": 2_147_483_648}, partial=True
+        )
+        assert not serializer.is_valid()
+        assert "at most 2147483647" in str(serializer.errors)
+
 
 class TestReferenceableGraphSerializer:
     """Tests for ReferenceableGraphSerializer."""

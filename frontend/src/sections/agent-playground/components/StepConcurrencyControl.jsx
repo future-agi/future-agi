@@ -11,17 +11,37 @@ import useCanEditAgent from "../hooks/useCanEditAgent";
 import {
   DEFAULT_MAX_CONCURRENT_NODES,
   MAX_CONCURRENT_NODES_ERROR,
+  MAX_CONCURRENT_NODES_LIMIT,
+  MAX_CONCURRENT_NODES_SAVE_FAILED,
+  MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
 } from "../utils/constants";
 
+// Returns { value } for a storable value, or { error } with the message to show.
 function parseConcurrency(raw) {
   if (raw === "" || raw === null || raw === undefined) {
-    return null;
+    return { error: MAX_CONCURRENT_NODES_ERROR };
   }
   const parsed = Number(raw);
   if (!Number.isInteger(parsed) || parsed < 1) {
-    return null;
+    return { error: MAX_CONCURRENT_NODES_ERROR };
   }
-  return parsed;
+  if (parsed > MAX_CONCURRENT_NODES_LIMIT) {
+    return { error: MAX_CONCURRENT_NODES_TOO_LARGE_ERROR };
+  }
+  return { value: parsed };
+}
+
+// The server's own message when it sent one (a refused value, missing
+// permission), otherwise a generic save failure such as a network error.
+function saveErrorMessage(error) {
+  const data = error?.response?.data;
+  if (typeof data?.message === "string" && data.message.trim()) {
+    return data.message;
+  }
+  if (typeof data?.result === "string" && data.result.trim()) {
+    return data.result;
+  }
+  return MAX_CONCURRENT_NODES_SAVE_FAILED;
 }
 
 export default function StepConcurrencyControl() {
@@ -52,9 +72,10 @@ export default function StepConcurrencyControl() {
   const disabled = !canEditAgent || isRunning;
 
   const persist = (nextValue) => {
-    const parsed = parseConcurrency(nextValue);
-    if (parsed == null) {
-      enqueueSnackbar(MAX_CONCURRENT_NODES_ERROR, { variant: "error" });
+    const { value: parsed, error: invalidMessage } =
+      parseConcurrency(nextValue);
+    if (invalidMessage) {
+      enqueueSnackbar(invalidMessage, { variant: "error" });
       setValue(String(storedValue));
       return;
     }
@@ -69,10 +90,10 @@ export default function StepConcurrencyControl() {
     updateGraph(
       { id: currentAgent.id, max_concurrent_nodes: parsed },
       {
-        onError: () => {
+        onError: (error) => {
           setCurrentAgent({ ...currentAgent, max_concurrent_nodes: previous });
           setValue(String(previous));
-          enqueueSnackbar(MAX_CONCURRENT_NODES_ERROR, { variant: "error" });
+          enqueueSnackbar(saveErrorMessage(error), { variant: "error" });
         },
       },
     );
@@ -122,6 +143,7 @@ export default function StepConcurrencyControl() {
           }}
           inputProps={{
             min: 1,
+            max: MAX_CONCURRENT_NODES_LIMIT,
             step: 1,
             "aria-label": "Concurrent steps",
           }}

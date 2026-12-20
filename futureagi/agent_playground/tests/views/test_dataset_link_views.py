@@ -723,6 +723,25 @@ class TestDatasetExecute:
         assert "greater than zero" in str(response.data)
         mock_execute_rows.assert_not_called()
 
+    def test_bad_request_too_large_concurrency_does_not_dispatch(
+        self,
+        authenticated_client,
+        graph,
+        graph_dataset,
+        active_graph_version,
+    ):
+        with patch(
+            "agent_playground.views.dataset_link.execute_rows",
+        ) as mock_execute_rows:
+            url = reverse("graph-dataset-execute", kwargs={"graph_id": graph.id})
+            response = authenticated_client.post(
+                url, data={"max_concurrent_nodes": 2_147_483_648}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+        mock_execute_rows.assert_not_called()
+
     def test_not_found_no_active_version(
         self,
         authenticated_client,

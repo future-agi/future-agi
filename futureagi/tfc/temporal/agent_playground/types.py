@@ -14,12 +14,19 @@ DEFAULT_MAX_CONCURRENT_NODES = 10
 MAX_CONCURRENT_NODES_ERROR = (
     "Step concurrency must be an integer greater than zero."
 )
+# The column is a PostgreSQL integer, so larger values cannot be stored.
+MAX_CONCURRENT_NODES_LIMIT = 2_147_483_647
+MAX_CONCURRENT_NODES_TOO_LARGE_ERROR = (
+    f"Step concurrency must be at most {MAX_CONCURRENT_NODES_LIMIT}."
+)
 
 
 def validate_max_concurrent_nodes(value: Any) -> int:
     """Refuse values the engine cannot honour before a run starts."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(MAX_CONCURRENT_NODES_ERROR)
+    if value > MAX_CONCURRENT_NODES_LIMIT:
+        raise ValueError(MAX_CONCURRENT_NODES_TOO_LARGE_ERROR)
     return value
 
 
@@ -310,6 +317,8 @@ class ExecuteNodeStandaloneOutput:
 __all__ = [
     "DEFAULT_MAX_CONCURRENT_NODES",
     "MAX_CONCURRENT_NODES_ERROR",
+    "MAX_CONCURRENT_NODES_LIMIT",
+    "MAX_CONCURRENT_NODES_TOO_LARGE_ERROR",
     "validate_max_concurrent_nodes",
     # Output sink config
     "OutputSinkConfig",

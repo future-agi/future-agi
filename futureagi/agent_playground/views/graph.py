@@ -29,6 +29,7 @@ from agent_playground.serializers.graph import (
     GraphListSerializer,
     GraphUpdateSerializer,
     ReferenceableGraphSerializer,
+    max_concurrent_nodes_error_message,
 )
 from agent_playground.serializers.graph_version import (
     GraphVersionDetailSerializer,
@@ -367,7 +368,7 @@ class GraphViewSet(ModelViewSet):
                 if not serializer.is_valid():
                     if serializer.errors.get("max_concurrent_nodes"):
                         return self._gm.bad_request(
-                            get_error_message("MAX_CONCURRENT_NODES_NOT_POSITIVE")
+                            max_concurrent_nodes_error_message(serializer.errors)
                         )
                     return self._gm.bad_request(serializer.errors)
 

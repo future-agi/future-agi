@@ -341,6 +341,13 @@ class TestExecuteRows:
                 execute_rows(
                     graph_version, dataset, row_ids=None, max_concurrent_nodes=-2
                 )
+            with pytest.raises(ValueError, match="at most 2147483647"):
+                execute_rows(
+                    graph_version,
+                    dataset,
+                    row_ids=None,
+                    max_concurrent_nodes=2_147_483_648,
+                )
 
         mock_start.assert_not_called()
 

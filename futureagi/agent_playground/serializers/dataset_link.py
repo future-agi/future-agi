@@ -1,7 +1,11 @@
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import Column
-from tfc.temporal.agent_playground.types import MAX_CONCURRENT_NODES_ERROR
+from tfc.temporal.agent_playground.types import (
+    MAX_CONCURRENT_NODES_ERROR,
+    MAX_CONCURRENT_NODES_LIMIT,
+    MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
+)
 
 
 class ColumnSerializer(serializers.ModelSerializer):
@@ -64,8 +68,10 @@ class ExecuteRequestSerializer(serializers.Serializer):
     max_concurrent_nodes = serializers.IntegerField(
         required=False,
         min_value=1,
+        max_value=MAX_CONCURRENT_NODES_LIMIT,
         error_messages={
             "min_value": MAX_CONCURRENT_NODES_ERROR,
+            "max_value": MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
             "invalid": MAX_CONCURRENT_NODES_ERROR,
         },
         help_text="Optional override for how many nodes may run at the same time. "

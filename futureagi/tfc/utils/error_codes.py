@@ -1080,6 +1080,7 @@ err_dict = {
     "MAX_CONCURRENT_NODES_NOT_POSITIVE": [
         "Step concurrency must be an integer greater than zero."
     ],
+    "MAX_CONCURRENT_NODES_TOO_LARGE": ["Step concurrency must be at most 2147483647."],
     "FAILED_TO_LIST_EXECUTIONS": ["Failed to list executions."],
     "GRAPH_EXECUTION_NOT_FOUND": ["Graph execution not found."],
     "FAILED_TO_GET_EXECUTION_DETAIL": ["Failed to retrieve execution detail."],

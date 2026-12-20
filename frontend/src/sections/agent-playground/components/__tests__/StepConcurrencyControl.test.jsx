@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import StepConcurrencyControl from "../StepConcurrencyControl";
 import {
   useAgentPlaygroundStore,
   useWorkflowRunStore,
 } from "../../store";
-import { MAX_CONCURRENT_NODES_ERROR } from "../../utils/constants";
+import {
+  MAX_CONCURRENT_NODES_ERROR,
+  MAX_CONCURRENT_NODES_SAVE_FAILED,
+  MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
+} from "../../utils/constants";
 
 const mockUpdateGraph = vi.fn();
 vi.mock("../../../../api/agent-playground/agent-playground", () => ({
@@ -88,6 +92,63 @@ describe("StepConcurrencyControl", () => {
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(MAX_CONCURRENT_NODES_ERROR, {
       variant: "error",
     });
+  });
+
+  it("refuses a value too large to store", () => {
+    renderControl();
+    const input = screen.getByLabelText("Concurrent steps");
+    fireEvent.change(input, { target: { value: "2147483648" } });
+    fireEvent.blur(input);
+
+    expect(mockUpdateGraph).not.toHaveBeenCalled();
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
+      { variant: "error" },
+    );
+    expect(input).toHaveValue(10);
+  });
+
+  it("shows the server's message and restores the value when saving fails", () => {
+    renderControl();
+    const input = screen.getByLabelText("Concurrent steps");
+    fireEvent.change(input, { target: { value: "4" } });
+    fireEvent.blur(input);
+
+    const { onError } = mockUpdateGraph.mock.calls[0][1];
+    act(() => {
+      onError({
+        response: {
+          data: { message: "You do not have permission to edit this agent." },
+        },
+      });
+    });
+
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      "You do not have permission to edit this agent.",
+      { variant: "error" },
+    );
+    expect(input).toHaveValue(10);
+    expect(
+      useAgentPlaygroundStore.getState().currentAgent.max_concurrent_nodes,
+    ).toBe(10);
+  });
+
+  it("shows a generic save failure when the server sent no message", () => {
+    renderControl();
+    const input = screen.getByLabelText("Concurrent steps");
+    fireEvent.change(input, { target: { value: "4" } });
+    fireEvent.blur(input);
+
+    const { onError } = mockUpdateGraph.mock.calls[0][1];
+    act(() => {
+      onError(new Error("Network Error"));
+    });
+
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      MAX_CONCURRENT_NODES_SAVE_FAILED,
+      { variant: "error" },
+    );
+    expect(input).toHaveValue(10);
   });
 
   it("does not persist when the value is unchanged", () => {

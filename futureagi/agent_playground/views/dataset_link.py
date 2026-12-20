@@ -17,6 +17,7 @@ from agent_playground.serializers.dataset_link import (
     DeleteRowsSerializer,
     ExecuteRequestSerializer,
 )
+from agent_playground.serializers.graph import max_concurrent_nodes_error_message
 from agent_playground.services.dataset_bridge import (
     _get_exposed_input_display_names,
     execute_rows,
@@ -372,7 +373,7 @@ class GraphDatasetViewSet(GenericViewSet):
             if not serializer.is_valid():
                 if serializer.errors.get("max_concurrent_nodes"):
                     return self._gm.bad_request(
-                        get_error_message("MAX_CONCURRENT_NODES_NOT_POSITIVE")
+                        max_concurrent_nodes_error_message(serializer.errors)
                     )
                 return self._gm.bad_request(serializer.errors)
 
