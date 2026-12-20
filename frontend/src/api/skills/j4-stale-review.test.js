@@ -73,3 +73,58 @@ it('does not loop when the re-read still cannot load', async () => {
   expect(axios.get).toHaveBeenCalledTimes(4);
   axios.get.mockReset();
 });
+
+it.each(['changes_requested', 'superseded'])(
+  'returns a read-only closed request on author view and matching context route when evidence expired (%s)',
+  async (closedStatus) => {
+    const closedDetail = {
+      request_id: 'request',
+      revision: 2,
+      status: closedStatus,
+      subject_id: 'context',
+      subject_kind: 'agent_context',
+      name: 'Support agent',
+      author_id: 'author',
+    };
+    axios.get.mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired', detail: closedDetail });
+    const authorView = await loadReleaseRequest('request', undefined, {});
+    expect(authorView).toMatchObject({
+      closedReadOnly: 'evidence_expired',
+      canExecute: false,
+      request: { id: 'request', revision: 2, status: closedStatus, subjectId: 'context' },
+    });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+
+    axios.get.mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired', detail: closedDetail });
+    const contextView = await loadReleaseRequest('request', 'context', {});
+    expect(contextView).toMatchObject({
+      closedReadOnly: 'evidence_expired',
+      canExecute: false,
+      request: { id: 'request', revision: 2, status: closedStatus, subjectId: 'context' },
+    });
+
+    axios.get.mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired', detail: closedDetail });
+    await expect(loadReleaseRequest('request', 'other-context', {})).rejects.toThrow('another context');
+  },
+);
+
+it('falls back to closed metadata carried by a 409 renewal conflict', async () => {
+  const closedDetail = {
+    request_id: 'request',
+    revision: 2,
+    status: 'changes_requested',
+    subject_id: 'context',
+    subject_kind: 'agent_context',
+    name: 'Support agent',
+    author_id: 'author',
+  };
+  axios.get
+    .mockRejectedValueOnce({ statusCode: 410, code: 'evidence_expired' })
+    .mockRejectedValueOnce({ statusCode: 409, code: 'review_conflict', detail: closedDetail });
+  const value = await loadReleaseRequest('request', 'context', {});
+  expect(value).toMatchObject({
+    closedReadOnly: 'evidence_expired',
+    canExecute: false,
+    request: { id: 'request', status: 'changes_requested', subjectId: 'context' },
+  });
+});

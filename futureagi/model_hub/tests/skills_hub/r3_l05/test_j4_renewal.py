@@ -24,6 +24,7 @@ from model_hub.services.skills_hub.labels import set_label
 from model_hub.services.skills_hub.r3.human_review import append_annotation
 from model_hub.services.skills_hub.r3.release_requests import (
     decide_release_request,
+    get_release_request,
     release_renewal_preview,
     renew_release_request,
 )
@@ -452,6 +453,24 @@ def test_closed_release_requests_cannot_be_renewed_or_flagged_for_renewal(
         "review_conflict",
         409,
     )
+    assert preview_err.value.detail == {
+        "request_id": str(request_id),
+        "revision": before.revision,
+        "status": closed_status,
+        "subject_id": str(hub_skill.pk),
+        "subject_kind": hub_skill.kind,
+        "name": hub_skill.name,
+        "author_id": str(author.user_id),
+    }
+
+    for actor in (author, reviewer):
+        with pytest.raises(SkillsHubError) as detail_err:
+            get_release_request(principal=actor, request_id=request_id)
+        assert (detail_err.value.code, detail_err.value.status) == (
+            "evidence_expired",
+            410,
+        )
+        assert detail_err.value.detail == preview_err.value.detail
 
     with pytest.raises(SkillsHubError) as renew_err:
         renew_release_request(
