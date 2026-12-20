@@ -11,7 +11,12 @@ const FILTER = { mutationKey: REVIEW_DECISION_KEY, status: "success" };
 const NONE = [];
 // The decisions' ids as one string: what changes when one lands.
 const idsOf = (cache) =>
-  cache ? cache.findAll(FILTER).map((m) => m.mutationId).join(",") : "";
+  cache
+    ? cache
+        .findAll(FILTER)
+        .map((m) => m.mutationId)
+        .join(",")
+    : "";
 
 /**
  * The latest decision on each island of the map: `decisions` are the
