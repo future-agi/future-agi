@@ -5103,12 +5103,11 @@ class EvalTemplateVersionCreateView(APIView):
                 # ones; tabs it leaves out are carried from the current default.
                 test_mapping_kwargs = {}
                 if test_mapping_update:
-                    current_default = EvalTemplateVersion.objects.get_default(
-                        template
-                    )
                     test_mapping_kwargs["test_mapping"] = (
                         eval_test_mapping.merge_test_mapping(
-                            getattr(current_default, "test_mapping", None),
+                            EvalTemplateVersion.objects.current_test_mapping(
+                                template
+                            ),
                             test_mapping_update,
                         )
                     )

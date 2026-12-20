@@ -188,6 +188,23 @@ class TestCreateVersionCarriesTestMapping:
         v2.refresh_from_db()
         assert v2.test_mapping is None
 
+    def test_composite_versions_do_not_carry_a_mapping(
+        self, user_template, user, organization
+    ):
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            user=user,
+            organization=organization,
+            test_mapping={"tracing": TRACING_BUCKET},
+        )
+        user_template.template_type = "composite"
+        user_template.save(update_fields=["template_type"])
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template, user=user, organization=organization
+        )
+        v2.refresh_from_db()
+        assert v2.test_mapping is None
+
     def test_first_version_has_no_mapping(self, user_template, user, organization):
         v1 = EvalTemplateVersion.objects.create_version(
             eval_template=user_template, user=user, organization=organization

@@ -293,7 +293,8 @@ const EvalDetailPage = () => {
   useEffect(() => clearTestTimeout, [clearTestTimeout]);
 
   const handleTestResult = useCallback((success, result) => {
-    clearTestTimeout();
+    clearTimeout(testTimeoutRef.current);
+    testTimeoutRef.current = null;
     setTestPassed(true);
     setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
@@ -304,7 +305,7 @@ const EvalDetailPage = () => {
           : JSON.stringify(result),
     );
     setIsTesting(false);
-  }, [clearTestTimeout]);
+  }, []);
 
   // Top-level tab — sync with URL ?tab= param
   const [activeTab, setActiveTab] = useState(

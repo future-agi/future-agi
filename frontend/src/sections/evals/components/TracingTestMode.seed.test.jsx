@@ -95,7 +95,9 @@ beforeEach(() => {
     }
     if (url === `/projects/${PROJECT_ID}`) {
       return {
-        data: { result: { id: PROJECT_ID, name: "Support bot", source: "api" } },
+        data: {
+          result: { id: PROJECT_ID, name: "Support bot", source: "api" },
+        },
       };
     }
     // Row lists stay pending: these tests are about the seeded inputs.

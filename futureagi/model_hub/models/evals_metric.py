@@ -629,8 +629,8 @@ class EvalTemplateVersionManager(models.Manager):
 
         ``test_mapping`` (the test panel's saved inputs, display state only)
         defaults to the current default version's value, so a version made by
-        any save path keeps the mapping the user saved last. Pass an explicit
-        value (or None) to override.
+        any save path keeps the mapping the user saved last (a composite's
+        defaults to None). Pass an explicit value (or None) to override.
         """
         from django.db import transaction
 
@@ -677,9 +677,11 @@ class EvalTemplateVersionManager(models.Manager):
 
             if test_mapping is self._UNSET:
                 # Read under the template lock, before the default flag moves.
-                current_default = self.get_default(eval_template)
-                test_mapping = copy.deepcopy(
-                    getattr(current_default, "test_mapping", None)
+                # A composite's test panel inputs are not saved with it.
+                test_mapping = (
+                    None
+                    if getattr(eval_template, "template_type", None) == "composite"
+                    else self.current_test_mapping(eval_template)
                 )
 
             if make_default:
@@ -736,6 +738,16 @@ class EvalTemplateVersionManager(models.Manager):
                 .first()
             )
         return version
+
+    def current_test_mapping(self, eval_template):
+        """``test_mapping`` of the version ``get_default`` would return, in one
+        query: the flagged default, else the highest live version number."""
+        return (
+            self.filter(eval_template=eval_template, deleted=False)
+            .order_by("-is_default", "-version_number")
+            .values_list("test_mapping", flat=True)
+            .first()
+        )
 
     def get_defaults(self, eval_templates):
         """``get_default`` for each of many templates, in one query: the version
