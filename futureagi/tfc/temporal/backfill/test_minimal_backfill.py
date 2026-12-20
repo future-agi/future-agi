@@ -704,10 +704,12 @@ def test_api_key_inbound_uses_system_env_key(monkeypatch):
 
     class Call:
         call_metadata = {"call_direction": "inbound"}
+        service_provider_call_id = "call-1"
+        provider_call_data = {"vapi": {"id": "call-1"}}
         test_execution = TE()
 
     class Row:
-        pass
+        provider_call_data = {"vapi": {"id": "call-1"}}
 
     row = Row()
     monkeypatch.setattr(mb, "_call", lambda r: Call())
@@ -715,7 +717,7 @@ def test_api_key_inbound_uses_system_env_key(monkeypatch):
         "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_project",
         staticmethod(lambda pid: (_ for _ in ()).throw(AssertionError("project"))),
     )
-    assert mb._api_key(row, "proj") == "system-fagi-key"
+    assert mb._api_key(row, "proj", "call-1") == "system-fagi-key"
 
 
 def test_api_key_outbound_uses_agent_definition(monkeypatch):
@@ -729,18 +731,20 @@ def test_api_key_outbound_uses_agent_definition(monkeypatch):
 
     class Call:
         call_metadata = {"call_direction": "outbound"}
+        service_provider_call_id = "call-1"
+        provider_call_data = {"vapi": {"id": "call-1"}}
         test_execution = TE()
 
     class Row:
-        pass
+        provider_call_data = {"vapi": {"id": "call-1"}}
 
     row = Row()
     monkeypatch.setattr(mb, "_call", lambda r: Call())
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: "org-1")
     monkeypatch.setattr(
-        "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_agent_definition",
-        staticmethod(lambda aid: f"agent-key-{aid}"),
+        mb, "_org_agent_api_key", lambda aid, org: f"agent-key-{aid}-{org}"
     )
-    assert mb._api_key(row, "proj") == "agent-key-agent-1"
+    assert mb._api_key(row, "proj", "call-1") == "agent-key-agent-1-org-1"
 
 
 def test_api_key_outbound_falls_back_to_system_when_agent_missing(monkeypatch):
@@ -754,22 +758,22 @@ def test_api_key_outbound_falls_back_to_system_when_agent_missing(monkeypatch):
 
     class Call:
         call_metadata = {"call_direction": "outbound"}
+        service_provider_call_id = "call-1"
+        provider_call_data = {"vapi": {"id": "call-1"}}
         test_execution = TE()
 
     class Row:
-        pass
+        provider_call_data = {"vapi": {"id": "call-1"}}
 
     row = Row()
     monkeypatch.setattr(mb, "_call", lambda r: Call())
-    monkeypatch.setattr(
-        "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_agent_definition",
-        staticmethod(lambda aid: None),
-    )
+    monkeypatch.setattr(mb, "_project_organization_id", lambda pid: "org-1")
+    monkeypatch.setattr(mb, "_org_agent_api_key", lambda aid, org: None)
     monkeypatch.setattr(
         "tracer.utils.vapi_recording.VapiRecordingService.get_api_key_for_project",
         staticmethod(lambda pid: None),
     )
-    assert mb._api_key(row, "proj") == "system-fagi-key"
+    assert mb._api_key(row, "proj", "call-1") == "system-fagi-key"
 
 
 def test_api_key_for_attributes_uses_project_customer_key(monkeypatch):

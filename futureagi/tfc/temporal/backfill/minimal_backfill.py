@@ -238,17 +238,46 @@ def _system_vapi_api_key() -> str | None:
     return os.getenv("VAPI_API_KEY") or None
 
 
-def _api_key(row: Any, project_id: str) -> str | None:
-    """Match live simulation key selection, with system key as backup.
+def _is_alk_call(call: Any) -> bool:
+    """True when ``call`` was ingested by the external ALK runner."""
+    meta = getattr(call, "call_metadata", None)
+    return (
+        isinstance(meta, dict)
+        and str(meta.get("external_runner") or "").strip().lower() == "alk"
+    )
 
-    - outbound → customer AgentDefinition, else system ``VAPI_API_KEY``, else project
-    - inbound / unknown → system ``VAPI_API_KEY`` first (FAGI-owned calls), else project
+
+def _row_allows_platform_vapi_key(row: Any, call_id: str | None) -> bool:
+    """True only when ``call_id`` is a verified, non-ALK platform-placed Vapi call."""
+    from tracer.utils.vapi_recording import VapiRecordingService
+
+    call = _call(row)
+    if call is None or not call_id or _is_alk_call(call):
+        return False
+    return VapiRecordingService._row_has_verified_vapi_call_id(call, call_id)
+
+
+def _api_key(row: Any, project_id: str, call_id: str | None = None) -> str | None:
+    """Match live simulation key selection, binding the platform key to verified calls.
+
+    - outbound → org-scoped AgentDefinition key, else platform ``VAPI_API_KEY`` only
+      when the row carries a verified, non-ALK platform-placed Vapi call id, else project
+    - inbound / unknown → platform ``VAPI_API_KEY`` only when the row carries a verified,
+      non-ALK platform-placed Vapi call id, else project
     """
     from tracer.utils.vapi_recording import VapiRecordingService
 
-    system_key = _system_vapi_api_key()
-
     call = _call(row)
+    resolved_call_id = call_id
+    if resolved_call_id is None:
+        nested_id, _ = _artifacts(getattr(row, "provider_call_data", None))
+        resolved_call_id = _canonical_call_id(row, nested_id)
+    system_key = (
+        _system_vapi_api_key()
+        if _row_allows_platform_vapi_key(row, resolved_call_id)
+        else None
+    )
+
     if call is not None and (
         str((call.call_metadata or {}).get("call_direction") or "").lower()
         == "outbound"
@@ -256,13 +285,14 @@ def _api_key(row: Any, project_id: str) -> str | None:
         agent_id = call.test_execution.agent_definition_id or getattr(
             call.test_execution.run_test, "agent_definition_id", None
         )
-        agent_key = VapiRecordingService.get_api_key_for_agent_definition(agent_id)
+        org_id = _project_organization_id(project_id) if agent_id else None
+        agent_key = _org_agent_api_key(agent_id, org_id) if org_id else None
         if agent_key:
             return agent_key
         if system_key:
             return system_key
         return VapiRecordingService.get_api_key_for_project(project_id)
-    # Inbound (and unknown): system first like VoiceServiceManager, then project.
+    # Inbound (and unknown): verified platform key first, then project.
     if system_key:
         return system_key
     return VapiRecordingService.get_api_key_for_project(project_id)
@@ -828,6 +858,13 @@ def vapi_simulation_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult
                 )
                 out.processed += 1
                 continue
+            if not _SAFE_CALL_ID_RE.fullmatch(str(call_id)):
+                out.fatal += len(artifacts)
+                out.errors.append(
+                    f"{type(row).__name__}:{row.pk}: invalid Vapi call ID"
+                )
+                out.processed += 1
+                continue
             try:
                 project_id = _project_id(row)
             except Exception as exc:  # noqa: BLE001 - counted as fatal for this row
@@ -838,8 +875,8 @@ def vapi_simulation_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult
                 out.processed += 1
                 continue
 
-            def api_key_provider(row=row, project_id=project_id):
-                return _api_key(row, project_id)
+            def api_key_provider(row=row, project_id=project_id, call_id=call_id):
+                return _api_key(row, project_id, call_id)
 
             for kind, old in artifacts.items():
                 activity.heartbeat(out.processed, out.changed, out.fatal)
