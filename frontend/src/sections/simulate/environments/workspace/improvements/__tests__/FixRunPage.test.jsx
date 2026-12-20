@@ -479,8 +479,9 @@ describe("FixRunPage", () => {
       loadingMore: false,
     };
     const user = userEvent.setup();
-    renderPage("fix-search");
-    await user.click(await screen.findByRole("button", { name: "Logs" }));
+    // On a live epoch, Logs is an item in the "More actions" menu.
+    const menu = await openMore(user, "fix-search");
+    await user.click(within(menu).getByRole("menuitem", { name: /Logs/ }));
 
     expect(await screen.findByText("Improvement engine")).toBeInTheDocument();
     expect(

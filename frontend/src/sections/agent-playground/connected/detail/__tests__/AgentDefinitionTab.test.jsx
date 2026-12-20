@@ -1222,7 +1222,7 @@ describe("AgentDefinitionTab", () => {
       { [olderVersionId]: olderVersion },
       { [olderVersionId]: storedUntraced },
     );
-    renderAt(linkedWithTraces, `?version=${olderVersionId}`);
+    renderAt(linkedWithTraces, `?v=${olderVersionId}`);
     expect(
       await screen.findByText(/Not set:.*Tracing library/i),
     ).toBeInTheDocument();
