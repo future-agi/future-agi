@@ -127,9 +127,7 @@ def _run_score(
         patch(f"{SERVICE}.transaction.on_commit", side_effect=lambda fn: fn()),
         patch(
             f"{SERVICE}.AgentFixRun",
-            SimpleNamespace(
-                no_workspace_objects=locked_qs, State=AgentFixRun.State
-            ),
+            SimpleNamespace(no_workspace_objects=locked_qs, State=AgentFixRun.State),
         ),
         patch(f"{SERVICE}.notify_fix_run_completed"),
         patch(f"{SERVICE}.schedule_epoch_update"),
