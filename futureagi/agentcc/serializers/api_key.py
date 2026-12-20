@@ -100,6 +100,12 @@ class AgentccAPIKeyListItemSerializer(serializers.Serializer):
     )
     last_used_at = serializers.DateTimeField(allow_null=True)
     expires_at = serializers.DateTimeField(allow_null=True)
+    # Secret rotation state. The key drawer and the rotate dialog read these
+    # from list rows to show a running grace period.
+    previous_key_prefix = serializers.CharField(max_length=20, allow_blank=True)
+    previous_key_expires_at = serializers.DateTimeField(allow_null=True)
+    previous_secret_active = serializers.BooleanField()
+    secret_rotated_at = serializers.DateTimeField(allow_null=True)
     organization = serializers.UUIDField()
     workspace = serializers.UUIDField(allow_null=True)
     created_at = serializers.DateTimeField()
