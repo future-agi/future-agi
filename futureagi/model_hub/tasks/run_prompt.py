@@ -117,7 +117,7 @@ class OwnershipLease:
             try:
                 self._lock.extend(LOCK_TTL_SECONDS, replace_ttl=True)
                 self._extend_failures = 0
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - Redis lock call; every failure counts toward fencing
                 # error, not warning: silent extend failures are how the lock lapsed before.
                 self._extend_failures += 1
                 logger.error(
@@ -223,18 +223,23 @@ def _mark_prompt_failed(run_prompt_id, log_prefix, *, run_token=None, revision=N
             fail_pending_run_prompt_cells([run_prompt_id])
     except (OwnershipLostError, PromptSupersededError, RedisError):
         logger.info(
-            f"{log_prefix}_failure_left_to_current_owner",
+            "run_prompt_failure_left_to_current_owner",
+            step=log_prefix,
             run_prompt_id=str(run_prompt_id),
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort failure status; the attempt still re-raises
         logger.exception(
-            f"{log_prefix}_failure_status_not_written", run_prompt_id=str(run_prompt_id)
+            "run_prompt_failure_status_not_written",
+            step=log_prefix,
+            run_prompt_id=str(run_prompt_id),
         )
 
 
 def _log_ownership_lost(run_prompt_id, log_prefix):
     """Leave uncertain ownership for a retry or the locked recovery sweep."""
-    logger.warning(f"{log_prefix}_ownership_lost", run_prompt_id=str(run_prompt_id))
+    logger.warning(
+        "run_prompt_ownership_lost", step=log_prefix, run_prompt_id=str(run_prompt_id)
+    )
 
 
 def process_not_started_prompt(run_prompt_id, *, revision=None):

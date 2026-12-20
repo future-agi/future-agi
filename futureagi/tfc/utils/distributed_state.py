@@ -388,7 +388,8 @@ class DistributedEvaluationTracker(DistributedStateManager):
             info = RunningTaskInfo.from_dict(json.loads(raw))
             if (info.metadata or {}).get("run_token") != run_token:
                 logger.info(
-                    f"Not releasing {key}: entry now belongs to another run",
+                    "Not releasing %s: entry now belongs to another run",
+                    key,
                     extra={"key": key},
                 )
                 return False
@@ -406,7 +407,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
             return False
         try:
             return bool(self._redis_client.ping())
-        except Exception:
+        except Exception:  # noqa: BLE001 - Redis health probe; any failure means unreachable
             return False
 
     def refresh_running(
@@ -441,8 +442,8 @@ class DistributedEvaluationTracker(DistributedStateManager):
                     _renew, full_key, value_from_callable=True
                 )
             )
-        except Exception as e:
-            logger.warning(f"Failed to refresh running entry {eval_id}: {e}")
+        except Exception as e:  # noqa: BLE001 - Redis call; a failed renewal reports False and the owner fences
+            logger.warning("Failed to refresh running entry %s: %s", eval_id, e)
             return False
 
     def is_running(self, eval_id: int) -> bool:
