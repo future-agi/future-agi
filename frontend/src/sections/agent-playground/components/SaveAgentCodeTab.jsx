@@ -5,8 +5,8 @@ import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 
 const LINE_BG = {
-  added: "rgba(34, 154, 22, 0.12)",
-  removed: "rgba(183, 33, 54, 0.12)",
+  added: "status.success.bg",
+  removed: "status.danger.bg",
   unchanged: "transparent",
   filler: "transparent",
 };
@@ -185,8 +185,8 @@ export default function SaveAgentCodeTab({
             sx={{
               p: 1.25,
               borderRadius: 1,
-              bgcolor: "rgba(34, 154, 22, 0.12)",
-              color: "success.dark",
+              bgcolor: "status.success.bg",
+              color: "status.success.fg",
             }}
           >
             <Typography variant="subtitle2" data-testid="save-code-added-total">
@@ -197,8 +197,8 @@ export default function SaveAgentCodeTab({
             sx={{
               p: 1.25,
               borderRadius: 1,
-              bgcolor: "rgba(183, 33, 54, 0.12)",
-              color: "error.dark",
+              bgcolor: "status.danger.bg",
+              color: "status.danger.fg",
             }}
           >
             <Typography
@@ -209,9 +209,9 @@ export default function SaveAgentCodeTab({
             </Typography>
           </Box>
           <Stack spacing={0.75} sx={{ maxHeight: 180, overflowY: "auto" }}>
-            {perNode.map((node) => (
+            {perNode.map((node, index) => (
               <Stack
-                key={node.name}
+                key={`${node.status}-${node.id || node.name}-${index}`}
                 direction="row"
                 justifyContent="space-between"
                 data-testid={`save-code-node-stats-${node.name}`}

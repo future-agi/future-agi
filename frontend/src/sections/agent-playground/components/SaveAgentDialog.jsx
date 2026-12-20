@@ -5,7 +5,15 @@ import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { Box, CircularProgress, Stack, Tab, Tabs } from "@mui/material";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Stack,
+  Tab,
+  Tabs,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -28,6 +36,9 @@ import {
   pickBaselineVersion,
   toComparableSnapshot,
 } from "../utils/saveAgentDiff";
+
+// The diff is only shown inside the open dialog; skip the work while it is closed.
+const EMPTY_SAVE_DIFF = classifySaveChanges({});
 
 const formSchema = z.object({
   versionName: z.string().min(1, "Version name is required"),
@@ -94,10 +105,14 @@ export default function SaveAgentDialog() {
 
   const queryClient = useQueryClient();
 
-  const { data: versionsData, isLoading: isVersionsLoading } =
-    useGetGraphVersions(currentAgent?.id, {
-      enabled: openSaveAgentDialog && !!currentAgent?.id,
-    });
+  const {
+    data: versionsData,
+    isLoading: isVersionsLoading,
+    isError: isVersionsError,
+    refetch: refetchVersions,
+  } = useGetGraphVersions(currentAgent?.id, {
+    enabled: openSaveAgentDialog && !!currentAgent?.id,
+  });
 
   const versions = useMemo(
     () => flattenGraphVersions(versionsData),
@@ -109,10 +124,14 @@ export default function SaveAgentDialog() {
     [versions, currentAgent],
   );
 
-  const { data: baselineDetail, isLoading: isBaselineLoading } =
-    useGetVersionDetail(currentAgent?.id, baseline?.id, {
-      enabled: openSaveAgentDialog && !!currentAgent?.id && !!baseline?.id,
-    });
+  const {
+    data: baselineDetail,
+    isLoading: isBaselineLoading,
+    isError: isBaselineError,
+    refetch: refetchBaseline,
+  } = useGetVersionDetail(currentAgent?.id, baseline?.id, {
+    enabled: openSaveAgentDialog && !!currentAgent?.id && !!baseline?.id,
+  });
 
   const currentVersionMeta = useMemo(
     () => versions.find((version) => version.id === currentAgent?.version_id),
@@ -120,6 +139,7 @@ export default function SaveAgentDialog() {
   );
 
   const saveDiff = useMemo(() => {
+    if (!openSaveAgentDialog) return EMPTY_SAVE_DIFF;
     const currentSnapshot = toComparableSnapshot({ nodes, edges });
     const previousSnapshot = baselineDetail
       ? toComparableSnapshot(baselineDetail)
@@ -135,12 +155,32 @@ export default function SaveAgentDialog() {
           null,
       },
     });
-  }, [nodes, edges, baselineDetail, baseline, currentVersionMeta]);
+  }, [
+    openSaveAgentDialog,
+    nodes,
+    edges,
+    baselineDetail,
+    baseline,
+    currentVersionMeta,
+  ]);
 
   const fileName = buildAgentDefinitionFileName(currentAgent?.name);
   const isDiffLoading =
     openSaveAgentDialog &&
     (isVersionsLoading || (!!baseline?.id && isBaselineLoading));
+  // A failed read of the last saved version must not look like a first save
+  // (every node "Created"), so the preview says it is unavailable instead.
+  const isDiffError =
+    openSaveAgentDialog &&
+    !isDiffLoading &&
+    (isVersionsError || (!!baseline?.id && isBaselineError));
+  const retryDiff = () => {
+    if (isVersionsError) {
+      refetchVersions?.();
+    } else {
+      refetchBaseline?.();
+    }
+  };
 
   const { mutate: saveAgent, isPending: isSavingAgent } = useSaveDraftVersion({
     onSuccess: (data) => {
@@ -292,7 +332,7 @@ export default function SaveAgentDialog() {
             onChange={(_event, value) => setActiveTab(value)}
             textColor="primary"
             data-testid="save-agent-diff-tabs"
-            sx={{ minHeight: 36, borderBottom: 1, borderColor: "divider" }}
+            sx={{ borderBottom: 1, borderColor: "divider" }}
           >
             <Tab
               value="changelog"
@@ -300,7 +340,6 @@ export default function SaveAgentDialog() {
               icon={<Iconify icon="solar:document-text-bold" width={16} />}
               iconPosition="start"
               data-testid="save-agent-tab-changelog"
-              sx={{ minHeight: 36, textTransform: "none" }}
             />
             <Tab
               value="code"
@@ -308,7 +347,6 @@ export default function SaveAgentDialog() {
               icon={<Iconify icon="solar:code-bold" width={16} />}
               iconPosition="start"
               data-testid="save-agent-tab-code"
-              sx={{ minHeight: 36, textTransform: "none" }}
             />
           </Tabs>
           <Box sx={{ minHeight: 220 }}>
@@ -320,6 +358,25 @@ export default function SaveAgentDialog() {
                 data-testid="save-agent-diff-loading"
               >
                 <CircularProgress size={24} />
+              </Stack>
+            ) : isDiffError ? (
+              <Stack
+                alignItems="flex-start"
+                spacing={1}
+                data-testid="save-agent-diff-error"
+              >
+                <Typography variant="body2" color="text.secondary">
+                  Preview unavailable: the last saved version could not be
+                  loaded. You can still save.
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={retryDiff}
+                  data-testid="save-agent-diff-retry"
+                >
+                  Retry
+                </Button>
               </Stack>
             ) : activeTab === "changelog" ? (
               <SaveAgentChangelogTab entries={saveDiff.entries} />

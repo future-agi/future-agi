@@ -466,19 +466,30 @@ export function classifySaveChanges({
     current.nodes,
   );
   const entries = [];
+  // The exact previous/current node behind each entry, so per-node line
+  // counts stay right even when two nodes share a name.
+  const entryNodes = new Map();
+  const pushEntry = (entry, prevNode, nextNode) => {
+    entries.push(entry);
+    entryNodes.set(entry, { prevNode, nextNode });
+  };
 
   created.forEach((node) => {
     const body = canonicalNodeBody(node);
-    entries.push({
-      id: node.id,
-      name: nodeName(node),
-      type: node.type || null,
-      status: CHANGE_STATUS.CREATED,
-      description: describeChange(CHANGE_STATUS.CREATED),
-      occurredAt: occurredAt.current || null,
-      previousBody: null,
-      currentBody: body,
-    });
+    pushEntry(
+      {
+        id: node.id,
+        name: nodeName(node),
+        type: node.type || null,
+        status: CHANGE_STATUS.CREATED,
+        description: describeChange(CHANGE_STATUS.CREATED),
+        occurredAt: occurredAt.current || null,
+        previousBody: null,
+        currentBody: body,
+      },
+      null,
+      node,
+    );
   });
 
   pairs.forEach(({ previous: prevNode, current: nextNode }) => {
@@ -496,33 +507,41 @@ export function classifySaveChanges({
     if (bodyChanged) status = CHANGE_STATUS.UPDATED;
     else if (routesChanged) status = CHANGE_STATUS.REROUTED;
 
-    entries.push({
-      id: nextNode.id,
-      name: nodeName(nextNode),
-      type: nextNode.type || currentBody.type,
-      status,
-      description: describeChange(status, previousBody, currentBody),
-      occurredAt:
-        status === CHANGE_STATUS.UNCHANGED
-          ? occurredAt.previous || null
-          : occurredAt.current || occurredAt.previous || null,
-      previousBody,
-      currentBody,
-    });
+    pushEntry(
+      {
+        id: nextNode.id,
+        name: nodeName(nextNode),
+        type: nextNode.type || currentBody.type,
+        status,
+        description: describeChange(status, previousBody, currentBody),
+        occurredAt:
+          status === CHANGE_STATUS.UNCHANGED
+            ? occurredAt.previous || null
+            : occurredAt.current || occurredAt.previous || null,
+        previousBody,
+        currentBody,
+      },
+      prevNode,
+      nextNode,
+    );
   });
 
   deleted.forEach((node) => {
     const body = canonicalNodeBody(node);
-    entries.push({
-      id: node.id,
-      name: nodeName(node),
-      type: node.type || null,
-      status: CHANGE_STATUS.DELETED,
-      description: describeChange(CHANGE_STATUS.DELETED),
-      occurredAt: occurredAt.previous || null,
-      previousBody: body,
-      currentBody: null,
-    });
+    pushEntry(
+      {
+        id: node.id,
+        name: nodeName(node),
+        type: node.type || null,
+        status: CHANGE_STATUS.DELETED,
+        description: describeChange(CHANGE_STATUS.DELETED),
+        occurredAt: occurredAt.previous || null,
+        previousBody: body,
+        currentBody: null,
+      },
+      node,
+      null,
+    );
   });
 
   entries.sort((a, b) => {
@@ -539,10 +558,7 @@ export function classifySaveChanges({
   const aligned = computeAlignedLineDiff(previousJson, currentJson);
 
   const perNode = entries.map((entry) => {
-    const prevNode =
-      previous.nodes.find((node) => nodeName(node) === entry.name) || null;
-    const nextNode =
-      current.nodes.find((node) => nodeName(node) === entry.name) || null;
+    const { prevNode, nextNode } = entryNodes.get(entry);
     const prevJson = prevNode
       ? definitionToJson(nodeDocument(previous, prevNode))
       : "";
@@ -551,6 +567,7 @@ export function classifySaveChanges({
       : "";
     const lines = countLineChanges(prevJson, nextJson);
     return {
+      id: entry.id,
       name: entry.name,
       status: entry.status,
       added: lines.added,

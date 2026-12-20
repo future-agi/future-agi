@@ -12,6 +12,10 @@ let mockVersionsData = null;
 let mockBaselineDetail = null;
 let mockVersionsLoading = false;
 let mockBaselineLoading = false;
+let mockVersionsError = false;
+let mockBaselineError = false;
+const mockRefetchVersions = vi.fn();
+const mockRefetchBaseline = vi.fn();
 
 vi.mock("src/api/agent-playground/agent-playground", () => ({
   useSaveDraftVersion: (options = {}) => ({
@@ -33,10 +37,14 @@ vi.mock("src/api/agent-playground/agent-playground", () => ({
   useGetGraphVersions: () => ({
     data: mockVersionsData,
     isLoading: mockVersionsLoading,
+    isError: mockVersionsError,
+    refetch: mockRefetchVersions,
   }),
   useGetVersionDetail: () => ({
     data: mockBaselineDetail,
     isLoading: mockBaselineLoading,
+    isError: mockBaselineError,
+    refetch: mockRefetchBaseline,
   }),
 }));
 
@@ -160,6 +168,8 @@ describe("SaveAgentDialog changelog", () => {
     mockSaveAgent.mockClear();
     mockVersionsLoading = false;
     mockBaselineLoading = false;
+    mockVersionsError = false;
+    mockBaselineError = false;
     mockVersionsData = {
       pages: [
         {
@@ -284,6 +294,29 @@ describe("SaveAgentDialog changelog", () => {
     ).toHaveTextContent("Created");
     fireEvent.click(screen.getByTestId("save-agent-tab-code"));
     expect(screen.getByTestId("save-code-empty")).toBeInTheDocument();
+  });
+
+  it("shows preview unavailable with retry when the saved version fails to load", async () => {
+    mockBaselineDetail = undefined;
+    mockBaselineError = true;
+    renderDialog();
+    expect(screen.getByTestId("save-agent-diff-error")).toHaveTextContent(
+      "Preview unavailable",
+    );
+    expect(screen.queryByTestId("save-changelog-list")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("save-agent-diff-retry"));
+    expect(mockRefetchBaseline).toHaveBeenCalled();
+    fireEvent.submit(document.querySelector("form"));
+    await waitFor(() => expect(mockSaveAgent).toHaveBeenCalled());
+  });
+
+  it("retries the versions list when it fails to load", () => {
+    mockVersionsData = undefined;
+    mockVersionsError = true;
+    renderDialog();
+    fireEvent.click(screen.getByTestId("save-agent-diff-retry"));
+    expect(mockRefetchVersions).toHaveBeenCalled();
+    expect(mockRefetchBaseline).not.toHaveBeenCalled();
   });
 
   it("saves a draft with the same payload shape as before", async () => {
