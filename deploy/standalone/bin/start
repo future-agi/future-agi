@@ -40,7 +40,10 @@ is_true() {
 
 # The bundled object store's command line (VersityGW, the same as
 # [program:objects] in supervisord.conf), run through bin/objects-store.
-OBJECTS_COMMAND='/opt/futureagi/bin/objects-store versitygw --port 127.0.0.1:9007 --allow-any-region --health /minio/health/live --quiet posix --sidecar /data/objects-meta /data/objects'
+# --versioning-dir keeps older object versions under /data/objects-versions:
+# without it VersityGW refuses bucket versioning, and with it object lock,
+# which the Omega Hub bucket needs (omega_hub/services/storage_provision.py).
+OBJECTS_COMMAND='/opt/futureagi/bin/objects-store versitygw --port 127.0.0.1:9007 --allow-any-region --health /minio/health/live --quiet posix --sidecar /data/objects-meta --versioning-dir /data/objects-versions /data/objects'
 
 # Sets FI_OBJECTS_LEGACY_MINIO: whether $1/objects holds the files of the
 # MinIO store that earlier releases bundled (it has a .minio.sys, the check
@@ -60,12 +63,12 @@ detect_legacy_minio() {
 
 # Root step: the object store's directories under the data dir ($1) go to the
 # `objects` uid, mode 0700: /data/objects (unless it holds MinIO's files, see
-# detect_legacy_minio) and /data/objects-meta.
+# detect_legacy_minio), /data/objects-meta and /data/objects-versions.
 prepare_object_store_dirs() {
   local dir="$1" path
-  local -a dirs=("$dir/objects" "$dir/objects-meta")
+  local -a dirs=("$dir/objects" "$dir/objects-meta" "$dir/objects-versions")
   if [ "${FI_OBJECTS_LEGACY_MINIO:-false}" = true ]; then
-    dirs=("$dir/objects-meta")
+    dirs=("$dir/objects-meta" "$dir/objects-versions")
   fi
   for path in "${dirs[@]}"; do
     if ! find "$path" \( ! -user objects -o ! -group objects \) -exec chown -h objects:objects {} + 2>/dev/null; then
@@ -73,6 +76,28 @@ prepare_object_store_dirs() {
     fi
   done
   chmod 700 "${dirs[@]}" || fail "cannot set permissions 0700 on ${dirs[*]}"
+}
+
+# The bundled object store's CORS origin, which VersityGW reads from
+# VGW_CORS_ALLOW_ORIGIN (its --cors-allow-origin): the UI's public origin, so
+# the UI can fetch() a stored file from :9005 (the PDF preview and its
+# Download file). FRONTEND_URL, else APP_URL, else
+# http://localhost:${FRONTEND_PORT:-3000}, as bin/bootstrap.py's public_url
+# names the UI, cut to scheme://host[:port] as a browser sends it in Origin.
+# Never "*": VersityGW answers with this one origin, so a page on any other
+# origin cannot read the files.
+object_store_cors_origin() {
+  local url origin
+  for url in "${FRONTEND_URL:-}" "${APP_URL:-}"; do
+    url=$(printf '%s' "$url" | tr -d '[:space:]')
+    origin=$(printf '%s' "$url" | sed -nE 's#^([Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.-]+(:[0-9]{1,5})?)([/?\#].*)?$#\1#p' | tr '[:upper:]' '[:lower:]')
+    if [ -n "$origin" ]; then
+      origin=$(printf '%s' "$origin" | sed -E 's#^(http://[^/]+):80$#\1#; s#^(https://[^/]+):443$#\1#')
+      printf '%s\n' "$origin"
+      return 0
+    fi
+  done
+  printf 'http://localhost:%s\n' "${FRONTEND_PORT:-3000}"
 }
 
 # The bundled object store's keys: the app's S3 keys (S3_ACCESS_KEY and
@@ -91,7 +116,7 @@ object_store_keys() {
 # to them) are left to prepare_object_store_dirs and the migration.
 hand_over_data() {
   local dir="$1" uid="$2" gid="$3"
-  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/collector" "$dir/telemetry"
+  mkdir -p "$dir/temporal" "$dir/objects" "$dir/objects-meta" "$dir/objects-versions" "$dir/collector" "$dir/telemetry"
   detect_legacy_minio "$dir"
   if id -u objects >/dev/null 2>&1; then
     find "$dir/temporal" "$dir/collector" "$dir/telemetry" \
@@ -128,6 +153,7 @@ start_isolated_objects() {
     "FI_OBJECTS_LEGACY_MINIO=${FI_OBJECTS_LEGACY_MINIO:-false}"
     "ROOT_ACCESS_KEY_ID=$OBJECTS_ACCESS_KEY"
     "ROOT_SECRET_ACCESS_KEY=$OBJECTS_SECRET_KEY"
+    "VGW_CORS_ALLOW_ORIGIN=${VGW_CORS_ALLOW_ORIGIN:-}"
   )
   setpriv --reuid="$OBJECTS_UID" --regid="$OBJECTS_GID" --clear-groups \
     --inh-caps=-all --bounding-set=-all -- \
@@ -462,6 +488,11 @@ fi
 # one-off `docker compose run --rm app ...` commands.
 export FI_STANDALONE_INSTALL="true"
 
+# Read by the bundled object store, whichever way it starts (start_isolated_objects
+# passes it through env -i; supervisord's [program:objects] inherits it).
+VGW_CORS_ALLOW_ORIGIN=$(object_store_cors_origin)
+export VGW_CORS_ALLOW_ORIGIN
+
 RUN_AS_ROOT="false"
 if [ "$(id -u)" = 0 ]; then
   if is_true "${FI_STANDALONE_RUN_AS_ROOT:-false}"; then
@@ -510,21 +541,21 @@ if [ "${FI_OBJECTS_ISOLATED:-false}" = "true" ]; then
     require_writable /data/temporal /data/collector /data/telemetry
   fi
 elif [ "$RUN_AS_ROOT" = "true" ] && id -u objects >/dev/null 2>&1; then
-  mkdir -p /data/objects /data/objects-meta
+  mkdir -p /data/objects /data/objects-meta /data/objects-versions
   detect_legacy_minio /data
   chown root:objects /data 2>/dev/null || fail "cannot set ownership of /data to root:objects"
   chmod 710 /data || fail "cannot set permissions 0710 on /data"
   prepare_object_store_dirs /data
   chmod 700 /data/temporal /data/collector /data/telemetry
 else
-  mkdir -p /data/objects /data/objects-meta
+  mkdir -p /data/objects /data/objects-meta /data/objects-versions
   detect_legacy_minio /data
-  chmod 700 /data /data/temporal /data/objects-meta /data/collector /data/telemetry
+  chmod 700 /data /data/temporal /data/objects-meta /data/objects-versions /data/collector /data/telemetry
   if [ "$FI_OBJECTS_LEGACY_MINIO" != true ]; then
     chmod 700 /data/objects
   fi
   if [ "$RUN_AS_ROOT" != "true" ]; then
-    require_writable /data/temporal /data/objects-meta /data/collector /data/telemetry
+    require_writable /data/temporal /data/objects-meta /data/objects-versions /data/collector /data/telemetry
     if [ "$FI_OBJECTS_LEGACY_MINIO" != true ]; then
       require_writable /data/objects
     fi

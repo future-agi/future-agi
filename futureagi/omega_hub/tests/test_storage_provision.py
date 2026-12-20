@@ -552,3 +552,147 @@ def test_post_migrate_skips_when_hub_profile_is_disabled(s3, settings, monkeypat
     )
     assert s3.writes == []
     assert out.getvalue() == ""
+
+
+class BundledS3(FakeS3):
+    """The object store bundled in the Standalone image (VersityGW, posix): no bucket lifecycle
+    (NotImplemented); versioning only when started with a versioning directory; object lock may be
+    added to a bucket whose versioning is on."""
+
+    def __init__(self, *, versioning_dir: bool = True, **kwargs):
+        super().__init__(**kwargs)
+        self.versioning_dir = versioning_dir
+
+    def make_bucket(self, bucket, object_lock=False):
+        self.writes.append(("make_bucket", object_lock))
+        self.buckets[bucket] = {
+            "lock": object_lock,
+            "versioning": object_lock and self.versioning_dir,
+            "rules": [],
+        }
+
+    def set_bucket_versioning(self, bucket, config):
+        if not self.versioning_dir:
+            raise s3_error("VersioningNotConfigured")
+        super().set_bucket_versioning(bucket, config)
+
+    def get_bucket_lifecycle(self, bucket):
+        raise s3_error("NotImplemented", "A header you provided implies functionality that is not implemented")
+
+    def set_bucket_lifecycle(self, bucket, config):
+        raise s3_error("NotImplemented")
+
+    def set_object_lock_config(self, bucket, config):
+        if not self.buckets[bucket]["versioning"]:
+            raise s3_error("InvalidBucketState")
+        self.writes.append(("set_object_lock_config", config.mode))
+        self.buckets[bucket]["lock"] = True
+
+
+@pytest.fixture
+def bundled(monkeypatch, settings):
+    settings.OMEGA_HUB_STORAGE = "object"
+    monkeypatch.setattr("tfc.utils.storage_client.STORAGE_BACKEND", "s3")
+    monkeypatch.setattr("tfc.utils.storage_client.BUNDLED_VERSITYGW", True)
+    return BundledS3()
+
+
+def test_the_bundled_store_is_ready_without_lifecycle_and_the_app_runs_the_rule(bundled):
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is True, result
+    assert result["versioning"] is True
+    assert result["objectLock"] is True
+    assert result["rawRetention"] == storage_provision.RETENTION_APP
+    assert bundled.writes == [("make_bucket", True)]
+
+
+def test_a_migrated_bucket_on_the_bundled_store_gets_versioning_and_object_lock(bundled):
+    # The object store migration creates buckets plainly: no versioning, no lock.
+    bucket = storage_provision.conf.bucket()
+    bundled.buckets = {bucket: {"lock": False, "versioning": False, "rules": []}}
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is True, result
+    assert bundled.writes == [
+        ("set_bucket_versioning", "Enabled"),
+        ("set_object_lock_config", None),
+    ]
+
+
+def test_the_bundled_store_without_versioning_is_not_ready(bundled):
+    # Started without --versioning-dir: the bucket has a lock but versioning cannot be turned on.
+    bundled.versioning_dir = False
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is False
+    assert "VersioningNotConfigured" in result["problems"][0]
+    status = storage_provision.status(bundled, storage_provision.conf.bucket())
+    assert status["ready"] is False
+    assert "versioning is not enabled" in status["problems"]
+
+
+def test_an_external_store_without_lifecycle_stays_not_ready(bundled, monkeypatch):
+    monkeypatch.setattr("tfc.utils.storage_client.BUNDLED_VERSITYGW", False)
+    bucket = storage_provision.conf.bucket()
+    bundled.buckets = {bucket: ready_bucket()["omega-hub"]}
+    result = storage_provision.reconcile(client=bundled)
+    assert result["ready"] is False
+    assert result["problems"][0].startswith("NotImplemented")
+
+
+def test_an_external_bucket_without_object_lock_is_still_refused(bundled, monkeypatch):
+    monkeypatch.setattr("tfc.utils.storage_client.BUNDLED_VERSITYGW", False)
+    bundled.buckets = {"omega-hub": {"lock": False, "versioning": True, "rules": []}}
+    with pytest.raises(storage_provision.StorageNotProvisioned, match="without object lock"):
+        storage_provision.provision(bundled, "omega-hub")
+    assert not any(write[0] == "set_object_lock_config" for write in bundled.writes)
+
+
+def version(key, version_id, written, *, latest=False, marker=False):
+    return SimpleNamespace(
+        object_name=key,
+        version_id=version_id,
+        last_modified=written,
+        is_latest="true" if latest else "false",
+        is_delete_marker=marker,
+    )
+
+
+def test_the_raw_sweep_expires_versions_noncurrent_for_a_day(bundled):
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    hours = lambda n: now - timedelta(hours=n)  # noqa: E731
+    bundled.buckets = {"omega-hub": {"lock": True, "versioning": True, "rules": []}}
+    bundled.objects = [
+        # raw/a: v1 noncurrent since v2 was written 72 h ago (expires); v2 noncurrent for 1 h.
+        version("raw/a", "a3", hours(1), latest=True),
+        version("raw/a", "a1", hours(120)),
+        version("raw/a", "a2", hours(72)),
+        # raw/b: erased 48 h ago (a delete marker): its last version expires, the marker stays.
+        version("raw/b", "b-marker", hours(48), latest=True, marker=True),
+        version("raw/b", "b1", hours(96)),
+        # raw/c: current only.
+        version("raw/c", "c1", hours(500), latest=True),
+        # Bundles are never swept.
+        version("bundles/x", "x1", hours(500)),
+    ]
+    store = SimpleNamespace(client=bundled, bucket="omega-hub")
+
+    dry = storage_provision.sweep_raw_versions(store, now=now, dry_run=True)
+    assert dry == {"applies": True, "expired": 2, "failed": 0}
+    assert not any(write[0] == "remove_object" for write in bundled.writes)
+
+    result = storage_provision.sweep_raw_versions(store, now=now)
+    assert result == {"applies": True, "expired": 2, "failed": 0}
+    assert sorted(w for w in bundled.writes if w[0] == "remove_object") == [
+        ("remove_object", "raw/a", "a1"),
+        ("remove_object", "raw/b", "b1"),
+    ]
+
+
+def test_the_raw_sweep_is_a_no_op_where_the_bucket_has_lifecycle(s3):
+    s3.buckets = ready_bucket()
+    s3.objects = [
+        version("raw/a", "a2", datetime(2026, 12, 1, tzinfo=UTC), latest=True),
+        version("raw/a", "a1", datetime(2026, 11, 1, tzinfo=UTC)),
+    ]
+    store = SimpleNamespace(client=s3, bucket="omega-hub")
+    assert storage_provision.sweep_raw_versions(store)["applies"] is False
+    assert s3.writes == []

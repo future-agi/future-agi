@@ -699,6 +699,8 @@ class DataTreeTests(QuietTestCase):
         mo.swap(self.data)
         # Uploaded after the migration: kept aside, never deleted.
         (self.data / "objects/futureagi/later.txt").write_bytes(b"later")
+        # The migrated store's older versions go aside with its tree.
+        (self.data / mo.VERSIONS / "futureagi").mkdir(parents=True)
 
         mo.restore_legacy(self.data)
 
@@ -706,6 +708,8 @@ class DataTreeTests(QuietTestCase):
         aside = self.data / mo.POST
         self.assertEqual((aside / "futureagi/later.txt").read_bytes(), b"later")
         self.assertTrue((self.data / mo.META_POST / "futureagi").is_dir())
+        self.assertTrue((self.data / mo.VERSIONS_POST / "futureagi").is_dir())
+        self.assertFalse(os.path.lexists(self.data / mo.VERSIONS))
         self.assertFalse((self.data / mo.LEGACY).exists())
         self.assertFalse((self.data / mo.WORKDIR).exists())
         self.assertTrue((self.data / mo.RESTORED / mo.DONE).is_file())
@@ -1480,7 +1484,11 @@ class WiringTests(unittest.TestCase):
         for flag in ("--allow-any-region", "--health /minio/health/live"):
             self.assertIn(flag, conf)
             self.assertIn(flag, script)
-        self.assertIn("posix --sidecar /data/objects-meta /data/objects\n", conf)
+        self.assertIn(
+            "posix --sidecar /data/objects-meta --versioning-dir /data/objects-versions"
+            " /data/objects\n",
+            conf,
+        )
         self.assertIn("posix --sidecar /data/objects-v2-meta /data/objects-v2 ", script)
         self.assertIn('--user "$OBJECTS_USER"', script)
         self.assertIn("OBJECTS_USER=18061:18061\n", script)

@@ -139,7 +139,7 @@ RUN apt-get update \
     && install -d -m 0710 -o futureagi -g objects /data \
     && install -d -m 0700 -o futureagi -g futureagi \
         /data/temporal /data/collector /data/telemetry \
-    && install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta
+    && install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta /data/objects-versions
 
 COPY --from=collector /usr/local/bin/fi-collector /usr/local/bin/fi-collector
 # Indexes the attributes of spans stored while nothing collected them

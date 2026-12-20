@@ -107,6 +107,11 @@ LEGACY = "objects.minio-legacy"
 META_PRE = "objects-meta.pre-migration"
 POST = "objects.versity-post-migration"
 META_POST = "objects-meta.versity-post-migration"
+# The older object versions of the store that serves /data/objects (its
+# --versioning-dir). They belong to the migrated tree: a restore moves them
+# aside with it, so a later migration never finds another tree's versions.
+VERSIONS = "objects-versions"
+VERSIONS_POST = "objects-versions.versity-post-migration"
 WORKDIR = "objects-migration"
 RESTORED = "objects-migration.restored"
 MANIFEST = "manifest.jsonl"
@@ -847,13 +852,19 @@ def restore_legacy(data: Path) -> None:
             phase="restoring",
             aside=free_name(data, POST),
             meta_aside=free_name(data, META_POST),
+            versions_aside=free_name(data, VERSIONS_POST),
         )
+        write_state(data, state)
+    if "versions_aside" not in state:
+        # A restore that an earlier release of this script started.
+        state["versions_aside"] = free_name(data, VERSIONS_POST)
         write_state(data, state)
     steps = (
         (OBJECTS, state["aside"], False),
         (LEGACY, OBJECTS, False),
         (META, state["meta_aside"], True),
         (META_PRE, META, True),
+        (VERSIONS, state["versions_aside"], True),
     )
     run_renames(data, steps, state, "restore_steps")
     # A later migration starts again from an empty work directory.

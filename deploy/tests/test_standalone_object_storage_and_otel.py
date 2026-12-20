@@ -31,6 +31,8 @@ VERSITYGW_ARGS = [
     "posix",
     "--sidecar",
     "/data/objects-meta",
+    "--versioning-dir",
+    "/data/objects-versions",
     "/data/objects",
 ]
 LEGACY_TREE_MESSAGE = (
@@ -122,6 +124,17 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIn(f"OBJECTS_COMMAND='{command}'", start_script)
         self.assertIn('"ROOT_ACCESS_KEY_ID=$OBJECTS_ACCESS_KEY"', start_script)
         self.assertNotIn("minio server", start_script)
+        # The CORS origin reaches the store through env -i too, and neither
+        # command line carries its value (supervisord.conf cannot expand it).
+        self.assertIn('"VGW_CORS_ALLOW_ORIGIN=${VGW_CORS_ALLOW_ORIGIN:-}"', start_script)
+        self.assertNotIn("cors", command.lower())
+        self.assertIn(" --versioning-dir /data/objects-versions /data/objects", command)
+        main = start_script.split('if [ "${BASH_SOURCE[0]}" != "$0" ]; then', 1)[1]
+        self.assertLess(
+            main.index("VGW_CORS_ALLOW_ORIGIN=$(object_store_cors_origin)"),
+            main.index("start_isolated_objects"),
+        )
+        self.assertIn("export VGW_CORS_ALLOW_ORIGIN\n", main)
 
     def test_standalone_nginx_proxies_9005_and_blocks_cve_2026_40344_headers(self):
         main_nginx = (ROOT / "deploy" / "standalone" / "nginx.conf").read_text(
@@ -219,7 +232,8 @@ class StandaloneObjectStorageHardeningTests(unittest.TestCase):
         self.assertIn("chmod 0755 /usr/local/bin/versitygw", dockerfile)
         self.assertIn("chmod u-s,g-s /usr/local/bin/versitygw", dockerfile)
         self.assertIn(
-            "install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta",
+            "install -d -m 0700 -o objects -g objects /data/objects /data/objects-meta"
+            " /data/objects-versions",
             dockerfile,
         )
         self.assertIn("STORAGE_BACKEND=s3", dockerfile)
@@ -535,7 +549,9 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
                     [
                         self.chown_tree(data / "objects"),
                         self.chown_tree(data / "objects-meta"),
-                        f"chmod 700 {data / 'objects'} {data / 'objects-meta'}",
+                        self.chown_tree(data / "objects-versions"),
+                        f"chmod 700 {data / 'objects'} {data / 'objects-meta'}"
+                        f" {data / 'objects-versions'}",
                     ],
                 )
                 self.assertEqual(flag, "false\n")
@@ -564,12 +580,14 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
                 calls, flag = self.run_probe(
                     START_PROBE, data, objects_user=True, real_find=False
                 )
-                # /data/objects-meta only: nothing names /data/objects.
+                # /data/objects-meta and /data/objects-versions only:
+                # nothing names /data/objects.
                 self.assertEqual(
                     calls,
                     [
                         self.chown_tree(data / "objects-meta"),
-                        f"chmod 700 {data / 'objects-meta'}",
+                        self.chown_tree(data / "objects-versions"),
+                        f"chmod 700 {data / 'objects-meta'} {data / 'objects-versions'}",
                     ],
                 )
                 self.assertEqual(flag, "true\n")
@@ -606,7 +624,13 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
         self.assertEqual(flag, "false\n")
         self.assertIn(self.chown_tree(data / "objects"), calls)
         self.assertIn(self.chown_tree(data / "objects-meta"), calls)
-        self.assertIn(f"chmod 700 {data / 'objects'} {data / 'objects-meta'}", calls)
+        self.assertIn(self.chown_tree(data / "objects-versions"), calls)
+        self.assertTrue((data / "objects-versions").is_dir())
+        self.assertIn(
+            f"chmod 700 {data / 'objects'} {data / 'objects-meta'}"
+            f" {data / 'objects-versions'}",
+            calls,
+        )
         # Entries named objects* (the store's directories, and what the
         # migration keeps next to them) are never the service user's.
         (top,) = [c for c in calls if c.startswith(f"find {data} -maxdepth 1")]
@@ -625,6 +649,49 @@ class StandaloneStartObjectStoreDirsTests(unittest.TestCase):
         self.assertIsNone(
             re.search(r"^\s*(chown|find)\b.*/data/objects", main, re.MULTILINE)
         )
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash unavailable")
+class StandaloneObjectStoreCorsOriginTests(unittest.TestCase):
+    """deploy/standalone/bin/start's object_store_cors_origin: the one origin
+    the bundled object store allows (VGW_CORS_ALLOW_ORIGIN), the UI's."""
+
+    def origin(self, **env: str) -> str:
+        proc = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", 'source "$1"; object_store_cors_origin', "test", str(START)],
+            env={"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C", **env},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def test_the_ui_port_on_localhost_by_default(self):
+        self.assertEqual(self.origin(), "http://localhost:3000\n")
+        self.assertEqual(self.origin(FRONTEND_PORT="3100"), "http://localhost:3100\n")
+
+    def test_frontend_url_then_app_url_cut_to_an_origin(self):
+        cases = (
+            ({"FRONTEND_URL": "https://ui.example.com/", "APP_URL": "http://other:1"}, "https://ui.example.com"),
+            ({"APP_URL": "http://localhost:3100"}, "http://localhost:3100"),
+            ({"FRONTEND_URL": "", "APP_URL": "https://App.Example.com:8443/path?q=1"}, "https://app.example.com:8443"),
+            ({"APP_URL": "http://ui.example.com:80/"}, "http://ui.example.com"),
+            ({"APP_URL": "https://ui.example.com:443"}, "https://ui.example.com"),
+        )
+        for env, expected in cases:
+            with self.subTest(env=env):
+                self.assertEqual(self.origin(FRONTEND_PORT="3100", **env), expected + "\n")
+
+    def test_never_a_wildcard_or_a_value_that_is_not_an_origin(self):
+        for value in ("*", "ui.example.com", "ftp://ui.example.com", "http://*", "javascript:alert(1)"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.origin(FRONTEND_URL=value, APP_URL=value, FRONTEND_PORT="3100"),
+                    "http://localhost:3100\n",
+                )
 
 
 if __name__ == "__main__":
