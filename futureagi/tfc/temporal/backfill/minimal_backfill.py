@@ -20,7 +20,7 @@ import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -188,7 +188,7 @@ def _extra_artifacts(raw: str) -> tuple[str | None, dict[str, str]]:
 
 
 def _is_snapshot(row: Any) -> bool:
-    return row.__class__.__name__ == "CallExecutionSnapshot"
+    return type(row).__name__ == "CallExecutionSnapshot"
 
 
 def _call(row: Any) -> Any:
@@ -478,7 +478,7 @@ def _valid_direct_audio(response: Any) -> tuple[bytes, str] | None:
 
 def _raise_authenticated_download_failed(
     error: BaseException | None, *, reason: str
-) -> None:
+) -> NoReturn:
     if isinstance(error, Exception) and _is_retryable(error):
         raise error
     if error is not None:
@@ -509,8 +509,12 @@ def _download(
     api_key = api_key_provider() if callable(api_key_provider) else None
 
     # --- Preferred path: authenticated artifact API (live rehost parity) ---
-    if VapiRecordingService.is_authenticated_download(
-        ProviderChoices.VAPI, api_key, call_id, artifact
+    if (
+        artifact
+        and api_key
+        and VapiRecordingService.is_authenticated_download(
+            ProviderChoices.VAPI, api_key, call_id, artifact
+        )
     ):
         rate = int(os.getenv("VAPI_API_RATE_LIMIT_PER_SECOND", "0") or "0")
         if rate > 0:
@@ -728,7 +732,7 @@ def _query_pg_table(
     )
 
 
-def _pg_rows(inp: VapiBackfillInput) -> tuple[list[Any], dict[str, str | None]]:
+def _pg_rows(inp: VapiBackfillInput) -> tuple[list[Any], dict[str, Any]]:
     """Return interleaved newest-first rows with independent per-table cursors."""
     from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
 
@@ -833,6 +837,7 @@ def vapi_simulation_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult
                 )
                 out.processed += 1
                 continue
+
             def api_key_provider(row=row, project_id=project_id):
                 return _api_key(row, project_id)
 
@@ -916,12 +921,12 @@ def _json_replace(raw: str, replacements: dict[str, str]) -> tuple[str, bool]:
             return rewritten, changed
         if isinstance(item, list):
             changed = False
-            rewritten = []
+            rewritten_items = []
             for val in item:
                 rewritten_val, val_changed = walk(val)
-                rewritten.append(rewritten_val)
+                rewritten_items.append(rewritten_val)
                 changed = val_changed or changed
-            return rewritten, changed
+            return rewritten_items, changed
         return item, False
 
     rewritten, changed = walk(value)
@@ -1220,6 +1225,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
 
     if not inp.project_id:
         raise ValueError("--project-id is required for observability")
+    scope_project_id: str = inp.project_id
     if not RUN_ID_RE.fullmatch(inp.run_id):
         raise ValueError("invalid run_id")
     ch = get_clickhouse_client()
@@ -1287,7 +1293,9 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
             )
 
     if phase == "extra" and extra and remaining > 0 and not rows:
-        days = _ch_project_days(ch, project_id=inp.project_id, deleted_col=deleted_col)
+        days = _ch_project_days(
+            ch, project_id=scope_project_id, deleted_col=deleted_col
+        )
         if cursor_day is not None:
             # Resume from current day inclusive, then older days.
             days = [day for day in days if day <= cursor_day]
@@ -1353,7 +1361,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
     )
     out.ch_scan_phase = phase
     out.cursor_day = cursor_day
-    mappings = []
+    mappings: list[dict[str, Any]] = []
     for row in rows:
         span_id, project_id, _, _, version, attrs = row[:6]
         attrs, raw_extra = dict(attrs or {}), (row[6] if extra else "{}")
@@ -1484,7 +1492,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                 active=active,
                 extra=extra,
                 version_col=version_col,
-                project_id=inp.project_id,
+                project_id=scope_project_id,
                 span_ids=[item["span_id"] for item in mappings],
             )
             if inp.proof_gate
@@ -1519,7 +1527,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                 stored=stored,
                 active=active,
                 extra=extra,
-                project_id=inp.project_id,
+                project_id=scope_project_id,
                 before=before,
                 mappings=mappings,
                 version_col=version_col,
@@ -1548,7 +1556,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
         else:
             # Exhausted this day; advance to older days on next call.
             days = _ch_project_days(
-                ch, project_id=inp.project_id, deleted_col=deleted_col
+                ch, project_id=scope_project_id, deleted_col=deleted_col
             )
             older = [day for day in days if cursor_day is None or day < cursor_day]
             if older:
@@ -1671,6 +1679,10 @@ class VapiMinimalBackfillWorkflow:
             "cancelled": self.cancelled,
         }
 
+    def _cancel_requested(self) -> bool:
+        # A method, not the attribute: a signal can set it while awaiting.
+        return self.cancelled
+
     async def _cleanup(self, inp: VapiBackfillInput) -> None:
         if inp.source == "observability" and not inp.dry_run:
             await workflow.execute_activity(
@@ -1738,7 +1750,7 @@ class VapiMinimalBackfillWorkflow:
                     vapi_observability_backfill_batch, state, **batch_options
                 )
             elapsed = max((workflow.now() - started_at).total_seconds(), 0.001)
-            totals = {
+            totals: dict[str, Any] = {
                 "processed": state.processed + batch.processed,
                 "changed": state.changed + batch.changed,
                 "skipped": state.skipped + batch.skipped,
@@ -1813,7 +1825,7 @@ class VapiMinimalBackfillWorkflow:
                     else "throughput_below_50_percent"
                 )
                 await workflow.wait_condition(lambda: not self.paused or self.cancelled)
-                if self.cancelled:
+                if self._cancel_requested():
                     await self._cleanup(state)
                     return VapiBackfillResult(
                         **totals,
@@ -1830,7 +1842,7 @@ class VapiMinimalBackfillWorkflow:
                     )
             if self.paused or self.cancelled:
                 await workflow.wait_condition(lambda: not self.paused or self.cancelled)
-                if self.cancelled:
+                if self._cancel_requested():
                     await self._cleanup(state)
                     return VapiBackfillResult(
                         **totals,
