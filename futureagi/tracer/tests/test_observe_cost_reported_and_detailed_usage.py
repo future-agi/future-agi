@@ -299,6 +299,8 @@ def test_bulk_create_rejects_nonfinite_and_bool_top_level_cost(
     )
     assert response.status_code == 400
     assert not ObservationSpan.objects.filter(trace=trace).exists()
+
+
 def test_detailed_usage_keys_match_collector_converter():
     import re
     from pathlib import Path
