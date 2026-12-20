@@ -44,8 +44,15 @@ live smoke:
    enables per-session ephemeral metering keys.
 4. **Ledger-seeded staging organizations:** Provision two dedicated staging
    organizations via `ee.usage.services.managed_credits.grant(...)`:
-   - **Funded org:** Seed sufficient credits (for example `25_000_000` micros =
-     `$25.00`) using a deterministic `idempotency_key`.
+   - **Funded org (ledger-path):** Seed sufficient credits (for example
+     `25_000_000` micros = `$25.00`) using a deterministic `idempotency_key`,
+     **and** configure its `ManagedCreditAccount` with `billing_path="ledger"`
+     and a past UTC `cutover_at` (for example `timezone.now() - timedelta(minutes=5)`).
+     Per `futureagi/simulate/services/rl_ledger.py`, RL settlement writes
+     `ManagedCreditEntry(kind="usage_debit")` rows **only** for organizations on
+     `billing_path="ledger"` with `occurred_at >= cutover_at`; legacy and
+     pre-cutover organizations intentionally emit `0` ledger debits so they are
+     never double-billed across the legacy invoice and managed-credit wallet.
    - **Low-balance org:** Configure **one** of the following refusal-enforcing
      profiles so RL admission actually returns HTTP `402` (per
      `ee/usage/services/balance_cache.py`, zero-balance ledger admission only
@@ -54,9 +61,9 @@ live smoke:
      exhausted):
      - **Ledger prepaid-only profile (recommended):** Create the org with
        `_skip_signup_credit = True`, `$0.00` balance, and a
-       `ManagedCreditAccount` row with `funding="prepaid_only"` and
-       `billing_path="ledger"` (then refresh the balance cache so
-       `admission_refusal` sees mode `"lp"` and `balance <= 0`).
+       `ManagedCreditAccount` row with `funding="prepaid_only"`,
+       `billing_path="ledger"`, and a past UTC `cutover_at` (then refresh the
+       balance cache so `admission_refusal` sees mode `"lp"` and `balance <= 0`).
      - **Legacy exhausted-allowance profile:** Keep `billing_path="legacy"` and
        exhaust the organization's RL/simulation plan allowance so
        `metering.check_usage` refuses with HTTP `402` (`usage_limit` /
@@ -74,17 +81,20 @@ live smoke:
 > (`DEFAULT_SETTLE_DELAY_SECONDS = 120`, `delay * attempt` in
 > `simulate/services/rl_gateway_metering.py`).
 >
-> On `dev`, `GET /usage/ledger/v1/entries/` emits `kind="spend"` rows for
-> gateway `managed_spend` (`product="gateway"`) and `kind="usage_debit"` rows
-> for rated usage debits, and identifies rows by `product`/`dimension` within
-> the `from=` time window (entries carry no session `source_ref`, so use a
-> dedicated staging organization). Because sandbox/episode `UsageEvent`s are
-> not yet turned into `/usage/ledger/v1/entries/` rows on `dev`, the live lane
-> defaults `--settle-timeout-sec` to `300` seconds, reconciles against ledger
-> entries when both sandbox (`dimension` in `sandbox_*`) and model/episode rows
-> are present (or when `--require-ledger-entries` is explicitly passed), and
-> otherwise falls back to verifying the observed ledger balance drop against
-> the sandbox compute floor (or explicit `--model-credits`).
+> On `dev`, `simulate/services/rl_ledger.py` writes atomic, idempotent
+> `ManagedCreditEntry(kind="usage_debit")` rows for sandbox runtime
+> (`sandbox_vcpu_seconds`, `sandbox_ram_gib_seconds`, `product="sandboxes"`) and
+> RL episode usage (`product="simulate"`) **only** when the organization is on
+> `billing_path="ledger"` with `occurred_at >= cutover_at` (legacy and
+> pre-cutover organizations emit `0` ledger debits by design to prevent
+> double-billing). `GET /usage/ledger/v1/entries/` exposes those `usage_debit`
+> rows alongside gateway `spend` rows, and `GET /usage/ledger/v1/balance/`
+> reports `billing_path` and `cutover_at`. The live lane defaults
+> `--settle-timeout-sec` to `300` seconds; when `--require-ledger-entries` is
+> passed, it verifies `billing_path == "ledger"` and `cutover_at <= now` up
+> front (failing fast on legacy/pre-cutover fixtures) and requires both sandbox
+> (`dimension` in `sandbox_*`) and model/episode debit rows to reconcile with
+> the observed balance drop.
 
 ## Step 1 — Preflight Check
 
@@ -97,12 +107,18 @@ python manage.py rl_billing_preflight
 Confirm the JSON report prints `"deployment_mode": "cloud"`,
 `"billing_active": true`, `"callback_ready": true`, and `"ready": true`.
 
-## Step 2 — Seed Ledger Credits & Configure Low-Balance Profile (Staging Shell)
+## Step 2 — Seed Ledger Credits & Configure Ledger-Path Fixture (Staging Shell)
 
 ```python
+from datetime import timedelta
+
+from django.utils import timezone
+
 from accounts.models.organization import Organization
 from ee.usage.models.managed_credits import ManagedCreditAccount
 from ee.usage.services import balance_cache, managed_credits
+
+cutover_at = timezone.now() - timedelta(minutes=5)
 
 funded_org = Organization(name="rl-billing-staging-funded")
 funded_org._skip_signup_credit = True
@@ -114,20 +130,30 @@ managed_credits.grant(
     actor=None,
     note="RL billing staging fixture funded org seed",
 )
+# Cut the funded staging org onto the ledger billing path with a past cutover_at:
+# rl_ledger writes usage_debit rows only for ledger-path orgs with occurred_at >= cutover_at
+# (legacy and pre-cutover orgs emit 0 ledger debits by design to prevent double-billing).
+funded_account, _ = ManagedCreditAccount.objects.get_or_create(
+    organization=funded_org
+)
+funded_account.billing_path = "ledger"
+funded_account.cutover_at = cutover_at
+funded_account.save(update_fields=["billing_path", "cutover_at"])
 
 low_balance_org = Organization(name="rl-billing-staging-low-balance")
 low_balance_org._skip_signup_credit = True
 low_balance_org.save()
 
-# Configure prepaid_only + billing_path=ledger so balance_cache.admission_refusal
-# enforces HTTP 402 at zero balance across all RL event types (alternatively,
-# exhaust the org's legacy subscription allowance).
+# Configure prepaid_only + billing_path=ledger + past cutover_at so
+# balance_cache.admission_refusal enforces HTTP 402 at zero balance across all
+# RL event types (alternatively, exhaust the org's legacy subscription allowance).
 low_account, _ = ManagedCreditAccount.objects.get_or_create(
     organization=low_balance_org
 )
 low_account.funding = "prepaid_only"
 low_account.billing_path = "ledger"
-low_account.save(update_fields=["funding", "billing_path"])
+low_account.cutover_at = cutover_at
+low_account.save(update_fields=["funding", "billing_path", "cutover_at"])
 balance_cache.write(
     str(low_balance_org.pk),
     balance_micros=0,
@@ -168,7 +194,7 @@ export FI_RL_LOW_BALANCE_API_KEY="<low-balance-org-admin-api-key>"
 export FI_RL_LOW_BALANCE_SECRET_KEY="<low-balance-org-admin-secret-key>"
 export RL_SANDBOX_RATE_PER_SEC="<catalog-sandbox-rate-per-second>"
 
-python3 scripts/rl_billing_staging_lane.py --mode live
+python3 scripts/rl_billing_staging_lane.py --mode live --require-ledger-entries
 ```
 
 > **API key scopes:** `GET /usage/ledger/v1/balance/` and
