@@ -628,7 +628,17 @@ function ScopedTopic({
     lens,
   });
   const data = query.data;
-  const topic = data?.topic;
+  // A rename shows at once in the title and the crumb ({id, name}), not
+  // once the page's re-read returns; Undo or a failed rename takes it back.
+  const [renamed, setRenamed] = useState(null);
+  const readName = data?.topic?.name;
+  useEffect(() => {
+    if (renamed && readName === renamed.name) setRenamed(null);
+  }, [readName, renamed]);
+  const topic =
+    data?.topic && renamed?.id === data.topic.id
+      ? { ...data.topic, name: renamed.name }
+      : data?.topic;
   // No provider in some embeds; then the page simply has no earlier read.
   const client = useContext(QueryClientContext);
   const [busy, setBusy] = useState(false);
@@ -1128,7 +1138,14 @@ function ScopedTopic({
   const editTopic = (body, extra = {}) => {
     switch (body.op) {
       case "rename":
-        return edit(body, { message: `Renamed to "${body.name}" everywhere.` });
+        return edit(body, {
+          message: `Renamed to "${body.name}" everywhere.`,
+          optimistic: {
+            apply: () => setRenamed({ id: topic.id, name: body.name }),
+            // Back to the old name at once too (Undo), until the re-read.
+            revert: () => setRenamed({ id: topic.id, name: topic.name }),
+          },
+        });
       case "merge":
         return edit(body, {
           message: `Merged "${topic.name}" into "${extra.target?.name ?? ""}". Its ${units} count there now.`,

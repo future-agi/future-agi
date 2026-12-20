@@ -1396,6 +1396,38 @@ describe("live topic changes", () => {
     expect(pathname()).toBe("/dashboard/insights/p1/topics/want/t1");
   });
 
+  it("shows the new name in the title and crumb before the re-read, and takes it back on a failure", async () => {
+    let settle;
+    h.edit.mockReturnValue(
+      new Promise((resolve, reject) => {
+        settle = { resolve, reject };
+      }),
+    );
+    mount();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename topic" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "Refund state" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    // Still waiting on the server: the page already reads the new name.
+    expect(
+      await screen.findByRole("heading", { name: "Refund state" }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText(
+        "Refund state",
+      ),
+    ).toBeInTheDocument();
+    await act(async () => {
+      settle.reject({ response: { status: 409 } });
+    });
+    expect(
+      await screen.findByRole("heading", { name: "Refund status" }),
+    ).toBeInTheDocument();
+  });
+
   it("merges into another top-level topic and follows it there, and Undo comes back", async () => {
     mount();
     openMenu();

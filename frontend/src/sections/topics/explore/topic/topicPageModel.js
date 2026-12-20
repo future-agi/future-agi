@@ -156,14 +156,24 @@ export function brokeReason(turn, turns = [], shortName = null) {
   return "the request was not met here";
 }
 
-// An alert's condition in words, by its kind.
+// An alert's condition in words, by its kind. Above the line is the way
+// back on a rate where higher is better, and bad news on one where higher
+// is worse (Ended badly "rises above 35%"); below it the other way round.
 const WORDS = {
-  measure_below: (label, t) => `${label} below ${metric(t, "pct")}`,
-  measure_above: (label, t) => `${label} back above ${metric(t, "pct")}`,
+  measure_below: (label, t, units, worse) =>
+    `${label} ${worse ? "back below" : "below"} ${metric(t, "pct")}`,
+  measure_above: (label, t, units, worse) =>
+    `${label} ${worse ? "rises above" : "back above"} ${metric(t, "pct")}`,
   measure_drop_points: (label, t) =>
     `${label} drops ${Math.round((t ?? 0) * 100)} points`,
   volume_jump: (label, t, units) => `${units} up more than ${t}% in a day`,
+  volume_below: (label, t, units) =>
+    `back under ${Math.round(t ?? 0).toLocaleString("en-US")} ${units} a day`,
 };
+
+// Whether a higher value of the measure is worse (Ended badly, error share).
+const higherIsWorse = (measureId) =>
+  MEASURES.find((m) => m.id === measureId)?.higher_is_better === false;
 
 /** A measure's name from its id, for an alert that watches another one. */
 export function alertMeasureLabel(measureId) {
@@ -180,7 +190,9 @@ export function alertMeasureLabel(measureId) {
 /** "Resolution rate below 85%", as the design's alert view words it. */
 export function alertWhen(alert, label, units = "sessions") {
   const word = WORDS[alert?.kind];
-  return word ? word(label, alert.threshold, units) : "";
+  return word
+    ? word(label, alert.threshold, units, higherIsWorse(alert.measure))
+    : "";
 }
 
 // The kinds that draw a line on the measure, before the volume ones.

@@ -871,6 +871,8 @@ describe("Watch after release", () => {
     expect(h.save.mock.calls[0][0].body).toMatchObject({
       lens: "short",
       kind: "volume_below",
+      // A count alert is stored on the topic's volume, not a rate.
+      measure: "topic_volume",
       threshold: 640,
     });
     expect(lastToast()[0]).toBe(

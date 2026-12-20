@@ -168,7 +168,8 @@ export default function WatchStep({
         topic_id: topic.id,
         lens,
         kind,
-        measure: targetMeasure,
+        // A count goal watches the topic's volume, not a rate.
+        measure: kind === COUNT_KIND ? "topic_volume" : targetMeasure,
         // A count goal is units a day; a rate is a share.
         threshold: counts ? value : value / 100,
         ...(webhook ? { slack_webhook_url: webhook } : {}),

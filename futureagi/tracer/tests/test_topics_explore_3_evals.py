@@ -201,6 +201,24 @@ def test_a_topic_page_answers_for_its_one_topic_in_the_designs_words():
     assert both_low["items"][0]["chip"] == "both_low"
     assert both_low["answer"]["text"] == "No gap · eval tracks outcomes"
 
+    # A falls-short topic: 3% resolved while the eval passes 54%. The eval
+    # fell too, but the gap is 51 points (42 beyond the project's own 9),
+    # so the page names the miss instead of "Both low".
+    wide = _shape(
+        {"t1": _row(400, 0.03, 0.54)},
+        {"t1": {"name": "Said it was done but the tool failed"}},
+        topic_scoped=True,
+    )
+    assert wide["items"][0]["chip"] == "eval_missed"
+    assert wide["answer"]["text"] == "Resolved 3% · eval 54%"
+    assert wide["answer"]["tone"] == "bad"
+    # The overview keeps its relative rule for the same row.
+    overview = _shape(
+        {"t1": _row(400, 0.03, 0.54)},
+        {"t1": {"name": "Said it was done but the tool failed"}},
+    )
+    assert overview["items"][0]["chip"] == "both_low"
+
     handoff = _shape(
         {"t1": _row(400, 0.2, 0.9)},
         {"t1": {"name": "Speak to a nurse", "expected_handoff": True}},
