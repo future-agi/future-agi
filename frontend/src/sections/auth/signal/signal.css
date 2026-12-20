@@ -166,6 +166,11 @@
 .sg-nav a:hover {
   color: var(--ds-fg-default);
 }
+.sg-top-right {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
 .sg-stage {
   position: relative;
   z-index: 1;

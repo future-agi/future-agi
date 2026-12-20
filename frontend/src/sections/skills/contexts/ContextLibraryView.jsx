@@ -19,7 +19,7 @@ import FilterChips from 'src/sections/projects/LLMTracing/FilterChips';
 import { CardSort } from 'src/sections/gateway/mcp/components/CardParts';
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from 'src/theme/sizes';
 import ContextImportDialog from './ContextImportDialog';
-import { FILTER_CATEGORY_ICONS, FILTER_CATEGORY_LABELS, filterChips, filterFields, filtersToRows, readSavedFilters, removeSavedFilters, rowsToFilters, savedFiltersKey, writeSavedFilters } from './contextFilters';
+import { FILTER_CATEGORY_ICONS, FILTER_CATEGORY_LABELS, filterChips, filterFields, filterLists, filtersToRows, readSavedFilters, removeSavedFilters, rowsToFilters, savedFiltersKey, writeSavedFilters } from './contextFilters';
 import CapabilityNotice from '../components/CapabilityNotice';
 import { stackedTableSx } from '../components/responsiveTable';
 import { useSkillsAccess } from '../utils/access';
@@ -81,11 +81,13 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const filterTriggerRef = useRef(null);
   // The chip or "+" the panel opens next to, as on Tracing; null opens it under the Filter button.
   const [panelAnchor, setPanelAnchor] = useState(null);
+  // The tag and label lists, each value once, whether the controller holds a list, one value or none.
+  const lists = useMemo(() => filterLists({ tag: filters.tag, label: filters.label }), [filters.tag, filters.label]);
   // Tracing's Save on the chips row, kept in this browser under savedKey: the tag and label only. While the filters on
   // screen are the ones saved, or the ones the controller brought back from there, the chips row is hidden, as on
   // Tracing; their first change shows it again, and it stays shown.
   const savedKey = savedFiltersKey(scopeKey);
-  const chipFilters = JSON.stringify([filters.tag || '', filters.label || '']);
+  const chipFilters = JSON.stringify([lists.tag, lists.label]);
   const [savedChips, setSavedChips] = useState(() => {
     const saved = readSavedFilters(savedKey);
     return saved && JSON.stringify([saved.tag, saved.label]) === chipFilters ? chipFilters : null;
@@ -107,26 +109,26 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const error = state === 'error' || query.error;
   const denied = state === 'denied' || [401, 403].includes(query.error?.response?.status ?? query.error?.statusCode ?? query.error?.status ?? query.error?.httpStatus);
   const empty = ['empty', 'filtered-empty'].includes(state) || !rows.length;
-  const filtered = state === 'filtered-empty' || Boolean(filters.search || filters.tag || filters.label);
+  const filtered = state === 'filtered-empty' || Boolean(filters.search) || lists.tag.length > 0 || lists.label.length > 0;
   const outOfRange = empty && !filtered && (data?.page ?? filters.page ?? 1) > 1;
   const firstRun = empty && !filtered && !outOfRange && !waiting && !error && !denied;
   // The empty state's Clear filters also forgets the saved tag and label, which may be what left the list empty while
   // the chips row is hidden.
   const clearFilters = () => {
     removeSavedFilters(savedKey);
-    onFilterChange?.({ ...filters, search: '', tag: '', label: '', page: 1 });
+    onFilterChange?.({ ...filters, search: '', tag: [], label: [], page: 1 });
   };
   const change = (key, value) => onFilterChange?.({ ...filters, [key]: value, page: 1 });
   const production = (context) => context.labels?.find((label) => label.name === 'production')?.version;
   const productionCount = rows.filter((context) => production(context) != null).length;
   const draftCount = rows.filter((context) => context.hasDraft).length;
   const fullInventory = data?.count === rows.length;
-  // The Tag row suggests the loaded rows' tags and the current tag; any other tag can be typed into its value list.
+  // The Tag row suggests the loaded rows' tags and the current tags; any other tag can be typed into its value list.
   // Joined into one string so the suggestions change only when the tags do.
   const rowTags = rows.flatMap((context) => context.tags || []).join('\n');
-  const fields = useMemo(() => filterFields({ tags: [filters.tag, ...rowTags.split('\n')], label: filters.label }), [filters.tag, filters.label, rowTags]);
-  const panelRows = useMemo(() => filtersToRows({ tag: filters.tag, label: filters.label }), [filters.tag, filters.label]);
-  const chips = useMemo(() => filterChips({ tag: filters.tag, label: filters.label }), [filters.tag, filters.label]);
+  const fields = useMemo(() => filterFields({ tags: [...lists.tag, ...rowTags.split('\n')], label: lists.label }), [lists, rowTags]);
+  const panelRows = useMemo(() => filtersToRows(lists), [lists]);
+  const chips = useMemo(() => filterChips(lists), [lists]);
   const sort = SORTS.includes(filters.sort) ? filters.sort : 'updated';
   const order = filters.order === 'asc' ? 'asc' : 'desc';
   // Set only by an explicit `sort`, as on the Skills library; the controller always sends one.
@@ -140,7 +142,7 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const applyPanel = (nextRows) => {
     const next = rowsToFilters(nextRows);
     if (filterChips(next).length < chips.length) setPanelAnchor(null);
-    if (!next.tag && !next.label) removeSavedFilters(savedKey);
+    if (!next.tag.length && !next.label.length) removeSavedFilters(savedKey);
     onFilterChange?.({ ...filters, ...next, page: 1 });
   };
   // The Filter button opens the panel under itself.
@@ -158,7 +160,7 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const clearChips = () => {
     setPanelAnchor(null);
     removeSavedFilters(savedKey);
-    onFilterChange?.({ ...filters, tag: '', label: '', page: 1 });
+    onFilterChange?.({ ...filters, tag: [], label: [], page: 1 });
   };
   // The chips row's Save, as on Tracing: no dialog, the tag and label on screen are stored and the row hides. The toast
   // says so only once they are stored. The hidden row takes the focused Save button with it, so focus moves to the
@@ -172,12 +174,12 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
     filterTriggerRef.current?.focus();
     enqueueSnackbar('Filters saved', { variant: 'success' });
   };
-  // Removing a chip starts again from page 1.
+  // Removing a chip, which holds a field's whole list, starts again from page 1.
   const removeChip = (index) => {
     const key = chips[index]?.key;
     if (!key) return;
     setPanelAnchor(null);
-    change(key, '');
+    change(key, []);
   };
   // Backstop: a panel whose anchor node has left the page moves under the Filter button before the browser paints.
   useLayoutEffect(() => {
@@ -201,9 +203,9 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
       <ListToolbar useFlexGap alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
         <FormSearchField placeholder="Search agent contexts" autoComplete="off" inputProps={{ 'aria-label': 'Search agent contexts' }} searchQuery={filters.search || ''} onChange={(event) => change('search', event.target.value)} sx={{ width: { sm: 280 }, flex: { xs: 1, sm: 'none' }, minWidth: 0 }} />
         {/* Tracing's Filter pill and panel: Ask AI, then Basic | Query, with the property picker's category sidebar.
-            Tag and Label each take one row or one token, with one value and "is" only, which is all the list API
-            takes. A chip or "+" anchors the panel to itself. Ask AI turns a sentence into those two rows from the
-            panel's own fields and the tags loaded here. */}
+            Tag and Label each take one row or one token, with several values of which any matches ("is one of"),
+            which is what the list API takes. A chip or "+" anchors the panel to itself. Ask AI turns a sentence into
+            those two rows from the panel's own fields and the tags loaded here. */}
         <FilterButton appearance="pill" triggerRef={filterTriggerRef} fields={fields} value={panelRows} onChange={applyPanel} open={filterOpen} onOpenChange={changeFilterOpen} showAi aiGrounding="schema" aiPlaceholder={AI_PLACEHOLDER} categoryLabels={FILTER_CATEGORY_LABELS} categoryIcons={FILTER_CATEGORY_ICONS} {...(panelAnchor ? { anchorEl: panelAnchor } : {})} />
       </ListToolbar>
       {/* Chips repeat the filter values: no PostHog autocapture or replay of them. The strip drops its own side
