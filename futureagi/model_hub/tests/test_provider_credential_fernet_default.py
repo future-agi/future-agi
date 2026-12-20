@@ -321,7 +321,9 @@ def test_reconcile_keeps_an_unconvertible_row_readable_and_reports_it(ctx):
     assert _raw("model_hub_apikey", "key", bad.id) == bad_raw
     assert _raw("model_hub_apikey", "key", good.id).startswith(ENCRYPTED_PREFIX)
     assert ApiKey.objects.get(id=good.id).actual_key == "sk-good-row"
-    failed = [e for e in logs if e["event"] == "model_hub_credential_reencrypt_row_failed"]
+    failed = [
+        e for e in logs if e["event"] == "model_hub_credential_reencrypt_row_failed"
+    ]
     assert len(failed) == 1 and failed[0]["pk"] == str(bad.id)
     assert bad_raw not in _logs_text(logs)
 
@@ -364,7 +366,9 @@ def test_missing_or_invalid_key_keeps_legacy_rows_and_writes_readable(
         assert ApiKey.objects.get(id=ak.id).actual_key == "sk-nokey-legacy"
 
     warned = [
-        e for e in logs if e["event"] == "model_hub_credential_fernet_default_unavailable"
+        e
+        for e in logs
+        if e["event"] == "model_hub_credential_fernet_default_unavailable"
     ]
     assert len(warned) == 1
     text = _logs_text(logs)
