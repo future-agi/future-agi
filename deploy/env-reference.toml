@@ -795,9 +795,9 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"]
-    default = "`false`"
+    default = "`false` on self-hosted installs; `true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
     setups = ["S", "D", "H"]
-    text = "What a hosted sandbox launch does when its per-run gateway key (minted through `AGENTCC_ADMIN_TOKEN`, scoped to the run's models, spend-capped, revoked when the run ends) cannot be minted. Off, the launch still starts: normal builds, certify/prove validations and release runs fall back to the shared `AGENTCC_HARNESS_API_KEY`, and launches that place no calls use a per-run reading token. On (`true`, `1`, `yes` or `on`), the launch is refused with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or `sandbox_ephemeral_key_issue_failed`), whether or not it places calls, and never falls back to `AGENTCC_HARNESS_API_KEY`. Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control. Set it on the backend and the simulation-runner worker. Before turning it on, set `AGENTCC_ADMIN_TOKEN` on both, make sure a platform organization resolves (`RL_METERING_PLATFORM_ORG_ID`, or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`), and leave `AGENTCC_SANDBOX_EPHEMERAL_KEYS` on (the default): with it off no per-run key is minted, so calling launches are refused."
+    text = "What a hosted sandbox launch does when its per-run gateway key (minted through `AGENTCC_ADMIN_TOKEN`, scoped to the run's models, spend-capped, revoked when the run ends) cannot be minted. Off, the launch still starts: normal builds, certify/prove validations and release runs fall back to the shared `AGENTCC_HARNESS_API_KEY`, and launches that place no calls use a per-run reading token. On (`true`, `1`, `yes` or `on`), the launch is refused with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or `sandbox_ephemeral_key_issue_failed`), whether or not it places calls, and never falls back to `AGENTCC_HARNESS_API_KEY`. Unset or blank, it follows the deployment: on when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region, off on a self-hosted install, where no platform organization may resolve. Any other value wins in either direction, so `false` turns it off on Cloud. Turn it on for hosted or multi-tenant self-hosted installs, where sandboxes run code you do not control. Set it on the backend and the simulation-runner worker. Before turning it on, set `AGENTCC_ADMIN_TOKEN` on both, make sure a platform organization resolves (`RL_METERING_PLATFORM_ORG_ID`, or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`), and leave `AGENTCC_SANDBOX_EPHEMERAL_KEYS` on (the default): with it off no per-run key is minted, so calling launches are refused."
 
     [[part.section.row]]
     keys = ["SIMULATOR_LLM_PROVIDER", "SIMULATOR_LLM_MODEL"]
@@ -2481,6 +2481,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "unset"
     setups = ["S", "D", "H"]
     text = "A direct (unpooled) Postgres connection for migrations when `PGBOUNCER_HOST` is a transaction-mode pooler. Helm sets it on the bootstrap job when `postgres.pooler` is on."
+
+    [[part.section.row]]
+    keys = ["PG_MIGRATION_LOCK_TIMEOUT_MS", "PG_MIGRATION_STATEMENT_TIMEOUT_MS"]
+    default = "`20000` and `0`"
+    setups = ["S", "D", "H"]
+    text = "Limits, in milliseconds, that `migrate` sets with `SET LOCAL` inside each atomic migration's transaction, on whichever connection it migrates (also through a transaction-mode `PGBOUNCER_HOST`, where nothing stays on the pooled connection). A migration that waits longer than the lock timeout for a table lock fails and rolls back instead of holding up every query on that table; run `migrate` again once the blocking transaction has ended. `0` keeps the server's value; the statement timeout is off by default so a long backfill is not cut off. `PG_MIGRATION_LOCK_TIMEOUT_MS` is also set when `default_direct` connects (`PG_DIRECT_HOST`). Non-atomic migrations (`CREATE INDEX CONCURRENTLY`) keep the server's values."
 
     [[part.section.row]]
     keys = ["FI_ALLOW_UNKNOWN_MIGRATIONS"]

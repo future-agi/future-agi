@@ -1980,8 +1980,9 @@ def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
     falling back to the platform-wide ``AGENTCC_INTERNAL_API_KEY``. Sandbox launches
     attempt to replace this shared harness key with a per-run scoped ephemeral gateway
     key (falling back to a per-run ``reading_model_credentials`` token on non-calling
-    paths, or failing closed with HTTP 503 on calling paths when
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is true).
+    paths, or failing closed with HTTP 503 on calling paths when per-run keys are
+    required: ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY``, which defaults to on for
+    Future AGI Cloud and off for self-hosted installs).
     """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
@@ -2125,9 +2126,9 @@ def _require_ephemeral_sandbox_key(
 
     Calls ``_mint_ephemeral_sandbox_key`` whenever ``simulator_env`` carries a
     gateway key. When issuance returns ``None``, fails closed with HTTP 503
-    (``sandbox_ephemeral_key_unavailable``) only if
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is true; otherwise keeps the
-    configured ``AGENTCC_HARNESS_API_KEY`` fallback in ``simulator_env``.
+    (``sandbox_ephemeral_key_unavailable``) only if per-run keys are required
+    (``_ephemeral_keys_required``: on by default for Future AGI Cloud); otherwise
+    keeps the configured ``AGENTCC_HARNESS_API_KEY`` fallback in ``simulator_env``.
     """
     has_gateway_key = bool(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()

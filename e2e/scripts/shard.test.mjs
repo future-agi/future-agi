@@ -1373,7 +1373,13 @@ test("the run-time skip list is strict, and the committed one is what CI measure
   // Standalone (E2E CI run 45329428602), so their entries are gone. The two
   // Distributed-only tests are discovery-time skips on Standalone, so they
   // need no entry. A new entry has to change this line too.
-  assert.deepEqual(readRuntimeSkips(), []);
+  // AUTH-E2E-026 checks the AWS Marketplace onboarding exchange, a Cloud-only
+  // route that the self-hosted build on both E2E stacks does not mount (E2E
+  // CI run 50605521164 skipped it on both), so it skips by design on each.
+  assert.deepEqual(
+    readRuntimeSkips().map(({ id, stack }) => `${id} ${stack}`),
+    ["AUTH-E2E-026 distributed", "AUTH-E2E-026 standalone"],
+  );
 });
 
 test("skip expiry is judged on the run date, not wall time", () => {
