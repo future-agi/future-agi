@@ -6224,8 +6224,9 @@ def _persist_composite_evaluation(
                 "summary": outcome.summary,
                 # The read-only jury report reads this stored run.
                 **(
-                    {"jury": outcome.jury_report}
-                    if outcome.jury_report is not None
+                    {"jury": jury_report}
+                    if (jury_report := getattr(outcome, "jury_report", None))
+                    is not None
                     else {}
                 ),
             },
