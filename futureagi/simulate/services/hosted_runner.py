@@ -664,10 +664,22 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     resolved_version = _resolve_agent_version(agent_definition, agent_version)
     snapshot = getattr(resolved_version, "configuration_snapshot", None)
     snap_dict = snapshot if isinstance(snapshot, dict) else {}
+    latest_version = getattr(agent_definition, "latest_version", None)
+    # Definition columns mirror only the latest save. An older version's snapshot
+    # that predates ``websocket_url`` must not fall back to the definition's URL,
+    # which could pair that version's credential with a newer version's endpoint.
+    is_latest_version = (
+        resolved_version is None
+        or latest_version is None
+        or getattr(resolved_version, "id", None) == getattr(latest_version, "id", None)
+    )
 
-    def _chat_field(name: str) -> str:
+    def _chat_field(name: str, *, allow_definition_fallback: bool = True) -> str:
         val = snap_dict.get(name)
-        if val is None or str(val).strip() == "":
+        if (
+            allow_definition_fallback
+            and (val is None or str(val).strip() == "")
+        ):
             val = getattr(agent_definition, name, "")
         return str(val or "").strip()
 
@@ -675,7 +687,9 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     agent_type = _chat_field("agent_type").lower()
     if provider != "others" or agent_type != "text":
         return None
-    endpoint_url = _chat_field("websocket_url")
+    endpoint_url = _chat_field(
+        "websocket_url", allow_definition_fallback=is_latest_version
+    )
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
