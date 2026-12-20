@@ -422,6 +422,7 @@ def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypa
     assert all(one.count == _GUEST_RECORD_MAX_BYTES + 1 for one in reads)
     assert _spend(job)["total_usd"] == 0.42
 
+
 @pytest.mark.django_db
 def test_cleanup_conversation_runtime_reads_spend_before_deleting_chat_only_sandbox(
     organization, monkeypatch
@@ -470,9 +471,7 @@ def test_cleanup_conversation_runtime_reads_spend_before_deleting_chat_only_sand
             events.append("delete")
             return True
 
-    monkeypatch.setattr(
-        gateway, "release_slot_by_provider_ref", lambda *a, **kw: None
-    )
+    monkeypatch.setattr(gateway, "release_slot_by_provider_ref", lambda *a, **kw: None)
     gw = object.__new__(gateway.HostedHarnessGateway)
     gw.client = _Client()
 
@@ -523,9 +522,7 @@ def test_delete_chat_sandbox_reads_spend_before_deleting_retired_sandbox(
             events.append("delete")
             return True
 
-    monkeypatch.setattr(
-        gateway, "release_slot_by_provider_ref", lambda *a, **kw: None
-    )
+    monkeypatch.setattr(gateway, "release_slot_by_provider_ref", lambda *a, **kw: None)
     gw = object.__new__(gateway.HostedHarnessGateway)
     gw.client = _Client()
 
