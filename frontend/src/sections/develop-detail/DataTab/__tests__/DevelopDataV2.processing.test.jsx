@@ -128,6 +128,15 @@ import { DUMMY_ROWS } from "../common";
 ModuleRegistry.registerModules([AllCommunityModule, AllEnterpriseModule]);
 
 const COLUMNS = [{ id: "col-a", name: "question", status: "Completed" }];
+const PROMPT = {
+  ...COLUMNS[0],
+  origin_type: "run_prompt",
+  source_id: "prompt-1",
+  data_type: "text",
+  is_visible: true,
+  status: "Running",
+};
+const firstPage = getDatasetQueryKey("dataset-1", 0, [], [], "");
 const ROW_IDS = ["row-1", "row-2", "row-3"];
 const PLACEHOLDER_IDS = DUMMY_ROWS.map(({ rowId }) => String(rowId));
 
@@ -147,11 +156,13 @@ const detailResponse = (_url, { params }) => {
   } else {
     result = {
       column_config: server.columns,
-      table: ROW_IDS.map((row_id) => ({
-        row_id,
-        "col-a": { cell_value: "reply" },
-      })),
-      metadata: { total_rows: ROW_IDS.length },
+      table: (params.current_page_index ? ["row-31"] : ROW_IDS).map(
+        (row_id) => ({
+          row_id,
+          "col-a": { cell_value: "reply" },
+        }),
+      ),
+      metadata: { total_rows: params.current_page_index ? 31 : ROW_IDS.length },
     };
   }
   return new Promise((resolve) => {
@@ -210,6 +221,122 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     useDevelopSearchStore.getState().setSearch("");
     vi.useRealTimers();
   });
+
+  it.each(["Completed", "Failed"])(
+    "shows %s when search finishes the run before the first poll",
+    async (status) => {
+      server.isDone = () => true;
+      server.columns = [PROMPT];
+      const client = createClient();
+      const view = renderGrid(client);
+      await advance(1000);
+      expect(
+        view.getByRole("status", { name: "Run Prompt: Running" }),
+      ).toBeInTheDocument();
+      const table = client.getQueryData(firstPage).data.result.table;
+      useDevelopSearchStore.getState().setSearch("reply");
+      server.columns = [{ ...PROMPT, status }];
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      const before = server.requests.length;
+      act(() => gridState.api.onFilterChanged());
+      await advance(1500);
+      expect(server.requests.slice(before)).toContain("page:done");
+      const settled = server.requests.length;
+      await advance(15000);
+      expect(server.requests).toHaveLength(settled);
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: " + status);
+      expect(client.getQueryData(firstPage).data.result.table).toBe(table);
+    },
+  );
+
+  const nextBlock = () => {
+    const api = gridState.api;
+    const success = vi.fn();
+    const load = api.getGridOption("serverSideDatasource").getRows({
+      api,
+      request: { startRow: 30, sortModel: [] },
+      success,
+    });
+    return { load, success };
+  };
+
+  it.each(["Completed", "Failed"])(
+    "syncs %s from the next block without replacing first-page rows",
+    async (status) => {
+      server.isDone = () => true;
+      server.columns = [PROMPT];
+      const client = createClient();
+      const view = renderGrid(client);
+      await advance(1000);
+      const table = client.getQueryData(firstPage).data.result.table;
+      server.columns = [{ ...PROMPT, status }];
+      await client.invalidateQueries({
+        queryKey: firstPage,
+        exact: true,
+        refetchType: "none",
+      });
+      const { load, success } = nextBlock();
+      await advance(1000);
+      await load;
+      expect(success.mock.calls[0][0].rowData[0].row_id).toBe("row-31");
+      expect(client.getQueryState(firstPage).isInvalidated).toBe(true);
+      expect(client.getQueryData(firstPage).data.result.table).toBe(table);
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: " + status);
+      const settled = server.requests.length;
+      await advance(10000);
+      expect(server.requests).toHaveLength(settled);
+    },
+  );
+
+  it.each(["cached", "delayed"])(
+    "ignores a %s terminal block during a rerun",
+    async (kind) => {
+      server.isDone = () => true;
+      server.columns = [PROMPT];
+      const client = createClient();
+      const view = renderGrid(client);
+      await advance(1000);
+      server.columns = [{ ...PROMPT, status: "Completed" }];
+      if (kind === "cached") {
+        client.setQueryData(getDatasetQueryKey("dataset-1", 1, [], [], ""), {
+          data: {
+            result: {
+              column_config: server.columns,
+              table: [{ row_id: "row-31" }],
+              metadata: { total_rows: 31 },
+            },
+          },
+        });
+      } else {
+        server.delayMs = () => 1500;
+      }
+      const before = server.requests.length;
+      const { load, success } = nextBlock();
+      await advance(250);
+      expect(server.requests.length - before).toBe(kind === "cached" ? 0 : 1);
+      server.delayMs = () => 0;
+      server.columns = [PROMPT];
+      if (kind === "delayed")
+        void client.refetchQueries({ queryKey: firstPage, exact: true });
+      await advance(2000);
+      await load;
+      expect(success).toHaveBeenCalledOnce();
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: Running");
+      server.columns = [{ ...PROMPT, status: "Failed" }];
+      await advance(6000);
+      expect(
+        view.getByRole("status", { name: /Run Prompt:/ }),
+      ).toHaveAccessibleName("Run Prompt: Failed");
+    },
+  );
 
   it.each([
     ["Running", "Completed", ""],

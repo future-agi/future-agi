@@ -210,11 +210,10 @@ const needsColumnRefresh = (column) =>
   (column?.status === "Queued" && getColumnOriginType(column) === "run_prompt");
 
 // Headers read the unfiltered first page even when a search, sort or scroll
-// makes the grid poll a different page. Only copy job status, never its rows.
+// makes the grid read a different page. Only copy job status, never its rows.
 function syncPromptStatuses(page, columns) {
   const result = page?.data?.result;
   const cached = result?.column_config;
-  if (!cached?.some((c) => getColumnOriginType(c) === "run_prompt")) return;
   const statuses = new Map(
     columns
       .filter((c) => getColumnOriginType(c) === "run_prompt")
@@ -231,6 +230,38 @@ function syncPromptStatuses(page, columns) {
     ...page,
     data: { ...page.data, result: { ...result, column_config: next } },
   };
+}
+
+// Both getRows and the poll can be the first read to see a terminal run.
+// Cached pages and responses overtaken by a rerun cannot decide its status.
+function syncAndCheckRefresh(client, key, before, columns, cached = false) {
+  const current = client.getQueryState(key);
+  const headers = getResultColumnConfig(current?.data?.data?.result);
+  const isPrompt = (c) => getColumnOriginType(c) === "run_prompt";
+  if (!headers.some(isPrompt)) return columns.some(needsColumnRefresh);
+
+  if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
+    return (
+      headers.some((c) => isPrompt(c) && needsColumnRefresh(c)) ||
+      columns.some((c) => !isPrompt(c) && needsColumnRefresh(c))
+    );
+  }
+  const updated = client.setQueryData(
+    key,
+    (page) => syncPromptStatuses(page, columns),
+    {
+      updatedAt: current.dataUpdatedAt,
+    },
+  );
+  // setQueryData marks the page fresh, but we didn't refresh its rows.
+  if (updated && current.isInvalidated) {
+    client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
+  }
+  return columns.some(needsColumnRefresh);
 }
 
 const getColumnIsFrozen = (column) =>
@@ -437,12 +468,15 @@ export const getDataSource = (
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
           cachedState?.data !== undefined && !cachedState.isInvalidated;
+        const headerKey = getDatasetQueryKey(datasetId, 0, [], [], "");
+        const before = queryClient.getQueryState(headerKey);
         const data = servedFromCache
           ? cachedState.data
           : await queryClient.fetchQuery({
               ...queryOptions,
               meta: { ...queryOptions.meta, errorHandled: true },
             });
+        if (!active) return;
         const result = data?.data?.result;
         const processingData = getResultIsProcessingData(result);
 
@@ -511,7 +545,14 @@ export const getDataSource = (
 
         updateRefreshing(
           !syntheticFailed &&
-            (columnConfig?.some(needsColumnRefresh) || processingData),
+            (processingData ||
+              syncAndCheckRefresh(
+                queryClient,
+                headerKey,
+                before,
+                columnConfig,
+                servedFromCache || cachedState?.fetchStatus === "fetching",
+              )),
         );
 
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
@@ -1643,25 +1684,12 @@ const DevelopDataV2 = ({
             }
           }
 
-          // A rerun or another poll may already have published newer data.
-          const current = queryClient.getQueryState(headerKey);
-          const newerData =
-            current?.dataUpdateCount !== before?.dataUpdateCount;
-          if (current && !newerData) {
-            queryClient.setQueryData(
-              headerKey,
-              (page) => syncPromptStatuses(page, columnConfig),
-              { updatedAt: current.dataUpdatedAt },
-            );
-          }
-          isRefreshingColumns.current =
-            columnConfig.some(needsColumnRefresh) ||
-            (newerData &&
-              getResultColumnConfig(current?.data?.data?.result).some(
-                (c) =>
-                  getColumnOriginType(c) === "run_prompt" &&
-                  needsColumnRefresh(c),
-              ));
+          isRefreshingColumns.current = syncAndCheckRefresh(
+            queryClient,
+            headerKey,
+            before,
+            columnConfig,
+          );
 
           if (!isRefreshingColumns.current) {
             refreshAverage();
