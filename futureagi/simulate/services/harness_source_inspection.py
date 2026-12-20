@@ -1554,9 +1554,7 @@ def inspect_source(
         if not any(
             part.lower() in _SUBFOLDER_CANDIDATE_SKIP_DIRS
             for part in (
-                ep[len(folder) + 1 :]
-                if folder and ep.startswith(f"{folder}/")
-                else ep
+                ep[len(folder) + 1 :] if folder and ep.startswith(f"{folder}/") else ep
             ).split("/")[:-1]
         )
     }
