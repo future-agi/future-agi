@@ -65,8 +65,9 @@ def test_node_serializers_accept_valid_positions(serializer_cls, position) -> No
         ({"z": 5}, "missing required keys: x, y"),
         ({"x": True, "y": 0}, "must be a number"),
         ({"x": "100", "y": 0}, "must be a number"),
-        ({"x": float("nan"), "y": 0}, "must be finite"),
-        ({"x": float("inf"), "y": 0}, "must be finite"),
+        ({"x": float("nan"), "y": 0}, "Value must be valid JSON"),
+        ({"x": float("inf"), "y": 0}, "Value must be valid JSON"),
+        ({"x": 10**400, "y": 0}, "must be finite"),
     ],
     ids=[
         "list",
@@ -78,6 +79,7 @@ def test_node_serializers_accept_valid_positions(serializer_cls, position) -> No
         "string-x",
         "nan-x",
         "inf-x",
+        "overflow-x",
     ],
 )
 def test_node_serializers_reject_malformed_positions(
