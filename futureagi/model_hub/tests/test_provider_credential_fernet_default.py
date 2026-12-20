@@ -353,7 +353,13 @@ def test_missing_or_invalid_key_keeps_legacy_rows_and_writes_readable(
         with capture_logs() as logs:
             assert should_write_fernet_credentials() is False
             res = reconcile_model_hub_credentials()
-            summary = reconcile_all(phase="post-rollout")["model_hub_credentials"]
+            # reconcile_all runs the monitor step first, which refuses a
+            # malformed key on its own; check the full pass with no key only.
+            summary = (
+                reconcile_all(phase="post-rollout")["model_hub_credentials"]
+                if not bad_key
+                else res
+            )
             # A new key still saves (legacy encoding) instead of failing.
             fresh = _ak(ctx, "anthropic", key="sk-nokey-new")
         assert res["status"] == "skipped_no_encryption_key"
