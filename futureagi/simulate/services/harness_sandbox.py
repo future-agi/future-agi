@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable
 from typing import Any
@@ -14,6 +15,7 @@ from simulate.services.harness_refusals import (
     is_our_side,
     our_side_sentence,
     refusal_sentence,
+    unknown_refusal_sentence,
 )
 
 logger = structlog.get_logger(__name__)
@@ -189,38 +191,89 @@ class HarnessSandboxClient:
         if response.status_code >= 400:
             detail: Any = None
             body: Any = None
+            is_json = False
             try:
                 body = response.json()
+                is_json = True
             except ValueError:
                 body = None
             if isinstance(body, dict):
                 detail = body.get("detail")
-            if detail is None:
-                detail = response.text[:500]
+            raw_body = response.text or ""
             if response.status_code < 500 and response.status_code not in {408, 429}:
                 if not connect:
+                    if not is_json:
+                        raise HarnessSandboxRejected(
+                            response.status_code, _kit_text(raw_body[:500])
+                        )
+                    if detail is None:
+                        logger.warning(
+                            "harness_sandbox_rejected_without_detail",
+                            status_code=response.status_code,
+                            path=path,
+                            body_len=len(raw_body),
+                            body_sha256=_short_sha256(raw_body),
+                        )
+                        raise HarnessSandboxRejected(
+                            response.status_code, _kit_text(None)
+                        )
                     raise HarnessSandboxRejected(
                         response.status_code, _kit_text(detail)
                     )
+                if not is_json:
+                    logger.error(
+                        "harness_sandbox_non_json_refusal",
+                        status_code=response.status_code,
+                        path=path,
+                        body_len=len(raw_body),
+                        body_sha256=_short_sha256(raw_body),
+                    )
+                    raise HarnessSandboxUnavailable(
+                        our_side_sentence("sandbox_unexpected_response")
+                    )
                 if _all_our_side(detail):
-                    raise HarnessSandboxUnavailable(_refusal_message(detail))
+                    raise HarnessSandboxUnavailable(
+                        _refusal_message(
+                            detail,
+                            status_code=response.status_code,
+                            path=path,
+                            fallback_raw=raw_body,
+                        )
+                    )
                 raise HarnessSandboxRejected(
-                    response.status_code, _refusal_message(detail)
+                    response.status_code,
+                    _refusal_message(
+                        detail,
+                        status_code=response.status_code,
+                        path=path,
+                        fallback_raw=raw_body,
+                    ),
                 )
             if response.status_code >= 500:
                 if str(detail or "").strip() == "sandbox_token_not_configured":
                     raise HarnessSandboxUnavailable(
-                        refusal_sentence("sandbox_token_not_configured")
+                        refusal_sentence(
+                            "sandbox_token_not_configured",
+                            status_code=response.status_code,
+                            path=path,
+                        )
                     )
                 config_messages = _messages(_configuration_refusals(detail))
                 if config_messages:
                     raise HarnessSandboxUnavailable(
-                        _configuration_message(config_messages)
+                        _configuration_message(
+                            config_messages,
+                            status_code=response.status_code,
+                            path=path,
+                        )
                     )
+            raw_detail = str(detail) if detail is not None else raw_body
             logger.warning(
                 "harness_sandbox_unavailable",
                 status_code=response.status_code,
-                kit_detail=str(detail)[:500],
+                path=path,
+                detail_len=len(raw_detail),
+                detail_sha256=_short_sha256(raw_detail),
             )
             raise HarnessSandboxUnavailable(
                 f"The agent sandbox couldn't take this right now "
@@ -229,13 +282,25 @@ class HarnessSandboxClient:
         return response.json()
 
 
+def _short_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
 def _messages(detail: Any) -> list[str]:
     """Each refusal message a detail holds, without pydantic's 'Value error, ' prefix."""
     items = detail if isinstance(detail, list) else [detail]
     found: list[str] = []
     for error in items:
-        message = error.get("msg") if isinstance(error, dict) else error
-        message = str(message or "").strip().removeprefix("Value error, ").strip()
+        if isinstance(error, dict):
+            raw = error.get("msg")
+            if raw is None or (isinstance(raw, str) and not raw.strip()):
+                raw = error.get("message")
+            message = raw if isinstance(raw, str) else ""
+        elif isinstance(error, str):
+            message = error
+        else:
+            message = ""
+        message = message.strip().removeprefix("Value error, ").strip()
         if message:
             found.append(message)
     return found
@@ -256,17 +321,44 @@ def _kit_text(detail: Any) -> str:
     return ". ".join(message.rstrip(".") for message in messages) + "."
 
 
-def _refusal_message(detail: Any) -> str:
+def _refusal_message(
+    detail: Any,
+    *,
+    status_code: int | None = None,
+    path: str | None = None,
+    fallback_raw: str = "",
+) -> str:
     """The sandbox's refusal as user-facing platform sentences, deduplicating repeats."""
     messages = _messages(detail)
     if not messages:
-        return refusal_sentence("")
-    return _format_sentences(messages, refusal_sentence)
+        raw = fallback_raw if detail is None else str(detail)
+        logger.warning(
+            "harness_sandbox_refusal_unparsed",
+            status_code=status_code,
+            path=path,
+            detail_len=len(raw),
+            detail_sha256=_short_sha256(raw),
+        )
+        return unknown_refusal_sentence()
+    return _format_sentences(
+        messages,
+        lambda message: refusal_sentence(message, status_code=status_code, path=path),
+    )
 
 
-def _configuration_message(messages: list[str]) -> str:
+def _configuration_message(
+    messages: list[str],
+    *,
+    status_code: int | None = None,
+    path: str | None = None,
+) -> str:
     """Configuration refusal messages as deduplicated our-side sentences."""
-    return _format_sentences(messages, configuration_refusal_sentence)
+    return _format_sentences(
+        messages,
+        lambda message: configuration_refusal_sentence(
+            message, status_code=status_code, path=path
+        ),
+    )
 
 
 def _format_sentences(messages: list[str], render: Callable[[str], str]) -> str:
@@ -290,10 +382,8 @@ def _configuration_refusals(detail: Any) -> list[dict[str, Any]]:
 
 
 def _valid_header_token(token: str) -> bool:
-    """A non-empty Latin-1 token with no whitespace or C0/DEL control bytes."""
-    return bool(token) and all(
-        0x21 <= ord(ch) <= 0x7E or 0x80 <= ord(ch) <= 0xFF for ch in token
-    )
+    """A non-empty printable ASCII token with no whitespace or control bytes."""
+    return bool(token) and all(0x21 <= ord(ch) <= 0x7E for ch in token)
 
 
 __all__ = [

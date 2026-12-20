@@ -97,9 +97,6 @@ services:
       CH_DUAL_WRITE: "false"
       # A custom list replaces the default; include this proxy's /32 in it.
       AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-${DEV_API_PROXY_IP_ADDRESS:-10.238.0.10}/32}
-      # Interpolated like the sandbox's ALK_SANDBOX_TOKEN, so a value exported
-      # only in the shell still reaches both sides.
-      ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
     networks:
       default: {}
       executor: {}
@@ -198,7 +195,7 @@ services:
       ALK_HOST_WORKSPACE_ROOT_SET: ${ALK_HOST_WORKSPACE_ROOT:+yes}
       FI_API_KEY_SET: ${FI_API_KEY:+yes}
       FI_SECRET_KEY_SET: ${FI_SECRET_KEY:+yes}
-      ALK_HARNESS_SANDBOX_TOKEN_SET: ${ALK_HARNESS_SANDBOX_TOKEN:+yes}
+      ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
     command:
       - sh
       - -c
@@ -207,7 +204,10 @@ services:
         [ -n "$$ALK_HOST_WORKSPACE_ROOT_SET" ] || missing="$$missing ALK_HOST_WORKSPACE_ROOT (the directory containing agent repositories)"
         [ -n "$$FI_API_KEY_SET" ] || missing="$$missing FI_API_KEY"
         [ -n "$$FI_SECRET_KEY_SET" ] || missing="$$missing FI_SECRET_KEY"
-        [ -n "$$ALK_HARNESS_SANDBOX_TOKEN_SET" ] || missing="$$missing ALK_HARNESS_SANDBOX_TOKEN (authenticates the backend to the sandbox; set any long random string in .env)"
+        case "$$ALK_HARNESS_SANDBOX_TOKEN" in
+          "") missing="$$missing ALK_HARNESS_SANDBOX_TOKEN (authenticates the backend to the sandbox; set any long random string in .env)" ;;
+          *[[:space:]]*) missing="$$missing ALK_HARNESS_SANDBOX_TOKEN (must not contain whitespace)" ;;
+        esac
         [ -z "$$missing" ] && exit 0
         echo "alk-harness-sandbox needs:$$missing (FI_API_KEY and FI_SECRET_KEY carry harness results and evaluations to the backend)" >&2
         exit 1
