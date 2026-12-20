@@ -1210,10 +1210,20 @@ export function MapView({
     [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
   );
   let total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
-  if (Number.isFinite(pageGroup?.topic.size)) total = pageGroup.topic.size;
+  // A topic page counts its topic: the week's exact size, else (Last week,
+  // Last 14 days) what its dots stand for in the days shown, as the
+  // neighbours around it count theirs.
+  const pageDrawn = Math.round(
+    (visible.get(pageGroup?.topic.id) ?? []).reduce(
+      (sum, p) => sum + weightOf(p),
+      0,
+    ),
+  );
+  if (Number.isFinite(pageGroup?.topic.size))
+    total = exact ? pageGroup.topic.size : pageDrawn;
   let shownSessions = total;
   if (Number.isFinite(meta.matched)) shownSessions = meta.matched;
-  if (!exact) shownSessions = drawnSessions;
+  if (!exact) shownSessions = pageGroup ? total : drawnSessions;
   const highlights = useMemo(
     () => new Set((meta.highlights ?? []).map((h) => h.cluster_id)),
     [meta.highlights],

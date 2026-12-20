@@ -18,6 +18,7 @@ import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
 import TopicMap from "../../topic/TopicMap";
 import MapTranscript from "../MapTranscript";
+import { MapLabel } from "../MapMarks";
 
 const decide = vi.hoisted(() => vi.fn());
 vi.mock("../../api/reviewApi", () => ({
@@ -1490,6 +1491,57 @@ describe("the map's days", () => {
         .getAllByRole("menuitem")
         .map((item) => item.firstChild.textContent),
     ).toEqual(["This week", "Last week", "Last 14 days"]);
+  });
+
+  // QA: with Last 14 days the header kept the week's 12,480 while the
+  // neighbours counted 14 days. It counts the topic's dots in the days
+  // shown, as they do.
+  it("counts a topic page's topic for the days its pill shows", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(screen.getByText(/^12,480 sessions · 1 dot ≈ 90$/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Dec 8 – Dec 14" }));
+    const menu = screen.getByRole("menu", { name: "Days shown" });
+    fireEvent.click(within(menu).getByText("Last 14 days"));
+    // Its twelve dots of 90 sessions each, in the 14 days.
+    expect(screen.getByText(/^1,080 sessions · 1 dot ≈ 90$/)).toBeVisible();
+  });
+});
+
+describe("a map label", () => {
+  // QA voice: "Medical records request, 1 calls". A count of one takes
+  // the project's singular word.
+  it("counts one in the singular unit and more in the plural", () => {
+    const label = (count) => ({
+      key: `m${count}`,
+      kind: "group",
+      name: `Medical records request ${count}`,
+      count,
+      group: { topic: { id: `m${count}`, flags: {} } },
+      left: 0,
+      top: 0,
+    });
+    render(
+      <ThemeProvider theme={theme}>
+        {[1, 2].map((count) => (
+          <MapLabel
+            key={count}
+            label={label(count)}
+            unit="calls"
+            unitOne="call"
+            onClick={vi.fn()}
+            onHover={vi.fn()}
+          />
+        ))}
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Medical records request 1, 1 call" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Medical records request 2, 2 calls",
+      }),
+    ).toBeInTheDocument();
   });
 });
 

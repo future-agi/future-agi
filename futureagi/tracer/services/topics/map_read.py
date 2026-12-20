@@ -1058,13 +1058,33 @@ def answer(lens: str, clusters: list[dict], unit_label: dict) -> dict | None:
             if failing
             else (max(named, key=lambda c: c["size"]) if named else largest)
         )
-        bad = f"{_pct(pick['share'])}%"
+        # The share says what it is a share of (mapdata.js answerOf): the
+        # value nearly all of the group carries, else the request it mostly
+        # came from ("Repeated the same answer · 23% Return an item").
+        wholes = [lobe for lobe in pick.get("lobes") or [] if lobe.get("whole")]
+        whole: dict = wholes[0] if wholes else {}
+        lead = (whole.get("top_attrs") or [{}])[0]
+        if lead.get("v_label") and whole.get("whole_share"):
+            bad = f"{_pct(whole['whole_share'])}% {lead['v_label']}"
+        elif pick["links"]:
+            link = pick["links"][0]
+            bad = f"{_pct(link['share'])}% {link['name']}"
+        else:
+            bad = f"{_fmt(pick['size'])} {many}"
         text = f"{pick['short_name'] or pick['name']} · {bad}"
         if pick["prev_size"] and pick["size"] / pick["prev_size"] >= GREW:
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "feel":
-        pick = max(named, key=lambda c: c["size"]) if named else largest
+        # The answer is about the frustrated (mapdata.js answerOf), the
+        # biggest feeling only where none is.
+        frustrated = next(
+            (c for c in named if str(c["name"]).strip().lower() == "frustrated"),
+            None,
+        )
+        pick = frustrated or largest
+        if frustrated is None and named:
+            pick = max(named, key=lambda c: c["size"])
         bad = f"{_pct(pick['share'])}%"
         text = f"{pick['name']} {bad}"
         if pick["links"]:
@@ -1766,6 +1786,15 @@ def _build(
         _subtopics(base, by_id, clusters, members, str(topic_id), this_start, end)
 
     _hook_lobes(project, lens, clusters, pts, days=meta["days"])
+    # A failing part named after a topic of the paired grouping carries its
+    # counted size on the hub as on the topic page (and its Breakdown), not
+    # its dots' weights added up: one count per such part, kept with the
+    # hour's build.
+    for cluster in clusters:
+        if cluster["kind"] == "topic" and cluster.get("lobes"):
+            _counted_parts(
+                project, lens, cluster, str(cluster["id"]), (this_start, end)
+            )
     if lens == "did":
         _hook_regions(clusters, private)
     meta["releases"] = _releases(project, day0, end)

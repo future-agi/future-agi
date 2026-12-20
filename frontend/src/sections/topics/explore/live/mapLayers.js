@@ -223,6 +223,35 @@ export function moveRings(projected, moves) {
   return rings;
 }
 
+// A click on the map waits this long for a second one: a double-click
+// flies in to the group and opens it, never the first click's dot (its
+// drawer) or the pan that keeps the group beside its panel.
+export const DOUBLE_CLICK_MS = 250;
+
+/**
+ * Holds a single click until no second one comes: `click(run)` runs `run`
+ * after `delay` unless another click or `double()` comes first; `double()`
+ * drops the held click. `cancel()` drops it too (on unmount).
+ */
+export function clickGate(delay = DOUBLE_CLICK_MS) {
+  let timer = null;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    click(run) {
+      cancel();
+      timer = setTimeout(() => {
+        timer = null;
+        run();
+      }, delay);
+    },
+    double: cancel,
+    cancel,
+  };
+}
+
 // A label dims when its group matches a filter less than half as much as
 // the map as a whole does (map.js:929).
 export const LOW_MATCH = 0.5;

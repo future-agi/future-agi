@@ -1692,10 +1692,14 @@ def _part_of(
         if term and held(top_pts) - held(rest) >= PART_OUTCOME_LEAD:
             return f"{top['name']}: {term}"
         group_mix, _ = _mix_of(rest)
-        gain = {k: _share_of(dot_mix, k) - _share_of(group_mix, k) for k in OUTCOMES}
-        lead = max(OUTCOMES, key=lambda k: (gain[k], k))
-        if gain[lead] >= PART_OUTCOME_LEAD:
-            return f"{top['name']}: {OUTCOME_LABEL[lead].lower()}"
+        # An ending that names a part: partly, escalated or unresolved, in
+        # the project's own words ("transferred" on calls).
+        endings = ("partial", "escalated", "unresolved")
+        gain = {k: _share_of(dot_mix, k) - _share_of(group_mix, k) for k in endings}
+        lead = max(endings, key=lambda k: (gain[k], k))
+        words = {**OUTCOME_LABEL, **(ctx.meta.get("outcome_labels") or {})}
+        if gain[lead] >= PART_OUTCOME_LEAD and words.get(lead):
+            return f"{top['name']}: {str(words[lead]).lower()}"
     return f"{top['name']} (part)"
 
 

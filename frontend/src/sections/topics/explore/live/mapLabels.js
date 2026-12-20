@@ -20,6 +20,9 @@ const HEIGHT = 18;
 const NEAR_GAPS = [10, 26, 46, 70];
 const FAR_GAPS = [100, 140, 190];
 const LOOSE_GAPS = [26, 46, 70, 100, 140, 190];
+// A label with no clean spot beside its halo tries these first, before
+// one over another group's dots (QA: Shipping costs over Other's).
+const SHORT_GAPS = [10, 26];
 // Other groups' dots under a spot: the grid's cell, and how many dots of
 // other groups (Other's too) a clean spot may cover.
 const CELL = 12;
@@ -217,13 +220,18 @@ export function placeLabels(
     ) {
       rect = spots[kept];
     } else {
-      // Off other groups' dots first, else beside its group as before.
+      // Off other groups' dots first, then a little further out on a short
+      // leader, else beside its group over their dots as before.
       let index = spots.findIndex((spot) => !blocked(spot, c));
-      if (index < 0)
+      const short = index < 0 ? aside(c, w, h, R, SHORT_GAPS) : null;
+      if (short) {
+        rect = short.rect;
+        lead = short.lead;
+      } else if (index < 0)
         index = spots.findIndex(
           (spot) => !blocked(spot, c, false, false, false),
         );
-      if (index >= 0) {
+      if (!rect && index >= 0) {
         rect = spots[index];
         // A remembered side that can't be used for now stays remembered.
         if (memo && c.remember && kept == null) memo.set(c.key, index);

@@ -219,12 +219,24 @@ def test_the_week_before_dates_a_part_from_the_day_it_began():
     assert lobe["dots"] == 20
 
 
-def test_a_part_there_from_the_start_of_the_range_has_no_since():
+def test_a_stray_early_dot_never_dates_a_part():
+    # Two lone v2.4 dots last week: the part still begins this week, the
+    # first day its share reaches half its share now, two days running.
     points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
 
     found = map_lobes.lobes_for(
         None, "want", {"A": points}, days=DAYS, earlier=_earlier(v24_days=(0, 3))
     )
+
+    assert found["A"][0]["since_day"] == 7
+    assert found["A"][0]["why"].endswith(" · since Nov 25")
+
+
+def test_a_part_there_from_the_start_of_the_range_has_no_since():
+    points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
+    earlier = _earlier(v24_days=tuple(range(7)), v23_days=tuple(range(7)) * 2)
+
+    found = map_lobes.lobes_for(None, "want", {"A": points}, days=DAYS, earlier=earlier)
 
     assert found["A"][0]["since_day"] is None
     assert "since" not in found["A"][0]["why"]

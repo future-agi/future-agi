@@ -167,14 +167,37 @@ def test_the_want_answer_names_the_worst_topic():
 
 
 def test_the_short_answer_prefers_a_failing_part_and_growth():
+    # Its share says what it is a share of (mapdata.js answerOf): the
+    # request the shortfall mostly came from, not a bare "20%".
+    refund = {"lens": "want", "cluster_id": "x", "name": "Refund status", "share": 0.4}
     clusters = [
         _c("big", 300, share=0.6),
-        _c("lobed", 100, share=0.2, prev_size=50, lobes=[{"id": "lobed:fail"}]),
+        _c(
+            "lobed",
+            100,
+            share=0.2,
+            prev_size=50,
+            lobes=[{"id": "lobed:fail"}],
+            links=[refund],
+        ),
     ]
     result = answer("short", clusters, UNITS)
-    assert result["text"] == "Lobed · 20% · 2.0x last week"
-    assert result["bad"] == "20%"
+    assert result["text"] == "Lobed · 40% Refund status · 2.0x last week"
+    assert result["bad"] == "40% Refund status"
     assert result["cluster_id"] == "lobed"
+
+
+def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
+    whole = {
+        "id": "lobed:fail",
+        "whole": True,
+        "whole_share": 0.95,
+        "top_attrs": [{"key": "language", "v": "Spanish", "v_label": "Spanish"}],
+    }
+    clusters = [_c("misheard", 100, share=0.2, lobes=[whole])]
+    result = answer("short", clusters, UNITS)
+    assert result["text"] == "Misheard · 95% Spanish"
+    assert result["bad"] == "95% Spanish"
 
 
 def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
@@ -198,6 +221,12 @@ def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
     result = answer("feel", clusters, UNITS)
     assert result["text"] == "Frustrated 30% · mostly Refund status"
     assert result["bad"] == "30%"
+    # The answer is about the frustrated even where another feeling is
+    # bigger (mapdata.js answerOf), as the demo's Satisfied 52% is.
+    clusters.append(_c("satisfied-most", 500, kind="feeling", share=0.5))
+    result = answer("feel", clusters, UNITS)
+    assert result["text"] == "Frustrated 30% · mostly Refund status"
+    assert result["cluster_id"] == "frustrated"
 
 
 def test_the_did_answer_leads_with_failed_quietly():
@@ -1351,6 +1380,44 @@ def test_a_topic_pages_failing_part_is_counted_as_its_breakdown_counts_it(
     map_read._counted_parts(live_project, "want", focus, str(refunds.id), WINDOW)
 
     assert [lobe["size"] for lobe in focus["lobes"]] == [7, 4]
+
+
+@pytest.mark.django_db
+def test_the_hub_counts_a_linked_failing_part_as_the_topic_page_does(
+    live_project, monkeypatch
+):
+    """The same failing part reads one number on the hub's map and on the
+    topic page: a part named after a topic of the paired grouping is
+    counted on both, not added up from its dots' weights on the hub."""
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    failed = topic(live_project, "Said done but the tool failed", lens="short")
+    layout(live_project, "want")
+    made = group(live_project, "want", refunds, 12, prefix="r")
+    for f in made[:7]:
+        assign(live_project, "short", f, failed)
+    cid = str(refunds.id)
+    link = {"source": "link", "key": "short", "v": str(failed.id)}
+
+    def lobes_for(project, lens, cluster_points, **_kw):
+        return {cid: [{"id": f"{cid}:fail", "size": 9, "rule": link}]}
+
+    parts = types.ModuleType("tracer.services.topics.map_lobes")
+    parts.lobes_for = lobes_for
+    parts.regions_for = lambda clusters: {}
+    parts.highlights = lambda model: []
+    monkeypatch.setitem(sys.modules, "tracer.services.topics.map_lobes", parts)
+
+    hub = model_for(live_project)
+    page = model_for(live_project, topic_id=cid)
+
+    def part_of(result):
+        cluster = next(c for c in result["clusters"] if c["id"] == cid)
+        return cluster["lobes"][0]["size"]
+
+    assert part_of(hub) == 7
+    assert part_of(page) == part_of(hub)
 
 
 # ─── The units a dot stands for ──────────────────────────────────────────────

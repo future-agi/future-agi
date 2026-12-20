@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { seriesColor } from "src/theme/data-colors";
@@ -25,8 +25,11 @@ import {
   storyValue,
 } from "../mapScale";
 import { placeLabels } from "../mapLabels";
+import { capNewHalos } from "../mapDisplay";
 import {
+  DOUBLE_CLICK_MS,
   cardSpot,
+  clickGate,
   dotLayers,
   floorFade,
   groupCount,
@@ -342,6 +345,43 @@ describe("labels and marks", () => {
     expect(moved.lead).toHaveLength(4);
     expect(moved.left).toBeGreaterThanOrEqual(4);
     expect(moved.left + moved.w).toBeLessThanOrEqual(596);
+  });
+
+  // QA: Shipping costs' label sat over six of Other's dots. With no clean
+  // spot beside its halo, a label moves a little out on a short leader
+  // before it covers another group's dots.
+  it("moves a label out on a short leader before covering other dots", () => {
+    const crowd = [];
+    for (let r = 22; r <= 44; r += 4) {
+      for (let a = 0; a < 360; a += 10) {
+        const t = (a * Math.PI) / 180;
+        crowd.push({
+          x: 300 + r * Math.cos(t),
+          y: 200 + r * Math.sin(t),
+          owner: "other",
+        });
+      }
+    }
+    const candidate = {
+      key: "ship",
+      owner: "ship",
+      x: 300,
+      y: 200,
+      r: 20,
+      w: 60,
+      h: 18,
+      priority: 60,
+    };
+    const [label] = placeLabels([candidate], [], 600, 400, new Map(), crowd);
+    const under = crowd.filter(
+      (d) =>
+        d.x > label.left &&
+        d.x < label.left + 60 &&
+        d.y > label.top &&
+        d.y < label.top + 18,
+    );
+    expect(under.length).toBeLessThanOrEqual(2);
+    expect(label.lead).toHaveLength(4);
   });
 
   it("keeps the Explore card to its six biggest groups and its callouts", () => {
@@ -685,6 +725,53 @@ describe("labels and marks", () => {
     expect(after.map((g) => g.topic.id)).toEqual(["t1", "other"]);
     expect(after[1].points.map((p) => p.id)).toEqual(["d1", "d2"]);
     expect(after[1].points[0].source).toBe(other.topic);
+  });
+
+  // A topic sorted in since the nightly layout keeps its dots where they
+  // were drawn: its halo follows its size on the other groups' scale, not
+  // its scattered dots (QA: Price match request's r45 halo over 12 dots).
+  it("sizes a new topic's halo from its size, not its dots' spread", () => {
+    const g = (id, size, radius, flags = {}) => ({
+      topic: { id, kind: "topic", size, flags },
+      radius,
+    });
+    const groups = [
+      g("a", 10000, 30),
+      g("b", 2500, 15),
+      g("c", 400, 6),
+      g("new", 400, 45, { new: true }),
+      g("tight", 400, 5, { new: true }),
+    ];
+    const [, , , spread, tight] = capNewHalos(groups);
+    // The others draw 0.3 px per √session: 400 sessions get 6 px, so at
+    // most 1.25 × 6, and never under the 11 px floor.
+    expect(spread.radius).toBe(11);
+    expect(tight).toBe(groups[4]);
+    expect(capNewHalos(groups)[0]).toBe(groups[0]);
+  });
+
+  // A double-click on a group's dots flies in to it: the first click is
+  // held, so it never opens the dot's drawer or pans the map first.
+  it("holds a click until no second one comes", () => {
+    vi.useFakeTimers();
+    try {
+      const gate = clickGate(DOUBLE_CLICK_MS);
+      const run = vi.fn();
+      gate.click(run);
+      vi.advanceTimersByTime(DOUBLE_CLICK_MS - 1);
+      expect(run).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(run).toHaveBeenCalledTimes(1);
+      // Two clicks then a double-click: neither click runs.
+      const first = vi.fn();
+      gate.click(first);
+      gate.click(first);
+      gate.double();
+      vi.advanceTimersByTime(DOUBLE_CLICK_MS * 2);
+      expect(first).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // map.js:929: a label dims when its group matches a filter far less than
