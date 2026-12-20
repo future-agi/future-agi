@@ -544,9 +544,7 @@ def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
     assert len(failed_pick) == reliability["scenarios_failed"] == len(expect_failed)
     assert not_scored_pick == expect_not_scored
     assert not_scored_pick == rel_not_scored
-    assert len(not_scored_pick) == reliability["not_scored"] == len(
-        expect_not_scored
-    )
+    assert len(not_scored_pick) == reliability["not_scored"] == len(expect_not_scored)
 
 
 @pytest.mark.parametrize(
