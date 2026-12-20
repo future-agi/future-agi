@@ -14,7 +14,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+import yaml
 
+ROOT = Path(__file__).resolve().parents[2]
 EXECUTOR = Path(__file__).resolve().parents[1] / "code-executor"
 FALCON = SimpleNamespace(App=mock.Mock, HTTP_503="503 Service Unavailable")
 
@@ -129,3 +131,25 @@ def test_boot_logs_nothing_when_all_modules_are_installed(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="gunicorn.error"):
         load_server(monkeypatch, "json")
     assert not any("CODE_EVAL_EXTRA_MODULES" in r.getMessage() for r in caplog.records)
+
+
+def test_executor_init_passes_extra_modules_setting():
+    source = (EXECUTOR / "executor_init.c").read_text(encoding="utf-8")
+    assert 'setting("CODE_EVAL_EXTRA_MODULES", "")' in source
+
+
+@pytest.mark.parametrize(
+    "compose_relpath",
+    [
+        "docker-compose.yml",
+        "docker-compose.distributed.yml",
+        "futureagi/docker-compose.yml",
+    ],
+)
+def test_compose_forwards_extra_modules_to_code_executor(compose_relpath):
+    doc = yaml.safe_load((ROOT / compose_relpath).read_text(encoding="utf-8"))
+    env = doc["services"]["code-executor"].get("environment") or {}
+    if isinstance(env, dict):
+        assert env.get("CODE_EVAL_EXTRA_MODULES") == "${CODE_EVAL_EXTRA_MODULES:-}"
+    else:
+        assert "CODE_EVAL_EXTRA_MODULES=${CODE_EVAL_EXTRA_MODULES:-}" in env
