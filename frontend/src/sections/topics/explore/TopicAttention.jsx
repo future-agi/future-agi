@@ -39,6 +39,7 @@ import {
   shownChips,
   smoothPath,
   strongChange,
+  wholeDays,
 } from "./live/liveModel";
 
 // Shared card styles; many Topics files import them from here.
@@ -280,10 +281,11 @@ function trendOf(topic, measure, units) {
         d.sessions < FEW_A_DAY
       ),
   );
-  // A story that counts draws its units a day against its count goal.
+  // A story that counts draws its units a day against its count goal, over
+  // whole days only: today's part day would read as the problem vanishing.
   if (topic.countValue)
     return {
-      points: topic.trend ?? topic.sparkline,
+      points: wholeDays(topic.trend ?? topic.sparkline),
       unit: "count",
       label: `${capital(units.many)} a day`,
       daily: false,

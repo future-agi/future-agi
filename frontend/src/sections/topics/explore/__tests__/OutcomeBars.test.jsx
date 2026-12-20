@@ -70,6 +70,17 @@ describe("outcome bars", () => {
     );
   });
 
+  it("keeps the table's small bar to each outcome's share", () => {
+    mount(<OutcomeBar topic={topic} max={200} dense />);
+    const bar = screen.getByRole("img");
+    // Half the widest topic, clipped so it never covers the next column.
+    expect(bar).toHaveStyle({ width: "50%", overflow: "hidden" });
+    const parts = [...bar.children];
+    expect(parts).toHaveLength(3);
+    // A 1px floor, never the whole bar's width (a bare 1 reads as 100%).
+    parts.forEach((part) => expect(part).toHaveStyle({ minWidth: "1px" }));
+  });
+
   it("names the key's colours in the project's words", () => {
     mount(<OutcomeLegend topics={[topic]} live labels={RUNS} />);
     expect(screen.getByText("Completed")).toBeInTheDocument();

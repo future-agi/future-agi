@@ -31,6 +31,7 @@ import {
   splitTone,
   strongChange,
   topicsApiCall,
+  wholeDays,
   withSimulations,
   worsened,
 } from "../liveModel";
@@ -647,6 +648,20 @@ describe("calm topics table", () => {
 });
 
 describe("attention side cards", () => {
+  it("draws a count hero over whole days, never today's part day", () => {
+    const series = [
+      { date: "2026-12-18", value: 1192 },
+      { date: "2026-12-19", value: 1517 },
+      { date: "2026-12-20", value: 477 },
+    ];
+    expect(wholeDays(series, "2026-12-20").map((d) => d.value)).toEqual([
+      1192, 1517,
+    ]);
+    // A window that ended before today keeps every day.
+    expect(wholeDays(series, "2026-12-21")).toEqual(series);
+    expect(wholeDays(null)).toEqual([]);
+  });
+
   it("reads a new topic's last day and its days since it appeared", () => {
     const sparkline = [
       { date: "2026-11-24", value: 0 },

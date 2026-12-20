@@ -96,6 +96,27 @@ describe("New grouping", () => {
     });
   });
 
+  // "You see a preview before anything is created": Create waits for a
+  // finished preview of what it would create, on any deployment.
+  it("keeps Create off until a preview of the grouping has finished", async () => {
+    h.pricing = { data: { billed: false } };
+    setup();
+    const create = screen.getByRole("button", { name: "Create grouping" });
+    expect(screen.getByText("No credits on this deployment")).toBeVisible();
+    expect(create).toBeDisabled();
+    expect(create).toHaveAttribute(
+      "title",
+      "Preview the grouping first: it is created once you have seen its groups",
+    );
+    // A preview still running keeps it off.
+    h.preview = { data: { status: "running", topics: [] } };
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    expect(
+      screen.getByRole("button", { name: "Create grouping" }),
+    ).toBeDisabled();
+  });
+
   it("previews a pick on a sample and creates it in Group by", async () => {
     h.preview = {
       data: {

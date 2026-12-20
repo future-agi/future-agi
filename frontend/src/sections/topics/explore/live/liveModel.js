@@ -801,6 +801,18 @@ export function settledDays(series, today = utcToday()) {
   return empty && !(last.sessions > 0) ? days.slice(0, -1) : days;
 }
 
+/**
+ * A daily count series without today (UTC): today is still filling up, so
+ * a chart of units a day never ends on a part day that reads as a drop.
+ * Points are `{date, value}` with an ISO date first.
+ */
+export function wholeDays(series, today = utcToday()) {
+  const days = series ?? [];
+  return String(days.at(-1)?.date ?? "").slice(0, 10) === today
+    ? days.slice(0, -1)
+    : days;
+}
+
 // The last whole day a new topic was seen on, and the days since it first
 // appeared, for its card's "N sessions on <day>" and daily bars. Today (UTC)
 // is still filling up, so it is left out, unless the topic was first seen
