@@ -103,6 +103,7 @@ import {
   reconcileContextOptionsOnRowRefresh,
   resolveVersionEvalType,
 } from "../utils/evalUpdatePayload";
+import { resolveTestMappingSeed } from "../utils/evalTestMapping";
 import { FAGI_MODEL_VALUES } from "./ModelSelector";
 import { getEvalTags } from "./evalTags";
 import useDecisionModels from "src/api/evaluations/decision-models";
@@ -119,6 +120,9 @@ import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import AllowNaSwitch from "src/sections/common/EvalPicker/AllowNaSwitch";
 import { allowNaApplies } from "src/sections/common/EvalPicker/allowNaModel";
 import { isDecisionModel as isDecisionJudgeModel } from "src/sections/common/DecisionJudges/decisionModels";
+
+// A test whose result never arrives stops showing as running after this.
+const TEST_RESULT_TIMEOUT_MS = 60000;
 
 const ERROR_LOCALIZER_LOCKED_TOOLTIP =
   "Error Localization isn't enabled for this workspace.";
@@ -275,7 +279,21 @@ const EvalDetailPage = () => {
     return () => clearTimeout(timer);
   }, [testError]);
 
+  // Fallback for a test whose result never arrives: Save Version swaps the
+  // test panel to the Versions view, which unmounts the running tab and its
+  // onTestResult callback. Cancelled by every result so a stale timer never
+  // ends a later test.
+  const testTimeoutRef = useRef(null);
+  const clearTestTimeout = useCallback(() => {
+    if (testTimeoutRef.current) {
+      clearTimeout(testTimeoutRef.current);
+      testTimeoutRef.current = null;
+    }
+  }, []);
+  useEffect(() => clearTestTimeout, [clearTestTimeout]);
+
   const handleTestResult = useCallback((success, result) => {
+    clearTestTimeout();
     setTestPassed(true);
     setTestRanWorkingCopy(Boolean(success && result?.ran_working_copy));
     setTestError(
@@ -286,7 +304,7 @@ const EvalDetailPage = () => {
           : JSON.stringify(result),
     );
     setIsTesting(false);
-  }, []);
+  }, [clearTestTimeout]);
 
   // Top-level tab — sync with URL ?tab= param
   const [activeTab, setActiveTab] = useState(
@@ -344,6 +362,19 @@ const EvalDetailPage = () => {
   const [viewingVersion, setViewingVersion] = useState(null);
   const viewingVersionRef = useRef(null);
   viewingVersionRef.current = viewingVersion;
+  // Saved Tracing/Dataset test inputs the test panel starts from. Replaced
+  // (with a new key, which re-seeds those tabs) only when a version is
+  // loaded or saved, never by the Test button's auto-save, so a mapping the
+  // user is working on is not reset under them.
+  const [testMappingSeed, setTestMappingSeed] = useState(null);
+  const testMappingSeedCountRef = useRef(0);
+  const seedTestPanelFrom = useCallback((version) => {
+    testMappingSeedCountRef.current += 1;
+    setTestMappingSeed({
+      key: testMappingSeedCountRef.current,
+      ...resolveTestMappingSeed(version),
+    });
+  }, []);
   // The composite's live detail (children, weights).
   const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
   // After a save the saved form is the default version: stop viewing the
@@ -393,6 +424,8 @@ const EvalDetailPage = () => {
     setTestError(null);
     setTestRanWorkingCopy(false);
     setIsTesting(false);
+    clearTestTimeout();
+    setTestMappingSeed(null);
     setCustomTagInput("");
     setNavResetTick((n) => n + 1);
   }, [evalId]);
@@ -488,6 +521,7 @@ const EvalDetailPage = () => {
         )
           return;
       }
+      seedTestPanelFrom(versionToLoad);
 
       if (!versionToLoad) {
         // Deselect — restore to current eval data
@@ -591,9 +625,16 @@ const EvalDetailPage = () => {
       evalData,
       isDirty,
       isComposite,
+      seedTestPanelFrom,
       setSearchParams,
     ],
   );
+
+  // An eval that opens on unsaved changes never loads a version; seed the
+  // test panel from the default version once the list arrives.
+  useEffect(() => {
+    if (!testMappingSeed && defaultVersion) seedTestPanelFrom(defaultVersion);
+  }, [testMappingSeed, defaultVersion, seedTestPanelFrom]);
 
   const prevDefaultRef = useRef({ evalId: null, id: null });
   useEffect(() => {
@@ -1003,10 +1044,12 @@ const EvalDetailPage = () => {
             : undefined,
         allow_na: allowNaShown ? allowNa : undefined,
       };
+      const testMapping = testPlaygroundRef.current?.getTestMapping?.() ?? null;
       const newVersion = await createVersion.mutateAsync({
         config_snapshot: configSnapshot,
         criteria: evalType === "code" ? code : instructions,
         model,
+        ...(testMapping ? { test_mapping: testMapping } : {}),
       });
       enqueueSnackbar(`Version V${newVersion?.version_number ?? ""} saved`, {
         variant: "success",
@@ -1014,7 +1057,15 @@ const EvalDetailPage = () => {
       setIsDirty(false);
       // Switch to viewing the newly created version
       if (newVersion?.version_number) {
-        setViewingVersion({ ...newVersion, config_snapshot: configSnapshot });
+        // The response carries the saved test inputs (merged with the tabs
+        // this save did not send), so the panel reopens with them.
+        const savedVersion = {
+          ...newVersion,
+          config_snapshot: configSnapshot,
+          test_mapping: newVersion.test_mapping ?? null,
+        };
+        seedTestPanelFrom(savedVersion);
+        setViewingVersion(savedVersion);
         setSearchParams(
           (prev) => {
             const next = new URLSearchParams(prev);
@@ -1074,6 +1125,7 @@ const EvalDetailPage = () => {
     updateEval,
     createVersion,
     enqueueSnackbar,
+    seedTestPanelFrom,
     setSearchParams,
   ]);
 
@@ -1205,6 +1257,11 @@ const EvalDetailPage = () => {
         stopViewingVersion();
       }
       testPlaygroundRef.current?.runTest?.(evalId);
+      clearTestTimeout();
+      testTimeoutRef.current = setTimeout(() => {
+        testTimeoutRef.current = null;
+        setIsTesting(false);
+      }, TEST_RESULT_TIMEOUT_MS);
     } catch (error) {
       handleTestResult(
         false,
@@ -1249,6 +1306,7 @@ const EvalDetailPage = () => {
     updateEval,
     updateComposite,
     handleTestResult,
+    clearTestTimeout,
     compositeName,
     compositeDescription,
     compositeAggEnabled,
@@ -2132,6 +2190,7 @@ const EvalDetailPage = () => {
                     key={evalId}
                     ref={testPlaygroundRef}
                     templateId={evalId}
+                    testMappingSeed={testMappingSeed}
                     model={model}
                     instructions={
                       evalType === "code"

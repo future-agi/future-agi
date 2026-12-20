@@ -612,6 +612,7 @@ class EvalTemplateVersionManager(models.Manager):
         previous_default_version_id=None,
         *,
         make_default: bool = True,
+        test_mapping=_UNSET,
     ):
         """
         Create a new version for an eval template.
@@ -625,6 +626,11 @@ class EvalTemplateVersionManager(models.Manager):
         these fields). Pass make_default=False when saving a dataset column's
         own pinned version so the template's active default version is left
         unchanged.
+
+        ``test_mapping`` (the test panel's saved inputs, display state only)
+        defaults to the current default version's value, so a version made by
+        any save path keeps the mapping the user saved last. Pass an explicit
+        value (or None) to override.
         """
         from django.db import transaction
 
@@ -669,6 +675,13 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
+            if test_mapping is self._UNSET:
+                # Read under the template lock, before the default flag moves.
+                current_default = self.get_default(eval_template)
+                test_mapping = copy.deepcopy(
+                    getattr(current_default, "test_mapping", None)
+                )
+
             if make_default:
                 self.filter(eval_template=eval_template, is_default=True).update(
                     is_default=False
@@ -699,6 +712,7 @@ class EvalTemplateVersionManager(models.Manager):
                 multi_choice=multi_choice,
                 created_source=created_source,
                 previous_default_version_id=previous_default_version_id,
+                test_mapping=test_mapping,
             )
 
             return version
@@ -892,6 +906,17 @@ class EvalTemplateVersion(ModelBaseModel):
         help_text=(
             "Default version UUID replaced by an automated alignment pass; "
             "NULL for normal user-created versions."
+        ),
+    )
+    test_mapping = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Test panel inputs saved with this version: the Tracing tab's "
+            "project, row type and variable mapping, and the Dataset tab's "
+            "variable mapping. Display state only, never read when grading. "
+            "NULL on versions saved before this existed."
         ),
     )
 
