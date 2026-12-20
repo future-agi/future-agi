@@ -10072,24 +10072,6 @@ class AddUserEvalView(CreateAPIView):
             if not template:
                 return self._gm.not_found("Eval template not found")
 
-            # Validate JEV binding, required mapping keys, and runtime config
-            # before any save-as-template copy is written, so a refused request
-            # leaves no orphan template behind to block a same-name retry.
-            from model_hub.utils.jev_templates import validate_jev_binding
-
-            jev_error = validate_jev_binding(
-                template,
-                model=validated_data.get("model"),
-                runtime_config=validated_data.get("config"),
-            )
-            if jev_error is not None:
-                return jev_error
-
-            from model_hub.utils.eval_validators import (
-                get_required_mapping_keys_for_template,
-                validate_required_key_mapping,
-            )
-
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
@@ -10112,6 +10094,24 @@ class AddUserEvalView(CreateAPIView):
                 except serializers.ValidationError as exc:
                     return self._gm.bad_request(_validation_error_message(exc))
                 validated_data["config"] = jury_payload["config"]
+
+            # Validate JEV binding, required mapping keys, and runtime config
+            # before any save-as-template copy is written, so a refused request
+            # leaves no orphan template behind to block a same-name retry.
+            from model_hub.utils.jev_templates import validate_jev_binding
+
+            jev_error = validate_jev_binding(
+                template,
+                model=validated_data.get("model"),
+                runtime_config=validated_data.get("config"),
+            )
+            if jev_error is not None:
+                return jev_error
+
+            from model_hub.utils.eval_validators import (
+                get_required_mapping_keys_for_template,
+                validate_required_key_mapping,
+            )
 
             mapping = validated_data.get("config", {}).get("mapping", {})
             required_keys = get_required_mapping_keys_for_template(template)
