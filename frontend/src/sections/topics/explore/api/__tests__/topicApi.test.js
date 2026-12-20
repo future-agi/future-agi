@@ -305,6 +305,25 @@ describe("E10u · the topic's units", () => {
     ).toEqual(["head", undefined]);
   });
 
+  it("shows a topic the early read found missing without asking again", async () => {
+    http.get.mockRejectedValue({ statusCode: 404 });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const noFilters = { ...SCOPE, filters: [] };
+    await prefetchTopicDetail(client, "p1", "t1", noFilters);
+    expect(http.get).toHaveBeenCalledTimes(1);
+    const own = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useTopicDetail("p1", "t1", noFilters), {
+      wrapper: own,
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toEqual({ statusCode: 404 });
+    // The page mounted on the early read's answer: one read in all.
+    expect(http.get).toHaveBeenCalledTimes(1);
+  });
+
   it("turns a missing path into a failed read, not a throw at render", async () => {
     paths.apiPath.mockImplementation(() => {
       throw new Error("API path is not in generated contract");
