@@ -599,6 +599,13 @@ class WhyChangePointsView(InsightsLicenseRequired, APIView):
         result = change_points.detect(
             data["points"], data["min_effect"], data["max_breaks"]
         )
+        # A series that never reads below zero (a rate, a cost, a latency)
+        # has no normal range below zero either. The band is held at zero
+        # where it is shown, as explanations show theirs (``explain.bounded``).
+        band = result["normal_band"]
+        never_negative = all(float(p["value"]) >= 0 for p in data["points"])
+        if never_negative and band.get("lo") is not None and band["lo"] < 0:
+            result = {**result, "normal_band": {**band, "lo": 0.0}}
         return self._gm.success_response(result)
 
 

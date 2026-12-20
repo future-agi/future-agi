@@ -360,12 +360,7 @@ def _band(points, before, same_weekday=True) -> dict:
     if len(same) < 2:
         return NO_BAND
     mean, sd = float(np.mean(same)), float(np.std(same, ddof=1))
-    lo = mean - 2 * sd
-    # A number that never reads below zero (a rate, a cost, a latency) has
-    # no normal range below zero either.
-    if lo < 0 and all(float(p["value"]) >= 0 for p in points):
-        lo = 0.0
-    return {"lo": lo, "hi": mean + 2 * sd, "method": method}
+    return {"lo": mean - 2 * sd, "hi": mean + 2 * sd, "method": method}
 
 
 def detect(points, min_effect=0.0, max_breaks=3, same_weekday=True) -> dict:

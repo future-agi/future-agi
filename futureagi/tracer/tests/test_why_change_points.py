@@ -315,15 +315,6 @@ def test_the_normal_band_reads_the_same_weekday_of_four_weeks_before():
     assert band["lo"] < 10 and 13 < band["hi"] < 50
 
 
-def test_the_normal_band_never_goes_below_zero_for_a_number_that_never_does():
-    near_zero = hourly([0, 0, 4, 0, 0, 3, 0, 0, 5, 0, 0, 2])
-    band = change_points.detect(near_zero)["normal_band"]
-    assert band["lo"] == 0.0 and band["hi"] > 3
-    # A number that does read below zero keeps the band its spread gives.
-    signed = hourly([-1, 1, -2, 2, -1, 1, -2, 2])
-    assert change_points.detect(signed)["normal_band"]["lo"] < -2
-
-
 def test_the_normal_band_leaves_out_points_from_the_onset_on():
     values = [50 + WIGGLE[i % 8] for i in range(20)]
     values += [80 + WIGGLE[i % 8] for i in range(20, 29)]
@@ -704,6 +695,29 @@ def test_change_points_api_answers_and_needs_insights(auth_client, licensed):
     licensed.clear()
     refused = auth_client.post(CHANGE_POINTS, {"points": points}, format="json")
     assert refused.status_code == status.HTTP_402_PAYMENT_REQUIRED
+
+
+@pytest.mark.django_db
+def test_change_points_api_holds_the_band_at_zero_for_a_series_never_below_it(
+    auth_client, licensed
+):
+    # Mean ± 2 sd of a near-zero series reaches below zero; a series that
+    # never reads below zero answers a band held at zero, as the page shows
+    # an explanation's band.
+    near_zero = hourly([0, 0, 4, 0, 0, 3, 0, 0, 5, 0, 0, 2])
+    assert change_points.detect(near_zero)["normal_band"]["lo"] < 0
+    body = {"points": posted(near_zero)}
+    response = auth_client.post(CHANGE_POINTS, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    band = response.json()["result"]["normal_band"]
+    raw = change_points.detect(near_zero)["normal_band"]
+    assert band["lo"] == 0.0 and band["hi"] == pytest.approx(raw["hi"])
+    # A series that does read below zero keeps the band its spread gives.
+    signed = hourly([-1, 1, -2, 2, -1, 1, -2, 2])
+    response = auth_client.post(
+        CHANGE_POINTS, {"points": posted(signed)}, format="json"
+    )
+    assert response.json()["result"]["normal_band"]["lo"] < -2
 
 
 @pytest.mark.django_db
