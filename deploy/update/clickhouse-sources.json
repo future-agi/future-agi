@@ -389,8 +389,8 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/metering_pg_test.go",
-      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): all three tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup, one raising an error to exercise plan-read error handling); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "7f2a8bedf527b11053028e577cd0d9d5921998432408232f9f210ad34dcc6315"
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): all three tests run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN. Each CREATE VIEW is executed by pgx there to stand in for the subscription table (one with pg_sleep to delay the plan lookup, one raising an error to exercise plan-read error handling); it is never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup. Re-pinned after one test changed its expectation for a Redis plan-cache read error to fail open; the three CREATE VIEW statements are unchanged.",
+      "sha256": "c3d48329fcbdc6b734edf00721fa8cf9fbb5edc23cb27708651a5a89136217fd"
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
