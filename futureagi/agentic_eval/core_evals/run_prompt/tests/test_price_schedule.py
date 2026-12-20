@@ -139,23 +139,33 @@ class TestScheduleFile:
         assert copy.read_bytes() == GATEWAY_SCHEDULE.read_bytes()
 
     def test_schedule_prefix_aliases_match_the_gateways_provider_prefixes(self):
-        # Python reads "google/" and "vertex/" as the gateway files them; the
-        # two hand-kept maps must agree on those entries.
+        # Python reads a provider's name as the gateway files it. Every gateway
+        # alias onto a prefix the schedule prices must be Python's too, and
+        # Python keeps no alias the gateway does not: the hand-kept maps agree
+        # on every prefix with dated rows.
         import re
 
         from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _PRICE_SCHEDULE,
             _SCHEDULE_PREFIX_ALIASES,
         )
 
         go = GATEWAY_SCHEDULE.with_name("provider_prefix.go").read_text()
+        go = re.sub(r"//[^\n]*", "", go)
         block = re.search(
             r"providerDBPrefixes = map\[string\]string\{(.*?)\n\}", go, re.S
         )
         assert block, "providerDBPrefixes not found"
         gateway = dict(re.findall(r'"([^"]+)":\s*"([^"]+)"', block.group(1)))
-        assert set(_SCHEDULE_PREFIX_ALIASES) == {"google", "vertex"}
-        for provider, prefix in _SCHEDULE_PREFIX_ALIASES.items():
-            assert gateway.get(provider) == prefix, provider
+        assert gateway, "providerDBPrefixes has no entries"
+        scheduled = {key.split("/", 1)[0] for key in _PRICE_SCHEDULE if "/" in key}
+        expected = {
+            provider: prefix
+            for provider, prefix in gateway.items()
+            if prefix in scheduled
+        }
+        assert expected, "no gateway alias reaches a scheduled prefix"
+        assert _SCHEDULE_PREFIX_ALIASES == expected
 
     def test_loaded_schedule_has_nine_keys_of_two_rows(self):
         from agentic_eval.core_evals.run_prompt.model_pricing import _PRICE_SCHEDULE
