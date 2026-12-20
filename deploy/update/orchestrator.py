@@ -320,14 +320,24 @@ class ScheduledGuard:
             # any other bytes (an edit adopted as its baseline) must not be normalized back into the baseline.
             require(self.approved_env_sha256 is not None
                     and record['env_recovery']['before_sha256'] == self.approved_env_sha256, ReasonCode.ENV_CONFLICT)
-            overlay = dict(record['found_values'])
-            pepper_found = getattr(engine, '_pending_pepper_found', None)
-            if pepper_found:
-                overlay.update(pepper_found)
-            executor_token_found = getattr(engine, '_pending_executor_token_found', None)
-            if executor_token_found:
-                overlay.update(executor_token_found)
-            fresh.overlay_env(overlay)
+            generated = {}
+            for name in ('_pending_pepper_found', '_pending_executor_token_found'):
+                generated.update(getattr(engine, name, None) or {})
+            if generated:
+                # The commit also wrote generated secrets (Updater._prepare_automatic_pepper and
+                # _prepare_automatic_executor_token). A key it added cannot be overlaid back to unset: Compose
+                # keeps an env_file key the overlay blanks, as "". So compare the committed bytes' model with
+                # the intent's exact prediction of these same bytes instead (AutomaticLifecycle.prepare,
+                # standalone_state.fingerprint_for_env with those values declared).
+                intent = getattr(self.automatic, 'intent', None) if self.automatic is not None else None
+                require(intent is not None
+                        and intent.expected_env_sha256 == record['env_recovery']['after_sha256'], ReasonCode.ENV_CONFLICT)
+                config, profile, deployment = fingerprints(fresh)
+                require((config, profile, deployment) == (intent.expected_config_fingerprint,
+                                                         self.prepared.profile_fingerprint,
+                                                         self.prepared.deployment_fingerprint))
+                return fresh
+            fresh.overlay_env(record['found_values'])
         config, profile, deployment = fingerprints(fresh)
         require((config, profile, deployment) == (self.prepared.config_fingerprint,
                                                  self.prepared.profile_fingerprint,
