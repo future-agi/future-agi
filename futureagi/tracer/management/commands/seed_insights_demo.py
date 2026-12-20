@@ -1911,6 +1911,41 @@ def story_attrs(project_key: str, index: int, short_key: str, attrs: dict) -> di
     return {**attrs, key: value}
 
 
+# The voice story's speech-to-text model (SPEC-v8-why F, Spanish vs
+# English): every English call on nova-3, and most Spanish calls moved to
+# nova-3-medical, which mishears Spanish names and dates. So nearly every
+# misheard Spanish call ran it, and Spanish calls still on nova-3 are
+# misheard about as rarely as English ones: the model's mix explains the gap
+# between the two languages. ``(project, attribute, old model, new model,
+# the falls-short it causes, share of those Spanish calls on the new model,
+# share of the other Spanish calls on it)``.
+STT_STORY = ("voice", "model", "nova-3", "nova-3-medical", "misheard", 0.97, 0.83)
+
+
+def stt_share(project_key: str, index: int) -> float:
+    """Where unit ``index`` falls in [0, 1) for the speech-to-text story: a
+    hash of its own, so taking it draws nothing from the seed's stream and
+    moves no other story's value."""
+    key = f"{SEED_MARK}:{project_key}:stt-model:{index}"
+    digest = hashlib.sha256(key.encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def stt_model_attrs(project_key: str, index: int, short_key: str, attrs: dict) -> dict:
+    """A voice unit's attributes with the speech-to-text model it ran
+    (STT_STORY): nova-3 on every English call; on a Spanish call
+    nova-3-medical for most of those misheard and fewer of the rest. Any
+    other project's attributes are returned as they are. Read after
+    ``story_attrs``, which puts most misheard calls on Spanish."""
+    project, key, old, new, short, short_share, other_share = STT_STORY
+    if project_key != project:
+        return attrs
+    if attrs.get("language") != "Spanish":
+        return {**attrs, key: old}
+    share = short_share if short_key == short else other_share
+    return {**attrs, key: new if stt_share(project_key, index) < share else old}
+
+
 def story_lobe(project_key: str, want_key: str, short_key: str) -> bool:
     """Whether a unit sits in its want topic's pulled-out failing part on the
     map: the project's story topic, fallen short the story's way."""
@@ -3101,6 +3136,8 @@ class ProjectSeed:
         did = self.did.pick(topic.key, short.key if short else "", bucket)
         # Units that fell short the project's story way carry its value.
         attrs = story_attrs(spec.key, i, short.key if short else "", attrs)
+        # The speech-to-text model a voice call ran, from a hash too.
+        attrs = stt_model_attrs(spec.key, i, short.key if short else "", attrs)
         # A number, a yes/no, a date, a key of many values and one most units
         # lack, from a hash of the unit's place (``_insights_demo_attrs``).
         attrs = {**attrs, **typed_attrs.fact_attrs(spec.key, i)}
