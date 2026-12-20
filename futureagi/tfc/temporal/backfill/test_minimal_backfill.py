@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import requests
@@ -59,17 +60,12 @@ def test_extracts_all_four_artifacts_and_call_id():
 
 
 def test_row_artifacts_includes_top_level_only_urls():
-    row = SimpleNamespace(
-        provider_call_data=None,
-        recording_url="https://storage.vapi.ai/only-top.wav",
-        stereo_recording_url=None,
-        service_provider_call_id="full-call-id-from-ce",
-        __class__=SimpleNamespace(__name__="CallExecution"),
-    )
-
     # Patch class name check via real type-like object
     class CallExecution:
-        pass
+        provider_call_data: Any = None
+        recording_url: str | None = None
+        stereo_recording_url: str | None = None
+        service_provider_call_id: str | None = None
 
     row = CallExecution()
     row.provider_call_data = None
@@ -86,7 +82,11 @@ def test_snapshot_never_uses_truncated_service_provider_call_id():
         service_provider_call_id = "full-parent-call-id-abcdefghijklmnopqrstuvwxyz"
 
     class CallExecutionSnapshot:
-        pass
+        provider_call_data: dict[str, Any]
+        service_provider_call_id: str
+        call_execution: Any
+        recording_url: str | None
+        stereo_recording_url: str | None
 
     snap = CallExecutionSnapshot()
     snap.provider_call_data = {"vapi": {}}  # no nested id
@@ -261,7 +261,7 @@ def test_mapping_table_is_shard_local():
 
 @pytest.mark.asyncio
 async def test_workflow_signal_state_transitions():
-    flow = VapiMinimalBackfillWorkflow()
+    flow: Any = VapiMinimalBackfillWorkflow()
     await flow.pause()
     assert flow.paused
     await flow.resume()

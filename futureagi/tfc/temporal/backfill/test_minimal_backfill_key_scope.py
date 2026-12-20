@@ -228,6 +228,7 @@ def test_simulation_alk_call_cannot_use_platform_key_for_other_org_recording(
     assert result.fatal == 1
     alk_call.refresh_from_db()
     assert alk_call.recording_url in (None, "")
+    assert alk_call.provider_call_data is not None
     assert (
         alk_call.provider_call_data["vapi"]["artifact"]["recording"]["mono"][
             "combinedUrl"
