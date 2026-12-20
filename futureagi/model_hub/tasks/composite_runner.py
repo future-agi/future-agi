@@ -293,12 +293,16 @@ class CompositeEvaluationRunner:
             eval_template_name=self.template.name,
         )
 
-        mapping = dict(zip(required_field, mapping_values, strict=False))
-        if (self.template.config or {}).get("jury"):
+        mapping: dict[str, Any] = dict(
+            zip(required_field, mapping_values, strict=False)
+        )
+        template = self.template
+        if template is not None and (template.config or {}).get("jury"):
             # A jury reads its steps and checks columns as JSON arrays.
             from model_hub.services.jury_dataset_reports import decode_jury_mapping
 
-            return decode_jury_mapping(mapping)
+            decoded: dict[str, Any] = decode_jury_mapping(mapping)
+            return decoded
         return mapping
 
     # ------------------------------------------------------------------
