@@ -260,8 +260,9 @@ describe("useAskRun", () => {
 
     closed = true;
     const atClose = calls("/summary").length;
+    // Two polls: the first may still be landing when the clock stops.
     await tick(SUMMARY_POLL_MS);
-    await tick(0);
+    await tick(SUMMARY_POLL_MS);
     expect({
       read: calls("/summary").length > atClose,
       status: result.current.status,
