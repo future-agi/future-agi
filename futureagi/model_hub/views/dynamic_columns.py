@@ -27,6 +27,10 @@ from agentic_eval.core.embeddings.serving_client import (
     serving_available,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+    custom_code_paused,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
@@ -61,6 +65,8 @@ from model_hub.serializers.develop_dataset_contracts import (
     DynamicColumnMessageResponseSerializer,
     PreviewDatasetOperationResponseSerializer,
 )
+from model_hub.services import column_code
+from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.utils.api_column_errors import (
     UNEXPECTED_API_CALL_ERROR,
     ApiColumnCellError,
@@ -93,6 +99,13 @@ from model_hub.utils.utils import (
     remove_empty_text_from_messages,
 )
 from model_hub.views.run_prompt import TemplateRenderError, populate_placeholders
+from model_hub.views.utils.disabled_code import (
+    code_execution_disabled_message,
+    code_refusal_applies,
+    conditional_config_uses_code,
+    custom_code_columns_enabled,
+    operation_uses_code,
+)
 
 # Define a Celery task for running the evaluation
 # Define a Celery task for running the evaluation
@@ -787,6 +800,11 @@ class ExtractJsonColumnView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
             ).exists():
@@ -1474,7 +1492,9 @@ class AddApiColumnView(APIView):
             )
 
 
-class ExecutePythonCodeView(APIView):
+class ExecutePythonCodeView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    always_runs_code = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -1485,6 +1505,10 @@ class ExecutePythonCodeView(APIView):
         for trusted users. Consider implementing proper sandboxing.
         """
         try:
+            if not custom_code_columns_enabled():
+                return None, {"reason": code_execution_disabled_message()}
+            if custom_code_paused():
+                return None, {"reason": PAUSED_MESSAGE}
             if contains_sql(code):
                 return "Raw SQL queries are not allowed in Python code.", {
                     "reason": "Raw SQL queries are not allowed in Python code."
@@ -1575,6 +1599,11 @@ class ExecutePythonCodeView(APIView):
             dataset = _request_dataset(request, dataset_id)
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
@@ -1688,7 +1717,9 @@ def _resolve_branch_tools(tools, dataset):
     ]
 
 
-class ConditionalColumnView(APIView):
+class ConditionalColumnView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    conditional_code_check = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -1998,6 +2029,11 @@ class ConditionalColumnView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            if code_refusal_applies("conditional", config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if operation_uses_code("conditional", config) and custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             config_error = conditional_api_config_error(config, dataset)
             if config_error:
                 return self._gm.bad_request(config_error)
@@ -2106,7 +2142,8 @@ class GetOperationConfigView(APIView):
             )
 
 
-class RerunOperationView(APIView):
+class RerunOperationView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     valid_operation_types = {
@@ -2363,6 +2400,19 @@ class RerunOperationView(APIView):
             ):
                 return self._gm.bad_request(HUB_MODEL_ID_MESSAGE)
 
+            conditional_config = (
+                effective_metadata.get("config")
+                if operation_type == "conditional"
+                else None
+            )
+            if code_refusal_applies(operation_type, conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code(operation_type, conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             if metadata:
                 column.metadata = effective_metadata
                 column.save(update_fields=["metadata"])
@@ -2569,6 +2619,10 @@ class RerunOperationView(APIView):
     def _rerun_python_code(self, column, metadata, dataset_id):
         """Rerun Python code execution operation"""
         try:
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
             # Extract configuration from metadata
             code = metadata.get("code")
             concurrency = metadata.get("concurrency", 5)
@@ -2608,6 +2662,14 @@ class RerunOperationView(APIView):
                 return self._gm.bad_request(
                     get_error_message("INVALID_CONDITIONAL_CONFIGURATION")
                 )
+
+            if code_refusal_applies("conditional", conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code("conditional", conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             # Trigger the async task
             conditional_column_async.delay(
@@ -3129,6 +3191,7 @@ def extract_json_async(
 def execute_python_code_async(
     code, dataset_id, concurrency, new_column_id, is_rerun=False
 ):
+    column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
@@ -3266,6 +3329,8 @@ def execute_python_code_async(
 def conditional_column_async(
     config, dataset_id, concurrency, new_column_id, is_rerun=False
 ):
+    if conditional_config_uses_code(config):
+        column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
@@ -3736,7 +3801,8 @@ def add_api_column_async(
     Column.objects.filter(id=new_column_id).update(status=column_status.value)
 
 
-class PreviewDatasetOperationView(APIView):
+class PreviewDatasetOperationView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -3789,6 +3855,17 @@ class PreviewDatasetOperationView(APIView):
                 api_error = vector_db_config_error(data.get("config", data))
             if api_error:
                 return self._gm.bad_request(api_error)
+
+            conditional_config = (
+                data.get("config") if operation_type == "conditional" else None
+            )
+            if code_refusal_applies(operation_type, conditional_config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if (
+                operation_uses_code(operation_type, conditional_config)
+                and custom_code_paused()
+            ):
+                return self._gm.bad_request(PAUSED_MESSAGE)
 
             # Execute preview
             preview_results = handler(

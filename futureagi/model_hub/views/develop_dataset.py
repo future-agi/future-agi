@@ -67,6 +67,10 @@ from agentic_eval.core.embeddings.embedding_manager import (
     model_manager,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.custom_code_pause import (
+    PAUSED_MESSAGE,
+    custom_code_paused,
+)
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
@@ -237,7 +241,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.serializers.eval_runner import UserEvalSerializer
 from model_hub.serializers.experiments import DerivedDatasetSerializer
-from model_hub.services import eval_template_audit
+from model_hub.services import column_code, eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -272,6 +276,7 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
+from model_hub.throttles import CodeColumnThrottle, PlatformFeatureLimited
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
@@ -340,6 +345,13 @@ from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
     dataset_add_refusal,
     dataset_row_limit_reached_response,
+)
+from model_hub.views.utils.disabled_code import (
+    code_execution_disabled_message,
+    code_refusal_applies,
+    conditional_config_uses_code,
+    custom_code_columns_enabled,
+    operation_uses_code,
 )
 from model_hub.views.utils.evals import process_eval_for_single_row
 from model_hub.views.utils.utils import (
@@ -12013,7 +12025,9 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
 
 
-class ExecutePythonCodeView(APIView):
+class ExecutePythonCodeView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    always_runs_code = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -12024,6 +12038,10 @@ class ExecutePythonCodeView(APIView):
         for trusted users. Consider implementing proper sandboxing.
         """
         try:
+            if not custom_code_columns_enabled():
+                return None, {"reason": code_execution_disabled_message()}
+            if custom_code_paused():
+                return None, {"reason": PAUSED_MESSAGE}
             if contains_sql(code):
                 return "Raw SQL queries are not allowed in Python code.", {
                     "reason": "Raw SQL queries are not allowed in Python code."
@@ -12091,6 +12109,11 @@ class ExecutePythonCodeView(APIView):
             if not all([code]):
                 return self._gm.bad_request(get_error_message("CODE_MISSING"))
 
+            if code_refusal_applies("execute_code"):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset_id, deleted=False
             ).exists():
@@ -12146,6 +12169,7 @@ class ExecutePythonCodeView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def execute_python_code_async(code, dataset_id, concurrency, new_column_id):
+    column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
@@ -12213,7 +12237,9 @@ def execute_python_code_async(code, dataset_id, concurrency, new_column_id):
     # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
 
 
-class ConditionalColumnView(APIView):
+class ConditionalColumnView(PlatformFeatureLimited, APIView):
+    platform_throttle = CodeColumnThrottle
+    conditional_code_check = True
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -12470,6 +12496,11 @@ class ConditionalColumnView(APIView):
 
             dataset = Dataset.objects.get(id=dataset_id)
 
+            if code_refusal_applies("conditional", config):
+                return self._gm.bad_request(code_execution_disabled_message())
+            if operation_uses_code("conditional", config) and custom_code_paused():
+                return self._gm.bad_request(PAUSED_MESSAGE)
+
             # Same branch checks as the dynamic_columns view.
             config_error = conditional_api_config_error(config, dataset)
             if config_error:
@@ -12529,6 +12560,8 @@ class ConditionalColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def conditional_column_async(config, dataset_id, concurrency, new_column_id):
+    if conditional_config_uses_code(config):
+        column_code.preflight_column_code()
     concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
