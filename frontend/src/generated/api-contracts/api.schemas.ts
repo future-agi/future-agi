@@ -4973,6 +4973,39 @@ export interface GatewayMCPResourceReadResponseApi {
   result: GatewayMCPResourceReadResultApi;
 }
 
+export type GatewayMCPServedToolIdentityApiPlatform =
+  (typeof GatewayMCPServedToolIdentityApiPlatform)[keyof typeof GatewayMCPServedToolIdentityApiPlatform];
+
+export const GatewayMCPServedToolIdentityApiPlatform = {
+  composio: "composio",
+  pipedream: "pipedream",
+  other: "other",
+} as const;
+
+export interface GatewayMCPServedToolIdentityApi {
+  platform: GatewayMCPServedToolIdentityApiPlatform;
+  toolkit_slug: string;
+  toolkit_name: string;
+  source?: string;
+}
+
+export interface GatewayMCPServedToolApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  upstream_name: string;
+  revision?: string;
+  quarantined: boolean;
+  identity: GatewayMCPServedToolIdentityApi;
+}
+
+export interface GatewayMCPServedToolsResponseApi {
+  status: boolean;
+  result: GatewayMCPServedToolApi[];
+}
+
 export type GatewayMCPStatusResultApiDeploymentProfile =
   (typeof GatewayMCPStatusResultApiDeploymentProfile)[keyof typeof GatewayMCPStatusResultApiDeploymentProfile];
 
@@ -92808,6 +92841,21 @@ export type AgentccGatewaysMcpAnalyticsListParams = {
   api_key_id?: string;
   user_id?: string;
   gateway_id?: string;
+};
+
+export type AgentccGatewaysMcpServedToolsParams = {
+  /**
+   * @maxLength 256
+   */
+  vs?: string;
+  /**
+   * @maxLength 256
+   */
+  key_id?: string;
+  /**
+   * @maxLength 256
+   */
+  server_id?: string;
 };
 
 export type AgentccGuardrailConfigsPiiEntitiesParams = {

@@ -13369,13 +13369,16 @@ class TestSilentAgentSkipsTheErrorLocalizer:
 @pytest.mark.api
 @pytest.mark.django_db
 class TestSilentTextRerunAndErroredAlkIngestion:
-    @pytest.mark.parametrize("rerun_mode", ["single", "bulk"])
+    @pytest.mark.parametrize("rerun_mode", ["single", "batched", "bulk"])
     def test_silent_text_rerun_clears_old_chat_messages_and_withholds_pass(
         self, auth_client, api_client, text_run_test, rerun_mode
     ):
         from simulate.models.chat_message import ChatMessageModel
         from simulate.models.test_execution import CallExecutionSnapshot
-        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.services.call_rerun import (
+            clear_call_for_rerun,
+            clear_calls_for_rerun,
+        )
         from simulate.services.run_results_v3 import call_outcome
         from simulate.utils.processing_outcomes import (
             HARNESS_VERDICT_WITHHELD_KEY,
@@ -13394,6 +13397,9 @@ class TestSilentTextRerunAndErroredAlkIngestion:
 
         if rerun_mode == "single":
             clear_call_for_rerun(call, clear_metadata=False)
+        elif rerun_mode == "batched":
+            # The hosted rerun and resume paths reset their calls together.
+            clear_calls_for_rerun([call], clear_metadata=False)
         else:
             view = TestExecutionRerunView()
             ok, failed = view._prepare_call_executions_for_rerun_bulk(
@@ -13417,7 +13423,7 @@ class TestSilentTextRerunAndErroredAlkIngestion:
                 "harness_evaluations": [{"name": "ride_booked", "passed": True}],
             },
         }
-        if rerun_mode == "single":
+        if rerun_mode in ("single", "batched"):
             resp = auth_client.patch(
                 f"{ALK_BASE}/call-executions/{call.id}/result/",
                 retry_payload,

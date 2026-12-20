@@ -867,12 +867,16 @@ def user_signup(request):
             }
         )
 
-    except Exception:
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - request boundary; any failure is a 400
+        # Exception type only, no traceback or message: database errors (for
+        # example a unique-constraint error from first_signup) can carry the
+        # submitted email address in their text.
+        logger.error(
             "Error during signup",
             reason="unexpected_error",
             status_code=status.HTTP_400_BAD_REQUEST,
             email_domain_kind=domain_kind,
+            error_type=type(exc).__name__,
         )
         return _gm.bad_request("An error occurred during signup.")
 
