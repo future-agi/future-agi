@@ -31,6 +31,9 @@ import {
 // 30 days, an indeterminate bar says "Sorting into <topic>…" with Show all
 // sessions.
 
+// The most units a topic-filtered list holds when the server names no cap.
+const MAX_LISTED = 10000;
+
 // The bar only reads the router once the address carries a topic, so the
 // lists draw as before everywhere else.
 export default function TopicFilterBar({ list = "sessions", filtered = true }) {
@@ -65,8 +68,11 @@ function Bar({ list, filtered }) {
   };
   // Trace lists traces, not sessions: its line says how many traces it
   // shows ("showing 16 traces"; "26+" while the list knows only a lower
-  // bound), and its tooltip words the 10,000 cap as sessions.
+  // bound), and its tooltip words its cap as sessions.
   const traces = list === "traces";
+  // How many of the topic's newest units the list holds: the server's own
+  // (Trace holds its newest 1,500), else the lists' 10,000.
+  const held = meta?.cap ?? MAX_LISTED;
   // A lower bound of 0 says nothing yet (a page that failed or is still
   // loading), so the line says nothing about the rows either.
   const atLeast = meta?.listedAtLeast > 0 ? meta.listedAtLeast : null;
@@ -81,8 +87,8 @@ function Bar({ list, filtered }) {
     meta &&
     Number.isFinite(meta.listed) &&
     Number.isFinite(meta.matched) &&
-    meta.listed < Math.min(meta.matched, meta.truncated ? 10000 : Infinity);
-  const cap = meta?.truncated ? 10000 : null;
+    meta.listed < Math.min(meta.matched, meta.truncated ? held : Infinity);
+  const cap = meta?.truncated ? held : null;
   let shownTip = "";
   if (meta && traces)
     shownTip = `${cap ? ` The list holds the traces of its newest ${formatCount(cap)} ${units}.` : ""}${traceRows ? ` ${traceRows} are shown.` : ""}`;

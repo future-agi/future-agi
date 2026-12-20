@@ -44,6 +44,14 @@ logger = structlog.get_logger(__name__)
 TOPIC_PARAM = "topic"
 # The most unit ids one filter carries (CONTRACT C1: "Newest 10,000 shown").
 MAX_IDS = 10000
+# The Trace lists' cap. Their bounded read classifies candidate traces
+# against the id set slice by slice, and its cost grows with the set: on the
+# demo data (about 180k sessions a week) a topic of up to 1,700 sessions
+# listed its first page at once, 2,300 on the second page, 3,800 on the
+# third, and 5,200 or more never within the read's deadline (every page
+# "degraded", then a 503). The list reads newest first, so the newest 1,500
+# units fill its first pages all the same; the meta says what it holds.
+TRACE_LIST_MAX_IDS = 1500
 # An empty topic matches nothing rather than everything.
 NIL_ID = "00000000-0000-0000-0000-000000000000"
 LENS_CHARS = 64
@@ -190,16 +198,23 @@ def _name(topic: Topic) -> str:
 
 
 def topic_filter_entries(
-    project_id: str, topic_param: str | None, unit: str, window
+    project_id: str,
+    topic_param: str | None,
+    unit: str,
+    window,
+    limit: int | None = None,
 ) -> tuple[list[dict], dict]:
     """``([], {})`` for an empty or unknown topic. Otherwise one id-list
-    filter (the topic's newest MAX_IDS units in the window, newest first;
-    a topic with none matches nothing) and ``{"topic_filter": {topic_id,
-    lens, name, matched, truncated, sorting, share, total_sorted,
-    unit_label}}``. A subtopic id filters to the subtopic."""
+    filter (the topic's newest ``limit`` units in the window, MAX_IDS by
+    default, newest first; a topic with none matches nothing) and
+    ``{"topic_filter": {topic_id, lens, name, matched, truncated, sorting,
+    share, total_sorted, unit_label}}``, with ``cap`` (how many units the
+    list holds) when the topic has more. A subtopic id filters to the
+    subtopic."""
     from tracer.models.topics import Topic
     from tracer.services.topics import store
 
+    limit = limit or MAX_IDS
     parsed = parse_topic_param(topic_param)
     if parsed is None:
         return [], {}
@@ -226,12 +241,12 @@ def topic_filter_entries(
         rows = list(
             in_topic.order_by("-started_at", "unit_id").values_list(
                 "unit_id", flat=True
-            )[: MAX_IDS + 1]
+            )[: limit + 1]
         )
-        ids, truncated = rows[:MAX_IDS], len(rows) > MAX_IDS
+        ids, truncated = rows[:limit], len(rows) > limit
     else:
         ids, truncated = store.unit_ids_for_topic(
-            project_id, lens, str(resolved.pk), window=window, limit=MAX_IDS
+            project_id, lens, str(resolved.pk), window=window, limit=limit
         )
     matched = in_topic.count()
     total_sorted = store.facts(project_id, unit=unit, window=window).count()
@@ -258,6 +273,7 @@ def topic_filter_entries(
             "share": round(matched / total_sorted, 4) if total_sorted else None,
             "total_sorted": total_sorted,
             "unit_label": _unit_label(project_id, unit),
+            **({"cap": limit} if truncated else {}),
             **({"slice": narrowing} if narrowing else {}),
         }
     }
@@ -345,7 +361,7 @@ def _topic_of(request, data) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _apply(request, project_from) -> dict:
+def _apply(request, project_from, limit: int | None = None) -> dict:
     """Appends the topic's id-list filter to the validated list query;
     returns the meta for the response ({} for none)."""
     data = getattr(request, "validated_query_data", None)
@@ -368,20 +384,22 @@ def _apply(request, project_from) -> dict:
     unit = getattr(config, "unit", None) or SESSIONS
     filters = list(data.get("filters") or [])
     entries, meta = topic_filter_entries(
-        str(project.pk), param, unit, window_from_filters(filters)
+        str(project.pk), param, unit, window_from_filters(filters), limit
     )
     if entries:
         data["filters"] = [*filters, *entries]
     return meta
 
 
-def apply_topic_filter(request, project_from) -> dict:
+def apply_topic_filter(request, project_from, limit: int | None = None) -> dict:
     """Reads the ``topic`` parameter and narrows the validated list query to
-    the topic's units; returns the meta for ``attach_topic_meta`` ({} for
-    none). Without a topic the query is left untouched. A failure leaves the
-    filters as they are: a topic never breaks the list."""
+    the topic's units (its newest ``limit``, MAX_IDS by default; the Trace
+    lists pass TRACE_LIST_MAX_IDS); returns the meta for
+    ``attach_topic_meta`` ({} for none). Without a topic the query is left
+    untouched. A failure leaves the filters as they are: a topic never
+    breaks the list."""
     try:
-        return _apply(request, project_from)
+        return _apply(request, project_from, limit)
     except Exception:  # noqa: BLE001 - a topic never breaks the list
         logger.exception("topics_list_filter_failed")
         return {}
