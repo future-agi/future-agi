@@ -270,7 +270,7 @@ def _api_key(row: Any, project_id: str) -> str | None:
 
 def _wait_for_api_slot(rate: int) -> None:
     """Process-wide limiter; dedicated worker must run one activity slot."""
-    global _API_NEXT_REQUEST_AT
+    global _API_NEXT_REQUEST_AT  # noqa: PLW0603 - one process-wide pacing slot by design
     with _API_RATE_LOCK:
         now = time.monotonic()
         delay = max(0.0, _API_NEXT_REQUEST_AT - now)
@@ -352,7 +352,7 @@ def _project_organization_id(project_id: str) -> str | None:
             .values_list("organization_id", flat=True)
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - logged; no org means no key (fail closed)
         _log_key_lookup_failure("project_org_lookup_failed", project_id=project_id)
         return None
     return str(org_id) if org_id else None
@@ -378,7 +378,7 @@ def _org_agent_api_key(agent_id: Any, org_id: str) -> str | None:
         if agent_def is None:
             return None
         return VapiRecordingService._api_key_from_agent_definition(agent_def)
-    except Exception:
+    except Exception:  # noqa: BLE001 - logged; a failed lookup gives no key
         _log_key_lookup_failure("org_agent_key_lookup_failed", agent_id=str(agent_id))
         return None
 
@@ -404,7 +404,7 @@ def _call_verified_in_org(call_id: str | None, org_id: str) -> bool:
             .only("id", "service_provider_call_id", "provider_call_data")
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - logged; unverified means no platform key
         _log_key_lookup_failure("verified_call_lookup_failed")
         return False
     return row is not None and VapiRecordingService._row_has_verified_vapi_call_id(
@@ -471,7 +471,7 @@ def _valid_direct_audio(response: Any) -> tuple[bytes, str] | None:
         return None
     try:
         ext = _detected_audio_extension(content)
-    except Exception:
+    except Exception:  # noqa: BLE001 - any detector failure means "not audio"
         return None
     return content, ext
 
@@ -546,7 +546,7 @@ def _download(
                 f"Direct URL response is not valid audio (content_type={content_type!r}, "
                 f"bytes={len(getattr(response, 'content', b'') or b'')})"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - kept and re-raised by the caller below
             direct_error = exc
 
     if not api_key:
@@ -830,7 +830,7 @@ def vapi_simulation_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillResult
                 continue
             try:
                 project_id = _project_id(row)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - counted as fatal for this row
                 out.fatal += len(artifacts)
                 out.errors.append(
                     f"{type(row).__name__}:{row.pk}: identity resolution: {type(exc).__name__}: {exc}"

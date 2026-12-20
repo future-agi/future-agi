@@ -144,7 +144,7 @@ class Command(BaseCommand):
             for workflow_id in started:
                 try:
                     cancel_workflow_sync(workflow_id)
-                except Exception as cancel_exc:
+                except Exception as cancel_exc:  # noqa: BLE001 - best-effort rollback; the start error is raised below
                     self.stderr.write(
                         self.style.WARNING(
                             f"Failed to cancel {workflow_id} after partial start: {cancel_exc}"
