@@ -458,7 +458,9 @@ def _launch_reproduce_chunks(
     for start in range(0, len(uncovered_unsettled), per_chunk):
         while next_idx in used_indices:
             next_idx += 1
-        pending_chunks.append((next_idx, uncovered_unsettled[start : start + per_chunk]))
+        pending_chunks.append(
+            (next_idx, uncovered_unsettled[start : start + per_chunk])
+        )
         used_indices.add(next_idx)
         next_idx += 1
 
