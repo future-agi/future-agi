@@ -61,7 +61,7 @@ const SAMPLE_SNAPSHOT = {
     faithfulness: {
       key: "faithfulness",
       label: "Faithfulness",
-      score: 0.80,
+      score: 0.8,
       pass_rate: 1.0,
       direction: "higher",
       count: 3,
@@ -69,7 +69,7 @@ const SAMPLE_SNAPSHOT = {
     format: {
       key: "format",
       label: "Format",
-      score: 0.90,
+      score: 0.9,
       pass_rate: 1.0,
       direction: "higher",
       count: 3,
@@ -80,16 +80,16 @@ const SAMPLE_SNAPSHOT = {
       example_id: "ex-1",
       status: "completed",
       scores: {
-        accuracy: { value: 0.90, passed: true, status: "assessed" },
-        faithfulness: { value: 0.80, passed: true, status: "assessed" },
+        accuracy: { value: 0.9, passed: true, status: "assessed" },
+        faithfulness: { value: 0.8, passed: true, status: "assessed" },
       },
     },
     {
       example_id: "ex-2",
       status: "completed",
       scores: {
-        accuracy: { value: 0.60, passed: false, status: "assessed" },
-        faithfulness: { value: 0.80, passed: true, status: "assessed" },
+        accuracy: { value: 0.6, passed: false, status: "assessed" },
+        faithfulness: { value: 0.8, passed: true, status: "assessed" },
       },
     },
     {
@@ -97,7 +97,7 @@ const SAMPLE_SNAPSHOT = {
       status: "completed",
       scores: {
         accuracy: { value: 0.95, passed: true, status: "assessed" },
-        faithfulness: { value: 0.80, passed: true, status: "assessed" },
+        faithfulness: { value: 0.8, passed: true, status: "assessed" },
       },
     },
   ],
@@ -138,7 +138,7 @@ const SAMPLE_DIFF = {
       metric_key: "faithfulness",
       label: "Faithfulness",
       direction: "higher",
-      baseline: 0.80,
+      baseline: 0.8,
       candidate: 0.89,
       delta: 0.09,
       status: "improved",
@@ -147,7 +147,7 @@ const SAMPLE_DIFF = {
       metric_key: "format",
       label: "Format",
       direction: "higher",
-      baseline: 0.90,
+      baseline: 0.9,
       candidate: 0.904,
       delta: 0.004,
       status: "within_noise",
@@ -159,7 +159,7 @@ const SAMPLE_DIFF = {
       baseline_status: "completed",
       candidate_status: "completed",
       baseline_scores: {
-        accuracy: { value: 0.90, passed: true, status: "assessed" },
+        accuracy: { value: 0.9, passed: true, status: "assessed" },
       },
       candidate_scores: {
         accuracy: { value: 0.42, passed: false, status: "assessed" },
@@ -174,7 +174,7 @@ const SAMPLE_DIFF = {
       baseline_status: "completed",
       candidate_status: "completed",
       baseline_scores: {
-        accuracy: { value: 0.60, passed: false, status: "assessed" },
+        accuracy: { value: 0.6, passed: false, status: "assessed" },
       },
       candidate_scores: {
         accuracy: { value: 0.92, passed: true, status: "assessed" },
@@ -234,8 +234,7 @@ beforeEach(() => {
       });
     }
     if (
-      url ===
-      `/model-hub/experiments/v2/${EXP_ID}/frozen-results/${SNAP_ID}/`
+      url === `/model-hub/experiments/v2/${EXP_ID}/frozen-results/${SNAP_ID}/`
     ) {
       const compareRunId = config?.params?.compare_run_id ?? null;
       return Promise.resolve({
@@ -280,9 +279,7 @@ describe("E753-6 FrozenResultsPanel", () => {
   it("freezes a snapshot with an optional label and renders the immutable SHA badge", async () => {
     renderPanel();
 
-    expect(
-      await screen.findByText(/No frozen snapshots yet/i),
-    ).toBeVisible();
+    expect(await screen.findByText(/No frozen snapshots yet/i)).toBeVisible();
 
     const labelInput = screen.getByLabelText(/Snapshot label/i);
     fireEvent.change(labelInput, { target: { value: "Release v1 baseline" } });
@@ -300,6 +297,27 @@ describe("E753-6 FrozenResultsPanel", () => {
     const badge = await screen.findByTestId("frozen-immutable-badge");
     expect(badge).toHaveTextContent(`Frozen · ${DIGEST.slice(0, 12)}`);
     expect(badge).toHaveTextContent(/2026-12-01/);
+  });
+
+  it("freezes a run by its id alone, without the live rows or metrics", async () => {
+    renderPanel({
+      liveRows: [
+        {
+          example_id: "ex-10",
+          results: { [RUN_BASE]: { status: "completed", scores: {} } },
+        },
+      ],
+      liveMetrics: { accuracy: { score: 0.9 } },
+    });
+
+    expect(await screen.findByText(/No frozen snapshots yet/i)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Freeze snapshot/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const [, body] = api.post.mock.calls[0];
+    expect(body.run_id).toBe(RUN_BASE);
+    expect(body).not.toHaveProperty("rows");
+    expect(body).not.toHaveProperty("metrics");
   });
 
   it("displays regression diff summary, per-metric delta chips, and toggles Regressions only", async () => {
@@ -374,9 +392,7 @@ describe("E753-6 FrozenResultsPanel", () => {
     storedSnapshots = [SAMPLE_SNAPSHOT];
     renderPanel({ readOnly: true });
 
-    expect(
-      await screen.findByTestId("frozen-immutable-badge"),
-    ).toBeVisible();
+    expect(await screen.findByTestId("frozen-immutable-badge")).toBeVisible();
     expect(
       screen.getByRole("button", { name: /Freeze snapshot/i }),
     ).toBeDisabled();

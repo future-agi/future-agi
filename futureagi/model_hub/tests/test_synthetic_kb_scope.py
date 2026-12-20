@@ -14,7 +14,7 @@ from rest_framework import status
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import DataTypeChoices, SourceChoices
+from model_hub.models.choices import DataTypeChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import (
     Cell,
     Column,
@@ -58,8 +58,12 @@ def knowledge_bases(organization, workspace, user):
     )
 
     def make(name, **fields):
+        # Indexed, so only the scope rule decides whether it can be used.
         return KnowledgeBaseFile.no_workspace_objects.create(
-            name=name, created_by="Test User", **fields
+            name=name,
+            created_by="Test User",
+            status=StatusType.COMPLETED.value,
+            **fields,
         )
 
     kbs = {

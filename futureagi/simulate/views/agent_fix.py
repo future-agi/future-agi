@@ -12,7 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -131,6 +131,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.async_views import AsyncAPIView
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
@@ -934,11 +935,30 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
     def brief(self, request, pk=None):
         return Response(engine_brief(self._fix_run).model_dump(mode="json"))
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the fix run's base source tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            )
+        },
+    )
     @action(detail=True, methods=["get"])
     def source(self, request, pk=None):
         body = agent_fix_engine.source_archive(self._fix_run)
         return HttpResponse(body, content_type="application/gzip")
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the submitted candidate tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            ),
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=True, methods=["get"])
     def submitted(self, request, pk=None):
         """The tree an outside attempt verifies, `source/`-rooted like ``source``."""

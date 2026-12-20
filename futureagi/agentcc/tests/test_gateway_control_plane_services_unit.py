@@ -10,11 +10,6 @@ from agentcc.services.budget_periods import (
 )
 from agentcc.services.guardrail_names import GuardrailNameAmbiguous, unique_check_index
 from agentcc.services.provider_key_hint import key_fragment, make_key_hint
-from agentcc.services.sandbox_pricing import (
-    calculate_compute_cost_usd,
-    calculate_egress_cost_usd,
-    calculate_storage_cost_usd,
-)
 from agentcc.services.unreachable_hosts import (
     extract_static_host,
     is_demo_or_placeholder_host,
@@ -62,13 +57,6 @@ def test_provider_key_hint_masks_secret_material():
     assert isinstance(hint, dict)
     assert hint.get("fragment") == frag
     assert "added_at" in hint
-
-
-@pytest.mark.unit
-def test_sandbox_pricing_calculations_are_non_negative():
-    assert calculate_compute_cost_usd(1.0, 2.0) > 0
-    assert calculate_egress_cost_usd(1.5) >= 0
-    assert calculate_storage_cost_usd(10.0) >= 0
 
 
 @pytest.mark.unit

@@ -38,7 +38,7 @@ export function isRouteRefusedByGateway(err) {
 
 /**
  * Capabilities whose routes are outside the embedded gateway's console route
- * manifest (OME-1823). They are opt-in: a control for one is offered only when
+ * manifest. They are opt-in: a control for one is offered only when
  * the server's caps reply explicitly reports it supported (`caps.pty === true`,
  * or the same key set to true under `caps.features` / `caps.routes`). Missing,
  * unknown, or any explicit `false` means not supported, so the console never

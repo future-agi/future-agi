@@ -458,9 +458,12 @@ READERS = {
     ("insights.py", "InsightConfig", "observe_project_configs"),
     # The launch's taxonomy reset, of the config it found through that one.
     ("insights.py", "InsightConfig", "InsightRunCreateView.post"),
-    # Reports of a config already found through the pair.
+    # Reports of a config already found through the pair or observe_project_configs.
+    ("insights.py", "InsightRun", "_config_list"),
     ("insights.py", "InsightRun", "InsightConfigDetailView.delete"),
     ("insights.py", "InsightRun", "InsightRunDetailView.get"),
+    # Hub bridge lookup: workspace-scoped and excludes simulation runs (test_execution__isnull=True).
+    ("insights_bridge.py", "InsightRun", "_readable_run"),
     # A run's views: writes, and the delete of a config found through the pair.
     ("run_insights.py", "InsightConfig", "RunInsightConfigsView.post"),
     ("run_insights.py", "InsightConfig", "RunInsightRunsView.post"),

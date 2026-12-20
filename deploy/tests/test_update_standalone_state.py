@@ -21,7 +21,7 @@ from deploy.update import standalone_state as state
 from deploy.update import docker_host as host
 from deploy.update.compatibility import topology_profile
 from deploy.update.discovery import DiscoveredRelease
-from deploy.update.envfile import read_env, render_changes
+from deploy.update.envfile import Literal, read_env, render_changes
 from deploy.update.install import Installation
 from deploy.update.manifest import manifest_hash, canonical_json
 from deploy.update.orchestrator import GuardRefused, fingerprints
@@ -1204,6 +1204,52 @@ class RendererTests(unittest.TestCase):
         self.inst.environ.pop("FUTURE_AGI_VERSION")
         self.inst.env_overlay["SECRET"] = "changed"
         with self.assertRaises(GuardRefused): state.fingerprint_for_env(self.inst, self.raw)
+
+    # An automatic run's env commit writes the pins together with the API
+    # secret pepper rotation and the code-executor token (envfile.Literal,
+    # single-quoted). Before the renderer accepted declared extras, the
+    # before_env_commit prediction refused them (configuration_changed) and
+    # every real install without its own pepper failed before rollout.
+    EXTRAS = {
+        "FI_API_SECRET_PEPPER": Literal("rotated-pepper-0123456789abcdef0123456789abcdef"),
+        "FI_API_SECRET_PEPPERS_RETIRED": Literal("local-dev-only-api-secret-pepper-replace-me"),
+        "CODE_EXECUTOR_API_TOKEN": Literal("generated-token-0123456789abcdef"),
+    }
+
+    def _commit_bytes(self, extras):
+        return render_changes(self.raw.decode(), {"FUTURE_AGI_VERSION": "v1.52.0", **extras}).encode()
+
+    def test_declared_commit_extras_predict_the_committed_model(self):
+        future = self._commit_bytes(self.EXTRAS)
+        # The pin-only renderer refuses the pepper/token commit (the regression).
+        with self.assertRaises(GuardRefused):
+            state.fingerprint_for_env(self.inst, future)
+        # Current bytes with the same declared extras still reproduce the current model.
+        self.assertEqual(state.fingerprint_for_env(self.inst, self.raw, extra_env_changes=self.EXTRAS),
+                         fingerprints(self.inst)[0])
+        expected = state.fingerprint_for_env(self.inst, future, extra_env_changes=self.EXTRAS)
+        self.assertEqual(self.inst.env_file.read_bytes(), self.raw)
+        self.inst.env_file.write_bytes(future)
+        self.inst.reload_env()
+        self.assertEqual(expected, fingerprints(self.inst)[0])
+
+    def test_declared_extras_never_admit_other_changes(self):
+        future = self._commit_bytes(self.EXTRAS)
+        other_value = dict(self.EXTRAS, FI_API_SECRET_PEPPER=Literal("another-pepper-0123456789abcdef0123456789"))
+        undeclared = {k: v for k, v in self.EXTRAS.items() if k != "CODE_EXECUTOR_API_TOKEN"}
+        cases = (
+            (future, other_value),                                   # not the declared value
+            (future, undeclared),                                    # a non-pin change nobody declared
+            (future.replace(b"SECRET=kept", b"SECRET=changed"), self.EXTRAS),  # unrelated key
+            (self._commit_bytes({k: str(v) for k, v in self.EXTRAS.items()}), self.EXTRAS),  # not the commit's quoting
+            (future, dict(self.EXTRAS, FUTURE_AGI_VERSION="v1.52.0")),  # a pin is never an extra
+        )
+        for raw, extras in cases:
+            with self.subTest(extras=sorted(extras)), self.assertRaises(GuardRefused):
+                state.fingerprint_for_env(self.inst, raw, extra_env_changes=extras)
+        self.inst.environ["FI_API_SECRET_PEPPER"] = "exported"
+        with self.assertRaises(GuardRefused):
+            state.fingerprint_for_env(self.inst, future, extra_env_changes=self.EXTRAS)
 
     def test_current_reconstruction_must_match_real_model(self):
         self.render_patch.stop()

@@ -217,6 +217,21 @@ describe("BuildEnvironmentDialog", () => {
     expect(screen.queryByTestId("build-env-reason")).toBeNull();
   });
 
+  it("does not double the environment suffix when the agent name already ends with environment", () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    renderDialog(vi.fn(), { ...AGENT, name: "Support environment" });
+
+    expect(screen.getByDisplayValue("Support environment")).toBeInTheDocument();
+    expect(
+      screen.queryByDisplayValue("Support environment environment"),
+    ).toBeNull();
+  });
+
   it("shows compact loading preflight card while checking", () => {
     preflight.current = { isLoading: true };
     renderDialog();

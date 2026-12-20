@@ -666,6 +666,10 @@ class CallExecution(BaseModel):
         self.call_metadata.pop("eval_dispatch_failed", None)
         self.call_metadata.pop("processing_skipped", None)
         self.call_metadata.pop("processing_skip_reason", None)
+        self.call_metadata.pop("eval_only_rerun_id", None)
+        self.call_metadata.pop("eval_only_prior_status", None)
+        self.call_metadata.pop("eval_only_staged_at", None)
+        self.call_metadata.pop("system_engine_costs_verified", None)
 
         if save:
             self.save()

@@ -11,15 +11,25 @@ from unittest import mock
 
 import pytest
 
+_SHARED_ENGINES: dict = {}
+
 
 @pytest.fixture(autouse=True)
-def _reset_engines():
+def _reset_engines(request):
     """Reset module-level singletons between tests."""
     from tracer.utils import pii_scrubber
 
     pii_scrubber._analyzer = None
     pii_scrubber._anonymizer = None
     pii_scrubber._INIT_FAILED = False
+    # Build the engines once per process (each build loads the spaCy model
+    # again); the init-latch tests build their own.
+    if request.cls is not TestEnsureEnginesLatch:
+        if not _SHARED_ENGINES and pii_scrubber._ensure_engines():
+            _SHARED_ENGINES.update(a=pii_scrubber._analyzer, n=pii_scrubber._anonymizer)
+        pii_scrubber._analyzer = _SHARED_ENGINES.get("a")
+        pii_scrubber._anonymizer = _SHARED_ENGINES.get("n")
+        pii_scrubber._INIT_FAILED = False
     yield
     pii_scrubber._analyzer = None
     pii_scrubber._anonymizer = None
@@ -161,10 +171,13 @@ class TestScrubPiiInString:
 
         pii_scrubber._ensure_engines()
         original_analyze = pii_scrubber._analyzer.analyze
+        # The engines are shared across tests: always restore.
         pii_scrubber._analyzer.analyze = mock.Mock(side_effect=RuntimeError("boom"))
-        result = scrub_pii_in_string("test@example.com")
+        try:
+            result = scrub_pii_in_string("test@example.com")
+        finally:
+            pii_scrubber._analyzer.analyze = original_analyze
         assert result == "test@example.com"
-        pii_scrubber._analyzer.analyze = original_analyze
 
 
 # ---------------------------------------------------------------------------

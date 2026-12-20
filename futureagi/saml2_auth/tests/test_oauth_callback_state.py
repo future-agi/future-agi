@@ -31,7 +31,9 @@ from accounts import gcp_marketplace_utils as marketplace
 from accounts.models.auth_token import AuthToken
 from accounts.models.gcp_marketplace import GCPMarketplaceAccount
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE, WorkEmailRequired
 from saml2_auth import google_oauth, oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
 from saml2_auth.oauth_state import (
@@ -50,6 +52,7 @@ GOOGLE_HOST = "google.provider.invalid"
 GITHUB_HOST = "github.provider.invalid"
 GITHUB_API = "https://api.github.provider.invalid"
 MICROSOFT_HOST = "microsoft.provider.invalid"
+MICROSOFT_GRAPH = "https://graph.provider.invalid"
 GOOGLE_KEYS_URL = "https://keys.google.provider.invalid/certs"
 MICROSOFT_KEYS_URL = "https://keys.microsoft.provider.invalid/keys"
 KID = "synthetic-state-key"
@@ -193,6 +196,15 @@ class _Providers:
                 200,
                 [{"email": self.email, "primary": True, "verified": True}],
             )
+        if url == f"{MICROSOFT_GRAPH}/me":
+            return _Reply(
+                200,
+                {
+                    "mail": self.email,
+                    "userPrincipalName": self.email,
+                    "displayName": "Synthetic Microsoft",
+                },
+            )
         return _Reply(404, {})
 
 
@@ -211,7 +223,7 @@ def providers(signing_key, settings, monkeypatch):
     monkeypatch.setattr(views, "GITHUB_API_ENDPOINT", GITHUB_API)
     monkeypatch.setattr(views, "MICROSOFT_OAUTH_URL", f"https://{MICROSOFT_HOST}")
     monkeypatch.setattr(views, "MICROSOFT_CLIENT_ID", MICROSOFT_CLIENT)
-    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", "https://graph.provider.invalid")
+    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", MICROSOFT_GRAPH)
     settings.GOOGLE_OAUTH_JWKS_URL = GOOGLE_KEYS_URL
     settings.MICROSOFT_OAUTH_JWKS_URL = MICROSOFT_KEYS_URL
     cache.clear()
@@ -260,7 +272,9 @@ def _callback(client, provider, state):
 
 def _signed_in(response):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert "denied" not in query
     assert query["sso_code"]
     assert "sso_token" not in query
@@ -293,6 +307,8 @@ def _counts():
         AuthToken.objects.count(),
         User.objects.count(),
         MicrosoftIdentityLink.objects.count(),
+        Organization.objects.count(),
+        OrganizationMembership.objects.count(),
     )
 
 
@@ -1047,3 +1063,93 @@ def test_microsoft_id_token_must_carry_the_sign_in_nonce(providers, owner, nonce
         assert _counts() == counts
     # The nonce is in the ID token, so it is checked after the code exchange.
     assert len(providers.token_exchanges()) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize("failing_step", ["encrypt", "cache"])
+def test_oauth_token_issue_rolls_back_on_encrypt_or_cache_failure(
+    providers, owner, monkeypatch, provider, failing_step
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    before_active = AuthToken.objects.filter(is_active=True).count()
+
+    if failing_step == "encrypt":
+        monkeypatch.setattr(
+            views,
+            "generate_encrypted_message",
+            lambda _payload: (_ for _ in ()).throw(RuntimeError("encrypt boom")),
+        )
+    else:
+        real_set = views.cache.set
+
+        def fail_token_cache(key, *args, **kwargs):
+            if str(key).startswith("access_token_"):
+                raise RuntimeError("cache boom")
+            return real_set(key, *args, **kwargs)
+
+        monkeypatch.setattr(views.cache, "set", fail_token_cache)
+
+    response = _callback(client, provider, query["state"])
+    assert response.status_code == 302
+    redirect_query = parse_qs(urlparse(response["Location"]).query)
+    assert redirect_query["denied"] == ["true"]
+    assert "sso_code" not in redirect_query
+    assert AuthToken.objects.filter(is_active=True).count() == before_active
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_error_with_code_is_refused_and_consumes_state_across_all_providers(
+    providers, owner, provider
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    counts = _counts()
+
+    response = client.get(
+        reverse(CALLBACKS[provider]),
+        {"error": "access_denied", "code": CODE, "state": query["state"]},
+    )
+    assert response.status_code == 302
+    assert parse_qs(urlparse(response["Location"]).query)["denied"] == ["true"]
+    assert len(providers.token_exchanges()) == 0
+    assert _counts() == counts
+
+    # State was consumed by the refused error-with-code callback.
+    replay = _callback(client, provider, query["state"])
+    assert replay.status_code == 302
+    assert parse_qs(urlparse(replay["Location"]).query)["denied"] == ["true"]
+    assert len(providers.token_exchanges()) == 0
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_work_email_required_uses_fixed_message_and_reason_code(
+    providers, monkeypatch, provider
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    counts = _counts()
+
+    def raise_work_email(*_args, **_kwargs):
+        raise WorkEmailRequired("synthetic")
+
+    if provider == "microsoft":
+        monkeypatch.setattr(views, "first_signup", raise_work_email)
+        providers.email = "new-ms-user@example.test"
+    else:
+        monkeypatch.setattr(views, "resolve_sso_user", raise_work_email)
+
+    response = _callback(client, provider, query["state"])
+    assert response.status_code == 302
+    redirect_query = parse_qs(urlparse(response["Location"]).query)
+    assert redirect_query["denied"] == ["true"]
+    assert (
+        urlsafe_base64_decode(redirect_query["reason"][0])
+        == WORK_EMAIL_REQUIRED_MESSAGE.encode()
+    )
+    assert redirect_query["reason_code"] == ["work_email_required"]
+    assert _counts() == counts

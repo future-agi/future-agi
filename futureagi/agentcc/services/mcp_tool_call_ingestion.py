@@ -501,7 +501,9 @@ def _row(event_id, organization, record):
         error_class=_text(record.get("error_class"), 32),
         error_origin=_text(record.get("error_origin"), 16),
         error_code=_text(record.get("error_code"), 64),
-        error_message=_error_message(record.get("error_message")),
+        error_message=(
+            _error_message(record.get("error_message")) if full_content else ""
+        ),
         approval_id=approval_id,
         guardrail=_dict_or_none(record.get("guardrail")),
         latency_ms=_non_negative_int(record.get("latency_ms")),
@@ -613,6 +615,7 @@ def _approval_reference(value):
 
 
 def _error_message(value):
+    """Upstream error text cut to the column; callers keep it only in full mode."""
     text = _text(value, None)
     return text[:512]
 

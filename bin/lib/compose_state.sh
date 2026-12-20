@@ -34,7 +34,7 @@ compose_service_is_sender() { # SERVICE
   case "$1" in
     app | backend | worker | worker-*) return 0 ;;
     postgres-schema-bootstrap | clickhouse-native-bootstrap | clickhouse-cdc-bootstrap) return 0 ;;
-    metrics-schema-bootstrap | peerdb-temporal-init | peerdb-init) return 0 ;;
+    metrics-schema-bootstrap | peerdb-temporal-init | peerdb-init | post-rollout-reconcile) return 0 ;;
   esac
   return 1
 }

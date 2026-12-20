@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from accounts.views.audit_log_views import OrganizationAuditLogListAPIView
 from accounts.views.aws_marketplace import (
+    AWSOnboardingExchangeView,
     aws_marketplace_claim_launch,
     aws_marketplace_launch_software,
     aws_marketplace_signup,
@@ -56,7 +57,16 @@ from accounts.views.signup import (
     user_signup,
 )
 from accounts.views.sos import SosRedeemView
+from accounts.views.step_up import (
+    StepUpPasskeyOptionsView,
+    StepUpPasskeyVerifyView,
+    StepUpPasswordView,
+    StepUpSSOCallbackView,
+    StepUpSSOStartView,
+    StepUpStatusView,
+)
 from accounts.views.two_factor_views import (
+    OrgTwoFactorAffectedKeysView,
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
     RecoveryCodesView,
@@ -76,6 +86,7 @@ from accounts.views.user import (
     get_user_info,
     user_onboarding,
 )
+from accounts.views.waitlist import waitlist_post_view, waitlist_status_view
 from accounts.views.webauthn_views import (
     PasskeyAuthenticateOptionsView,
     PasskeyAuthenticateVerifyView,
@@ -152,6 +163,8 @@ user_urls = [
     path("user-info/", get_user_info, name="user-info"),
     path("first-checks/", FirstChecksView.as_view(), name="first-checks"),
     path("onboarding/", user_onboarding, name="user-onboarding"),
+    path("waitlist/", waitlist_status_view, name="waitlist"),
+    path("waitlist/post/", waitlist_post_view, name="waitlist-post"),
     path(
         "me/timezone/",
         __import__(
@@ -329,6 +342,11 @@ aws_marketplace_urls = [
         name="aws-marketplace-verify-token",
     ),
     path(
+        "aws-marketplace/onboarding-exchange/",
+        AWSOnboardingExchangeView.as_view(),
+        name="aws-marketplace-onboarding-exchange",
+    ),
+    path(
         "aws-marketplace/signup/", aws_marketplace_signup, name="aws-marketplace-signup"
     ),
     path(
@@ -365,6 +383,29 @@ config_urls = [
 
 # 2FA Management
 two_factor_urls = [
+    path("step-up/status/", StepUpStatusView.as_view(), name="step_up_status"),
+    path("step-up/password/", StepUpPasswordView.as_view(), name="step_up_password"),
+    path(
+        "step-up/passkey/options/",
+        StepUpPasskeyOptionsView.as_view(),
+        name="step_up_passkey_options",
+    ),
+    path(
+        "step-up/passkey/",
+        StepUpPasskeyVerifyView.as_view(),
+        name="step_up_passkey",
+    ),
+    path(
+        "step-up/passkey/verify/",
+        StepUpPasskeyVerifyView.as_view(),
+        name="step_up_passkey_verify",
+    ),
+    path("step-up/sso/start/", StepUpSSOStartView.as_view(), name="step_up_sso_start"),
+    path(
+        "step-up/sso/callback/",
+        StepUpSSOCallbackView.as_view(),
+        name="step_up_sso_callback",
+    ),
     path("2fa/status/", TwoFactorStatusView.as_view(), name="2fa_status"),
     path("2fa/totp/setup/", TOTPSetupView.as_view(), name="2fa_totp_setup"),
     path("2fa/totp/confirm/", TOTPConfirmView.as_view(), name="2fa_totp_confirm"),
@@ -429,6 +470,11 @@ org_2fa_urls = [
         "organization/2fa-policy/",
         OrgTwoFactorPolicyView.as_view(),
         name="org_2fa_policy",
+    ),
+    path(
+        "organization/2fa-policy/affected-keys/",
+        OrgTwoFactorAffectedKeysView.as_view(),
+        name="org_2fa_affected_keys",
     ),
 ]
 

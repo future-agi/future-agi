@@ -1601,6 +1601,33 @@ class TestAddExperimentEvalView:
             source_id=str(experiment.id),
         )
         assert metric.config["reason_column"] is True
+        assert "description" not in metric.config
+
+    def test_add_experiment_eval_does_not_store_a_blank_description(
+        self, auth_client, experiment, experiment_dataset, eval_template
+    ):
+        """Non-dataset saves that omit the note must not gain a description key."""
+        payload = {
+            "name": "experiment-eval-no-note",
+            "template_id": str(eval_template.id),
+            "config": {"mapping": {"output": "output_column"}},
+        }
+
+        with patch("model_hub.views.experiments.ExperimentRunner") as mock_runner:
+            mock_runner.return_value = MagicMock()
+            response = auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/add-eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(
+            name="experiment-eval-no-note",
+            template=eval_template,
+            source_id=str(experiment.id),
+        )
+        assert "description" not in metric.config
 
     def test_add_experiment_eval_missing_name(
         self, auth_client, experiment, experiment_dataset, eval_template
@@ -1971,6 +1998,54 @@ class TestAddExperimentEvalView:
         assert not UserEvalMetric.objects.filter(
             name="saved-tmpl-missing-key-eval", source_id=str(exp.id)
         ).exists()
+
+    def test_add_experiment_eval_translates_source_column_to_snapshot_column(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 4",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_col = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 4",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=snapshot_col,
+            status=StatusType.COMPLETED.value,
+        )
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "translated-col-eval",
+                    "template_id": str(eval_template.id),
+                    "config": {
+                        "mapping": {"output": str(output_column.id)},
+                        "params": {"min_words": 1, "max_words": 25},
+                    },
+                },
+                format="json",
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="translated-col-eval", source_id=str(exp.id)
+        )
+        assert metric.config["mapping"]["output"] == str(snapshot_col.id)
 
 
 @pytest.fixture

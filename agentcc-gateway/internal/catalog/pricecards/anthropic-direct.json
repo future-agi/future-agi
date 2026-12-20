@@ -4,7 +4,7 @@
   "upstream_fee_bps": 0,
   "as_of": "2026-12-10",
   "source_url": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
-  "notes": "Public price verification refreshed 2026-12-10: sixteen exact first-party model IDs (including claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2, and claude-mythos-5/5-1/5-2) have all four token rates confirmed against Anthropic pricing and first-party endpoint feeds; see each row's price_certified and price_certification. The dated claude-opus-4-6-20260205 and claude-opus-4-7-20260416 IDs remain price_certified: false and are excluded from managed endpoints by sources.PriceCard.Snapshot even while the card is fresh. Certification scope is standard global Messages inference within context_length, with cache_write meaning 5-minute writes; it does not cover 1-hour writes, Batch API, fast mode, US-only inference premiums, server-tool fees or fallback repricing. Sonnet 4.5 remains capped at 200000 tokens; no higher-context tier is represented. Prices remain decimal strings in USD/token. Public-price certification does not confirm availability, account data terms, resale rights or gateway usage settlement. Record resale_terms_ref and set data_collection and zdr from account terms separately. Until then data_collection remains unknown, so a managed request under the default data_collection=deny never selects this direct card.",
+  "notes": "Public price verification refreshed 2026-12-10: thirteen exact first-party model IDs (including claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5 and claude-fable-5-2) have all four token rates confirmed against Anthropic pricing and first-party endpoint feeds; see each row's price_certified and price_certification. The dated claude-opus-4-6-20260205 and claude-opus-4-7-20260416 IDs remain price_certified: false and are excluded from managed endpoints by sources.PriceCard.Snapshot even while the card is fresh. Certification scope is standard global Messages inference within context_length, with cache_write meaning 5-minute writes; it does not cover 1-hour writes, Batch API, fast mode, US-only inference premiums, server-tool fees or fallback repricing. Sonnet 4.5 remains capped at 200000 tokens; no higher-context tier is represented. claude-mythos-5, claude-mythos-5-1 and claude-mythos-5-2 are price_certified: false because no rate source was recorded (their tuples equal the Fable rows); they are held out of managed endpoints until verified. claude-haiku-5-5 is capped at context_length 100000 because no long-context (>100K prompt) rate is certified, so long prompts are never billed at the short-context rate. Prices remain decimal strings in USD/token. Public-price certification does not confirm availability, account data terms, resale rights or gateway usage settlement. Record resale_terms_ref and set data_collection and zdr from account terms separately. Until then data_collection remains unknown, so a managed request under the default data_collection=deny never selects this direct card.",
   "models": [
     {
       "id": "claude-haiku-4-5-20251001",
@@ -393,7 +393,7 @@
     {
       "id": "claude-haiku-5-5",
       "canonical": "anthropic/claude-haiku-5.5",
-      "context_length": 1000000,
+      "context_length": 100000,
       "max_output": 128000,
       "prices": {
         "prompt": "0.0000001",
@@ -422,7 +422,8 @@
       "price_certification": {
         "source_url": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
         "verified_on": "2026-12-10",
-        "scope": "standard-global-5m-cache"
+        "scope": "standard-global-5m-cache",
+        "note": "long-context (>100K prompt) rate not certified; managed endpoint limited to 100K"
       }
     },
     {
@@ -558,11 +559,9 @@
         "input": ["text", "image", "file"],
         "output": ["text"]
       },
-      "price_certified": true,
+      "price_certified": false,
       "price_certification": {
-        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
-        "verified_on": "2026-12-10",
-        "scope": "standard-global-5m-cache"
+        "note": "rate source not recorded; held out of managed endpoints until verified"
       }
     },
     {
@@ -593,11 +592,9 @@
         "input": ["text", "image", "file"],
         "output": ["text"]
       },
-      "price_certified": true,
+      "price_certified": false,
       "price_certification": {
-        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
-        "verified_on": "2026-12-10",
-        "scope": "standard-global-5m-cache"
+        "note": "rate source not recorded; held out of managed endpoints until verified"
       }
     },
     {
@@ -628,11 +625,9 @@
         "input": ["text", "image", "file"],
         "output": ["text"]
       },
-      "price_certified": true,
+      "price_certified": false,
       "price_certification": {
-        "source_url": "https://platform.claude.com/docs/en/about-claude/pricing#model-pricing",
-        "verified_on": "2026-12-10",
-        "scope": "standard-global-5m-cache"
+        "note": "rate source not recorded; held out of managed endpoints until verified"
       }
     }
   ]

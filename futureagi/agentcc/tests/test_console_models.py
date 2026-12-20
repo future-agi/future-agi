@@ -499,3 +499,42 @@ def test_list_console_models_exercises_real_org_settings_with_org_config_row():
 
     assert result["sources"]["managed"]["enabled"] is False
     assert [r["model"] for r in result["models"]] == ["gpt-6.2-sol", "gpt-5.4-mini"]
+
+
+def test_known_provider_names_preserves_deepseek_and_unions_validation_set():
+    from agentcc.services import console_models, provider_validation
+
+    known = console_models._known_provider_names()
+    assert "deepseek" in known
+    assert console_models._provider_label("deepseek") == "deepseek"
+    assert provider_validation.KNOWN_PROVIDER_NAMES <= known
+    assert console_models.KNOWN_PROVIDER_NAMES <= known
+    assert "deepseek" not in provider_validation.KNOWN_PROVIDER_NAMES
+
+    org = SimpleNamespace(id="org-deepseek")
+    mock_client = MagicMock()
+    mock_client.get_org_credits.return_value = {
+        "balance_usd": 0,
+        "markup_percent": 0,
+    }
+    mock_client.get_catalog.return_value = {"available": False, "models": []}
+    with (
+        patch(
+            "agentcc.services.console_models._org_settings",
+            return_value=(False, {}),
+        ),
+        patch(
+            "agentcc.services.console_models.get_gateway_client",
+            return_value=mock_client,
+        ),
+        patch(
+            "agentcc.services.console_models._usable_org_providers",
+            return_value=({"deepseek": ["deepseek-chat"]}, {}),
+        ),
+        patch("agentcc.services.console_models.cache.get", return_value=None),
+        patch("agentcc.services.console_models.cache.set"),
+    ):
+        result = list_console_models(org)
+
+    assert result["sources"]["byok"]["providers"] == ["deepseek"]
+    assert [r["provider"] for r in result["models"]] == ["deepseek"]

@@ -78,7 +78,19 @@ const TabPill = ({
 }) => {
   const pill = (
     <Box
+      // A view tab: reachable and operable from the keyboard, and the
+      // selected state names the active one.
+      role="tab"
+      tabIndex={0}
+      aria-selected={!!isActive}
       onClick={onClick}
+      onKeyDown={(e) => {
+        // Only a key aimed at the pill itself, not at something inside it.
+        if (e.target !== e.currentTarget) return;
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onClick?.();
+      }}
       sx={{
         display: "inline-flex",
         alignItems: "center",
@@ -276,87 +288,99 @@ const DrawerToolbar = ({
           [phone]: { flex: "1 1 auto", maxWidth: "100%" },
         }}
       >
-        {/* Default tabs — pinned, not draggable */}
+        {/* The view tabs, pinned and custom, form one tab list */}
         <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            flexShrink: 0,
-          }}
-        >
-          {defaultTabs.map((tab) => (
-            <TabPill
-              key={tab.id}
-              label={tab.label}
-              icon={tab.icon}
-              isActive={(activeTabId || "trace") === tab.id}
-              isDefault={tab.isDefault}
-              onClick={() => onTabChange?.(tab.id)}
-              tooltip={readOnly ? readOnlyTabTooltip : undefined}
-            />
-          ))}
-        </Box>
-
-        {/* Custom tabs — horizontally scrollable, draggable to reorder */}
-        <Box
+          role="tablist"
+          aria-label="Views"
           sx={{
             display: "flex",
             alignItems: "center",
             flex: 1,
             minWidth: 0,
-            overflowX: "auto",
-            overflowY: "hidden",
-            scrollbarWidth: "thin",
-            "&::-webkit-scrollbar": { height: 6 },
-            "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
-            "&::-webkit-scrollbar-thumb": {
-              bgcolor: "divider",
-              borderRadius: 3,
-            },
-            "&::-webkit-scrollbar-thumb:hover": {
-              bgcolor: "text.disabled",
-            },
           }}
         >
-          {onReorderTabs ? (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={handleDragEnd}
-            >
-              <SortableContext
-                items={sortableIds}
-                strategy={horizontalListSortingStrategy}
-              >
-                {customTabs.map((tab) => (
-                  <SortableTabPill
-                    key={tab.id}
-                    tab={tab}
-                    label={tab.label}
-                    icon={tab.icon}
-                    isActive={(activeTabId || "trace") === tab.id}
-                    isDefault={false}
-                    onClick={() => onTabChange?.(tab.id)}
-                    onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
-                    tooltip={readOnly ? readOnlyTabTooltip : undefined}
-                  />
-                ))}
-              </SortableContext>
-            </DndContext>
-          ) : (
-            customTabs.map((tab) => (
+          {/* Default tabs — pinned, not draggable */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flexShrink: 0,
+            }}
+          >
+            {defaultTabs.map((tab) => (
               <TabPill
                 key={tab.id}
                 label={tab.label}
                 icon={tab.icon}
                 isActive={(activeTabId || "trace") === tab.id}
-                isDefault={false}
+                isDefault={tab.isDefault}
                 onClick={() => onTabChange?.(tab.id)}
-                onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
                 tooltip={readOnly ? readOnlyTabTooltip : undefined}
               />
-            ))
-          )}
+            ))}
+          </Box>
+
+          {/* Custom tabs — horizontally scrollable, draggable to reorder */}
+          <Box
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              flex: 1,
+              minWidth: 0,
+              overflowX: "auto",
+              overflowY: "hidden",
+              scrollbarWidth: "thin",
+              "&::-webkit-scrollbar": { height: 6 },
+              "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
+              "&::-webkit-scrollbar-thumb": {
+                bgcolor: "divider",
+                borderRadius: 3,
+              },
+              "&::-webkit-scrollbar-thumb:hover": {
+                bgcolor: "text.disabled",
+              },
+            }}
+          >
+            {onReorderTabs ? (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEnd}
+              >
+                <SortableContext
+                  items={sortableIds}
+                  strategy={horizontalListSortingStrategy}
+                >
+                  {customTabs.map((tab) => (
+                    <SortableTabPill
+                      key={tab.id}
+                      tab={tab}
+                      label={tab.label}
+                      icon={tab.icon}
+                      isActive={(activeTabId || "trace") === tab.id}
+                      isDefault={false}
+                      onClick={() => onTabChange?.(tab.id)}
+                      onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                      tooltip={readOnly ? readOnlyTabTooltip : undefined}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
+            ) : (
+              customTabs.map((tab) => (
+                <TabPill
+                  key={tab.id}
+                  label={tab.label}
+                  icon={tab.icon}
+                  isActive={(activeTabId || "trace") === tab.id}
+                  isDefault={false}
+                  onClick={() => onTabChange?.(tab.id)}
+                  onClose={readOnly ? null : () => onCloseTab?.(tab.id)}
+                  tooltip={readOnly ? readOnlyTabTooltip : undefined}
+                />
+              ))
+            )}
+          </Box>
         </Box>
 
         {/* "+" create view button — works only when the drawer can create a

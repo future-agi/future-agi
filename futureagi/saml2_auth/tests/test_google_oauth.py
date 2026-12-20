@@ -282,7 +282,9 @@ def test_google_callback_signs_in_with_google_issuer(
     identity_server["issue"](claims={"iss": issuer})
     before = AuthToken.objects.filter(user=google_user).count()
     _, response = _callback()
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert response.status_code == 302
     assert query["sso_code"]
     assert "sso_token" not in query
@@ -506,7 +508,9 @@ def test_google_login_includes_select_account_prompt_when_requested(identity_ser
 
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert query["sso_code"]
     assert "sso_token" not in query
     assert "denied" not in query
@@ -749,7 +753,9 @@ def test_google_marketplace_callback_preserves_organization(
         },
     )
     if valid:
-        query = parse_qs(urlparse(response["Location"]).query)
+        parsed = urlparse(response["Location"])
+        assert "sso_code" not in parse_qs(parsed.query)
+        query = parse_qs(parsed.fragment)
         assert query["sso_code"]
         assert "sso_token" not in query
         assert query["is_new_user"] == ["true"]
@@ -1175,6 +1181,7 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
     token, _ = marketplace_onboarding
     client = APIClient()
     state = start_oauth_login(client, provider, onboarding_token=token)["state"]
+    before = AuthToken.objects.count()
     # A cancel comes back with the state and no code.
     response = client.get(
         reverse(CALLBACK_ROUTES[provider]), {"error": "access_denied", "state": state}
@@ -1182,6 +1189,7 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
     query = _onboarding_redirect(response, token)
     assert urlsafe_base64_decode(query["reason"][0]).decode() == message
     assert query["reason_code"] == [reason]
+    assert AuthToken.objects.count() == before
     assert identity_server["requests"] == []
     assert token not in repr(view_log.calls)
     if provider == "google":
@@ -1212,6 +1220,7 @@ def test_authorize_error_with_a_code_returns_marketplace_sign_up_to_onboarding(
     token, _ = marketplace_onboarding
     client = APIClient()
     state = start_oauth_login(client, "google", onboarding_token=token)["state"]
+    before = AuthToken.objects.count()
     # An authorize error ends the sign-in even when a code came with it.
     response = client.get(
         reverse(CALLBACK_ROUTES["google"]),
@@ -1220,6 +1229,7 @@ def test_authorize_error_with_a_code_returns_marketplace_sign_up_to_onboarding(
     query = _onboarding_redirect(response, token)
     assert urlsafe_base64_decode(query["reason"][0]).decode() == message
     assert query["reason_code"] == [reason]
+    assert AuthToken.objects.count() == before
     # No code was exchanged.
     assert identity_server["requests"] == []
     assert token not in repr(view_log.calls)

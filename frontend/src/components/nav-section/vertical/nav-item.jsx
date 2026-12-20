@@ -33,9 +33,11 @@ const NavItem = forwardRef(
       path,
       icon,
       info,
+      infoDescription,
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
@@ -61,6 +63,40 @@ const NavItem = forwardRef(
     // A row is 24 px in the desktop sidebar; the phone drawer asks for a
     // taller row (rowHeight) so each one is a full tap target.
     const linkHeight = rowHeight ? `${rowHeight}px` : "24px";
+    // `infoDescription`: what a decorative `info` mark says, read out as the
+    // link's description so the link keeps its title as its name.
+    const infoDescriptionId = React.useId();
+    const describedBy =
+      info && infoDescription && !hasChild ? infoDescriptionId : undefined;
+    const withInfoDescription = (link) =>
+      describedBy ? (
+        <>
+          {link}
+          <Box component="span" id={describedBy} hidden>
+            {infoDescription}
+          </Box>
+        </>
+      ) : (
+        link
+      );
+
+    // `tooltip`: what the item opens, on hover only (no caption line). It
+    // describes the link, which keeps its title as its name. A title the row
+    // cuts off leads it, whole.
+    const withTooltip = (link) =>
+      tooltip ? (
+        <CustomTooltip
+          show
+          describeChild
+          title={titleTooltip ? `${titleTooltip} · ${tooltip}` : tooltip}
+          placement="right"
+          arrow
+        >
+          {link}
+        </CustomTooltip>
+      ) : (
+        link
+      );
 
     const renderContent = (
       <StyledNavItem
@@ -239,26 +275,33 @@ const NavItem = forwardRef(
         </Link>,
       );
 
-    return withTitleTooltip(
-      <Link
-        component={RouterLink}
-        href={path}
-        aria-current={ariaCurrent || (active ? "page" : undefined)}
-        color="inherit"
-        underline="none"
-        sx={{
-          minHeight: linkHeight,
-          height: linkHeight,
-          display: "block",
-          borderRadius: "6px",
-          ...NAV_LINK_FOCUS,
-          ...(disabled && {
-            cursor: "default",
-          }),
-        }}
-      >
-        {renderContent}
-      </Link>,
+    // The link takes one tooltip, never two nested: what it opens when the
+    // item has a `tooltip`, else its whole title while the row cuts it off.
+    return withInfoDescription(
+      (tooltip ? withTooltip : withTitleTooltip)(
+        <Link
+          component={RouterLink}
+          href={path}
+          aria-current={ariaCurrent || (active ? "page" : undefined)}
+          // Only when set: an explicit undefined would drop the tooltip's own
+          // aria-describedby (MUI Tooltip lets the child's props win).
+          {...(describedBy && { "aria-describedby": describedBy })}
+          color="inherit"
+          underline="none"
+          sx={{
+            minHeight: linkHeight,
+            height: linkHeight,
+            display: "block",
+            borderRadius: "6px",
+            ...NAV_LINK_FOCUS,
+            ...(disabled && {
+              cursor: "default",
+            }),
+          }}
+        >
+          {renderContent}
+        </Link>,
+      ),
     );
   },
 );
@@ -271,11 +314,14 @@ NavItem.propTypes = {
   depth: PropTypes.number,
   icon: PropTypes.element,
   info: PropTypes.element,
+  // Read out as the link's description when `info` is shown.
+  infoDescription: PropTypes.string,
   title: PropTypes.oneOfType([PropTypes.string, PropTypes.node]),
   disabled: PropTypes.bool,
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),

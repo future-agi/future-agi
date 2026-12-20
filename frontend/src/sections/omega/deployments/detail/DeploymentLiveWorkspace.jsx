@@ -59,6 +59,7 @@ import {
   readScaleContract,
   warmReplicaEstimateCopy,
 } from "../lib/scalingTracing";
+import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { RollbackDialog } from "./actions";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 
@@ -712,7 +713,9 @@ export function DeploymentRevisionsPane({ deployment }) {
   const revQuery = useQuery({
     queryKey: ["deployment-revisions-live", scope, deployment.id],
     queryFn: () => api.revisionsList(deployment.id),
-    enabled: typeof api?.revisionsList === "function",
+    enabled:
+      typeof api?.revisionsList === "function" &&
+      !Array.isArray(deployment.revisions),
   });
 
   const revisions = revQuery.data ?? deployment.revisions ?? [];
@@ -1235,10 +1238,13 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
-export function DeploymentEnvSecretsPane({ deployment }) {
+export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
   const scope = useScope();
+  const workspacePlan = useDeploymentPlan(
+    plan || deployment?.plan || deployment?.planTier,
+  );
 
   const [refreshedDeployment, setRefreshedDeployment] = useState(null);
   useEffect(() => {
@@ -1425,6 +1431,10 @@ export function DeploymentEnvSecretsPane({ deployment }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
+          plan={workspacePlan}
+          grandfatheredMaxReplicas={
+            scaleContract ? savedScaling.maxReplicas : undefined
+          }
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
@@ -1619,4 +1629,5 @@ export function DeploymentEnvSecretsPane({ deployment }) {
 
 DeploymentEnvSecretsPane.propTypes = {
   deployment: PropTypes.object.isRequired,
+  plan: PropTypes.string,
 };

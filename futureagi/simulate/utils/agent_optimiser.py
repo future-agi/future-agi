@@ -1,6 +1,10 @@
+from collections.abc import Iterable
+from contextvars import ContextVar
 from datetime import timedelta
+from typing import Any
 
 import structlog
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from tfc.ee_stub import _ee_stub
@@ -35,6 +39,31 @@ from simulate.utils.recording_visibility import (
 from simulate.utils.test_execution import calculate_aggregate_metrics
 
 logger = structlog.get_logger(__name__)
+
+_ANALYSIS_CALL_CHUNK_SIZE = 200
+_ANALYSIS_CALL_ONLY_FIELDS: tuple[str, ...] = (
+    "id",
+    "status",
+    "error_message",
+    "ended_reason",
+    "call_metadata",
+    "simulation_call_type",
+    "customer_latency_metrics",
+    "customer_cost_breakdown",
+    "customer_cost_cents",
+    "avg_agent_latency_ms",
+    "response_time_ms",
+    "ai_interruption_count",
+    "user_interruption_count",
+    "talk_ratio",
+    "overall_score",
+    "tool_outputs",
+    "conversation_metrics_data",
+    "eval_outputs",
+)
+_RAISE_ON_PREPARE_ERROR: ContextVar[bool] = ContextVar(
+    "_raise_on_prepare_error", default=False
+)
 
 
 def _resolve_simulation_type(
@@ -92,7 +121,7 @@ def _resolve_simulation_type(
 
 
 def _build_chat_aggregate_metrics(
-    call_executions: list,
+    call_executions: Iterable[Any] | QuerySet[Any, Any],
 ) -> dict[str, float]:
     """
     Build chat aggregate metrics from per-call conversation metrics.
@@ -104,7 +133,15 @@ def _build_chat_aggregate_metrics(
     counts: dict[str, int] = {}
     considered_calls = 0
 
-    for call in call_executions:
+    chat_iter = (
+        call_executions.only(
+            "simulation_call_type", "conversation_metrics_data"
+        ).iterator(chunk_size=_ANALYSIS_CALL_CHUNK_SIZE)
+        if isinstance(call_executions, QuerySet)
+        else call_executions
+    )
+
+    for call in chat_iter:
         if str(getattr(call, "simulation_call_type", "") or "").strip().lower() not in {
             "text",
             "chat",
@@ -234,6 +271,23 @@ def _build_fix_your_agent_eval_templates(
     )
 
 
+def _analysis_readable_call_filter() -> Q:
+    """Match terminal calls that carry analyzable results.
+
+    Includes completed and failed calls plus cancelled calls that connected
+    (reusing Debug failures' ``CONNECTED`` rule so never-connected cancels with
+    zero duration and null scores are excluded).
+    """
+    from simulate.selectors.debug_failures import CONNECTED
+
+    return Q(
+        status__in=(
+            CallExecution.CallStatus.COMPLETED,
+            CallExecution.CallStatus.FAILED,
+        )
+    ) | (Q(status=CallExecution.CallStatus.CANCELLED) & CONNECTED)
+
+
 def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
     """
     Prepare input data for simulation analysis agent.
@@ -266,7 +320,8 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         test_execution = TestExecution.objects.get(id=test_execution_id)
 
         call_executions = CallExecution.objects.filter(
-            test_execution=test_execution, status="completed"
+            _analysis_readable_call_filter(),
+            test_execution=test_execution,
         )
 
         call_count = call_executions.count()
@@ -310,9 +365,14 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
             eval_config_count=len(allowed_eval_config_ids),
         )
 
+        projected_calls = (
+            call_executions.only(*_ANALYSIS_CALL_ONLY_FIELDS)
+            if isinstance(call_executions, QuerySet)
+            else call_executions
+        )
         # Construct scenarios
         scenarios = construct_scenarios_from_calls(
-            call_executions,
+            projected_calls,
             allowed_eval_config_ids=allowed_eval_config_ids,
             eval_config_id_to_template_id=eval_config_id_to_template_id,
             allowed_eval_template_ids=allowed_eval_template_ids,
@@ -379,6 +439,8 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
             test_execution_id=test_execution_id,
             error_type=type(e).__name__,
         )
+        if _RAISE_ON_PREPARE_ERROR.get():
+            raise
         return None
 
 
@@ -400,34 +462,38 @@ def construct_scenarios_from_calls(
     scenarios = []
 
     try:
-        logger.info(
-            "sim_analysis_scenarios_start",
-            call_count=call_executions.count(),
+        call_iter = (
+            call_executions.iterator(chunk_size=_ANALYSIS_CALL_CHUNK_SIZE)
+            if isinstance(call_executions, QuerySet)
+            else call_executions
         )
-        for call in call_executions:
+        for call in call_iter:
             branch = call.call_metadata.get(
                 "conversation_branch"
             ) or call.call_metadata.get("row_data", {}).get(
                 "conversation_branch", "Unknown"
             )
 
+            raw_status = getattr(call, "status", None)
+            call_status = raw_status if isinstance(raw_status, str) else ""
             scenario_data = {
                 # Include `call_execution_id` so downstream analysis can reference
                 # specific calls when reporting issues.
                 "call_execution_id": str(call.id),
+                "status": call_status,
                 "simulation_type": str(
                     getattr(call, "simulation_call_type", "") or "voice"
                 ).lower(),
                 "metrics": {
                     "customer_latency_metrics": call.customer_latency_metrics or {},
                     "customer_cost_breakdown": call.customer_cost_breakdown or {},
-                    "customer_cost_cents": call.customer_cost_cents or 0,
-                    "avg_agent_latency_ms": call.avg_agent_latency_ms or 0,
-                    "response_time_ms": call.response_time_ms or 0,
-                    "agent_interruption_count": call.ai_interruption_count or 0,
-                    "user_interruption_count": call.user_interruption_count or 0,
-                    "talk_ratio": call.talk_ratio or 0.0,
-                    "csat": call.overall_score or 0.0,
+                    "customer_cost_cents": call.customer_cost_cents,
+                    "avg_agent_latency_ms": call.avg_agent_latency_ms,
+                    "response_time_ms": call.response_time_ms,
+                    "agent_interruption_count": call.ai_interruption_count,
+                    "user_interruption_count": call.user_interruption_count,
+                    "talk_ratio": call.talk_ratio,
+                    "csat": call.overall_score,
                 },
                 "conversation_branch": branch,
                 "branch_category": call.call_metadata.get("row_data", {}).get(
@@ -443,6 +509,12 @@ def construct_scenarios_from_calls(
                     "situation", ""
                 ),
             }
+            error_message = getattr(call, "error_message", None)
+            if isinstance(error_message, str) and error_message:
+                scenario_data["error_message"] = error_message
+            ended_reason = getattr(call, "ended_reason", None)
+            if isinstance(ended_reason, str) and ended_reason:
+                scenario_data["ended_reason"] = ended_reason
 
             # For chat simulations, include per-call chat metrics stored on the call.
             if str(getattr(call, "simulation_call_type", "") or "").lower() in {
@@ -741,14 +813,21 @@ def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
 def create_optimiser_run_for_test_execution(
     test_execution: TestExecution,
     optimiser: AgentOptimiser,
+    *,
+    prepare_input: bool = True,
 ) -> AgentOptimiserRun | None:
     """
     Create a new optimiser run for a test execution. The caller hands its job
     over, with ``dispatch_optimiser_run``, once the run is committed.
 
+    Pass ``prepare_input=False`` when holding a ``TestExecution`` row lock so
+    the pending run is committed promptly and ``populate_optimiser_run_input``
+    can prepare the analysis payload after the lock is released.
+
     Args:
         test_execution: TestExecution instance
         optimiser: AgentOptimiser instance
+        prepare_input: Whether to build ``input_data`` inline before creating
 
     Returns:
         AgentOptimiserRun instance or None if input data couldn't be prepared
@@ -758,19 +837,27 @@ def create_optimiser_run_for_test_execution(
     """
     # Imported here: the rule's run-results queries import simulate.tasks, which
     # imports this module.
+    from tfc.routers import force_primary
     from tracer.services.simulation_investigation import debug_failures_refusal
 
-    refusal = debug_failures_refusal(test_execution)
+    with force_primary():
+        refusal = debug_failures_refusal(test_execution)
     if refusal is not None:
         raise refusal
 
-    input_data = prepare_simulation_analysis_input(str(test_execution.id))
+    if prepare_input:
+        input_data = prepare_simulation_analysis_input(str(test_execution.id))
 
-    if not input_data:
-        logger.warning(
-            f"Unable to prepare input data for test execution {test_execution.id}"
-        )
-        return None
+        if not input_data:
+            logger.warning(
+                f"Unable to prepare input data for test execution {test_execution.id}"
+            )
+            return None
+    else:
+        input_data = {
+            "test_execution_id": str(test_execution.id),
+            "cluster_dict_by_eval": None,
+        }
 
     run = AgentOptimiserRun.objects.create(
         agent_optimiser=optimiser,
@@ -782,6 +869,54 @@ def create_optimiser_run_for_test_execution(
     )
 
     return run
+
+
+def populate_optimiser_run_input(
+    run: AgentOptimiserRun,
+    test_execution_id,
+) -> bool:
+    """Prepare and persist ``input_data`` for a newly claimed pending run.
+
+    Runs outside the ``TestExecution`` row lock so large runs do not hold the
+    execution locked during call aggregation/serialization. Deletes the
+    un-dispatched pending placeholder if no valid input can be prepared or if
+    preparation raises a server error.
+    """
+    token = _RAISE_ON_PREPARE_ERROR.set(True)
+    try:
+        input_data = prepare_simulation_analysis_input(str(test_execution_id))
+    except Exception:
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).delete()
+        raise
+    finally:
+        _RAISE_ON_PREPARE_ERROR.reset(token)
+
+    if not input_data:
+        logger.warning(
+            "optimiser_input_prepare_empty",
+            test_execution_id=str(test_execution_id),
+        )
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).delete()
+        return False
+
+    try:
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).update(
+            input_data=input_data,
+            updated_at=timezone.now(),
+        )
+        run.input_data = input_data
+    except Exception:
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).delete()
+        raise
+    return True
 
 
 def dispatch_optimiser_run(run: AgentOptimiserRun, test_execution_id) -> None:
@@ -911,22 +1046,30 @@ def get_call_executions_with_details(test_execution_id: str) -> list[dict] | Non
 
         status_filter = ["completed"]
 
-        call_executions = CallExecution.objects.filter(
-            test_execution=test_execution,
-            status__in=status_filter,
-        ).select_related("scenario")
+        call_executions = list(
+            CallExecution.objects.filter(
+                test_execution=test_execution,
+                status__in=status_filter,
+            ).select_related("scenario")
+        )
 
-        # Fetch eval configs once (not per-call) to avoid N+1.
+        # Fetch eval configs and ordered transcripts once per batch to avoid N+1.
         run_test = test_execution.run_test
         eval_configs = list(
             SimulateEvalConfig.objects.filter(run_test=run_test).select_related(
                 "eval_template"
             )
         )
+        transcripts_by_call = _prefetch_transcripts_by_call(call_executions)
 
         results = []
         for call in call_executions:
-            call_data = _build_call_execution_data(call, test_execution, eval_configs)
+            call_data = _build_call_execution_data(
+                call,
+                test_execution,
+                eval_configs,
+                prefetched_transcripts=transcripts_by_call.get(call.id, []),
+            )
             results.append(call_data)
 
         return results
@@ -939,15 +1082,57 @@ def get_call_executions_with_details(test_execution_id: str) -> list[dict] | Non
         return None
 
 
+def _prefetch_transcripts_by_call(
+    call_executions: list[CallExecution],
+) -> dict:
+    """Fetch ordered transcripts for a batch of calls in one query."""
+    call_ids = [call.id for call in call_executions]
+    if not call_ids:
+        return {}
+    by_call: dict = {call_id: [] for call_id in call_ids}
+    for transcript in CallTranscript.objects.filter(
+        call_execution_id__in=call_ids
+    ).order_by("call_execution_id", "start_time_ms"):
+        by_call.setdefault(transcript.call_execution_id, []).append(transcript)
+    return by_call
+
+
+def _make_lazy_transcript_loader(
+    call: CallExecution,
+    prefetched_transcripts: list | None = None,
+):
+    """Return a memoized zero-arg loader for a call's formatted transcript."""
+    cached: list[str] = []
+
+    def _load() -> str:
+        if not cached:
+            if prefetched_transcripts is not None:
+                cached.append(_format_transcript_text(prefetched_transcripts))
+            else:
+                cached.append(_get_transcript_text(call))
+        return cached[0]
+
+    return _load
+
+
 def _build_call_execution_data(
     call: CallExecution,
     test_execution: TestExecution,
     eval_configs: list,
+    *,
+    prefetched_transcripts: list | None = None,
 ) -> dict:
     """Build a complete call execution data dict."""
-    transcripts = _get_transcripts_for_call(call)
+    transcripts = _get_transcripts_for_call(
+        call, prefetched_transcripts=prefetched_transcripts
+    )
     scenario_data = _get_scenario_data(call)
-    evaluations = _get_evaluations_for_call(call, eval_configs)
+    transcript_text_loader = _make_lazy_transcript_loader(
+        call, prefetched_transcripts=prefetched_transcripts
+    )
+    evaluations = _get_evaluations_for_call(
+        call, eval_configs, transcript_text_loader=transcript_text_loader
+    )
 
     return {
         "call_execution_id": str(call.id),
@@ -974,10 +1159,16 @@ def _build_call_execution_data(
     }
 
 
-def _get_transcripts_for_call(call: CallExecution) -> list[dict]:
+def _get_transcripts_for_call(
+    call: CallExecution, *, prefetched_transcripts: list | None = None
+) -> list[dict]:
     """Get transcripts for a call execution."""
-    transcripts = CallTranscript.objects.filter(call_execution=call).order_by(
-        "start_time_ms"
+    transcripts = (
+        prefetched_transcripts
+        if prefetched_transcripts is not None
+        else CallTranscript.objects.filter(call_execution=call).order_by(
+            "start_time_ms"
+        )
     )
 
     return [
@@ -1044,10 +1235,16 @@ def _fetch_dataset_row_columns(dataset_id: str, row_id: str) -> dict:
 def _get_evaluations_for_call(
     call: CallExecution,
     eval_configs: list,
+    *,
+    transcript_text_loader=None,
 ) -> list[dict]:
+    if transcript_text_loader is None:
+        transcript_text_loader = _make_lazy_transcript_loader(call)
     evaluations = []
     for config in eval_configs:
-        eval_data = _build_evaluation_data(config, call)
+        eval_data = _build_evaluation_data(
+            config, call, transcript_text_loader=transcript_text_loader
+        )
         evaluations.append(eval_data)
 
     return evaluations
@@ -1056,6 +1253,8 @@ def _get_evaluations_for_call(
 def _build_evaluation_data(
     config: SimulateEvalConfig,
     call: CallExecution,
+    *,
+    transcript_text_loader=None,
 ) -> dict:
     """
     Build evaluation data with inputs separated into audio and text,
@@ -1065,13 +1264,21 @@ def _build_evaluation_data(
     required_keys = template.config.get("required_keys", [])
     mapping = config.mapping or {}
     row_data = call.call_metadata.get("row_data", {})
+    if transcript_text_loader is None:
+        transcript_text_loader = _make_lazy_transcript_loader(call)
 
     # Build data dict with required_key: value
     data = {}
 
     for key in required_keys:
         mapped_field = mapping.get(key, key)
-        actual_value = _get_actual_value_for_key(key, mapped_field, call, row_data)
+        actual_value = _get_actual_value_for_key(
+            key,
+            mapped_field,
+            call,
+            row_data,
+            transcript_text_loader=transcript_text_loader,
+        )
         data[key] = actual_value
 
     eval_result = None
@@ -1104,35 +1311,43 @@ def _get_actual_value_for_key(
     mapped_field: str,
     call: CallExecution,
     row_data: dict,
+    *,
+    transcript_text_loader=None,
 ) -> any:
     """
     Get the actual value for an evaluation input key.
     Checks multiple sources: special fields, row_data, call attributes.
     """
-    # Handle special/built-in fields
+
+    def _resolve_transcript() -> str:
+        if transcript_text_loader is not None:
+            return str(transcript_text_loader())
+        return _get_transcript_text(call)
+
+    # Resolve special/built-in fields lazily so non-transcript keys never query transcripts.
     special_fields = {
-        "transcript": _get_transcript_text(call),
-        "recording_url": call.recording_url,
-        "stereo_recording_url": call.stereo_recording_url,
-        "stereo_audio": call.stereo_recording_url,
-        "recording": call.recording_url,
-        "audio": call.recording_url,
-        "call_summary": call.call_summary,
-        "duration": call.duration_seconds,
-        "duration_seconds": call.duration_seconds,
+        "transcript": _resolve_transcript,
+        "recording_url": lambda: call.recording_url,
+        "stereo_recording_url": lambda: call.stereo_recording_url,
+        "stereo_audio": lambda: call.stereo_recording_url,
+        "recording": lambda: call.recording_url,
+        "audio": lambda: call.recording_url,
+        "call_summary": lambda: call.call_summary,
+        "duration": lambda: call.duration_seconds,
+        "duration_seconds": lambda: call.duration_seconds,
     }
 
     # Check if key matches a special field
     key_lower = key.lower()
-    for special_key, value in special_fields.items():
+    for special_key, getter in special_fields.items():
         if special_key in key_lower:
-            return value
+            return getter()
 
     # Check if mapped_field matches a special field
     mapped_lower = mapped_field.lower()
-    for special_key, value in special_fields.items():
+    for special_key, getter in special_fields.items():
         if special_key == mapped_lower:
-            return value
+            return getter()
 
     # Check row_data for the mapped field
     if mapped_field in row_data:
@@ -1149,21 +1364,23 @@ def _get_actual_value_for_key(
     return None
 
 
-def _get_transcript_text(call: CallExecution) -> str:
-    """Get formatted transcript text from a call execution."""
-    transcripts = CallTranscript.objects.filter(call_execution=call).order_by(
-        "start_time_ms"
-    )
-
-    if not transcripts.exists():
-        return ""
-
+def _format_transcript_text(transcripts) -> str:
+    """Format an iterable of transcript rows into role-prefixed lines."""
     transcript_lines = []
     for t in transcripts:
         role = t.speaker_role.upper() if t.speaker_role else "UNKNOWN"
         transcript_lines.append(f"{role}: {t.content}")
-
     return "\n".join(transcript_lines)
+
+
+def _get_transcript_text(call: CallExecution) -> str:
+    """Get formatted transcript text from a call execution in a single query."""
+    transcripts = list(
+        CallTranscript.objects.filter(call_execution=call).order_by("start_time_ms")
+    )
+    if not transcripts:
+        return ""
+    return _format_transcript_text(transcripts)
 
 
 def _get_prompt_from_run_test(run_test) -> dict | None:

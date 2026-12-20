@@ -231,9 +231,9 @@ FAKE_DOCKER_EXEC = textwrap.dedent(
 
 
 class RestartGateway(unittest.TestCase):
-    """smoke_restart_gateway: supervisorctl cannot signal the gateway in the
-    app container (no CAP_KILL), so appuser sends the SIGTERM and the check
-    waits for supervisord to run a new gateway process."""
+    """smoke_restart_gateway: a root docker compose exec without CAP_KILL
+    cannot signal the uid 10001 gateway, so uid 10001 sends the SIGTERM and
+    the check waits for supervisord to run a new gateway process."""
 
     def run_restart(self, pids, timeout=3, kill_status=0):
         with tempfile.TemporaryDirectory() as tmp:
@@ -267,17 +267,17 @@ class RestartGateway(unittest.TestCase):
             killed = kills.read_text().splitlines() if kills.exists() else []
             return result, killed
 
-    def test_sigterm_as_appuser_then_a_new_pid_passes(self):
+    def test_sigterm_as_service_uid_then_a_new_pid_passes(self):
         result, killed = self.run_restart(["365", "0", "412"])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("pid 365, then 412", result.stdout)
-        self.assertEqual(killed, ["appuser 365"])
+        self.assertEqual(killed, ["10001 365"])
 
     def test_the_old_pid_still_running_is_not_a_restart(self):
         result, killed = self.run_restart(["365"], timeout=1)
         self.assertEqual(result.returncode, 1)
         self.assertIn("not restarted within 1 s", result.stderr)
-        self.assertEqual(killed, ["appuser 365"])
+        self.assertEqual(killed, ["10001 365"])
 
     def test_a_gateway_that_is_not_running_fails_without_a_signal(self):
         result, killed = self.run_restart(["0"])

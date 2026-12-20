@@ -91,10 +91,11 @@ class TestBatchedAsyncEvalUsesBatchWorkflow:
 
         assert len(results) == num_rows
         mock_single_start.assert_not_called()
-        mock_batch_start.assert_called_once_with(
-            evaluation_ids=created_ids,
-            max_concurrent=EVAL_BATCH_MAX_CONCURRENT,
-        )
+        mock_batch_start.assert_called_once()
+        started = mock_batch_start.call_args.kwargs
+        assert started["evaluation_ids"] == created_ids
+        assert started["max_concurrent"] == EVAL_BATCH_MAX_CONCURRENT
+        assert started["workflow_id"].startswith("evaluation-batch-sdk-")
 
 
 class TestHealStrandedEvaluations:

@@ -45,9 +45,10 @@
     },
     {
       "image": "futureagi/fi-collector",
-      "budget_mb": 25,
+      "budget_mb": 29,
       "projected_mb": 22.6,
-      "measured_mb": 17.7
+      "measured_mb": 25.9,
+      "note": "Adds the fi-dead-letter-replay command (CI run 49977902645): measured amd64 25.9 MB, arm64 23.5 MB; budget moves 25 -> 29 MB (~10% headroom over amd64)."
     },
     {
       "image": "futureagi/agentcc-gateway",

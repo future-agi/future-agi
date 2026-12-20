@@ -306,7 +306,7 @@ from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
-    max_executions_per_run,
+    effective_max_executions_per_run,
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
@@ -2084,7 +2084,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             job,
             op=body["op"],
             kind=body["kind"],
-            item_id=body["id"],
+            item_id=body.get("id") or "",
             text=body.get("text"),
             user=request.user,
         )
@@ -3413,12 +3413,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
         if selected is None:
             selected = all_run_keys(job, picks=picks, hidden=hidden)
+        calls = len(selected) * query["trials"]
+        plan_payload = {**(job.payload or {}), "scenario_count": calls}
         return Response(
             {
                 **plan,
                 "trials": query["trials"],
-                "calls": len(selected) * query["trials"],
-                "max_executions": max_executions_per_run(),
+                "calls": calls,
+                "max_executions": effective_max_executions_per_run(
+                    plan_payload, environment=job
+                ),
             }
         )
 

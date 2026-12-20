@@ -43,6 +43,12 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 		markupBps = d.cfg.Managed.ToolMarkupBps()
 	}
 	deps.ToolPrices = mcp.DefaultManagedToolPriceTableWithMarkup(markupBps)
+	d.afterServer(func() error {
+		if d.events != nil {
+			deps.UsageEvents = d.events
+		}
+		return nil
+	})
 
 	if d.cfg != nil && len(d.cfg.MCP.ManagedServers) > 0 {
 		deps.ManagedServers = newConfigManagedServers(d.cfg.MCP.ManagedServers)
@@ -90,6 +96,11 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 			pendingStore: pendingStore,
 		}
 		deps.Credits = holder
+		d.mcpCreditsDrain = func(ctx context.Context) (int, int) {
+			before := holder.PendingCount()
+			remaining := holder.FlushPending(ctx)
+			return before, remaining
+		}
 		d.afterServer(func() error {
 			holder.setMetrics(d.metrics)
 			holder.setContext(d.ctx)

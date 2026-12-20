@@ -4,6 +4,8 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
+from django.db import transaction
 from django.utils import timezone
 
 from model_hub.models.skills_hub_v11 import (
@@ -14,6 +16,10 @@ from model_hub.models.skills_hub_v11 import (
 from model_hub.models.skills_hub_v12 import (
     HubSkillContextBinding,
     HubSkillContextQuarantine,
+)
+from model_hub.models.skills_hub_webhooks import (
+    HubSkillWebhookDelivery,
+    HubSkillWebhookEvent,
 )
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.types import FileInput
@@ -28,6 +34,7 @@ from model_hub.services.skills_hub.v12.releases import (
     remove_context_label,
     review_context_release,
 )
+from model_hub.tests.skills_hub.webhook_support import make_endpoint
 
 pytestmark = pytest.mark.django_db
 
@@ -371,6 +378,79 @@ def test_removed_label_history_remains_and_protection_is_retained(
             "to_version", flat=True
         )
     ) == [1, None]
+
+
+@pytest.fixture
+def labelled_context_with_endpoint(
+    principal, context, publish_context, workspace, settings
+):
+    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
+    version = publish_context(context).version
+    move_context_label(
+        principal=principal,
+        context_id=context.pk,
+        label="production",
+        request=move_request(principal, context, version),
+        idempotency_key=uuid4(),
+    )
+    # Subscribed only after the move, so the removal is the only event.
+    endpoint = make_endpoint(workspace=workspace)
+    review = review_context_release(
+        principal=principal,
+        context_id=context.pk,
+        label="production",
+        target_version=version.number,
+        operation="remove",
+    )
+    request = {
+        "expected_version": version.number,
+        "expected_release_revision": review["release_state"]["release_revision"],
+        "expected_security_revision": review["release_state"]["security_revision"],
+        "expected_impact_fingerprint": review["impact"]["fingerprint"],
+        "note": "Removed",
+    }
+    return endpoint, request
+
+
+def test_context_label_removal_enqueues_one_removal_webhook(
+    principal, context, labelled_context_with_endpoint
+):
+    endpoint, request = labelled_context_with_endpoint
+    remove_context_label(
+        principal=principal, context_id=context.pk, label="production", request=request
+    )
+    [event] = HubSkillWebhookEvent.objects.all()
+    removal = context.label_events.get(to_version=None)
+    assert (event.skill_id, event.source_id) == (context.pk, removal.pk)
+    assert event.payload["action"] == "removed"
+    assert event.payload["label"] == "production"
+    assert event.payload["to"] is None
+    assert event.payload["skill"]["kind"] == "agent_context"
+    [delivery] = HubSkillWebhookDelivery.objects.all()
+    assert (delivery.event_id, delivery.endpoint_id, delivery.status) == (
+        event.pk,
+        endpoint.pk,
+        "pending",
+    )
+
+
+def test_rolled_back_context_label_removal_leaves_no_webhook(
+    principal, context, labelled_context_with_endpoint
+):
+    _, request = labelled_context_with_endpoint
+    with pytest.raises(RuntimeError, match="synthetic rollback"):
+        with transaction.atomic():
+            remove_context_label(
+                principal=principal,
+                context_id=context.pk,
+                label="production",
+                request=request,
+            )
+            assert HubSkillWebhookEvent.objects.count() == 1
+            raise RuntimeError("synthetic rollback")
+    assert not HubSkillWebhookEvent.objects.exists()
+    assert not HubSkillWebhookDelivery.objects.exists()
+    assert context.labels.filter(name="production").exists()
 
 
 def test_reverse_references_separate_pins_followers_and_history(

@@ -190,7 +190,7 @@ class TestBuildRetryLaunchFence:
         job.save(update_fields=["payload", "updated_at"])
         old_cycle = launch_cycle(job)
 
-        with patch(START) as start:
+        with patch(WORKFLOW_RUNNING, return_value=False), patch(START) as start:
             resumed = resume_parked_build(job, base_url=BASE_URL)
 
         start.assert_called_once()

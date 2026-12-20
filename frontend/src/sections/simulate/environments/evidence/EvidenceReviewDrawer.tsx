@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar, type OptionsObject, type SnackbarKey } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import ErrorState from "src/components/error-state";
 import SelectionBar from "src/components/selection-bar";
@@ -262,15 +271,18 @@ export default function EvidenceReviewDrawer({
       ...(href
         ? {
             action: (
-              <Button
+              <Link
                 color="inherit"
-                size="small"
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
+                underline="always"
+                typography="s2"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
               >
                 {REVIEW_COPY.viewRun}
-              </Button>
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+              </Link>
             ),
           }
         : {}),
@@ -292,6 +304,7 @@ export default function EvidenceReviewDrawer({
         : data?.epoch_blocker?.message || tickOne);
 
   const kind = data?.source_kind ?? "session";
+  const addButtonVariant = showEpochButton ? "outlined" : "contained";
   return (
     <SideDrawer open={open} onClose={onClose} width={960}>
       <Stack sx={{ height: "100%" }} data-testid="evidence-review">
@@ -530,7 +543,7 @@ export default function EvidenceReviewDrawer({
                 <span>
                   <LoadingButton
                     size="small"
-                    variant={showEpochButton ? "outlined" : "contained"}
+                    variant={addButtonVariant}
                     color="primary"
                     disabled={Boolean(addReason)}
                     loading={add.isPending}

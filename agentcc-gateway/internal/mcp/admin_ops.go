@@ -567,13 +567,56 @@ type AdminGetPromptResult struct {
 	DurationMs  float64         `json:"duration_ms"`
 }
 
+// resolvePoolResourceURI maps an unqualified resource URI returned by
+// AdminResources onto its virtual-server exposed name (mcp://<server_id>/<uri>)
+// when the org uses virtual-server naming; already-qualified URIs pass through.
+func resolvePoolResourceURI(v *poolView, uri string) string {
+	if !v.vsNames || strings.HasPrefix(uri, resourceScheme) {
+		return uri
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, r := range ps.Resources {
+			if r.URI == uri {
+				return resourceName(ps.ID, uri)
+			}
+		}
+	}
+	return uri
+}
+
+// resolvePoolPromptName maps an unqualified prompt name returned by
+// AdminPrompts onto its virtual-server prefixed name when the org uses
+// virtual-server naming; already-prefixed names pass through.
+func resolvePoolPromptName(v *poolView, name string) string {
+	if !v.vsNames {
+		return name
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, p := range ps.Prompts {
+			if vserver.EncodePrefixed(ps.ID, p.Name) == name {
+				return name
+			}
+		}
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, p := range ps.Prompts {
+			if p.Name == name {
+				return vserver.EncodePrefixed(ps.ID, p.Name)
+			}
+		}
+	}
+	return name
+}
+
 // AdminReadResource reads one MCP resource for orgID through the standard
 // resources/read chain, answering with its contents or the chain's denial.
 func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminReadResourceResult, error) {
-	if _, err := s.orgPool(orgID); err != nil {
+	v, err := s.orgPool(orgID)
+	if err != nil {
 		return AdminReadResourceResult{}, err
 	}
-	params, err := json.Marshal(ReadResourceParams{URI: uri})
+	resolvedURI := resolvePoolResourceURI(v, uri)
+	params, err := json.Marshal(ReadResourceParams{URI: resolvedURI})
 	if err != nil {
 		return AdminReadResourceResult{}, err
 	}
@@ -587,7 +630,7 @@ func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminRea
 	cc := s.newCallContext(req, call, nil)
 	defer cc.runFinalizers()
 	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
-	cc.legacy.resourceURI = uri
+	cc.legacy.resourceURI = resolvedURI
 	start := time.Now()
 	s.runChain(cc, resourcesReadChain)
 	out := AdminReadResourceResult{
@@ -611,10 +654,12 @@ func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminRea
 // AdminGetPrompt renders one MCP prompt for orgID through the standard
 // prompts/get chain, answering with its messages or the chain's denial.
 func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[string]string) (AdminGetPromptResult, error) {
-	if _, err := s.orgPool(orgID); err != nil {
+	v, err := s.orgPool(orgID)
+	if err != nil {
 		return AdminGetPromptResult{}, err
 	}
-	params, err := json.Marshal(GetPromptParams{Name: name, Arguments: args})
+	resolvedName := resolvePoolPromptName(v, name)
+	params, err := json.Marshal(GetPromptParams{Name: resolvedName, Arguments: args})
 	if err != nil {
 		return AdminGetPromptResult{}, err
 	}
@@ -628,7 +673,7 @@ func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[st
 	cc := s.newCallContext(req, call, nil)
 	defer cc.runFinalizers()
 	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
-	cc.legacy.promptName = name
+	cc.legacy.promptName = resolvedName
 	cc.legacy.promptArgs = args
 	start := time.Now()
 	s.runChain(cc, promptsGetChain)

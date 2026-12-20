@@ -35,6 +35,24 @@ DB_RETRY_POLICY = RetryPolicy(
 )
 
 
+# Durable finalize writes: no low attempt cap — bounded by the activity's
+# schedule_to_close_timeout with exponential backoff so transient database
+# blips never drop or downgrade a completed run's finalize.
+FINALIZE_DB_RETRY_POLICY = RetryPolicy(
+    maximum_attempts=0,
+    initial_interval=timedelta(seconds=2),
+    maximum_interval=timedelta(minutes=2),
+    backoff_coefficient=2.0,
+    non_retryable_error_types=[
+        "ValueError",
+        "ModelNotInCatalog",
+        "MissingProviderKeyError",
+        "ValidationError",
+        "HostedRunnerBuildError",
+    ],
+)
+
+
 # =============================================================================
 # Provider API Calls (VAPI, etc.)
 # =============================================================================

@@ -121,6 +121,30 @@ class TestFindClientCall:
         return FindClientCallInput(**defaults)
 
     @pytest.mark.unit
+    @pytest.mark.parametrize("provider", ["livekit", "livekit_bridge", "vapi"])
+    def test_customer_lookup_scope(
+        self,
+        provider,
+        vapi_service,
+        sample_our_call_data,
+        sample_customer_call_high_score,
+    ):
+        request = self._make_input(
+            sample_our_call_data, customer_voice_service_provider=provider
+        )
+        with patch("ee.voice.services.vapi_service.VapiService") as client:
+            client.return_value.list_calls.return_value = [
+                sample_customer_call_high_score
+            ]
+            result = vapi_service.find_client_call(request)
+        if provider == "vapi":
+            client.return_value.list_calls.assert_called_once()
+            assert result == sample_customer_call_high_score["id"]
+        else:
+            client.assert_not_called()
+            assert result is None
+
+    @pytest.mark.unit
     @patch("ee.voice.services.vapi_service.send_critical_slack_notification")
     def test_high_score_match_no_alert(
         self,

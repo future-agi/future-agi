@@ -128,11 +128,15 @@ const EvaluateCell = ({
     }
   }
   if (dataType === "boolean") {
-    const bgColor = value
-      ? value === "Failed"
-        ? interpolateColorBasedOnScore(0, 1)
-        : interpolateColorBasedOnScore(1, 1)
-      : "";
+    const isSkipped =
+      typeof value === "string" && value.trim().toUpperCase() === "N/A";
+    const bgColor =
+      value && !isSkipped
+        ? value === "Failed"
+          ? interpolateColorBasedOnScore(0, 1)
+          : interpolateColorBasedOnScore(1, 1)
+        : "";
+    const displayValue = isSkipped ? "N/A" : _.capitalize(value);
     return (
       <Box
         sx={{
@@ -144,7 +148,7 @@ const EvaluateCell = ({
           alignItems: "center",
         }}
       >
-        {_.capitalize(value)}
+        {displayValue}
         {compositeBadge}
         <RenderMeta
           originType={originType}

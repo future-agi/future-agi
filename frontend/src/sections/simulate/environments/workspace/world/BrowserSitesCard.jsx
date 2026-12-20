@@ -378,7 +378,7 @@ export default function BrowserSitesCard({
         {canEdit && onRequestSimulatedSite && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             startIcon={<Iconify icon="solar:add-circle-linear" width={15} />}
             onClick={onRequestSimulatedSite}
           >

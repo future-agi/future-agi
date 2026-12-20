@@ -177,6 +177,26 @@ class ExploreTraceTool(BaseTool):
                 str(params.trace_id), project_id=str(project_id)
             )
 
+        # Every span's input and output goes to an LLM and back to the agent
+        # as the trace's content: a side whose full content could not be read
+        # (only its stored preview is there) refuses the whole tool call,
+        # never reaching the summary as if it were the span's text.
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryContentUnavailable,
+            require_full_content,
+        )
+
+        try:
+            require_full_content(spans, consumer="falcon_explore_trace_legacy")
+        except TrajectoryContentUnavailable as exc:
+            return ToolResult.error(
+                f"The full content of {len(exc.span_ids)} span(s) in trace "
+                f"`{params.trace_id}` is unavailable (their stored trajectory "
+                "content could not be read). Do not quote or infer their input "
+                "or output.",
+                error_code="CONTENT_UNAVAILABLE",
+            )
+
         if not spans:
             return ToolResult(
                 content=section(

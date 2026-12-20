@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "forgejo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Forgejo"
 description: "Automate Forgejo community Git forge repositories, pull requests, milestones, and deploy keys."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://forgejo.org/docs/latest/user/api-usage/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://forgejo.org/docs/latest/user/api-usage/"

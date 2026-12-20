@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 class SelfHostComposeAndSetupTests(unittest.TestCase):
     def test_standalone_compose_pins_release_version_instead_of_latest(self):
         manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
@@ -78,6 +83,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 str(chart),
                 "-f",
                 str(chart / "examples/bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
             ],
             check=True,
             capture_output=True,
@@ -100,6 +106,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
                 str(chart),
                 "-f",
                 str(chart / "examples/bundled.yaml"),
+                *RENDER_ONLY_PEPPER,
                 "--set",
                 f"agentccGateway.hostedMcpQualification={mcp_digest}",
                 "--set",
@@ -131,7 +138,9 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             "PEERDB_UI_PASSWORD",
             "PEERDB_UI_NEXTAUTH_SECRET",
         )
-        match = re.search(r"^SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE)
+        match = re.search(
+            r"^INITIAL_SECRET_NAMES=\(([^)]*)\)", setup_text, re.MULTILINE
+        )
         self.assertIsNotNone(match)
         secret_names = set(match.group(1).split())
 

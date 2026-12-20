@@ -61,6 +61,11 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -153,16 +158,29 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         organization = get_request_organization(request)
         workspace = getattr(request, "workspace", None)
 
-        if (
-            organization is None
-            or reads_no_workspace_rows(request)
-            or not _shared_resource_exists(
-                data["resource_type"],
-                data["resource_id"],
-                organization,
-                workspace,
+        trace_project_id = None
+        if data["resource_type"] == ResourceType.TRACE.value:
+            if organization is not None and not reads_no_workspace_rows(request):
+                try:
+                    trace_project_id = _get_shared_trace_project_id(
+                        data["resource_id"], organization, workspace
+                    )
+                except (TypeError, ValueError, ValidationError):
+                    trace_project_id = None
+            resource_exists = trace_project_id is not None
+        else:
+            resource_exists = (
+                organization is not None
+                and not reads_no_workspace_rows(request)
+                and _shared_resource_exists(
+                    data["resource_type"],
+                    data["resource_id"],
+                    organization,
+                    workspace,
+                )
             )
-        ):
+
+        if not resource_exists:
             return self._gm.not_found("Shared resource not found")
 
         if data.get(
@@ -177,6 +195,7 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         link = SharedLink.objects.create(
             resource_type=data["resource_type"],
             resource_id=data["resource_id"],
+            trace_project_id=trace_project_id,
             access_type=data.get("access_type", AccessType.RESTRICTED),
             expires_at=data.get("expires_at"),
             created_by=request.user,
@@ -408,14 +427,14 @@ def resolve_shared_link(request, token):
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
-    return Response(
-        {
-            "resource_type": link.resource_type,
-            "resource_id": link.resource_id,
-            "access_type": link.access_type,
-            "data": resource_data,
-        }
-    )
+    payload = {
+        "resource_type": link.resource_type,
+        "access_type": link.access_type,
+        "data": resource_data,
+    }
+    if link.resource_type != ResourceType.DASHBOARD.value:
+        payload["resource_id"] = link.resource_id
+    return Response(payload)
 
 
 @swagger_auto_schema(
@@ -460,7 +479,20 @@ def resolve_shared_issue_trace(request, token, trace_id):
         detail = _in_link_workspace(
             link, _resolve_shared_issue_trace, request, link, trace_id
         )
-    except Exception:
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The trace exists; its content cannot be read right now. The global
+        # handler answers 503 (Retry-After when retrying can help), as for
+        # _resolve_resource, never the 404 "not found".
+        raise
+    except Exception as exc:
+        cause = exc.__cause__
+        if isinstance(exc, TraceDetailReadUnavailable) and isinstance(
+            cause, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
+        ):
+            # The trace detail read raises this from a trajectory read it
+            # could not finish (its items not yet visible, the read state
+            # unknown): answer as for that error, never "not found".
+            raise cause from None
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
         )
@@ -518,6 +550,9 @@ class SharedIssueSidebarView(APIView):
 
         try:
             data = _in_link_workspace(link, _build)
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A 503 from the global handler, as for the issue's trace.
+            raise
         except Exception:
             logger.exception("shared_issue_sidebar_failed", link_id=str(link.id))
             data = None
@@ -666,11 +701,29 @@ def _resolve_resource(link):
             # One wall for the reads of the link, as the trace detail keeps one
             # for its own: the version evidence read takes what is left of it.
             read_deadline = ReadDeadline.start(TRACE_DETAIL_DEADLINE_MS)
-            project_id = _get_shared_trace_project_id(
-                trace_id,
-                link.organization,
-                link.workspace,
-            )
+            pinned_project_id = getattr(link, "trace_project_id", None)
+            if pinned_project_id is not None:
+                project_id = _get_shared_trace_project_id(
+                    trace_id,
+                    link.organization,
+                    link.workspace,
+                    pinned_project_id,
+                )
+            else:
+                project_id = _get_shared_trace_project_id(
+                    trace_id,
+                    link.organization,
+                    link.workspace,
+                )
+                if project_id and isinstance(link, SharedLink) and link.pk is not None:
+                    try:
+                        bound_uuid = uuid.UUID(str(project_id))
+                    except (TypeError, ValueError):
+                        bound_uuid = None
+                    if bound_uuid is not None:
+                        SharedLink.objects.filter(
+                            pk=link.pk, trace_project_id__isnull=True
+                        ).update(trace_project_id=bound_uuid)
             if not project_id:
                 return None
 
@@ -686,6 +739,9 @@ def _resolve_resource(link):
                 recording_resource_marks(getattr(s, "resource_attrs", None))
                 for s in ch_spans
             ]
+            saved_trace_tags = _apply_saved_shared_tags(
+                trace_id, project_id, spans_data
+            )
             # The Postgres trace row, read before the gate: its own metadata
             # may link the call too, as the trace detail reads it.
             trace_row = _shared_trace_row(trace_id, project_id)
@@ -729,6 +785,8 @@ def _resolve_resource(link):
                     roots.append(entry)
 
             header = _shared_trace_header(trace_id, project_id, roots, trace_row)
+            if saved_trace_tags is not None:
+                header["tags"] = saved_trace_tags
             if recording_urls is not None:
                 from simulate.utils.recording_visibility import (
                     recording_urls_in,
@@ -780,6 +838,11 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The resource exists; its trace content cannot be read right now.
+        # The global handler answers 503 (with Retry-After when retrying can
+        # help), never the 404 "no longer exists".
+        raise
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
         return None
@@ -1031,12 +1094,18 @@ def _workspace_scope_q(workspace, lookup):
     return models.Q(**{lookup: workspace})
 
 
-def _get_shared_trace_project_id(resource_id, organization, workspace):
+def _get_shared_trace_project_id(
+    resource_id, organization, workspace, pinned_project_id=None
+):
     """The trace's project id when its spans live in the org and workspace.
 
     Collector traces only reach ClickHouse, so the spans decide whether the
     trace exists, as in the trace drawer.
     """
+    if pinned_project_id is not None:
+        return _resolve_bound_shared_trace_project_id(
+            resource_id, pinned_project_id, organization, workspace
+        )
     from tracer.models.project import Project
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
     from tracer.services.clickhouse.v2.trace_detail_reads import (
@@ -1057,9 +1126,42 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     ).build_identity_query()
     rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
     live_projects = {
-        str(row["project_id"]) for row in rows if not row.get("latest_is_deleted")
+        str(row["project_id"])
+        for row in rows
+        if row.get("project_id") is not None and not row.get("latest_is_deleted")
     }
     return live_projects.pop() if len(live_projects) == 1 else None
+
+
+def _resolve_bound_shared_trace_project_id(
+    resource_id, pinned_project_id, organization, workspace
+):
+    """Return ``pinned_project_id`` if it is in scope and holds live spans."""
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TraceDetailReadBuilder,
+    )
+
+    trace_id = str(uuid.UUID(str(resource_id)))
+    pinned_str = str(uuid.UUID(str(pinned_project_id)))
+    in_scope = (
+        Project.no_workspace_objects.filter(id=pinned_str, organization=organization)
+        .filter(_workspace_scope_q(workspace, "workspace"))
+        .exists()
+    )
+    if not in_scope:
+        return None
+    query, params = TraceDetailReadBuilder(
+        project_ids=[pinned_str], trace_id=trace_id
+    ).build_identity_query()
+    rows = V2AnalyticsQueryService().execute_ch_query(query, params).data or []
+    live_projects = {
+        str(row["project_id"])
+        for row in rows
+        if row.get("project_id") is not None and not row.get("latest_is_deleted")
+    }
+    return pinned_str if pinned_str in live_projects else None
 
 
 def _shared_trace_version_evidence(project_id, trace_id, deadline):
@@ -1153,6 +1255,50 @@ def _withhold_shared_trace_recordings(
     return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
 
 
+def _read_saved_tags(entity_type, project_id, entity_ids):
+    """``{entity_id: tags}`` of the live saved tags among ``entity_ids``. A
+    missing ``saved_tags`` table (UNKNOWN_TABLE) reads as no saved tags."""
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.saved_tags_guard import (
+        read_saved_tags_tolerant,
+    )
+    from tracer.services.clickhouse.v2.saved_tags_overlay import (
+        build_saved_tags_query,
+        saved_tags_from_rows,
+    )
+
+    if not entity_ids:
+        return {}
+    query, params = build_saved_tags_query(
+        project_id=project_id, entity_type=entity_type, entity_ids=entity_ids
+    )
+    rows = read_saved_tags_tolerant(
+        lambda: V2AnalyticsQueryService().execute_ch_query(query, params).data,
+        default=None,
+    )
+    return saved_tags_from_rows(
+        (row["entity_id"], row["latest_tags"]) for row in rows or []
+    )
+
+
+def _apply_saved_shared_tags(trace_id, project_id, spans_data):
+    """Show the saved tags of the trace's spans, and return the trace's own
+    saved tags (``None`` when it has none). A saved list replaces the ingested
+    tags of its span, an empty one included. Nothing is read, and ``None`` is
+    returned, while ``FI_SAVED_TAGS_ENABLED`` is off."""
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+
+    if not saved_tags_enabled():
+        return None
+    span_tags = _read_saved_tags(
+        "span", project_id, [span["id"] for span in spans_data]
+    )
+    for span in spans_data:
+        if str(span["id"]) in span_tags:
+            span["tags"] = span_tags[str(span["id"])]
+    return _read_saved_tags("trace", project_id, [trace_id]).get(str(trace_id))
+
+
 def _shared_trace_row(trace_id, project_id):
     """The Postgres trace row of the trace, as its header, or ``None``."""
     from django.db.utils import ProgrammingError
@@ -1185,7 +1331,7 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         return trace_row
     root = roots[0]["observation_span"] if roots else {}
     start_time = root.get("start_time")
-    return {
+    header = {
         "id": trace_id,
         "name": root.get("name"),
         "project_id": project_id,
@@ -1195,6 +1341,11 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         "tags": root.get("tags") or [],
         "created_at": str(start_time) if start_time else None,
     }
+    # The header copies the root's input/output: a side that is only the
+    # stored preview stays marked here as it is on the root span.
+    if root_unavailable := root.get("content_unavailable"):
+        header["content_unavailable"] = list(root_unavailable)
+    return header
 
 
 def _get_shared_dashboard(resource_id, organization, workspace):
@@ -1250,7 +1401,6 @@ def _serialize_shared_dashboard_widget(widget):
         DASHBOARD_TIME_RANGE_PRESETS,
     )
     return {
-        "id": str(widget.id),
         "name": widget.name,
         "description": widget.description,
         "width": widget.width,

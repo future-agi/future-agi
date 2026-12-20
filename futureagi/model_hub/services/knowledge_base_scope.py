@@ -13,6 +13,7 @@ from uuid import UUID
 from django.core.exceptions import ValidationError
 
 from accounts.models.workspace import Workspace
+from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.utils.workspace_scope import workspace_filter
 
@@ -80,6 +81,17 @@ def resolve_scoped_knowledge_base(kb_id, *, organization_id, workspace_id):
     if kb is None:
         raise KnowledgeBaseUnavailable()
     return kb
+
+
+def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
+    """Return True when a knowledge base has at least one indexed file ready for use."""
+    active_files = kb.files.filter(deleted=False)
+    if active_files.exists():
+        return active_files.filter(status=StatusType.COMPLETED.value).exists()
+    return kb.status in (
+        StatusType.COMPLETED.value,
+        StatusType.PARTIAL_COMPLETED.value,
+    )
 
 
 def resolve_request_knowledge_base(kb_id, request):

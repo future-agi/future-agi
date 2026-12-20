@@ -63,7 +63,7 @@ function TrySwitcher({ trial, trials, outcome, onChange }) {
           fontVariantNumeric: "tabular-nums",
           color:
             outcome === "fail" || outcome === "error"
-              ? "error.main"
+              ? "status.danger.fg"
               : "text.primary",
         }}
       >

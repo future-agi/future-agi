@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -41,6 +40,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -167,6 +167,16 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Attach a read-only GenAI view before provider resolution so account-pool quota
+	// reservation can estimate prompt tokens and maxOutputTokens while rc.Request is nil.
+	switch action {
+	case "generateContent", "streamGenerateContent":
+		rc.PassThrough = requestview.Gemini(body, model, action == "streamGenerateContent")
+	case "countTokens":
+		rc.PassThrough = requestview.GeminiCountTokens(body, model)
+	case "embedContent":
+		rc.PassThrough = requestview.GeminiEmbedContent(body)
+	}
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
@@ -211,12 +221,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// organization's, or the gateway's), and on this route the client's
 	// x-goog-api-key is its gateway key, which the provider would otherwise
 	// send to Google in place of the provider's.
-	googleHeaders := make(map[string]string)
-	for key := range r.Header {
-		if (len(key) > 6 && key[:7] == "X-Goog-" || len(key) > 6 && key[:7] == "x-goog-") && !credentials.IsHeader(key) {
-			googleHeaders[key] = r.Header.Get(key)
-		}
-	}
+	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.
@@ -306,6 +311,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Translation path: provider speaks OpenAI-canonical internally.
+	rc.PassThrough = nil
 	translator, ok := translation.InboundFor("google")
 	if !ok {
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL", "google translator not registered")
