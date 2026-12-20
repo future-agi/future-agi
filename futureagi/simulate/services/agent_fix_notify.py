@@ -318,16 +318,38 @@ def _publish_epoch_webhooks(
             )
 
 
+def _root_fix_run_id(fix_run: AgentFixRun) -> Any:
+    """Walk ``retried_from`` and ``attempt_of`` links back to the root fix run ID."""
+    current_id = fix_run.id
+    parent_id = getattr(fix_run, "retried_from_id", None) or getattr(
+        fix_run, "attempt_of_id", None
+    )
+    seen: set[Any] = {current_id}
+    while parent_id and parent_id not in seen and len(seen) < 32:
+        seen.add(parent_id)
+        current_id = parent_id
+        row = (
+            AgentFixRun.no_workspace_objects.filter(id=current_id)
+            .values("retried_from_id", "attempt_of_id")
+            .first()
+        )
+        if not row:
+            break
+        parent_id = row.get("retried_from_id") or row.get("attempt_of_id")
+    return current_id
+
+
 def _notify_issue_slack_thread(
     fix_run: AgentFixRun, *, status_label: str, number: int
 ) -> bool:
     """Post a one-line Slack notice on the Error Feed issue's alert thread, if any."""
     try:
+        root_run_id = _root_fix_run_id(fix_run)
         issue_job = (
             AgentFixIssueJob.no_workspace_objects.select_related(
                 "evidence_import__source_issue__project"
             )
-            .filter(fix_run_id=fix_run.id)
+            .filter(fix_run_id=root_run_id)
             .first()
         )
         if issue_job is None or not issue_job.evidence_import_id:
@@ -429,8 +451,11 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
                 env_name=env_name,
                 agent_name=agent_name,
             )
-
-        _notify_issue_slack_thread(fix_run, status_label=status_label, number=number)
+            transaction.on_commit(
+                lambda: _notify_issue_slack_thread(
+                    fix_run, status_label=status_label, number=number
+                )
+            )
 
         subscribers = _dedupe_ids(fix_run.notify_user_ids or [])
         if not subscribers:

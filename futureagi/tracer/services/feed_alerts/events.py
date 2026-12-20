@@ -83,6 +83,23 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
     )
 
 
+_FILTER_FIELDS = {
+    "sources": "source",
+    "severities": "severity",
+    "statuses": "status",
+    "issue_groups": "issue_group",
+    "issue_categories": "issue_category",
+}
+
+
+def _filters_match(rule: ErrorFeedAlertRule, snapshot: dict) -> bool:
+    filters = getattr(rule, "filters", None) or {}
+    return all(
+        not filters.get(key) or snapshot.get(field) in filters[key]
+        for key, field in _FILTER_FIELDS.items()
+    )
+
+
 def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
     before, after = event.before, event.after
     if not after.get("visible"):
@@ -109,17 +126,7 @@ def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
         trigger = before.get("occurrences", 0) < value <= after.get("occurrences", 0)
     if not trigger:
         return False
-    filter_fields = {
-        "sources": "source",
-        "severities": "severity",
-        "statuses": "status",
-        "issue_groups": "issue_group",
-        "issue_categories": "issue_category",
-    }
-    return all(
-        not rule.filters.get(key) or after.get(field) in rule.filters[key]
-        for key, field in filter_fields.items()
-    )
+    return _filters_match(rule, after)
 
 
 def _queue_event(event: ErrorFeedIssueEvent) -> None:
@@ -459,6 +466,11 @@ def _active_slack_connection(
     ).first()
 
 
+def _escape_slack_url(url: str) -> str:
+    cleaned = " ".join(str(url).split())
+    return _escape_slack(cleaned).replace("|", "%7C")
+
+
 def _epoch_ended_slack_line(
     *,
     ending: str,
@@ -470,9 +482,9 @@ def _epoch_ended_slack_line(
     outcome = _escape_slack(" ".join(str(ending or "Finished").split())[:120])
     parts = [f"{label} ended: {outcome}"]
     if pr_url:
-        parts.append(f"<{pr_url}|View PR>")
+        parts.append(f"<{_escape_slack_url(pr_url)}|View PR>")
     if epoch_url:
-        parts.append(f"<{epoch_url}|View epoch>")
+        parts.append(f"<{_escape_slack_url(epoch_url)}|View epoch>")
     return " · ".join(parts)
 
 
@@ -521,6 +533,9 @@ def notify_issue_epoch_ended(
         project_id = getattr(cluster, "project_id", None)
         if org_id is None or ws_id is None:
             return False
+        snapshot = issue_snapshot(cluster)
+        if not snapshot.get("visible"):
+            return False
         rules = (
             ErrorFeedAlertRule.no_workspace_objects.filter(
                 organization_id=org_id,
@@ -532,9 +547,11 @@ def notify_issue_epoch_ended(
             )
             .filter(Q(project_id=project_id) | Q(project__isnull=True))
             .exclude(slack_channel_id="")
-            .order_by("project_id", "-created_at")[:5]
+            .order_by("project_id", "-created_at")[:50]
         )
         for rule in rules:
+            if not _filters_match(rule, snapshot):
+                continue
             conn = _active_slack_connection(rule)
             if conn is not None and rule.slack_channel_id:
                 connection = conn
