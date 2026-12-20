@@ -33,7 +33,11 @@ from accounts.models.gcp_marketplace import GCPMarketplaceAccount
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE, WorkEmailRequired
+from accounts.utils import (
+    WORK_EMAIL_REQUIRED_MESSAGE,
+    EmailDomainBlocked,
+    WorkEmailRequired,
+)
 from saml2_auth import google_oauth, oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
 from saml2_auth.oauth_state import (
@@ -1152,4 +1156,34 @@ def test_work_email_required_uses_fixed_message_and_reason_code(
         == WORK_EMAIL_REQUIRED_MESSAGE.encode()
     )
     assert redirect_query["reason_code"] == ["work_email_required"]
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_blocked_email_domain_gets_the_generic_refusal_across_all_providers(
+    providers, monkeypatch, provider
+):
+    client = APIClient()
+    query = _start(client, provider, providers)
+    counts = _counts()
+
+    def raise_blocked(*_args, **_kwargs):
+        raise EmailDomainBlocked("synthetic")
+
+    if provider == "microsoft":
+        monkeypatch.setattr(views, "first_signup", raise_blocked)
+        providers.email = "new-ms-user@example.test"
+    else:
+        monkeypatch.setattr(views, "resolve_sso_user", raise_blocked)
+
+    response = _callback(client, provider, query["state"])
+    assert response.status_code == 302
+    redirect_query = parse_qs(urlparse(response["Location"]).query)
+    assert redirect_query["denied"] == ["true"]
+    assert (
+        urlsafe_base64_decode(redirect_query["reason"][0])
+        == views.OAUTH_FAILED_MESSAGE.encode()
+    )
+    assert redirect_query["reason_code"] == ["oauth_callback_failed"]
     assert _counts() == counts

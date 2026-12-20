@@ -26,6 +26,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
 from accounts.invite_tokens import invite_token_generator
+from accounts.models.blocked_email_domain import BlockedEmailDomain
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -415,6 +416,32 @@ class WorkEmailRequired(Exception):
         super().__init__(message)
 
 
+SIGNUP_DOMAIN_BLOCKED_MESSAGE = "Sign-ups from this email domain are not allowed."
+
+
+class EmailDomainBlocked(Exception):
+    """Raised when a new account's email domain is in BlockedEmailDomain."""
+
+    def __init__(self, message=SIGNUP_DOMAIN_BLOCKED_MESSAGE):
+        super().__init__(message)
+
+
+def is_blocked_email_domain(domain_or_email: str) -> bool:
+    """True if the domain, or a parent of it, was blocked in Django admin.
+
+    `a.b.example.com` checks itself, `b.example.com` and `example.com`. The bare
+    top-level domain is never checked, so no single row can block every
+    address under it.
+    """
+    parts = [
+        part for part in normalize_email_domain(domain_or_email or "").split(".") if part
+    ]
+    suffixes = [".".join(parts[i:]) for i in range(len(parts) - 1)]
+    if not suffixes:
+        return False
+    return BlockedEmailDomain.objects.filter(domain__in=suffixes).exists()
+
+
 def is_work_email(email: str) -> bool:
     """Check the address format, SAML requirement and company domain."""
     email = email.strip().lower()
@@ -477,6 +504,10 @@ def first_signup(
     allow_any_email = (
         os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
     )
+    # A domain the team blocked in admin is refused on every deployment,
+    # whatever ALLOW_ANY_EMAIL says.
+    if is_blocked_email_domain(data["email"]):
+        raise EmailDomainBlocked()
     work_email: bool | None = None  # None: not checked
     if not allow_any_email:
         work_email = is_work_email(data.get("email"))
