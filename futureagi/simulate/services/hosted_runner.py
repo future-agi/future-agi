@@ -405,7 +405,9 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition, run_id=run_id),
+        "target": _build_target(
+            agent_definition, run_id=run_id, agent_version=agent_version
+        ),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -599,8 +601,12 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
 TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 
-def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
-    credentials = _chat_target_credentials(agent_definition)
+def _build_target(
+    agent_definition, *, run_id: str | None = None, agent_version=None
+) -> dict[str, Any]:
+    credentials = _chat_target_credentials(
+        agent_definition, agent_version=agent_version
+    )
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
         from tracer.services.simulation_mark import simulation_request_headers
@@ -644,7 +650,7 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
     }
 
 
-def _chat_target_credentials(agent_definition):
+def _chat_target_credentials(agent_definition, agent_version=None):
     """The stored row naming the http chat endpoint and its key, if any.
 
     Voice provider rows (Vapi, Retell, LiveKit) are NEVER read here so a text
@@ -655,22 +661,32 @@ def _chat_target_credentials(agent_definition):
     """
     from types import SimpleNamespace
 
-    provider = str(getattr(agent_definition, "provider", "") or "").strip().lower()
-    agent_type = str(getattr(agent_definition, "agent_type", "") or "").strip().lower()
+    resolved_version = _resolve_agent_version(agent_definition, agent_version)
+    provider = (
+        str(_agent_field(agent_definition, resolved_version, "provider", "") or "")
+        .strip()
+        .lower()
+    )
+    agent_type = (
+        str(_agent_field(agent_definition, resolved_version, "agent_type", "") or "")
+        .strip()
+        .lower()
+    )
     if provider != "others" or agent_type != "text":
         return None
-    endpoint_url = str(getattr(agent_definition, "websocket_url", "") or "").strip()
+    endpoint_url = str(
+        _agent_field(agent_definition, resolved_version, "websocket_url", "") or ""
+    ).strip()
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
     from simulate.services.voice_binding import MARKER
 
     cred_row = None
-    latest_version = getattr(agent_definition, "latest_version", None)
-    snapshot = getattr(latest_version, "configuration_snapshot", None) or {}
+    snapshot = getattr(resolved_version, "configuration_snapshot", None) or {}
     has_voice_stamp = bool(isinstance(snapshot, dict) and snapshot.get(MARKER))
     for candidate in (
-        getattr(latest_version, "credentials", None),
+        getattr(resolved_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
         if candidate is None:
