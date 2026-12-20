@@ -2388,6 +2388,74 @@ class RunPrompts:
             cell.save()
 
 
+def _message_has_audio_attachment(messages, *, audio_column_names: set[str]) -> bool:
+    if not isinstance(messages, list):
+        return False
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            if audio_column_names and any(
+                f"{{{{{col}}}}}" in content for col in audio_column_names
+            ):
+                return True
+            continue
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            item_type = item.get("type")
+            if item_type == "audio_url":
+                audio_url = item.get("audio_url")
+                if isinstance(audio_url, dict) and str(audio_url.get("url") or "").strip():
+                    return True
+                if isinstance(audio_url, str) and audio_url.strip():
+                    return True
+            elif item_type == "input_audio":
+                input_audio = item.get("input_audio")
+                if isinstance(input_audio, dict) and str(
+                    input_audio.get("data") or ""
+                ).strip():
+                    return True
+            elif item_type == "text" and audio_column_names:
+                text = item.get("text")
+                if isinstance(text, str) and any(
+                    f"{{{{{col}}}}}" in text for col in audio_column_names
+                ):
+                    return True
+    return False
+
+
+def _validate_audio_attachments_for_model(
+    model_name: str | None,
+    messages,
+    *,
+    dataset=None,
+) -> None:
+    if not model_name or not messages:
+        return
+    audio_cols: set[str] = set()
+    if dataset is not None:
+        audio_cols = set(
+            Column.objects.filter(
+                dataset=dataset,
+                deleted=False,
+                data_type=DataTypeChoices.AUDIO.value,
+            ).values_list("name", flat=True)
+        )
+    if not _message_has_audio_attachment(messages, audio_column_names=audio_cols):
+        return
+    model_mode = get_model_mode(model_name)
+    if model_mode not in (
+        "audio",
+        "stt",
+        "tts",
+    ) and not litellm.utils.supports_audio_input(model=model_name):
+        raise ValueError(f"Model {model_name} does not support audio input.")
+
+
 class AddRunPromptColumnResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     column_id = serializers.UUIDField()
@@ -2459,6 +2527,13 @@ class AddRunPromptColumnView(APIView):
             messages = config.get("messages", [])
             if output_format != "audio":
                 messages = remove_empty_text_from_messages(messages)
+
+            try:
+                _validate_audio_attachments_for_model(
+                    model_name, messages, dataset=dataset
+                )
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
 
             # Use transaction to ensure atomicity of all DB operations
             # Create with NOT_STARTED first, then set RUNNING only after workflow starts
@@ -2611,6 +2686,15 @@ class PreviewRunPromptColumnView(APIView):
             except ValueError as e:
                 return self._gm.bad_request(str(e))
             tools_config = [tool.as_openai_tool() for tool in tools]
+
+            try:
+                _validate_audio_attachments_for_model(
+                    config.get("model"),
+                    config.get("messages", []),
+                    dataset=dataset,
+                )
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
 
             rf = config.get("response_format")
             if rf and not isinstance(rf, dict):
@@ -2777,6 +2861,15 @@ class EditRunPromptColumnView(APIView):
 
             try:
                 tools = _resolve_tools_for_request(request, config.get("tools"))
+            except ValueError as e:
+                return self._gm.bad_request(str(e))
+
+            try:
+                _validate_audio_attachments_for_model(
+                    model_name,
+                    config.get("messages", []),
+                    dataset=dataset,
+                )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
 
