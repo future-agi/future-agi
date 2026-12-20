@@ -67,6 +67,8 @@ describe("sanitizeRichTextHtml", () => {
         "<script>window.marker=2</script>" +
         '<iframe src="https://untrusted.example/frame"></iframe>',
     );
-    expect(blocks).toEqual([{ type: "text", text: "Hello world" }]);
+    expect(blocks).toEqual([
+      { type: "text", text: "Hello world\n[https://files.example.test/a.png]" },
+    ]);
   });
 });
