@@ -50,6 +50,9 @@ export const SLICE_SIGNALS = {
   left_mid: "Left mid-conversation",
   asked_human: "Asked for a human",
 };
+// `;errors=yes`: the topic's sessions that logged an error, as Close the
+// loop's "N with errors" counts them.
+const ERRORS_PART = "errors=yes";
 
 const sliceValue = (value) => {
   const text = String(value ?? "").trim();
@@ -64,6 +67,7 @@ function sliceParts(slice) {
   const parts = [];
   if (SLICE_OUTCOMES[slice.outcome]) parts.push(`outcome=${slice.outcome}`);
   if (SLICE_SIGNALS[slice.signal]) parts.push(`signal=${slice.signal}`);
+  if (slice.errors === true) parts.push(ERRORS_PART);
   Object.entries(slice.attrs ?? {}).forEach(([key, value]) => {
     const text = sliceValue(value);
     if (ATTR_KEY.test(key) && !key.includes("__") && text)
@@ -115,6 +119,7 @@ export function readTopicSlice(raw) {
     if (!value) return;
     if (key === "outcome" && SLICE_OUTCOMES[value]) slice.outcome = value;
     else if (key === "signal" && SLICE_SIGNALS[value]) slice.signal = value;
+    else if (`${key}=${value}` === ERRORS_PART) slice.errors = true;
     else if (key.startsWith(ATTR_PREFIX)) {
       const name = key.slice(ATTR_PREFIX.length);
       if (ATTR_KEY.test(name) && !name.includes("__"))
@@ -149,6 +154,12 @@ export function sliceChips(slice) {
       key: "signal",
       label: `Users did: ${SLICE_SIGNALS[slice.signal]}`,
       rest: { ...slice, signal: undefined },
+    });
+  if (slice.errors)
+    chips.push({
+      key: "errors",
+      label: "Logged an error",
+      rest: { ...slice, errors: undefined },
     });
   Object.entries(slice.attrs ?? {}).forEach(([key, value]) => {
     const attrs = { ...slice.attrs };

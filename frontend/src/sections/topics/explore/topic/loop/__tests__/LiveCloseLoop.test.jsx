@@ -444,6 +444,19 @@ describe("Error Feed and the silent failure", () => {
     expect(where()).toBe("/dashboard/error-feed");
   });
 
+  it("opens the topic's sessions that logged an error from the count", async () => {
+    const link = "/sessions?topic=short%3At1%3Berrors%3Dyes";
+    mount({ lens: "short", errors: 1250, errorsLink: link });
+    const count = screen.getByTestId("close-loop-errors-link");
+    expect(count).toHaveTextContent("1,250 with errors");
+    fireEvent.mouseOver(count);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Open the 1,250 sessions of this topic that logged an error in Sessions",
+    );
+    fireEvent.click(count);
+    expect(where()).toBe(link);
+  });
+
   it("explains the silent failure when nothing logged an error", () => {
     mount({ lens: "short", errors: 0 });
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();

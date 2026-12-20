@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   readTopicFilter,
+  readTopicSlice,
   sliceChips,
   topicListName,
   topicParam,
@@ -105,6 +106,20 @@ describe("a slice of the topic", () => {
       "Users did: Re-asked",
       "Prompt version is v2.4",
     ]);
+  });
+
+  it("opens the sessions that logged an error, with their chip", () => {
+    const param = topicSliceParam("short", TID, { errors: true });
+    expect(param).toBe(`short:${TID};errors=yes`);
+    const search = `?topic=${encodeURIComponent(param)}`;
+    const filter = readTopicFilter(search);
+    expect(filter.slice).toEqual({ errors: true });
+    const [chip] = sliceChips(filter.slice);
+    expect(chip.label).toBe("Logged an error");
+    expect(readTopicFilter(withTopicSlice(search, chip.rest)).slice).toBe(
+      undefined,
+    );
+    expect(readTopicSlice(`short:${TID};errors=no`)).toBeNull();
   });
 
   it("leaves out what the list can't take", () => {

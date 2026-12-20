@@ -1426,6 +1426,7 @@ function ScopedTopic({
         countGoal={data.count_goal ?? null}
         route={data.route ?? null}
         errors={Number.isFinite(data.errors) ? data.errors : null}
+        errorsLink={cohort ? null : sliceLink({ errors: true })}
         silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}

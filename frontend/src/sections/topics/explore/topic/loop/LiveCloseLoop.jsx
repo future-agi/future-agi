@@ -22,6 +22,7 @@ import RouteStep from "./RouteStep";
 import SimulateStep from "./SimulateStep";
 import WatchStep from "./WatchStep";
 import { useLiveRead } from "../../live/liveApi";
+import { topicListName } from "../../topicSessionsLink";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
 import {
   COUNT_KIND,
@@ -73,6 +74,7 @@ export default function LiveCloseLoop({
   countGoal = null,
   route = null,
   errors = null,
+  errorsLink = null,
   silent = false,
   alert = null,
   basic = false,
@@ -199,6 +201,7 @@ export default function LiveCloseLoop({
   };
   const watchable = !filtered;
   const showErrors = lens === "short" && errors > 0;
+  const listName = topicListName(unit);
   const showSilent =
     !showErrors && (silent || (lens === "short" && errors === 0));
 
@@ -438,12 +441,33 @@ export default function LiveCloseLoop({
             color="text.secondary"
             sx={{ flex: 1, fontVariantNumeric: "tabular-nums" }}
           >
-            {formatCount(errors)} with errors
+            {errorsLink ? (
+              <Tooltip
+                arrow
+                describeChild
+                title={`Open the ${formatCount(errors)} ${units.many} of this topic that logged an error in ${listName}`}
+              >
+                <Link
+                  component="button"
+                  type="button"
+                  variant="s1"
+                  color="text.primary"
+                  underline="hover"
+                  onClick={() => navigate(errorsLink)}
+                  data-testid="close-loop-errors-link"
+                  sx={{ verticalAlign: "baseline" }}
+                >
+                  {formatCount(errors)} with errors
+                </Link>
+              </Tooltip>
+            ) : (
+              `${formatCount(errors)} with errors`
+            )}
           </Typography>
           <Tooltip
             arrow
             describeChild
-            title="Error Feed for this project, grouped by stack trace"
+            title="Error Feed for the whole project, grouped by stack trace. It has no topic filter."
           >
             <Button
               size="small"
@@ -491,6 +515,8 @@ LiveCloseLoop.propTypes = {
   countGoal: PropTypes.object,
   route: PropTypes.object,
   errors: PropTypes.number,
+  // The topic's sessions that logged an error, in Sessions (or Trace).
+  errorsLink: PropTypes.string,
   silent: PropTypes.bool,
   alert: PropTypes.object,
   basic: PropTypes.bool,
