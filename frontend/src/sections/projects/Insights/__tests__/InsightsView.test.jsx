@@ -33,8 +33,15 @@ const mocks = vi.hoisted(() => ({
   actionCredits: vi.fn(),
   patch: vi.fn(),
   collect: vi.fn(),
+  retireStrip: vi.fn(),
   enriched: false,
   omega: false,
+}));
+
+// Deleting or starting a report retires the hub's first-visit strip.
+vi.mock("src/sections/insights-hub/hubStripMemory", async (importOriginal) => ({
+  ...(await importOriginal()),
+  retireHubFirstVisitStrip: mocks.retireStrip,
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -888,6 +895,7 @@ describe("InsightsView", () => {
     fireEvent.click(
       screen.getByRole("button", { name: `Actions for ${newest.name}` }),
     );
+    mocks.retireStrip.mockClear();
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() =>
@@ -896,6 +904,9 @@ describe("InsightsView", () => {
     expect(
       screen.queryByText(/This report could not be loaded/),
     ).not.toBeInTheDocument();
+    // The viewer's own move, though the URL is replaced in place: the hub's
+    // first-visit strip retires.
+    expect(mocks.retireStrip).toHaveBeenCalled();
   });
 
   // The report's own menu deletes too; the list the auto-open reads must

@@ -268,7 +268,10 @@ def _workflow_gone(task) -> bool:
 
 def _run_time(run, progress: dict, running: bool) -> dict:
     """Active time (a minute per minute in which answers landed) and idle
-    time (the rest of the wall time since the run started)."""
+    time (the rest of the wall time since the run started). ``running`` is
+    whether the run still has answers to give: one whose every row is
+    answered counts to its last answer, as it will once the server has
+    closed it, not to now."""
     if not progress.get("active_minutes") or not run.created_at:
         return {"active_s": None, "idle_s": None}
     end_ms = time.time() * 1000 if running else (progress["last_ms"] or 0)
@@ -455,6 +458,12 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
         rate = progress["settled_entries"] / ncfg / minutes
     pending = data["pending"]
     eta = int(pending / rate * 60) if running and rate and pending else None
+    # Every row answered while the task still closes (seconds, or a minute
+    # on a busy server): the time it took is final, rather than climbing with
+    # the clock until the close and falling back to the last answer.
+    answering = running and bool(
+        pending or data["preparing"] or not progress["last_ms"]
+    )
     finished = (
         _iso(datetime.fromtimestamp(progress["last_ms"] / 1000, tz=UTC))
         if not running and progress["last_ms"]
@@ -493,7 +502,7 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
         **data,
         "started_at": _iso(run.created_at),
         "finished_at": finished,
-        **_run_time(run, progress, running),
+        **_run_time(run, progress, answering),
         "rate_per_min": round(rate, 1) if rate else None,
         "eta_s": eta,
         "created_by": _person(run.created_by),

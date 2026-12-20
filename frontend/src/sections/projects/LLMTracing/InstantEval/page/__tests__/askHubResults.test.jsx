@@ -337,6 +337,36 @@ describe("the hub's selection bar", () => {
     ).toBeInTheDocument();
   });
 
+  // While the selection's rows are read, the bar never shows the whole
+  // run's count under the selection's label: it says it is counting, as the
+  // table's header does.
+  it("says Counting until the selection's rows are read", async () => {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    http.get.mockImplementation((url, { params }) =>
+      params.answer === "No"
+        ? held.then(() =>
+            response([row(1, "No"), row(2, "No"), row(3, "No")], 3),
+          )
+        : Promise.resolve(response([row(4), row(5)], 60)),
+    );
+    renderRun(runOf());
+    await waitFor(() => expect(shownRows()).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    const bar = await screen.findByRole("region", { name: "Selected rows" });
+    expect(within(bar).getByText("Counting the sessions…")).toBeInTheDocument();
+    expect(within(bar).queryByText("60 sessions")).toBeNull();
+    await act(async () => {
+      release();
+    });
+    await waitFor(() =>
+      expect(within(bar).getByText("3 sessions")).toBeInTheDocument(),
+    );
+    expect(within(bar).queryByText(/Counting/)).toBeNull();
+  });
+
   it("counts in the run's unit", async () => {
     serveNo();
     renderRun(runOf({ unit: "traces" }));

@@ -15,7 +15,8 @@ import { answeredSplit } from "./askFilter";
  * The first question's answers as a thin bar, with the rows Jev couldn't
  * answer hatched in red at its end. While a run is answering, `rows` is how
  * many it reads: the rows not answered yet are the bar's neutral remainder,
- * so it never reads full before it is.
+ * so it never reads full before it is, and is the whole bar before the
+ * first answer lands.
  */
 export function SplitBar({ item: asked, counts, hub = false, rows = null }) {
   const theme = useTheme();
@@ -34,7 +35,9 @@ export function SplitBar({ item: asked, counts, hub = false, rows = null }) {
       : asked;
   const { labels, answered, failed } = answeredSplit(item, counts);
   const total = answered + failed;
-  if (!total) return null;
+  // Before its first answer a run's bar is all remainder; without the rows
+  // it reads there is nothing to draw.
+  if (!total && !(rows > 0)) return null;
   const pending = rows != null && rows > total ? rows - total : 0;
   const width = total + pending;
   const text = [

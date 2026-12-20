@@ -21,6 +21,7 @@ import { EXAMPLES } from "../askExamples";
 
 const fakes = vi.hoisted(() => ({
   startAskRun: vi.fn(),
+  retireStrip: vi.fn(),
   estimate: vi.fn(),
   runs: [],
   // useAskRun's answer, by task id; a run being created has none.
@@ -107,6 +108,11 @@ vi.mock("../../results/KeepAnswering", () => ({
 }));
 vi.mock("../../useJevAvailability", () => ({
   useJevAvailability: () => ({ available: true, isLoading: false }),
+}));
+// Starting a run retires the hub's first-visit strip.
+vi.mock("src/sections/insights-hub/hubStripMemory", async (importOriginal) => ({
+  ...(await importOriginal()),
+  retireHubFirstVisitStrip: fakes.retireStrip,
 }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -643,6 +649,9 @@ describe("a new question the server holds for its confirm", () => {
       expect.objectContaining({ confirm: true, confirmedRows: 6000 }),
     );
     expect(where().params.run).toBe("task-new");
+    // The start is the viewer's own move: the first-visit strip retires,
+    // though the URL is replaced on the same pathname.
+    expect(fakes.retireStrip).toHaveBeenCalled();
   });
 
   it("drops the server's confirm when the unit changes", async () => {
@@ -2323,6 +2332,17 @@ describe("a cancelled run, and controls the server refuses", () => {
     expect(fakes.startAskRun).toHaveBeenCalledWith(
       expect.objectContaining({ sampleSize: 1000, confirm: false }),
     );
+  });
+
+  // Every row answered, the server still closing the run: it shows
+  // finished, and Run again waits until the server has closed it.
+  it("holds Run again until the server closes a finished run", () => {
+    fakes.askRuns["task-sessions"] = {
+      ...runOf({ status: "done" }),
+      taskStatus: "running",
+    };
+    renderAt(OPEN);
+    expect(screen.getByRole("button", { name: "Run again" })).toBeDisabled();
   });
 
   it("says why a control was refused, inline", async () => {

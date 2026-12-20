@@ -3237,6 +3237,33 @@ def test_a_run_reports_the_time_it_ran_apart_from_the_time_it_sat(
     assert summary["idle_s"] == 200 * 60 + 5 - 180
 
 
+@pytest.mark.django_db
+def test_an_answered_run_still_closing_counts_its_time_to_its_last_answer(
+    auth_client, observe_project, answered_run
+):
+    task, _ids = answered_run
+    start = datetime.now(UTC) - timedelta(hours=4)
+    InstantEvalRun.objects.filter(eval_task_id=task.id).update(created_at=start)
+    answers = list(InstantEvalAnswer.objects.filter(task_id=task.id).order_by("id"))
+    # Answers land over the run's first three minutes, the last at 2:05.
+    for n, answer in enumerate(answers):
+        InstantEvalAnswer.objects.filter(id=answer.id).update(
+            answered_at=start + timedelta(minutes=n % 3, seconds=5)
+        )
+    # Every row answered, the task not closed yet: its time is already the
+    # time it took, not the four hours since it started (up to the three
+    # minutes in which answers landed).
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+    closing = _summary(auth_client, observe_project, task, tz="Asia/Seoul")
+    assert closing["status"] == "running" and closing["pending"] == 0
+    assert (closing["active_s"], closing["idle_s"]) == (125, 0)
+    # The same once the server closes it.
+    EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.COMPLETED)
+    closed = _summary(auth_client, observe_project, task, tz="Asia/Tokyo")
+    assert closed["status"] == "completed"
+    assert (closed["active_s"], closed["idle_s"]) == (125, 0)
+
+
 class _KeptCache:
     """A cache that remembers each key's value and how long it was kept."""
 

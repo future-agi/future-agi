@@ -119,6 +119,7 @@ import { downloadRowsCsv, fetchRowIds, useAskRows } from "./useAskRows";
 import {
   RERUNNABLE_STATES,
   SUMMARY_POLL_MS,
+  isClosing,
   isNotFound,
   isUnavailable,
   markRunDeleted,
@@ -1069,6 +1070,9 @@ export default function AskRunView({
   const navigate = useNavigate();
   const runPlace = useLocation();
   const canRun = useCanStartRuns();
+  // Every row answered, but the server has yet to close the run (it still
+  // holds one of the organization's run slots): Run again waits for it.
+  const closing = isClosing(run);
   // Run again needs Jev, as Ask does: without a key it is disabled and says
   // why, rather than failing after the press.
   const jev = useJevAvailability();
@@ -1373,6 +1377,9 @@ export default function AskRunView({
   }, [idSelection, records]);
   const tableRows = selectedRecords || rows.rows;
   const tableTotal = selectedRecords ? selectedRecords.length : rows.total;
+  // While a new selection's rows are read, the total held is the last
+  // selection's (the whole run's, on a first click): it is not this one's.
+  const tableCounting = !selectedRecords && rows.isPlaceholder;
 
   const openRow = (id) => {
     const record =
@@ -1465,7 +1472,7 @@ export default function AskRunView({
   const handOverRows = async (cap) => {
     if (selectedRecords)
       return selectedRecords.length <= cap ? selectedRecords : null;
-    if (tableTotal != null && tableTotal > cap) return null;
+    if (!tableCounting && tableTotal != null && tableTotal > cap) return null;
     const rows = await fetchRowIds({
       projectId,
       taskId: run.taskId,
@@ -1629,7 +1636,10 @@ export default function AskRunView({
   // the window, other runs' included, so the bar says so.
   const answerOnly = Boolean(showInTraces && !selection);
   const tracesByFilter =
-    answerOnly && tableTotal != null && tableTotal > GRID_LINK_MAX;
+    answerOnly &&
+    !tableCounting &&
+    tableTotal != null &&
+    tableTotal > GRID_LINK_MAX;
   const showSelectionInTraces =
     unit === "users"
       ? null
@@ -1983,14 +1993,16 @@ export default function AskRunView({
   };
 
   // While an answer is focused the selection bar floats at the bottom: the
-  // page keeps room under its last rows so the bar never covers them.
-  const barRoom = Boolean(filterLabel) && (tableTotal ?? 1) > 0;
+  // page keeps room under its last rows so the bar never covers them. It
+  // shows while a selection is counted too.
+  const barShown =
+    Boolean(filterLabel) && (tableCounting || (tableTotal ?? 1) > 0);
   return (
     <Box
       sx={{
         px: 3,
         pt: 2.5,
-        pb: barRoom ? 12 : 4,
+        pb: barShown ? 12 : 4,
         maxWidth: CONTENT_WIDTH,
         mx: "auto",
       }}
@@ -2113,6 +2125,7 @@ export default function AskRunView({
                   }
                   disabled={
                     !canRun ||
+                    closing ||
                     !jev.available ||
                     jev.isLoading ||
                     rerunning ||
@@ -2653,7 +2666,7 @@ export default function AskRunView({
               total={tableTotal}
               runTotal={run.total}
               loading={!selectedRecords && rows.isLoading}
-              counting={!selectedRecords && rows.isPlaceholder}
+              counting={tableCounting}
               // Rows land while Jev reads: until the run ends, no rows means
               // none read yet, not none matching. A paused or stalled run
               // reads nothing more until it is resumed, so it says so.
@@ -2678,12 +2691,14 @@ export default function AskRunView({
           </>
         )}
 
-        {filterLabel && (tableTotal ?? 1) > 0 && (
+        {barShown && (
           <SelectionBar
             // While a hand-off reads the rows the label is a status, not
             // "· <answer>".
             hub={inHub && !handing}
-            count={tableTotal}
+            // Counting, as the rows' header says, until this selection's
+            // rows are read: never the last selection's count.
+            count={tableCounting ? null : tableTotal}
             unit={unit}
             label={handing ? "Reading the rows…" : barLabel}
             onFindPatterns={findPatterns}

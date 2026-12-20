@@ -326,6 +326,38 @@ describe("the open run's card while it is answered", () => {
     expect(within(stalled).getByTestId("rail-pending")).toBeInTheDocument();
   });
 
+  // Before the first answer lands the whole bar is the grey remainder, and
+  // the count reads as every other count on the page ("1,000").
+  it("draws an all-grey bar before a run's first answer", () => {
+    history.runs = [
+      item({
+        taskId: "new-task",
+        status: "running",
+        unit: "sessions",
+        rows: 1000,
+        answered: 0,
+        pending: 1000,
+        counts: {},
+      }),
+      item({
+        taskId: "done-empty",
+        status: "completed",
+        unit: "sessions",
+        rows: 0,
+        answered: 0,
+        counts: {},
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const bar = screen.getByRole("img", {
+      name: "Answers: not answered yet 1000",
+    });
+    expect(within(bar).getByTestId("rail-pending")).toBeInTheDocument();
+    expect(screen.getByText(/0 of 1,000 answered/)).toBeInTheDocument();
+    // A finished run with no answers draws no bar.
+    expect(screen.getAllByRole("img", { name: /^Answers: / })).toHaveLength(1);
+  });
+
   it("keeps History's count for a run that isn't open", () => {
     history.runs = [
       item({

@@ -235,6 +235,33 @@ export function summaryWindow(summary) {
 // Runs that ended and can be asked again.
 export const RERUNNABLE_STATES = new Set(["done", "cancelled", "failed"]);
 
+/**
+ * A live run whose every row has its answer (or couldn't be answered): its
+ * answers are final, though the server still closes the run after the last
+ * one lands (seconds, or a minute on a busy server). The page shows it
+ * finished at once, as the design does, and reads on until the server says
+ * so (its finish time, credits used, Read more). Only when every row it
+ * asked for is stored: just after Read more the rows already answered are
+ * all the server holds. A user question (its rows are users' sessions) waits
+ * for the server.
+ */
+export function allSettled(summary) {
+  if (!summary || !LIVE.has(summary.status) || summary.preparing) return false;
+  if (summary.unit === "users") return false;
+  const total = summary.total ?? 0;
+  const requested = summary.sample?.requested;
+  if (requested == null || total < requested) return false;
+  const settled = (summary.answered ?? 0) + (summary.failed ?? 0);
+  return total > 0 && !summary.pending && settled >= total;
+}
+
+/**
+ * A run the page shows finished whose task the server has yet to close:
+ * starting it again waits until it has.
+ */
+export const isClosing = (run) =>
+  run.status === "done" && LIVE.has(run.taskStatus);
+
 /** The page's status word for a summary. */
 export function runStatus(summary) {
   if (!summary) return "loading";
@@ -245,7 +272,11 @@ export function runStatus(summary) {
   if (summary.status === "pausing") return "pausing";
   if (summary.status === "paused") return "paused";
   if (LIVE.has(summary.status))
-    return summary.preparing ? "preparing" : "running";
+    return summary.preparing
+      ? "preparing"
+      : allSettled(summary)
+        ? "done"
+        : "running";
   return "done";
 }
 
@@ -389,7 +420,8 @@ export function useAskRun({
     : !summary ||
         status === "running" ||
         status === "preparing" ||
-        status === "pausing"
+        status === "pausing" ||
+        allSettled(summary)
       ? livePollMs(pollMs.current)
       : status === "stalled"
         ? STALLED_POLL_MS
@@ -405,7 +437,11 @@ export function useAskRun({
   );
   // While answers land, the squares are read again every twentieth of the
   // run (50 answers of 1,000), not on every poll; once it ends, in full.
-  const runLive = status === "running" || status === "preparing";
+  // A run shown finished before the server closes it is still live here:
+  // its squares are read again once it has closed, and a later Retry that
+  // settles where this one did never finds them.
+  const runLive =
+    status === "running" || status === "preparing" || allSettled(summary);
   const recordsStep = Math.max(1, Math.ceil(total / 20));
   const recordsMark = runLive ? Math.floor(settled / recordsStep) : settled;
   const recordsQuery = useQuery({
