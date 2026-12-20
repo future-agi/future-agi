@@ -803,6 +803,7 @@ class RetellService(VoiceServiceBlueprint):
         import gzip
         import io
         import json
+        import zlib
         from urllib.parse import urlparse
 
         from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
@@ -873,7 +874,7 @@ class RetellService(VoiceServiceBlueprint):
             try:
                 with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
                     decompressed = gz.read(MAX_AUDIO_FILE_SIZE + 1)
-            except OSError as exc:
+            except (OSError, EOFError, zlib.error) as exc:
                 if raise_on_error:
                     raise CallLogFetchError(
                         "Provider returned a malformed compressed call log."

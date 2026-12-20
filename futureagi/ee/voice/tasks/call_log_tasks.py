@@ -138,18 +138,55 @@ def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None
     return None
 
 
-def _resolve_log_provider(
-    call_execution: CallExecution, provider: str | None = None
-) -> ProviderChoices:
-    """Resolve ProviderChoices for call-log ingestion (defaults to VAPI)."""
+_LOG_PROVIDERS = {
+    "vapi": ProviderChoices.VAPI,
+    "retell": ProviderChoices.RETELL,
+}
 
-    raw = (provider or "").strip().lower()
-    if raw == "retell":
-        return ProviderChoices.RETELL
-    if raw == "vapi":
-        return ProviderChoices.VAPI
+
+def _configured_agent_provider(call_execution: CallExecution) -> str:
+    """Voice provider configured on the agent this execution tested.
+
+    The execution's pinned version wins over the definition, so a run keeps
+    the provider it was started with after the agent is edited.
+    """
+    execution = call_execution.test_execution
+    version = execution.agent_version or call_execution.agent_version
+    snapshot = getattr(version, "configuration_snapshot", None)
+    if isinstance(snapshot, dict) and snapshot.get("provider"):
+        return str(snapshot["provider"]).strip().lower()
+    definition = execution.agent_definition
+    return str(getattr(definition, "provider", "") or "").strip().lower()
+
+
+def _resolve_log_provider(
+    call_execution: CallExecution,
+    provider: str | None = None,
+    log_url: str | None = None,
+) -> ProviderChoices:
+    """Resolve which provider's log format ``log_url`` is in (defaults to Vapi).
+
+    Order: an explicit provider; the provider whose call data holds this exact
+    URL; the agent's configured provider; Retell-only call data.
+    """
+    explicit = _LOG_PROVIDERS.get((provider or "").strip().lower())
+    if explicit is not None:
+        return explicit
     pcd = call_execution.provider_call_data or {}
-    if isinstance(pcd, dict) and pcd.get("retell") and not pcd.get("vapi"):
+    if not isinstance(pcd, dict):
+        pcd = {}
+    vapi = pcd.get("vapi")
+    retell = pcd.get("retell")
+    if log_url:
+        vapi_artifact = vapi.get("artifact") if isinstance(vapi, dict) else None
+        if isinstance(vapi_artifact, dict) and vapi_artifact.get("logUrl") == log_url:
+            return ProviderChoices.VAPI
+        if isinstance(retell, dict) and retell.get("public_log_url") == log_url:
+            return ProviderChoices.RETELL
+    configured = _LOG_PROVIDERS.get(_configured_agent_provider(call_execution))
+    if configured is not None:
+        return configured
+    if retell and not vapi:
         return ProviderChoices.RETELL
     return ProviderChoices.VAPI
 
@@ -254,15 +291,21 @@ def _ingest_call_logs(
 
         from tracer.utils.vapi_recording import CallLogFetchError
 
-        resolved_provider = _resolve_log_provider(call_execution, provider)
+        resolved_provider = _resolve_log_provider(call_execution, provider, log_url)
         provider_slug = str(
             getattr(resolved_provider, "value", resolved_provider)
         ).lower()
         # Without a usable key the fetch uses only the bearer-free legacy URL.
+        # Retell's public log URL is read without a key, so none is resolved.
         api_key = (
             _call_log_key(call_execution, expected_provider=provider_slug)
-            if call_id
+            if call_id and resolved_provider == ProviderChoices.VAPI
             else None
+        )
+        entry_provider = (
+            CallLogEntry.Provider.RETELL
+            if resolved_provider == ProviderChoices.RETELL
+            else CallLogEntry.Provider.VAPI
         )
 
         voice_service_manager = VoiceServiceManager(
@@ -337,6 +380,7 @@ def _ingest_call_logs(
                 entry = CallLogEntry(
                     call_execution=call_execution,
                     source=source,
+                    provider=entry_provider,
                     logged_at=logged_at,
                     level=level,
                     severity_text=str(severity_text)[:32],

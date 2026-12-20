@@ -4748,8 +4748,22 @@ class CallExecutionLogsView(APIView):
             retell_log_url = (
                 retell.get("public_log_url") if isinstance(retell, dict) else None
             )
-            provider_log_url = vapi_log_url or retell_log_url
-            log_provider = "retell" if (retell_log_url and not vapi_log_url) else "vapi"
+            # A Retell agent's own log is Retell's public log; the Vapi entry
+            # in the same call data belongs to the platform's side of the call.
+            execution = call_execution.test_execution
+            agent_version = execution.agent_version or call_execution.agent_version
+            agent_snapshot = getattr(agent_version, "configuration_snapshot", None)
+            agent_provider = (
+                agent_snapshot.get("provider")
+                if isinstance(agent_snapshot, dict)
+                else None
+            ) or getattr(execution.agent_definition, "provider", None)
+            agent_provider = str(agent_provider or "").strip().lower()
+            prefer_retell = bool(retell_log_url) and (
+                not vapi_log_url or agent_provider == "retell"
+            )
+            provider_log_url = retell_log_url if prefer_retell else vapi_log_url
+            log_provider = "retell" if prefer_retell else "vapi"
             log_url = call_execution.customer_log_url or provider_log_url
             has_ingestion_summary = bool(call_execution.customer_logs_summary)
             should_start_ingestion = (

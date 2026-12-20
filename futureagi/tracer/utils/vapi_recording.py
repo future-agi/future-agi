@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import uuid
+import zlib
 from contextlib import nullcontext
 from datetime import datetime
 from datetime import timezone as dt_timezone
@@ -779,9 +780,23 @@ class VapiRecordingService:
             return
 
         buffer = io.BytesIO(content)
-        with gzip.GzipFile(fileobj=buffer) as gz:
-            for raw_line in gz:
-                line = raw_line.decode("utf-8").strip()
+        gz = gzip.GzipFile(fileobj=buffer)
+        try:
+            while True:
+                try:
+                    raw_line = gz.readline()
+                    if not raw_line:
+                        break
+                    line = raw_line.decode("utf-8").strip()
+                except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
+                    # Truncated, corrupt or non-gzip bodies surface as a
+                    # sanitized fetch error instead of an unhandled crash.
+                    logger.warning("vapi_call_logs_malformed", call_id=call_id)
+                    if raise_on_error:
+                        raise CallLogFetchError(
+                            "Provider returned a malformed compressed call log."
+                        ) from exc
+                    raise
                 if not line:
                     continue
                 try:
@@ -792,6 +807,8 @@ class VapiRecordingService:
                         call_id=call_id,
                     )
                     yield {"raw_line": line}
+        finally:
+            gz.close()
 
     @staticmethod
     def _normalise_call_log_entry(payload: dict[str, Any]) -> dict[str, Any]:

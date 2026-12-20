@@ -217,3 +217,45 @@ def test_vapi_fetch_and_parse_call_logs_supports_default_and_raise_on_error():
             api_key="bad-key",
             raise_on_error=True,
         )
+
+
+def _truncated_gzip(text: bytes) -> bytes:
+    full = gzip.compress(text * 200)
+    return full[: len(full) // 2]
+
+
+def test_retell_truncated_gzip_raises_sanitized_fetch_error():
+    service = RetellService(api_key="test-key")
+    with (
+        patch("tfc.utils.ssrf_httpx.refuse_internal_name"),
+        patch(
+            "tfc.utils.ssrf_guard.safe_fetch",
+            return_value=_FakeResponse(200, _truncated_gzip(b"INFO line\n")),
+        ),
+        pytest.raises(CallLogFetchError, match="malformed"),
+    ):
+        list(
+            service.iter_call_logs(
+                "https://retell-logs.example.com/call-5.log.gz",
+                verify_ssl=True,
+            )
+        )
+
+
+def test_vapi_truncated_gzip_raises_sanitized_fetch_error_when_requested():
+    body = _truncated_gzip(b'{"body": "x"}\n')
+    with (
+        patch(
+            "tracer.utils.vapi_recording.safe_fetch",
+            return_value=_FakeResponse(200, body),
+        ),
+        pytest.raises(CallLogFetchError, match="malformed"),
+    ):
+        list(
+            VapiRecordingService.iter_parsed_call_log_records(
+                call_id=None,
+                api_key=None,
+                legacy_url="https://storage.vapi.ai/call.log.gz",
+                raise_on_error=True,
+            )
+        )
