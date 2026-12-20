@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useSnackbar } from "notistack";
 import {
@@ -30,6 +31,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
@@ -41,8 +43,10 @@ import {
   CONSTRAINT_MINUTE_STEPS,
   constraintsReadOnlyReason,
   detectedProvidersFor,
+  extractCatalogModelsByProvider,
   isCodeAgentForConstraints,
   isCustomConstraints,
+  modelKey,
   modelOptionsFor,
   normalizeConstraints,
   plural,
@@ -365,9 +369,19 @@ export default function AgentConstraintsTab() {
   );
   const updateConstraints = useUpdateAgentConstraints(agentId);
   const [customModel, setCustomModel] = useState("");
+  const [debouncedCustomModel, setDebouncedCustomModel] = useState("");
   const [typedModelsByAgent, setTypedModelsByAgent] = useState<
     Record<string, string[]>
   >({});
+
+  useEffect(() => {
+    if (!customModel.trim()) {
+      setDebouncedCustomModel("");
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedCustomModel(customModel), 300);
+    return () => clearTimeout(timer);
+  }, [customModel]);
   const typedModels = typedModelsByAgent[agentId] ?? [];
 
   const isCodeAgent = isCodeAgentForConstraints(agent);
@@ -396,6 +410,20 @@ export default function AgentConstraintsTab() {
   const storedAgentQuery = useStoredAgent(agentId, versionId, {
     enabled: wantProviderModels,
   });
+  const modelListUrl = (
+    endpoints as { develop?: { modelList?: string } } | undefined
+  )?.develop?.modelList;
+  const orgModelCatalogQuery = useQuery({
+    queryKey: ["agent-constraints-model-catalog"],
+    queryFn: () => axios.get(modelListUrl!).then((res) => res.data),
+    enabled: wantProviderModels && Boolean(modelListUrl),
+    staleTime: 30 * 60 * 1000,
+    retry: false,
+  });
+  const catalogByProvider = useMemo(
+    () => extractCatalogModelsByProvider(orgModelCatalogQuery.data),
+    [orgModelCatalogQuery.data],
+  );
 
   const detectedProviders = useMemo(() => {
     const values = versionValuesQuery.data;
@@ -469,23 +497,35 @@ export default function AgentConstraintsTab() {
   const unavailableRows = unavailableSurfaceReasons(agent);
   const onCount = isCodeAgent ? constraints.surfaces.length : 0;
   const custom = isCustomConstraints(constraints);
-  const suggestedModels = suggestedModelsForProviders(detectedProviders);
-  const suggestedSet = new Set(suggestedModels);
+  const currentModelKey = agent.model ? modelKey(agent.model) : null;
+  const approvedKeySet = new Set(constraints.model.approved.map(modelKey));
+  const suggestedModels = suggestedModelsForProviders(
+    detectedProviders,
+    catalogByProvider,
+  );
+  const suggestedKeySet = new Set(suggestedModels.map(modelKey));
   const modelOptions = modelOptionsFor(
     agent.model,
     constraints.model.approved,
     {
       providers: detectedProviders,
       customModels: typedModels,
+      catalogByProvider,
     },
   );
   const draftModelWarning = unknownModelWarningFor(
-    customModel,
+    debouncedCustomModel,
     detectedProviders,
+    catalogByProvider,
   );
   const listedModelWarnings = modelOptions
-    .filter((name) => name !== agent.model && !suggestedSet.has(name))
-    .map((name) => unknownModelWarningFor(name, detectedProviders))
+    .filter((name) => {
+      const key = modelKey(name);
+      return key !== currentModelKey && !suggestedKeySet.has(key);
+    })
+    .map((name) =>
+      unknownModelWarningFor(name, detectedProviders, catalogByProvider),
+    )
     .filter((warning): warning is string => Boolean(warning));
   const modelWarnings = draftModelWarning
     ? [
@@ -495,9 +535,10 @@ export default function AgentConstraintsTab() {
     : listedModelWarnings;
 
   const keepTypedModel = (name: string) => {
+    const key = modelKey(name);
     setTypedModelsByAgent((prev) => {
       const existing = prev[agentId] ?? [];
-      if (existing.includes(name)) return prev;
+      if (existing.some((item) => modelKey(item) === key)) return prev;
       return { ...prev, [agentId]: [...existing, name] };
     });
   };
@@ -542,12 +583,17 @@ export default function AgentConstraintsTab() {
   };
 
   const toggleApprovedModel = (name: string) => {
-    const exists = constraints.model.approved.includes(name);
-    if (exists && name !== agent.model && !suggestedSet.has(name)) {
+    const key = modelKey(name);
+    const exists = approvedKeySet.has(key);
+    if (
+      exists &&
+      key !== currentModelKey &&
+      (!suggestedKeySet.has(key) || detectedProviders.length === 0)
+    ) {
       keepTypedModel(name);
     }
     const nextApproved = exists
-      ? constraints.model.approved.filter((m) => m !== name)
+      ? constraints.model.approved.filter((m) => modelKey(m) !== key)
       : [...constraints.model.approved, name];
     savePatch({
       model: { mode: constraints.model.mode, approved: nextApproved },
@@ -558,11 +604,13 @@ export default function AgentConstraintsTab() {
     const trimmed = customModel.trim();
     if (!trimmed) return;
     setCustomModel("");
-    if (trimmed === agent.model) return;
-    if (!suggestedSet.has(trimmed)) {
+    setDebouncedCustomModel("");
+    const key = modelKey(trimmed);
+    if (key === currentModelKey) return;
+    if (!suggestedKeySet.has(key)) {
       keepTypedModel(trimmed);
     }
-    if (constraints.model.approved.includes(trimmed)) return;
+    if (approvedKeySet.has(key)) return;
     savePatch({
       model: {
         mode: constraints.model.mode,
@@ -572,16 +620,22 @@ export default function AgentConstraintsTab() {
   };
 
   const removeCustomModel = (name: string) => {
+    const key = modelKey(name);
     setTypedModelsByAgent((prev) => {
       const existing = prev[agentId] ?? [];
-      if (!existing.includes(name)) return prev;
-      return { ...prev, [agentId]: existing.filter((m) => m !== name) };
+      if (!existing.some((m) => modelKey(m) === key)) return prev;
+      return {
+        ...prev,
+        [agentId]: existing.filter((m) => modelKey(m) !== key),
+      };
     });
-    if (constraints.model.approved.includes(name)) {
+    if (approvedKeySet.has(key)) {
       savePatch({
         model: {
           mode: constraints.model.mode,
-          approved: constraints.model.approved.filter((m) => m !== name),
+          approved: constraints.model.approved.filter(
+            (m) => modelKey(m) !== key,
+          ),
         },
       });
     }
@@ -831,16 +885,20 @@ export default function AgentConstraintsTab() {
                 data-testid="constraints-approved-models"
               >
                 {modelOptions.map((modelName) => {
-                  const isCurrent = !!agent.model && modelName === agent.model;
-                  const isSuggested = suggestedSet.has(modelName);
+                  const key = modelKey(modelName);
+                  const isCurrent = key === currentModelKey;
+                  const isSuggested = suggestedKeySet.has(key);
                   const isRemovable = !isCurrent && !isSuggested;
                   const isUnknown =
                     isRemovable &&
                     Boolean(
-                      unknownModelWarningFor(modelName, detectedProviders),
+                      unknownModelWarningFor(
+                        modelName,
+                        detectedProviders,
+                        catalogByProvider,
+                      ),
                     );
-                  const selected =
-                    isCurrent || constraints.model.approved.includes(modelName);
+                  const selected = isCurrent || approvedKeySet.has(key);
                   return (
                     <CustomTooltip
                       key={modelName}

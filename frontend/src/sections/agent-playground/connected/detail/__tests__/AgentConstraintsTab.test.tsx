@@ -346,10 +346,10 @@ describe("AgentConstraintsTab", () => {
     await screen.findByTestId("constraints-approved-models");
 
     const addInput = screen.getByLabelText("Add an approved model");
-    await user.type(addInput, "openai/gpt-4o{Enter}");
+    await user.type(addInput, "ft:gpt-4o-mini:acme{Enter}");
 
     const typedChip = await screen.findByTestId(
-      "approved-model-chip-openai/gpt-4o",
+      "approved-model-chip-ft:gpt-4o-mini:acme",
     );
 
     // Untick: stays in list, approved becomes empty.
@@ -361,11 +361,67 @@ describe("AgentConstraintsTab", () => {
       ),
     );
     expect(
-      screen.getByTestId("approved-model-chip-openai/gpt-4o"),
+      screen.getByTestId("approved-model-chip-ft:gpt-4o-mini:acme"),
     ).toBeInTheDocument();
 
     // Tick again: re-approves the same typed model without retyping.
-    await user.click(screen.getByTestId("approved-model-chip-openai/gpt-4o"));
+    await user.click(
+      screen.getByTestId("approved-model-chip-ft:gpt-4o-mini:acme"),
+    );
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        {
+          epoch_constraints: {
+            model: { mode: "approved", approved: ["ft:gpt-4o-mini:acme"] },
+          },
+        },
+      ),
+    );
+
+    // Explicit remove deletes it from both the approved list and the UI.
+    await user.click(
+      within(
+        screen.getByTestId("approved-model-chip-ft:gpt-4o-mini:acme"),
+      ).getByTestId("CancelIcon"),
+    );
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { model: { mode: "approved", approved: [] } } },
+      ),
+    );
+    expect(
+      screen.queryByTestId("approved-model-chip-ft:gpt-4o-mini:acme"),
+    ).toBeNull();
+  });
+
+  it("keeps a server-loaded custom approved model visible when unticked and syncs provider-prefixed names by modelKey", async () => {
+    const user = userEvent.setup();
+    serveAgent({
+      model: "openai/gpt-4o-mini",
+      epoch_constraints: {
+        ...DEFAULT_EPOCH_CONSTRAINTS,
+        model: {
+          mode: "approved",
+          approved: ["ft:server-loaded:v1", "openai/gpt-4o"],
+        },
+      },
+    });
+    renderTab();
+
+    await screen.findByTestId("constraints-approved-models");
+    // Prefixed current model deduplicates against bare suggested gpt-4o-mini.
+    expect(
+      screen.getByTestId("approved-model-chip-openai/gpt-4o-mini"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("approved-model-chip-gpt-4o-mini")).toBeNull();
+
+    // Unticking a server-loaded custom model keeps it visible in the list.
+    const serverChip = screen.getByTestId(
+      "approved-model-chip-ft:server-loaded:v1",
+    );
+    await user.click(serverChip);
     await waitFor(() =>
       expect(axiosPut).toHaveBeenLastCalledWith(
         "/simulate/agent-definitions/agent-1/edit/",
@@ -376,22 +432,9 @@ describe("AgentConstraintsTab", () => {
         },
       ),
     );
-
-    // Explicit remove deletes it from both the approved list and the UI.
-    await user.click(
-      within(
-        screen.getByTestId("approved-model-chip-openai/gpt-4o"),
-      ).getByTestId("CancelIcon"),
-    );
-    await waitFor(() =>
-      expect(axiosPut).toHaveBeenLastCalledWith(
-        "/simulate/agent-definitions/agent-1/edit/",
-        { epoch_constraints: { model: { mode: "approved", approved: [] } } },
-      ),
-    );
     expect(
-      screen.queryByTestId("approved-model-chip-openai/gpt-4o"),
-    ).toBeNull();
+      screen.getByTestId("approved-model-chip-ft:server-loaded:v1"),
+    ).toBeInTheDocument();
   });
 
   it("suggests models for each provider detected from the agent's scan and keys", async () => {

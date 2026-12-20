@@ -65,11 +65,19 @@ export const DEFAULT_EPOCH_CONSTRAINTS: AgentEpochConstraints = {
 };
 
 export const COMMON_APPROVED_MODELS: readonly string[] = [
-  "gpt-4o",
+  "gpt-5",
   "gpt-4.1",
-  "claude-sonnet-4",
+  "gpt-4o",
+  "claude-sonnet-4-6",
   "gemini-2.5-pro",
 ];
+
+/** Canonical model key matching backend agent_fix.model_key (lowercase, provider-stripped). */
+export function modelKey(name: string): string {
+  const trimmed = name.trim().toLowerCase();
+  const slashIdx = trimmed.lastIndexOf("/");
+  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
+}
 
 export type LlmProviderId =
   | "openai"
@@ -96,13 +104,18 @@ export const PROVIDER_MODEL_CATALOG: Record<
   openai: {
     id: "openai",
     label: "OpenAI",
-    suggested: ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini"],
+    suggested: ["gpt-5", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini"],
     known: [
-      "gpt-4o",
-      "gpt-4o-mini",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5",
+      "gpt-5-mini",
+      "gpt-5-nano",
       "gpt-4.1",
       "gpt-4.1-mini",
       "gpt-4.1-nano",
+      "gpt-4o",
+      "gpt-4o-mini",
       "gpt-4-turbo",
       "gpt-4",
       "gpt-3.5-turbo",
@@ -111,31 +124,28 @@ export const PROVIDER_MODEL_CATALOG: Record<
       "o3",
       "o3-mini",
       "o4-mini",
-      "gpt-5",
-      "gpt-5-mini",
-      "gpt-5-nano",
     ],
   },
   anthropic: {
     id: "anthropic",
     label: "Anthropic",
     suggested: [
+      "claude-sonnet-4-6",
+      "claude-opus-4-6",
+      "claude-sonnet-4-5",
+      "claude-haiku-4-5",
       "claude-sonnet-4",
-      "claude-opus-4",
-      "claude-3-7-sonnet",
-      "claude-3-5-sonnet",
-      "claude-3-5-haiku",
     ],
     known: [
+      "claude-sonnet-4-6",
+      "claude-opus-4-6",
+      "claude-sonnet-4-5",
+      "claude-opus-4-5",
+      "claude-haiku-4-5",
       "claude-sonnet-4",
       "claude-sonnet-4-0",
-      "claude-sonnet-4-5",
-      "claude-sonnet-4-6",
       "claude-opus-4",
       "claude-opus-4-0",
-      "claude-opus-4-5",
-      "claude-opus-4-6",
-      "claude-haiku-4-5",
       "claude-3-7-sonnet",
       "claude-3-7-sonnet-latest",
       "claude-3-5-sonnet",
@@ -147,8 +157,15 @@ export const PROVIDER_MODEL_CATALOG: Record<
   google: {
     id: "google",
     label: "Google",
-    suggested: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"],
+    suggested: [
+      "gemini-3-pro",
+      "gemini-3-flash",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+    ],
     known: [
+      "gemini-3-pro",
+      "gemini-3-flash",
       "gemini-2.5-pro",
       "gemini-2.5-flash",
       "gemini-2.5-flash-lite",
@@ -348,16 +365,100 @@ export function detectedProvidersFor(
   return [...seen];
 }
 
+export type ProviderModelListMap = Partial<
+  Record<LlmProviderId, readonly string[]>
+>;
+
+/** Extract provider-grouped model names from an org model-hub catalog payload. */
+export function extractCatalogModelsByProvider(
+  raw: unknown,
+): Partial<Record<LlmProviderId, string[]>> {
+  const grouped: Partial<Record<LlmProviderId, string[]>> = {};
+  const seenByProvider: Partial<Record<LlmProviderId, Set<string>>> = {};
+  const add = (provider: LlmProviderId | null, name: unknown) => {
+    if (!provider || typeof name !== "string") return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const key = modelKey(trimmed);
+    const seen = (seenByProvider[provider] ??= new Set<string>());
+    if (seen.has(key)) return;
+    seen.add(key);
+    (grouped[provider] ??= []).push(trimmed);
+  };
+
+  const rawObj =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  const resultObj =
+    rawObj?.result && typeof rawObj.result === "object"
+      ? (rawObj.result as Record<string, unknown>)
+      : null;
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(resultObj?.models)
+      ? resultObj.models
+      : Array.isArray(rawObj?.result)
+        ? rawObj.result
+        : Array.isArray(rawObj?.models)
+          ? rawObj.models
+          : Array.isArray(rawObj?.results)
+            ? rawObj.results
+            : null;
+
+  if (list) {
+    for (const entry of list) {
+      if (typeof entry === "string") {
+        add(providerFromModelName(entry), entry);
+        continue;
+      }
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const name =
+        (typeof item.model === "string" && item.model) ||
+        (typeof item.model_name === "string" && item.model_name) ||
+        (typeof item.name === "string" && item.name) ||
+        (typeof item.id === "string" && item.id) ||
+        "";
+      const provider =
+        normalizeLlmProvider(
+          (typeof item.provider === "string" && item.provider) ||
+            (typeof item.model_provider === "string" && item.model_provider) ||
+            null,
+        ) || providerFromModelName(name);
+      add(provider, name);
+    }
+    return grouped;
+  }
+
+  if (rawObj) {
+    for (const [k, v] of Object.entries(rawObj)) {
+      const provider = normalizeLlmProvider(k);
+      if (provider && Array.isArray(v)) {
+        for (const entry of v) {
+          add(provider, entry);
+        }
+      }
+    }
+  }
+  return grouped;
+}
+
 export function suggestedModelsForProviders(
   providers: readonly LlmProviderId[],
+  catalogByProvider?: ProviderModelListMap,
 ): string[] {
   if (providers.length === 0) return [...COMMON_APPROVED_MODELS];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const provider of providers) {
-    for (const model of PROVIDER_MODEL_CATALOG[provider].suggested) {
-      if (!seen.has(model)) {
-        seen.add(model);
+    const orgModels = catalogByProvider?.[provider];
+    const source =
+      orgModels && orgModels.length > 0
+        ? orgModels
+        : PROVIDER_MODEL_CATALOG[provider].suggested;
+    for (const model of source) {
+      const key = modelKey(model);
+      if (!seen.has(key)) {
+        seen.add(key);
         out.push(model);
       }
     }
@@ -368,21 +469,31 @@ export function suggestedModelsForProviders(
 function matchesKnownModelForProvider(
   bareModel: string,
   provider: LlmProviderId,
+  catalogByProvider?: ProviderModelListMap,
 ): boolean {
-  const lower = bareModel.toLowerCase();
-  const strippedDate = lower.replace(DATED_SUFFIX_RE, "");
-  return PROVIDER_MODEL_CATALOG[provider].known.some((known) => {
-    const k = known.toLowerCase();
-    return k === lower || k === strippedDate;
+  const key = modelKey(bareModel);
+  const strippedDate = key.replace(DATED_SUFFIX_RE, "");
+  const candidates = [
+    ...(catalogByProvider?.[provider] ?? []),
+    ...PROVIDER_MODEL_CATALOG[provider].known,
+  ];
+  return candidates.some((known) => {
+    const k = modelKey(known);
+    return k === key || k === strippedDate;
   });
 }
 
 export function unknownModelWarningFor(
   modelName: string,
   providers: readonly LlmProviderId[],
+  catalogByProvider?: ProviderModelListMap,
 ): string | null {
   const trimmed = modelName.trim();
   if (!trimmed) return null;
+
+  const detectedLabels = providers
+    .map((p) => PROVIDER_MODEL_CATALOG[p].label)
+    .join(", ");
 
   const slashIdx = trimmed.indexOf("/");
   if (slashIdx > 0) {
@@ -392,34 +503,48 @@ export function unknownModelWarningFor(
     if (prefixProvider) {
       const label = PROVIDER_MODEL_CATALOG[prefixProvider].label;
       if (providers.length > 0 && !providers.includes(prefixProvider)) {
-        const detectedLabels = providers
-          .map((p) => PROVIDER_MODEL_CATALOG[p].label)
-          .join(", ");
         return `"${trimmed}" uses ${label}, which isn't among this agent's detected providers (${detectedLabels}).`;
       }
-      if (bare && matchesKnownModelForProvider(bare, prefixProvider)) {
+      if (
+        bare &&
+        matchesKnownModelForProvider(bare, prefixProvider, catalogByProvider)
+      ) {
         return null;
       }
-      return `"${trimmed}" doesn't match a known ${label} model — check for typos.`;
+      return `"${trimmed}" is not in the suggested ${label} list.`;
     }
   }
 
   const targetProviders = providers.length > 0 ? providers : ALL_LLM_PROVIDERS;
   if (
     targetProviders.some((provider) =>
-      matchesKnownModelForProvider(trimmed, provider),
+      matchesKnownModelForProvider(trimmed, provider, catalogByProvider),
     )
   ) {
     return null;
   }
 
   if (providers.length > 0) {
+    const otherProvider =
+      ALL_LLM_PROVIDERS.find(
+        (p) =>
+          !providers.includes(p) &&
+          matchesKnownModelForProvider(trimmed, p, catalogByProvider),
+      ) ||
+      (() => {
+        const inferred = providerFromModelName(trimmed);
+        return inferred && !providers.includes(inferred) ? inferred : null;
+      })();
+    if (otherProvider) {
+      const label = PROVIDER_MODEL_CATALOG[otherProvider].label;
+      return `"${trimmed}" uses ${label}, which isn't among this agent's detected providers (${detectedLabels}).`;
+    }
     const labels = providers
       .map((p) => PROVIDER_MODEL_CATALOG[p].label)
       .join(" or ");
-    return `"${trimmed}" doesn't match a known ${labels} model — check for typos.`;
+    return `"${trimmed}" is not in the suggested ${labels} list.`;
   }
-  return `"${trimmed}" doesn't match a known model — check for typos.`;
+  return `"${trimmed}" is not in the suggested model list.`;
 }
 
 // Whole credits ($1 each), up to the API's budget_credits maximum.
@@ -599,6 +724,7 @@ export function stepsWithCurrent(
 export interface ModelOptionsExtra {
   providers?: readonly LlmProviderId[];
   customModels?: readonly string[];
+  catalogByProvider?: ProviderModelListMap;
 }
 
 export function modelOptionsFor(
@@ -610,12 +736,17 @@ export function modelOptionsFor(
   const out: string[] = [];
   const add = (value: string | null | undefined) => {
     const trimmed = (value || "").trim();
-    if (!trimmed || seen.has(trimmed)) return;
-    seen.add(trimmed);
+    if (!trimmed) return;
+    const key = modelKey(trimmed);
+    if (seen.has(key)) return;
+    seen.add(key);
     out.push(trimmed);
   };
   add(currentModel);
-  suggestedModelsForProviders(extra?.providers ?? []).forEach(add);
+  suggestedModelsForProviders(
+    extra?.providers ?? [],
+    extra?.catalogByProvider,
+  ).forEach(add);
   approved.forEach(add);
   (extra?.customModels ?? []).forEach(add);
   return out;
