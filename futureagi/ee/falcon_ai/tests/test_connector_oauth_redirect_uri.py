@@ -11,6 +11,7 @@ from django.test import RequestFactory
 from rest_framework.test import APIClient
 
 from ee.falcon_ai import oauth_client
+from ee.falcon_ai.credentials import decrypt_falcon_token
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.views_connectors import (
     _oauth_redirect_uri,
@@ -292,4 +293,56 @@ def test_static_owner_client_id_is_not_re_registered_on_redirect_uri_change(
     )
     params = parse_qs(urlsplit(auth_url).query)
     assert params["client_id"] == ["owner-static-client"]
+    assert params["redirect_uri"] == [https_uri]
+
+
+
+@pytest.mark.django_db
+def test_failed_re_registration_keeps_the_client_grant_and_verified_state(
+    user, workspace
+):
+    registered_uri = "http://api.example.test/falcon-ai/old/oauth/callback/"
+    https_uri = "https://api.example.test/falcon-ai/new/oauth/callback/"
+    connector = MCPConnector.objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        name="dcr-failed-refresh-connector",
+        server_url="https://mcp.example.com/mcp",
+        auth_type="oauth",
+        oauth_client_id="dcr-client-http",
+        oauth_client_secret=oauth_client._encode_token("dcr-secret"),
+        oauth_access_token=oauth_client._encode_token("access-value"),
+        oauth_server_metadata={
+            "issuer": "https://auth.example.com",
+            "authorization_endpoint": "https://auth.example.com/authorize",
+            "token_endpoint": "https://auth.example.com/token",
+            "registration_endpoint": "https://auth.example.com/register",
+            oauth_client.REGISTERED_REDIRECT_URI_KEY: registered_uri,
+        },
+        is_verified=True,
+        created_by=user,
+    )
+
+    with (
+        patch.object(oauth_client, "require_persistent_key"),
+        patch.object(
+            oauth_client,
+            "register_client",
+            side_effect=RuntimeError("registration unavailable"),
+        ) as mock_register,
+    ):
+        auth_url = oauth_client.build_authorization_url(connector, https_uri)
+
+    mock_register.assert_called_once()
+    connector.refresh_from_db()
+    assert connector.oauth_client_id == "dcr-client-http"
+    assert decrypt_falcon_token(connector.oauth_client_secret) == "dcr-secret"
+    assert decrypt_falcon_token(connector.oauth_access_token) == "access-value"
+    assert connector.is_verified is True
+    assert (
+        connector.oauth_server_metadata[oauth_client.REGISTERED_REDIRECT_URI_KEY]
+        == registered_uri
+    )
+    params = parse_qs(urlsplit(auth_url).query)
+    assert params["client_id"] == ["dcr-client-http"]
     assert params["redirect_uri"] == [https_uri]

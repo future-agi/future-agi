@@ -393,22 +393,38 @@ def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) ->
         if isinstance(metadata, dict)
         else None
     )
-    if (
+    refresh_registration = bool(
         not needs_registration
         and isinstance(registered_redirect_uri, str)
         and registered_redirect_uri
         and registered_redirect_uri != redirect_uri
         and metadata.get("registration_endpoint")
-    ):
-        needs_registration = True
+    )
 
     # Step 2: Replace an unreadable confidential registration, not just its
     # authorization grant. A public replacement must also clear the old secret.
-    if needs_registration:
-        reg_result = register_client(metadata, redirect_uri)
-        client_id = reg_result.get("client_id")
-        if not isinstance(client_id, str) or not client_id:
-            raise RuntimeError("OAuth registration failed")
+    # A registration refreshed only because the callback address changed keeps
+    # the working client, its grant and its verified state if the server
+    # refuses the new registration.
+    reg_result: dict | None = None
+    if needs_registration or refresh_registration:
+        try:
+            reg_result = register_client(metadata, redirect_uri)
+            registered_client_id = reg_result.get("client_id")
+            if not isinstance(registered_client_id, str) or not registered_client_id:
+                raise RuntimeError("OAuth registration failed")
+        except Exception:  # noqa: BLE001 - a working client outlives a failed refresh
+            if needs_registration:
+                raise
+            logger.warning(
+                "oauth_client_re_registration_failed_keeping_client",
+                connector_id=str(getattr(connector, "id", "")),
+            )
+            reg_result = None
+        else:
+            needs_registration = True
+    if needs_registration and reg_result is not None:
+        client_id = reg_result["client_id"]
         client_secret = _encode_token(reg_result.get("client_secret", ""))
         connector.oauth_client_id = client_id
         connector.oauth_client_secret = client_secret

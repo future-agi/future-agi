@@ -766,6 +766,14 @@ when configuring the proxy: list the proxy's address as the API sees it and
 any earlier proxies that append to `X-Forwarded-For`. Without this setting,
 request logs and per-IP limits use the connection address instead.
 
+The same setting decides whether the API trusts `X-Forwarded-Proto`. Each proxy
+listed in `AUTH_TRUSTED_PROXY_CIDRS` must overwrite `X-Forwarded-Proto` with the
+scheme the browser used (not append to a value a client sent). On a connection
+from a listed proxy, the rightmost non-empty value `https` makes the API build
+`https://` absolute URLs, such as the OAuth callback address of an MCP
+connector. If the setting is empty, `X-Forwarded-Proto` is ignored and those
+URLs follow the scheme of the connection the API sees.
+
 ### Caddy
 
 ```
