@@ -115,7 +115,7 @@ StatusDot.propTypes = {
   live: PropTypes.bool,
 };
 
-function CopySandboxIdButton({ id }) {
+export function CopyDebugDetailsButton({ id }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
 
@@ -134,10 +134,10 @@ function CopySandboxIdButton({ id }) {
   };
 
   return (
-    <Tooltip arrow title={copied ? "Copied" : "Copy sandbox ID"}>
+    <Tooltip arrow title={copied ? "Copied" : "Copy debug details"}>
       <IconButton
         size="small"
-        aria-label="Copy sandbox ID"
+        aria-label="Copy debug details"
         onClick={handleCopy}
         sx={{
           border: "1px solid",
@@ -153,7 +153,7 @@ function CopySandboxIdButton({ id }) {
     </Tooltip>
   );
 }
-CopySandboxIdButton.propTypes = {
+CopyDebugDetailsButton.propTypes = {
   id: PropTypes.string.isRequired,
 };
 
@@ -411,25 +411,7 @@ function SandboxLine({
       >
         {facts.join("  ·  ")}
       </Typography>
-      {Boolean(sb.id) && (
-        <Stack direction="row" alignItems="center" spacing={0.5}>
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            Sandbox
-          </Typography>
-          <Box
-            component="span"
-            sx={{
-              fontFamily: MONO,
-              fontSize: 12,
-              color: "text.secondary",
-              pl: 0.25,
-            }}
-          >
-            {sb.id}
-          </Box>
-          <CopySandboxIdButton id={sb.id} />
-        </Stack>
-      )}
+      {Boolean(sb.id) && <CopyDebugDetailsButton id={sb.id} />}
     </Stack>
   );
 }

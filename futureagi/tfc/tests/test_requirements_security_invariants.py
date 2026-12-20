@@ -9,6 +9,7 @@ from packaging.version import Version
 
 FUTUREAGI_DIR = Path(__file__).resolve().parents[2]
 REQUIREMENTS_TXT = FUTUREAGI_DIR / "requirements.txt"
+REQUIREMENTS_TEST_TXT = FUTUREAGI_DIR / "requirements-test.txt"
 EE_REQUIREMENTS_TXT = FUTUREAGI_DIR / "ee" / "requirements.txt"
 UV_LOCK = FUTUREAGI_DIR / "uv.lock"
 
@@ -29,7 +30,7 @@ def _parse_pins(path: Path) -> dict[str, Version]:
 
 def test_python_jose_absent_from_all_dependency_files():
     """python-jose (GHSA-3qf3-8w2g-rqmx, no fix) must never reappear in exports or lock."""
-    for path in (REQUIREMENTS_TXT, EE_REQUIREMENTS_TXT, UV_LOCK):
+    for path in (REQUIREMENTS_TXT, REQUIREMENTS_TEST_TXT, EE_REQUIREMENTS_TXT, UV_LOCK):
         text = path.read_text()
         assert not re.search(
             r'(^|name = ")python-jose([^a-z0-9_-]|$)',
@@ -41,6 +42,7 @@ def test_python_jose_absent_from_all_dependency_files():
 def test_oss_and_ee_requirements_meet_advisory_fix_floors():
     """OSS and EE exports must stay at or above all resolved security fix floors."""
     oss_pins = _parse_pins(REQUIREMENTS_TXT)
+    test_pins = _parse_pins(REQUIREMENTS_TEST_TXT)
     ee_pins = _parse_pins(EE_REQUIREMENTS_TXT)
 
     shared_floors = {
@@ -58,6 +60,7 @@ def test_oss_and_ee_requirements_meet_advisory_fix_floors():
     for pkg, min_ver in shared_floors.items():
         for label, pins in (
             ("requirements.txt", oss_pins),
+            ("requirements-test.txt", test_pins),
             ("ee/requirements.txt", ee_pins),
         ):
             assert pkg in pins, f"{pkg} missing from {label}"
@@ -88,7 +91,7 @@ def test_oss_and_ee_requirements_meet_advisory_fix_floors():
 
 def test_chromadb_absent_from_all_dependency_files():
     """chromadb carries CRITICAL advisories with no fix and must not ship in any image."""
-    for path in (REQUIREMENTS_TXT, EE_REQUIREMENTS_TXT):
+    for path in (REQUIREMENTS_TXT, REQUIREMENTS_TEST_TXT, EE_REQUIREMENTS_TXT):
         assert "chromadb" not in _parse_pins(path), (
             f"chromadb pinned in {path.relative_to(FUTUREAGI_DIR)}"
         )

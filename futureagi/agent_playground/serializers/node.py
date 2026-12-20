@@ -1,5 +1,6 @@
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from agent_playground.models.choices import (
@@ -20,6 +21,18 @@ from agent_playground.utils.reference_locks import (
     port_reference_unusable,
 )
 from tfc.utils.serializer_fields import StringOrObjectField
+
+
+def _validate_node_position(value: Any) -> Any:
+    """Validate node position via Node._validate_position so write serializers
+    enforce the same rule and error messages as model clean()."""
+    node = Node()
+    node.position = value
+    try:
+        node._validate_position()
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(exc.messages) from exc
+    return value
 
 
 class NodeReadSerializer(serializers.ModelSerializer):
@@ -480,6 +493,9 @@ class NodeWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError("config must be an object")
         return value
 
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
+
     def validate(self, attrs):
         version_status = self.context.get("version_status")
         if version_status == GraphVersionStatus.DRAFT:
@@ -566,6 +582,9 @@ class CreateNodeSerializer(serializers.Serializer):
 
         return value
 
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
+
     def validate(self, attrs):
         node_type = attrs.get("type")
         if node_type == NodeType.ATOMIC and not attrs.get("node_template_id"):
@@ -618,3 +637,6 @@ class UpdateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)

@@ -179,20 +179,33 @@ def _find_exact_or_alias_match(
     )
 
     # 1) Exact match
-    for model in models:
-        available_name = model.get("model_name")
-        if not isinstance(available_name, str):
-            continue
-        if _normalize_model_name(available_name) == requested_norm:
-            return model
+    exact_matches = [
+        model
+        for model in models
+        if isinstance(model.get("model_name"), str)
+        and _normalize_model_name(model["model_name"]) == requested_norm
+    ]
+    if exact_matches:
+        return _pick_best_candidate(
+            exact_matches,
+            provider_hint=provider_hint,
+            prefer_unprefixed=prefer_unprefixed,
+        )
 
     # 1b) Same full name with the alternate Claude version spelling.
-    for model in models:
-        available_name = model.get("model_name")
-        if not isinstance(available_name, str):
-            continue
-        if claude_price_key(_normalize_model_name(available_name)) == requested_key:
-            return model
+    normalized_matches = [
+        model
+        for model in models
+        if isinstance(model.get("model_name"), str)
+        and claude_price_key(_normalize_model_name(model["model_name"]))
+        == requested_key
+    ]
+    if normalized_matches:
+        return _pick_best_candidate(
+            normalized_matches,
+            provider_hint=provider_hint,
+            prefer_unprefixed=prefer_unprefixed,
+        )
 
     # 2) Exact match against aliases (handles missing/extra/alternate provider prefixes,
     #    e.g., "openai/tts-1" vs "tts-1", "x-ai/grok-4.7" vs "xai/grok-4.7",

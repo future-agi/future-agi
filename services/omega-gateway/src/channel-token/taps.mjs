@@ -18,7 +18,7 @@ export function learnMint(fetchImpl, { bindings, prefix, bound, claims }) {
   return async (url, init) => {
     const response = await fetchImpl(url, { ...init, redirect: "manual" });
     if (
-      response.status !== 201 ||
+      (response.status !== 200 && response.status !== 201) ||
       !String(response.headers.get("content-type") || "").includes(
         "application/json",
       )
@@ -28,12 +28,22 @@ export function learnMint(fetchImpl, { bindings, prefix, bound, claims }) {
     if (bytes.length <= MAX_MINT_ANSWER_BYTES) {
       try {
         const channel = JSON.parse(bytes.toString("utf8"))?.channel;
-        // EE's answer must name the conversation the path named; otherwise nothing is learned.
+        // EE's answer must name the bound resource the path named; otherwise nothing is learned.
         if (
           channel &&
-          (bound.id === undefined || channel.conversationId === bound.id)
+          (bound.id === undefined || channel.conversationId === bound.id) &&
+          (bound.sandbox === undefined ||
+            channel.sandboxId === undefined ||
+            channel.sandboxId === bound.sandbox)
         ) {
-          bindings.remember({ ...channel, prefix, bound, claims });
+          const expiresAt =
+            channel.expiresAt ??
+            (typeof channel.ttlSeconds === "number" &&
+            Number.isFinite(channel.ttlSeconds) &&
+            channel.ttlSeconds > 0
+              ? new Date(Date.now() + channel.ttlSeconds * 1000).toISOString()
+              : undefined);
+          bindings.remember({ ...channel, expiresAt, prefix, bound, claims });
         }
       } catch {
         // Not a mint answer: passed on, nothing learned.

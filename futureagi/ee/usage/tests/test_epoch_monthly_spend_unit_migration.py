@@ -4,13 +4,17 @@ $0.01 credits to $1.00 credits, the unit Simulate and billing.yaml now use."""
 from __future__ import annotations
 
 import importlib
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.apps import apps
+from django.db import connections, transaction
+from django.db.models.query import QuerySet
 
 from accounts.models import Organization
 from ee.usage.models.usage import PlanEntitlement
+from tfc.migration_database import migration_execution_scope
 
 migration = importlib.import_module(
     "ee.usage.migrations.0045_epoch_monthly_spend_to_usd_credits"
@@ -179,3 +183,54 @@ def test_forward_reverse_forward_converts_once_each_way():
 
     assert (_rows(FEATURE), _rows(migration.USD_FEATURE)) == first
     assert first[0] == {("scale", None): 2500, ("payg", org.id): 0}
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "default_direct"])
+def test_a_crash_between_conversion_and_markers_keeps_nothing_and_a_rerun_converts_once():
+    """``migrate --database default_direct`` runs 0045 inside
+    ``migration_execution_scope``: its unbound manager writes share the
+    migration's own transaction, so a crash after the conversion and before
+    the markers rolls the conversion back, and the rerun divides each cap once.
+    Without the scope those writes commit on ``default`` and the rerun divides
+    them by 100 a second time."""
+    first = Organization.objects.create(name="Epoch Cap Crash Org A")
+    second = Organization.objects.create(name="Epoch Cap Crash Org B")
+    PlanEntitlement.objects.create(
+        feature=FEATURE, plan="payg", organization=first, value_int=4250
+    )
+    PlanEntitlement.objects.create(
+        feature=FEATURE, plan="scale", organization=second, value_int=150000
+    )
+    keys = [("payg", first.id), ("scale", second.id)]
+
+    def mine(feature):
+        rows = _rows(feature)
+        return {key: rows.get(key) for key in keys}
+
+    editor = SimpleNamespace(connection=connections["default_direct"])
+    real_bulk_create = QuerySet.bulk_create
+
+    def crash_before_markers(self, objs, *args, **kwargs):
+        if self.model._meta.model_name == "planentitlement":
+            raise RuntimeError("crash after the conversion, before the markers")
+        return real_bulk_create(self, objs, *args, **kwargs)
+
+    with patch.object(migration, "_bust_redis_cache"):
+        with migration_execution_scope("default_direct"):
+            with pytest.raises(RuntimeError, match="before the markers"):
+                # The migration's own transaction on the alias migrate targets.
+                with transaction.atomic(using="default_direct"):
+                    with patch.object(QuerySet, "bulk_create", crash_before_markers):
+                        migration.forwards(apps, editor)
+
+        assert mine(FEATURE) == {keys[0]: 4250, keys[1]: 150000}
+        assert mine(migration.USD_FEATURE) == {keys[0]: None, keys[1]: None}
+
+        # The rerun converts once; running it again changes nothing.
+        for _ in range(2):
+            with migration_execution_scope("default_direct"):
+                with transaction.atomic(using="default_direct"):
+                    migration.forwards(apps, editor)
+
+    assert mine(FEATURE) == {keys[0]: 42, keys[1]: 1500}
+    assert mine(migration.USD_FEATURE) == {keys[0]: 42, keys[1]: 1500}

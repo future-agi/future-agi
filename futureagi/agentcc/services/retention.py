@@ -8,6 +8,7 @@ applying the stricter window whenever both are configured.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -240,3 +241,218 @@ def purge_expired_request_logs(
         )
         results[org_id] = {"request_logs": deleted}
     return results
+
+
+# --- Per-org request record retention and budget floor helpers ---
+
+PURGE_BATCH_SIZE = 5000
+AUDIT_ACTION_RETENTION_PURGE = "agentcc.retention_purge"
+
+
+class RetentionPurgeError(Exception):
+    """The purge failed for at least one org; every other org was purged."""
+
+
+@dataclass(frozen=True)
+class RetentionPolicy:
+    request_log_days: int | None
+    attempt_days: int | None
+
+    @property
+    def is_set(self) -> bool:
+        return self.request_log_days is not None or self.attempt_days is not None
+
+
+def _days(value: Any) -> int | None:
+    """A TTL in whole days, or None for anything that is not a positive whole
+    number. JSON Schema's ``integer`` accepts 30.0, so a whole float counts."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return int(value)
+
+
+def retention_policy(privacy: Any) -> RetentionPolicy:
+    """The retention TTLs of an org config's ``privacy`` section."""
+    retention = privacy.get("retention") if isinstance(privacy, dict) else None
+    if not isinstance(retention, dict):
+        return RetentionPolicy(None, None)
+    log_days = _days(retention.get("request_log_days"))
+    attempt_days = _days(retention.get("attempt_days"))
+    return RetentionPolicy(log_days, attempt_days or log_days)
+
+
+def _stricter_days(first: int | None, second: int | None) -> int | None:
+    candidates = [d for d in (first, second) if d is not None]
+    return min(candidates) if candidates else None
+
+
+def _saved_gateway_retention_days(org_id: Any) -> int | None:
+    """Return the org's saved OrganizationRetentionPolicy window for gateway_logs, if any."""
+    try:
+        from ee.usage.services.retention_policy import get_effective_retention_days
+    except ImportError:
+        return None
+    try:
+        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
+    except Exception:  # noqa: BLE001 - optional ee.usage policy lookup
+        return None
+
+
+def purge_expired_request_records(
+    *, now: datetime | None = None, batch_size: int = PURGE_BATCH_SIZE
+) -> dict[str, dict[str, int]]:
+    """Purge expired gateway request records for every org with a retention window.
+
+    Continues past an org that errors and raises ``RetentionPurgeError`` at the
+    end if any org failed.
+    """
+    from accounts.models.audit_log import AuditScope
+    from agentcc.models.org_config import AgentccOrgConfig
+    from tfc.utils.audit import log_audit
+
+    current_time = now or timezone.now()
+    configs = (
+        AgentccOrgConfig.no_workspace_objects.filter(is_active=True, deleted=False)
+        .select_related("organization")
+        .order_by("organization_id")
+    )
+    purged: dict[str, dict[str, int]] = {}
+    failed_orgs: list[str] = []
+    for cfg in configs:
+        org = cfg.organization
+        policy = retention_policy(cfg.privacy)
+        saved_days = _saved_gateway_retention_days(org.pk)
+        effective_log_days = _stricter_days(policy.request_log_days, saved_days)
+        effective_attempt_days = _stricter_days(policy.attempt_days, saved_days)
+        effective = RetentionPolicy(effective_log_days, effective_attempt_days)
+        if not effective.is_set:
+            continue
+        try:
+            counts = purge_org_request_records(
+                org, effective, now=current_time, batch_size=batch_size
+            )
+            purged[str(org.pk)] = counts
+            if any(counts.values()):
+                log_audit(
+                    organization=org,
+                    action=AUDIT_ACTION_RETENTION_PURGE,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=str(org.pk),
+                    metadata={
+                        "request_log_days": effective.request_log_days,
+                        "attempt_days": effective.attempt_days,
+                        **counts,
+                    },
+                    actor=None,
+                )
+        except Exception:  # noqa: BLE001 - isolate per-org failures
+            logger.exception("agentcc_retention_purge_failed", org_id=str(org.pk))
+            failed_orgs.append(str(org.pk))
+    if failed_orgs:
+        raise RetentionPurgeError(
+            f"Retention purge failed for {len(failed_orgs)} org(s)"
+        )
+    return purged
+
+
+def purge_org_request_records(
+    org: Any,
+    policy: RetentionPolicy,
+    *,
+    now: datetime | None = None,
+    batch_size: int = PURGE_BATCH_SIZE,
+) -> dict[str, int]:
+    """Purge one organization's expired request logs, outcomes and attempts."""
+    from agentcc import models as agentcc_models
+
+    current_time = now or timezone.now()
+    counts = {"logs": 0, "outcomes": 0, "attempts": 0}
+    request_log_model = agentcc_models.AgentccRequestLog
+    outcome_model = getattr(agentcc_models, "AgentccRequestOutcome", None)
+    attempt_model = getattr(agentcc_models, "AgentccRequestAttempt", None)
+
+    if policy.request_log_days is not None:
+        cutoff = current_time - timedelta(days=policy.request_log_days)
+        counts["logs"] = _purge(
+            request_log_model,
+            Q(organization=org)
+            & (
+                Q(started_at__lt=cutoff)
+                | Q(started_at__isnull=True, created_at__lt=cutoff)
+            ),
+            batch_size,
+        )
+        if outcome_model is not None:
+            counts["outcomes"] = _purge(
+                outcome_model,
+                Q(organization=org, occurred_at__lt=cutoff),
+                batch_size,
+            )
+    if policy.attempt_days is not None and attempt_model is not None:
+        cutoff = current_time - timedelta(days=policy.attempt_days)
+        counts["attempts"] = _purge(
+            attempt_model,
+            Q(organization=org, created_at__lt=cutoff),
+            batch_size,
+        )
+    return counts
+
+
+def _purge(model: Any, condition: Q, batch_size: int) -> int:
+    """Delete the rows matching condition, batch_size primary keys at a time.
+
+    The base manager sees soft-deleted rows too, and the default ordering is
+    dropped so each batch is an index range read, not a sort.
+    """
+    deleted = 0
+    rows = model._base_manager.filter(condition).order_by()
+    while True:
+        pks = list(rows.values_list("pk", flat=True)[:batch_size])
+        if not pks:
+            return deleted
+        deleted += _delete_batch(model, pks)
+        if len(pks) < batch_size:
+            return deleted
+
+
+def _delete_batch(model: Any, pks: list[Any]) -> int:
+    """Delete one batch of model rows; returns how many of them went."""
+    _, per_model = model._base_manager.filter(pk__in=pks).only("pk").delete()
+    return int(per_model.get(model._meta.label, 0))
+
+
+_BUDGET_PERIOD_FLOOR_DAYS: dict[str, int | None] = {
+    "daily": 1,
+    "weekly": 7,
+    "monthly": 31,
+    "total": None,
+}
+_BUDGET_PERIOD_ORDER = ("daily", "weekly", "monthly", "total")
+
+
+def longest_budget_period(budgets: Any) -> str | None:
+    """Return the longest effective budget period across configured levels, or None."""
+    from agentcc.services.budget_periods import effective_budget_periods
+
+    periods = set(effective_budget_periods(budgets).values())
+    if not periods:
+        return None
+    for period in reversed(_BUDGET_PERIOD_ORDER):
+        if period in periods:
+            return period
+    return None
+
+
+def retention_floor_days(budgets: Any) -> int | None:
+    """Minimum request-log retention TTL (days) required by ``budgets``.
+
+    Maps the longest budget period to its minimum TTL: daily=1, weekly=7,
+    monthly=31, total=None (TTL must stay unset). Returns 0 when no budgets
+    are configured.
+    """
+    longest = longest_budget_period(budgets)
+    if longest is None:
+        return 0
+    return _BUDGET_PERIOD_FLOOR_DAYS[longest]

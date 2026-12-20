@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fieldsToProperties } from "src/components/filter/fieldSchema";
+import { LIMITS } from "src/sections/skills/constants";
 import {
   CHIP_VALUE_LABELS,
   FILTER_CATEGORY_ICONS,
@@ -6,6 +8,7 @@ import {
   FRONTMATTER_FIELDS,
   FRONTMATTER_KEY_FIELD,
   PANEL_PARAMS,
+  REGRESSION_LEFT_OFF_COPY,
   agentLabel,
   chipRemovalParams,
   clearedFilterParams,
@@ -14,11 +17,13 @@ import {
   filterFields,
   filterParams,
   filterRequest,
+  filterSearchParams,
   filtersToRows,
   hasFilters,
   noResultsCopy,
   readFilters,
   readSavedFilters,
+  regressionLeftOff,
   removeSavedFilters,
   rowsToContent,
   rowsToParams,
@@ -51,12 +56,19 @@ const FILES =
 const fromUrl = (query, traces = true) =>
   readFilters(new URLSearchParams(query), { traces });
 
+// A link with two tags and two labels, each repeated once per value.
+const TWO_EACH = "tag=finance&tag=support&label=production&label=staging";
+
 // The panel params a link holds, null where it has none: the shape
-// rowsToParams writes.
+// rowsToParams writes, tag and label as the list of their repeated values.
 const panelParamsIn = (query) => {
   const url = new URLSearchParams(query);
+  const listed = (name) => (url.getAll(name).length ? url.getAll(name) : null);
   return Object.fromEntries(
-    PANEL_PARAMS.map((name) => [name, url.get(name)]),
+    PANEL_PARAMS.map((name) => [
+      name,
+      ["tag", "label"].includes(name) ? listed(name) : url.get(name),
+    ]),
   );
 };
 
@@ -64,12 +76,13 @@ const allNull = (names) =>
   Object.fromEntries(names.map((name) => [name, null]));
 
 // A link with URL changes applied the way the view applies them: null
-// removes a param.
+// removes a param, and a list repeats its key once per value.
 const applyChanges = (query, changes) => {
   const url = new URLSearchParams(query);
   Object.entries(changes).forEach(([name, value]) => {
-    if (value === null) url.delete(name);
-    else url.set(name, value);
+    url.delete(name);
+    if (Array.isArray(value)) value.forEach((one) => url.append(name, one));
+    else if (value !== null) url.set(name, value);
   });
   return url.toString();
 };
@@ -89,8 +102,8 @@ afterEach(() => {
 describe("readFilters", () => {
   it("reads every filter the API accepts from a link", () => {
     expect(fromUrl(EVERY_FILTER)).toEqual({
-      tag: "finance",
-      label: "staging",
+      tag: ["finance"],
+      label: ["staging"],
       frontmatter: { key: "metadata.owner", op: "equals", value: "payments" },
       latestTestFailed: true,
       regressed: false,
@@ -101,8 +114,8 @@ describe("readFilters", () => {
 
   it("reads a link without filters as no filters", () => {
     expect(fromUrl("search=refund&sort=name&page=2")).toEqual({
-      tag: "",
-      label: "",
+      tag: [],
+      label: [],
       frontmatter: null,
       latestTestFailed: false,
       regressed: false,
@@ -116,10 +129,41 @@ describe("readFilters", () => {
       "tag=+finance+&label=staging+&frontmatter_key=license&frontmatter_value=+mit+",
     );
     expect(filters).toMatchObject({
-      tag: "finance",
-      label: "staging",
+      tag: ["finance"],
+      label: ["staging"],
       frontmatter: { key: "license", op: "equals", value: "mit" },
     });
+  });
+
+  it("reads every value of a repeated tag or label, trimmed and once each", () => {
+    expect(fromUrl(TWO_EACH)).toMatchObject({
+      tag: ["finance", "support"],
+      label: ["production", "staging"],
+    });
+    expect(
+      fromUrl(
+        "tag=+finance+&tag=&tag=finance&tag=+&label=staging&label=staging",
+      ),
+    ).toMatchObject({ tag: ["finance"], label: ["staging"] });
+    // The server matches tags exactly, so two cases are two tags.
+    expect(fromUrl("tag=Finance&tag=finance").tag).toEqual([
+      "Finance",
+      "finance",
+    ]);
+  });
+
+  it("keeps no more tags or labels than the server takes", () => {
+    const many = (name) =>
+      Array.from(
+        { length: LIMITS.MAX_TAGS + 3 },
+        (_, index) => `${name}=v${index}`,
+      ).join("&");
+    const filters = fromUrl(`${many("tag")}&${many("label")}`);
+    expect(filters.tag).toHaveLength(LIMITS.MAX_TAGS);
+    expect(filters.label).toHaveLength(LIMITS.MAX_TAGS);
+    // The first ones, in the link's order.
+    expect(filters.tag[0]).toBe("v0");
+    expect(filters.tag.at(-1)).toBe(`v${LIMITS.MAX_TAGS - 1}`);
   });
 
   it.each([
@@ -176,12 +220,12 @@ describe("readFilters", () => {
     expect(fromUrl(link, false)).toMatchObject({
       noRuntimeLoadDays: null,
       regressed: false,
-      label: "",
+      label: [],
     });
     expect(fromUrl(link)).toMatchObject({
       noRuntimeLoadDays: 7,
       regressed: true,
-      label: "production",
+      label: ["production"],
     });
   });
 
@@ -197,21 +241,43 @@ describe("readFilters", () => {
   it("checks regressions against production only", () => {
     expect(fromUrl("regressed_after_last_label_move=true")).toMatchObject({
       regressed: true,
-      label: "production",
+      label: ["production"],
     });
     expect(
       fromUrl("regressed_after_last_label_move=true&label=production"),
-    ).toMatchObject({ regressed: true, label: "production" });
+    ).toMatchObject({ regressed: true, label: ["production"] });
     expect(
       fromUrl("regressed_after_last_label_move=true&label=staging"),
-    ).toMatchObject({ regressed: false, label: "staging" });
+    ).toMatchObject({ regressed: false, label: ["staging"] });
+  });
+
+  it("never reads a regression beside several labels, which the server refuses", () => {
+    // The regression check reads one label; the labels stand, the flag goes.
+    expect(
+      fromUrl(
+        "regressed_after_last_label_move=true&label=production&label=staging",
+      ),
+    ).toMatchObject({ regressed: false, label: ["production", "staging"] });
+    // production twice is production once.
+    expect(
+      fromUrl(
+        "regressed_after_last_label_move=true&label=production&label=production",
+      ),
+    ).toMatchObject({ regressed: true, label: ["production"] });
+    expect(
+      filterRequest(
+        fromUrl(
+          "regressed_after_last_label_move=true&label=production&label=staging",
+        ),
+      ),
+    ).not.toHaveProperty("regressedAfterLastLabelMove");
   });
 
   it("reads a flag as on only when it is true", () => {
     expect(fromUrl("latest_test_failed=false").latestTestFailed).toBe(false);
     expect(fromUrl("regressed_after_last_label_move=yes")).toMatchObject({
       regressed: false,
-      label: "",
+      label: [],
     });
   });
 
@@ -306,6 +372,8 @@ describe("hasFilters", () => {
     expect(
       hasFilters(fromUrl("search=refund&sort=name&page=2&page_size=50")),
     ).toBe(false);
+    // A tag or label with no text is an empty list, which is no filter.
+    expect(hasFilters(fromUrl("tag=&label=+"))).toBe(false);
     const unsent = fromUrl(
       "no_runtime_load_days=7&frontmatter_key=license",
       false,
@@ -315,14 +383,21 @@ describe("hasFilters", () => {
 });
 
 describe("filterRequest", () => {
-  it("always sends tag and label, and nothing that is off", () => {
-    expect(filterRequest(fromUrl(""))).toEqual({ tag: "", label: "" });
+  it("always sends tag and label, as lists, and nothing that is off", () => {
+    expect(filterRequest(fromUrl(""))).toEqual({ tag: [], label: [] });
+  });
+
+  it("sends every tag and every label the link names", () => {
+    expect(filterRequest(fromUrl(TWO_EACH))).toEqual({
+      tag: ["finance", "support"],
+      label: ["production", "staging"],
+    });
   });
 
   it("sends every filter under the list request's names", () => {
     expect(filterRequest(fromUrl(EVERY_FILTER))).toEqual({
-      tag: "finance",
-      label: "staging",
+      tag: ["finance"],
+      label: ["staging"],
       frontmatterKey: "metadata.owner",
       frontmatterOp: "equals",
       frontmatterValue: "payments",
@@ -336,8 +411,8 @@ describe("filterRequest", () => {
     expect(
       filterRequest(fromUrl("regressed_after_last_label_move=true")),
     ).toEqual({
-      tag: "",
-      label: "production",
+      tag: [],
+      label: ["production"],
       regressedAfterLastLabelMove: true,
     });
   });
@@ -359,8 +434,8 @@ describe("filterRequest", () => {
     );
     vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
     expect(filterRequest(fromUrl(""), "  handoff ")).toEqual({
-      tag: "",
-      label: "",
+      tag: [],
+      label: [],
       contentSearch: "handoff",
     });
     expect(filterRequest(fromUrl(""), "ab")).not.toHaveProperty(
@@ -407,6 +482,16 @@ describe("filterFields", () => {
       { value: "staging", label: "staging" },
       { value: "canary", label: "canary" },
     ]);
+    // Every label a link names gets its option, once.
+    expect(
+      filterFields({ label: ["canary", "staging", "beta", "canary"] })[1]
+        .options,
+    ).toEqual(
+      ["production", "staging", "canary", "beta"].map((value) => ({
+        value,
+        label: value,
+      })),
+    );
   });
 
   it("adds no field for a built-in key, an invalid key or a system label", () => {
@@ -489,8 +574,9 @@ describe("filterFields", () => {
         { value: "finance", label: "finance" },
         { value: "support", label: "support" },
       ],
-      operators: ["equals"],
-      multiple: false,
+      // Several tags, any of which matches.
+      operators: ["in"],
+      multiple: true,
       allowCustomValue: true,
       // The server matches tags exactly, so "Finance" and "finance" differ.
       caseSensitive: true,
@@ -660,21 +746,27 @@ describe("filterFields", () => {
     );
   });
 
-  it("gives each field one value and the operators the API can send", () => {
+  it("gives Tag and Label several values, every other field one, and the operators the API can send", () => {
     const byId = Object.fromEntries(
       filterFields().map((field) => [field.id, field]),
     );
+    // "is one of": the list operator, which the panel offers on a
+    // pick-several list.
     expect(byId.tag).toMatchObject({
       type: "enum",
-      operators: ["equals"],
-      multiple: false,
+      operators: ["in"],
+      multiple: true,
+    });
+    expect(byId.label).toMatchObject({
+      type: "enum",
+      operators: ["in"],
+      multiple: true,
     });
     expect(byId.used_by_agent_id).toMatchObject({
       type: "enum",
       operators: ["equals"],
       multiple: false,
     });
-    expect(byId.label).toMatchObject({ type: "enum", operators: ["equals"] });
     expect(byId.latest_test).toEqual({
       id: "latest_test",
       label: "Latest test",
@@ -705,6 +797,36 @@ describe("filterFields", () => {
       category: "frontmatter",
       rowGroup: "frontmatter",
     });
+  });
+
+  it("makes Tag and Label the panel's pick-several rows, and still one row each", () => {
+    const byId = Object.fromEntries(
+      fieldsToProperties(filterFields({ tags: ["finance"] })).map(
+        (property) => [property.id, property],
+      ),
+    );
+    // A string row with the list operator: a multi-select value list, as a
+    // Tracing string row has, with no one-value limit.
+    for (const id of ["tag", "label"]) {
+      expect(byId[id]).toMatchObject({
+        type: "string",
+        operators: ["in"],
+        rowGroup: id,
+        // The row holds a list: a Query token for it joins that list.
+        multiValue: true,
+      });
+      expect(byId[id]).not.toHaveProperty("singleValue");
+    }
+    // Tag also takes typed tags, so its row lists them even with no
+    // suggestions; Label's values are fixed.
+    expect(byId.tag.allowCustomValue).toBe(true);
+    expect(byId.label.allowCustomValue).toBe(false);
+    // Every other choice keeps one value.
+    expect(byId.used_by_agent_id).toMatchObject({
+      type: "categorical",
+      singleValue: true,
+    });
+    expect(byId.used_by_agent_id).not.toHaveProperty("multiValue");
   });
 
   it("turns any frontmatter key typed into the property search into a field like the built-in ones", () => {
@@ -755,7 +877,10 @@ describe("filterFields", () => {
 describe("panel rows", () => {
   it.each([
     "tag=finance",
+    "tag=finance&tag=support",
     "label=staging",
+    "label=staging&label=canary",
+    TWO_EACH,
     "label=canary",
     "label=production&latest_test_failed=true",
     "frontmatter_key=metadata.owner&frontmatter_op=equals&frontmatter_value=payments",
@@ -788,16 +913,17 @@ describe("panel rows", () => {
       `used_by_agent_id=${AGENT}`,
     ].join("&");
     expect(filtersToRows(fromUrl(link), { content: "refund" })).toEqual([
+      // Tag and Label are pick-several rows with the list operator.
       {
         field: "tag",
-        fieldType: "categorical",
-        operator: "equals",
+        fieldType: "string",
+        operator: "in",
         value: ["finance"],
       },
       {
         field: "label",
-        fieldType: "categorical",
-        operator: "equals",
+        fieldType: "string",
+        operator: "in",
         value: ["staging"],
       },
       {
@@ -862,6 +988,23 @@ describe("panel rows", () => {
         operator: "starts_with",
         value: "Ops",
         rowGroup: "frontmatter",
+      },
+    ]);
+  });
+
+  it("puts two tags on one Tag row and two labels on one Label row", () => {
+    expect(filtersToRows(fromUrl(TWO_EACH))).toEqual([
+      {
+        field: "tag",
+        fieldType: "string",
+        operator: "in",
+        value: ["finance", "support"],
+      },
+      {
+        field: "label",
+        fieldType: "string",
+        operator: "in",
+        value: ["production", "staging"],
       },
     ]);
   });
@@ -952,9 +1095,11 @@ describe("panel rows", () => {
       frontmatter_key: "metadata.owner",
       frontmatter_value: "payments",
     });
+    // A Tag row the panel shows as a text box (no tag to suggest) hands over
+    // one typed value; it is a list of one.
     expect(
       rowsToParams([{ field: "tag", operator: "in", value: " finance " }]).tag,
-    ).toBe("finance");
+    ).toEqual(["finance"]);
     const days = (value) =>
       rowsToParams([{ field: "not_loaded_days", operator: "equals", value }], {
         traces: true,
@@ -964,6 +1109,38 @@ describe("panel rows", () => {
     expect(days(["14"])).toBe("14");
     for (const outside of ["0", "31", "2.5", ""])
       expect(days(outside)).toBeNull();
+  });
+
+  it("writes every value of a Tag or Label row, trimmed and once each, as a list", () => {
+    const params = rowsToParams([
+      {
+        field: "tag",
+        fieldType: "string",
+        operator: "in",
+        value: [" finance ", "support", "finance", "", " "],
+      },
+      {
+        field: "label",
+        fieldType: "string",
+        operator: "in",
+        value: ["production", "staging"],
+      },
+    ]);
+    expect(params).toMatchObject({
+      tag: ["finance", "support"],
+      label: ["production", "staging"],
+    });
+    // A row with no value leaves its param out.
+    expect(rowsToParams([{ field: "tag", value: [] }]).tag).toBeNull();
+    expect(rowsToParams([{ field: "label", value: [" "] }]).label).toBeNull();
+    // No more than the server takes.
+    const many = Array.from(
+      { length: LIMITS.MAX_TAGS + 2 },
+      (_, index) => `t${index}`,
+    );
+    expect(rowsToParams([{ field: "tag", value: many }]).tag).toEqual(
+      many.slice(0, LIMITS.MAX_TAGS),
+    );
   });
 
   it("sends only the last frontmatter row, even before its value is typed", () => {
@@ -983,22 +1160,62 @@ describe("panel rows", () => {
     );
   });
 
-  it("drops the regression row when another label is picked", () => {
+  it("drops the regression row when another label, or several, is picked", () => {
     const worse = { field: "last_production_change", value: ["worse"] };
-    const label = (value) => ({ field: "label", value: [value] });
+    const label = (...values) => ({ field: "label", value: values });
     expect(
       rowsToParams([worse, label("staging")], { traces: true }),
-    ).toMatchObject({ label: "staging", regressed_after_last_label_move: null });
+    ).toMatchObject({
+      label: ["staging"],
+      regressed_after_last_label_move: null,
+    });
     expect(
       rowsToParams([label("production"), worse], { traces: true }),
     ).toMatchObject({
-      label: "production",
+      label: ["production"],
       regressed_after_last_label_move: "true",
     });
     expect(rowsToParams([worse], { traces: true })).toMatchObject({
-      label: "production",
+      label: ["production"],
       regressed_after_last_label_move: "true",
     });
+    // The regression check reads one label and the server refuses the flag
+    // beside several, so a Label row with two labels wins and the flag stays
+    // off, production among them or not.
+    expect(
+      rowsToParams([worse, label("production", "staging")], { traces: true }),
+    ).toMatchObject({
+      label: ["production", "staging"],
+      regressed_after_last_label_move: null,
+    });
+    expect(
+      rowsToParams([label("production", "production"), worse], {
+        traces: true,
+      }),
+    ).toMatchObject({
+      label: ["production"],
+      regressed_after_last_label_move: "true",
+    });
+  });
+
+  it("says when the labels leave the regression row off, and only then", () => {
+    const worse = { field: "last_production_change", value: ["worse"] };
+    const label = (...values) => ({ field: "label", value: values });
+    const leftOff = (rows, traces = true) =>
+      regressionLeftOff(rows, { traces });
+    expect(leftOff([worse, label("production", "staging")])).toBe(true);
+    expect(leftOff([label("staging"), worse])).toBe(true);
+    // The regression applies, or was never asked for.
+    expect(leftOff([worse])).toBe(false);
+    expect(leftOff([worse, label("production")])).toBe(false);
+    expect(leftOff([label("production", "staging")])).toBe(false);
+    expect(leftOff([{ ...worse, value: [] }, label("staging")])).toBe(false);
+    for (const rows of [null, undefined, []]) expect(leftOff(rows)).toBe(false);
+    // Without skill traces the row is held back for another reason.
+    expect(leftOff([worse, label("production", "staging")], false)).toBe(false);
+    expect(REGRESSION_LEFT_OFF_COPY).toBe(
+      "Last production change was left off: it needs Label to be production alone.",
+    );
   });
 
   it("writes no load-based params without skill traces", () => {
@@ -1129,6 +1346,27 @@ describe("filterChips", () => {
     ]);
   });
 
+  it("shows every tag on one Tag chip and every label on one Label chip, as 'is one of'", () => {
+    const chips = filterChips(fromUrl(TWO_EACH));
+    expect(chips.map((chip) => chip.key)).toEqual(["tag", "label"]);
+    expect(chips.map((chip) => chip.filter_config)).toEqual([
+      {
+        filter_type: "text",
+        filter_op: "in",
+        filter_value: ["finance", "support"],
+      },
+      {
+        filter_type: "text",
+        filter_op: "in",
+        filter_value: ["production", "staging"],
+      },
+    ]);
+    expect(chips.map(chipWords)).toEqual([
+      "Tag in finance support",
+      "Label in production staging",
+    ]);
+  });
+
   it("keeps the file phrase out of the file chip's tooltip", () => {
     const [chip] = filterChips(fromUrl(""), { content: "refund window" });
     expect(chip.tooltip).toBe(
@@ -1237,6 +1475,8 @@ describe("removing filters", () => {
     const links = [
       EVERY_FILTER,
       "tag=finance&regressed_after_last_label_move=true&frontmatter_key=license&frontmatter_op=is_set",
+      // A chip holds its field's whole list, and its × takes all of it.
+      `${TWO_EACH}&latest_test_failed=true`,
     ];
     for (const link of links) {
       const keys = filterChips(fromUrl(link)).map((chip) => chip.key);
@@ -1319,8 +1559,8 @@ describe("saved filters", () => {
   it("names only the set filter params, as a link would carry them", () => {
     const filters = fromUrl(`${EVERY_FILTER}&search=refund&sort=name&page=2`);
     expect(filterParams(filters)).toEqual({
-      tag: "finance",
-      label: "staging",
+      tag: ["finance"],
+      label: ["staging"],
       latest_test_failed: "true",
       no_runtime_load_days: "7",
       frontmatter_key: "metadata.owner",
@@ -1329,13 +1569,16 @@ describe("saved filters", () => {
       used_by_agent_id: AGENT,
     });
     // Read back as a link, they are the same filters.
-    const params = new URLSearchParams(filterParams(filters)).toString();
+    const params = filterSearchParams(filterParams(filters)).toString();
     expect(fromUrl(params)).toEqual(filters);
     expect(filterParams(fromUrl(""))).toEqual({});
     // A regression keeps the production label it brings with it.
     expect(
       filterParams(fromUrl("regressed_after_last_label_move=true")),
-    ).toEqual({ label: "production", regressed_after_last_label_move: "true" });
+    ).toEqual({
+      label: ["production"],
+      regressed_after_last_label_move: "true",
+    });
     // A presence match has no value.
     expect(
       filterParams(
@@ -1346,16 +1589,35 @@ describe("saved filters", () => {
     ).toEqual({ frontmatter_key: "license", frontmatter_op: "is_not_set" });
   });
 
+  it("writes params with lists to a URL one key per value", () => {
+    const params = {
+      tag: ["finance", "support"],
+      label: "production",
+      latest_test_failed: "true",
+      used_by_agent_id: null,
+    };
+    expect(filterSearchParams(params).toString()).toBe(
+      "tag=finance&tag=support&label=production&latest_test_failed=true",
+    );
+    // URLSearchParams given the object itself joins a list into one value.
+    expect(new URLSearchParams({ tag: ["a", "b"] }).get("tag")).toBe("a,b");
+    expect(filterSearchParams({ tag: ["a", "b"] }).getAll("tag")).toEqual([
+      "a",
+      "b",
+    ]);
+    expect(filterSearchParams(null).toString()).toBe("");
+  });
+
   it("stores the filter params under the key and reads them back", () => {
     const storage = memoryStorage();
     const filters = fromUrl(`tag=finance&used_by_agent_id=${AGENT}`);
     expect(writeSavedFilters(KEY, filters, { storage })).toBe(true);
     expect(JSON.parse(storage.data.get(KEY))).toEqual({
-      tag: "finance",
+      tag: ["finance"],
       used_by_agent_id: AGENT,
     });
     expect(readSavedFilters(KEY, { storage })).toEqual({
-      tag: "finance",
+      tag: ["finance"],
       used_by_agent_id: AGENT,
     });
     // Another scope's key holds nothing.
@@ -1379,16 +1641,47 @@ describe("saved filters", () => {
       { storage },
     );
     const stored = storage.data.get(KEY);
-    expect(JSON.parse(stored)).toEqual({ tag: "finance" });
+    expect(JSON.parse(stored)).toEqual({ tag: ["finance"] });
     for (const word of ["content", "refund", "sort", "page"])
       expect(stored).not.toContain(word);
+  });
+
+  it("saves two tags and two labels and brings them back as the same filters", () => {
+    const storage = memoryStorage();
+    const filters = fromUrl(TWO_EACH);
+    writeSavedFilters(KEY, filters, { storage });
+    expect(JSON.parse(storage.data.get(KEY))).toEqual({
+      tag: ["finance", "support"],
+      label: ["production", "staging"],
+    });
+    const saved = readSavedFilters(KEY, { storage });
+    expect(saved).toEqual({
+      tag: ["finance", "support"],
+      label: ["production", "staging"],
+    });
+    // Written to the URL, each value is a key of its own, as in the link.
+    const link = filterSearchParams(saved).toString();
+    expect(link).toBe(TWO_EACH);
+    expect(fromUrl(link)).toEqual(filters);
+  });
+
+  it("brings back a tag and a label saved before they took lists", () => {
+    const storage = memoryStorage({
+      [KEY]: JSON.stringify({ tag: "finance", label: "staging" }),
+    });
+    const saved = readSavedFilters(KEY, { storage });
+    expect(saved).toEqual({ tag: "finance", label: "staging" });
+    expect(fromUrl(filterSearchParams(saved).toString())).toMatchObject({
+      tag: ["finance"],
+      label: ["staging"],
+    });
   });
 
   it("brings back every stored filter param as it was stored, for the URL to read as a link", () => {
     const storage = memoryStorage({
       [KEY]: JSON.stringify({
         tag: " finance ",
-        label: ["production"],
+        label: ["production", 3, " ", null],
         frontmatter_key: "bad key",
         frontmatter_value: "x",
         used_by_agent_id: "not-an-id",
@@ -1401,10 +1694,12 @@ describe("saved filters", () => {
       }),
     });
     // Filter param names with text values only: never the search text or the
-    // file phrase, and nothing that is not a string.
+    // file phrase, and nothing that is not a string. A list keeps its
+    // strings with text.
     const saved = readSavedFilters(KEY, { storage });
     expect(saved).toEqual({
       tag: " finance ",
+      label: ["production"],
       frontmatter_key: "bad key",
       frontmatter_value: "x",
       used_by_agent_id: "not-an-id",
@@ -1415,14 +1710,15 @@ describe("saved filters", () => {
     // Written to the URL, they read as a link's would: values the server
     // refuses drop out there, and the skill-traces flag decides whether the
     // load and regression params apply, so they are kept until it is on.
-    const link = new URLSearchParams(saved).toString();
+    const link = filterSearchParams(saved).toString();
     expect(filterParams(fromUrl(link, false))).toEqual({
-      tag: "finance",
+      tag: ["finance"],
+      label: ["production"],
       latest_test_failed: "true",
     });
     expect(filterParams(fromUrl(link, true))).toEqual({
-      tag: "finance",
-      label: "production",
+      tag: ["finance"],
+      label: ["production"],
       latest_test_failed: "true",
       regressed_after_last_label_move: "true",
       no_runtime_load_days: "7",
@@ -1437,6 +1733,14 @@ describe("saved filters", () => {
     [
       "no filter param with text",
       JSON.stringify({ tag: " ", label: 3, search: "refund" }),
+    ],
+    [
+      "lists with no text, and a list in a one-value param",
+      JSON.stringify({
+        tag: [],
+        label: [" ", 3, null],
+        latest_test_failed: ["true"],
+      }),
     ],
   ])("brings back nothing from %s", (_name, stored) => {
     const storage = memoryStorage(stored === null ? {} : { [KEY]: stored });
@@ -1516,6 +1820,7 @@ describe("noResultsCopy", () => {
   it.each([
     "",
     "tag=finance",
+    TWO_EACH,
     "label=staging",
     "label=production",
     `latest_test_failed=true&used_by_agent_id=${AGENT}`,

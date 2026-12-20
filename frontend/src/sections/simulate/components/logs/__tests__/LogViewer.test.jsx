@@ -763,7 +763,7 @@ describe("LogViewer", () => {
     expect(screen.getByText("Exit 1")).toBeInTheDocument();
     expect(screen.getByText(/1m 35s/)).toBeInTheDocument();
     expect(screen.getByText(/2 CPU · 4 GB/)).toBeInTheDocument();
-    expect(screen.getByText("sbx_abc1234567")).toBeInTheDocument();
+    expect(screen.queryByText("sbx_abc1234567")).not.toBeInTheDocument();
 
     // Failed step auto-opens and shows its lines; consecutive error lines count as 1 error.
     expect(document.querySelector('[data-line-id="run-4"]')).toHaveTextContent(
@@ -775,8 +775,8 @@ describe("LogViewer", () => {
     // Closed step shows its one-line summary.
     expect(screen.getByText("Sandbox ready")).toBeInTheDocument();
 
-    // Copy sandbox ID button calls copyToClipboard.
-    fireEvent.click(screen.getByRole("button", { name: "Copy sandbox ID" }));
+    // Copy debug details button copies the sandbox ID for support without rendering it.
+    fireEvent.click(screen.getByRole("button", { name: "Copy debug details" }));
     await waitFor(() => {
       expect(mockCopyToClipboard).toHaveBeenCalledWith("sbx_abc1234567");
     });
@@ -1282,7 +1282,9 @@ describe("LogsDrawer", () => {
         subtitle="Environment v2"
       />,
     );
-    expect(screen.queryByText("sbx_abc1234567")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Copy debug details" }),
+    ).not.toBeInTheDocument();
 
     rerender(
       <LogsDrawer
@@ -1295,7 +1297,10 @@ describe("LogsDrawer", () => {
     );
     expect(screen.getByText("Build log")).toBeInTheDocument();
     expect(screen.getByText("Environment v2")).toBeInTheDocument();
-    expect(screen.getByText("sbx_abc1234567")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("sbx_abc1234567")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Close logs" }));
     expect(onClose).toHaveBeenCalledTimes(1);

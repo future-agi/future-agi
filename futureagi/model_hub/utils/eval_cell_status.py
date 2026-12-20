@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import structlog
+from django.db import router, transaction
 from django.db.models import Q
 
 from model_hub.models.choices import CellStatus, SourceChoices
@@ -116,10 +117,117 @@ def mark_rerun_cells_failed(metric_id, row_ids, *, column_id=None) -> int:
     )
 
 
+def _mark_eval_cells_stopped_in_db(
+    user_eval_metric,
+    *,
+    eval_id: str,
+    display: str,
+    value_infos: str,
+    dataset_ids=None,
+    preserve_existing_values: bool = True,
+) -> int:
+    if dataset_ids is not None:
+        target_dataset_ids = {did for did in dataset_ids if did is not None}
+    else:
+        target_dataset_ids = {user_eval_metric.dataset_id}
+        if user_eval_metric.source_id:
+            # Group-applied experiment metrics retain the source dataset, while
+            # their result columns belong to the experiment's snapshot. Only
+            # include a snapshot when this metric is linked to that experiment.
+            experiments = ExperimentsTable.objects.filter(
+                user_eval_template_ids=user_eval_metric,
+                dataset_id=user_eval_metric.dataset_id,
+                dataset__organization_id=user_eval_metric.organization_id,
+                snapshot_dataset__organization_id=user_eval_metric.organization_id,
+                snapshot_dataset__deleted=False,
+                deleted=False,
+            ).values_list("id", "snapshot_dataset_id")
+            for experiment_id, snapshot_id in experiments:
+                if str(experiment_id) == str(user_eval_metric.source_id):
+                    target_dataset_ids.add(snapshot_id)
+
+    updated = 0
+    for dataset_id in target_dataset_ids:
+        eval_column_ids = list(
+            Column.objects.filter(
+                Q(
+                    source=SourceChoices.EVALUATION.value,
+                    source_id=eval_id,
+                )
+                | Q(
+                    source__in=[
+                        SourceChoices.EXPERIMENT_EVALUATION.value,
+                        SourceChoices.OPTIMISATION_EVALUATION.value,
+                    ],
+                    source_id__endswith=f"-sourceid-{eval_id}",
+                ),
+                dataset_id=dataset_id,
+                dataset__organization_id=user_eval_metric.organization_id,
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+
+        reason_column_ids = list(
+            Column.objects.filter(
+                source=SourceChoices.EVALUATION_REASON.value,
+                source_id__endswith=f"-sourceid-{eval_id}",
+                dataset_id=dataset_id,
+                dataset__organization_id=user_eval_metric.organization_id,
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+
+        if eval_column_ids:
+            eval_qs = Cell.objects.filter(
+                column_id__in=eval_column_ids,
+                dataset_id=dataset_id,
+                row__dataset_id=dataset_id,
+                deleted=False,
+                status=CellStatus.RUNNING.value,
+            )
+            if preserve_existing_values:
+                eval_cells = list(eval_qs)
+                for cell in eval_cells:
+                    preserved = prior_score_value(cell)
+                    cell.value = preserved if preserved is not None else display
+                    cell.status = CellStatus.ERROR.value
+                    cell.value_infos = merge_error_value_infos(
+                        cell.value_infos,
+                        {"reason": display},
+                        preserved_value=preserved,
+                    )
+                if eval_cells:
+                    Cell.objects.bulk_update(
+                        eval_cells, ["status", "value", "value_infos"]
+                    )
+                    updated += len(eval_cells)
+            else:
+                updated += eval_qs.update(
+                    status=CellStatus.ERROR.value,
+                    value=display,
+                    value_infos=value_infos,
+                )
+
+        if reason_column_ids:
+            updated += Cell.objects.filter(
+                column_id__in=reason_column_ids,
+                dataset_id=dataset_id,
+                row__dataset_id=dataset_id,
+                deleted=False,
+                status=CellStatus.RUNNING.value,
+            ).update(
+                status=CellStatus.ERROR.value,
+                value=display,
+                value_infos=value_infos,
+            )
+    return updated
+
+
 def mark_eval_cells_stopped(
     user_eval_metric,
     *,
     reason: str,
+    dataset_ids=None,
     preserve_existing_values: bool = True,
 ) -> int:
     """Flip RUNNING cells of an eval (and its paired EVALUATION_REASON cells)
@@ -138,9 +246,12 @@ def mark_eval_cells_stopped(
     - Paired reason columns for any of the above (source = EVALUATION_REASON,
       source_id ends with "-sourceid-{eval_id}")
 
-    Safe to call multiple times and from any layer (views, tasks). Never
-    raises — failure to update cells must not mask the original error path
-    that triggered the stop.
+    Safe to call multiple times and from any layer (views, tasks), including
+    inside an active ``transaction.atomic()`` block (runs inside a savepoint
+    when already in a transaction so a database error rolls back only the
+    savepoint and leaves the caller's transaction usable). Never raises —
+    failure to update cells must not mask the original error path that
+    triggered the stop.
 
     Returns the number of cells updated.
     """
@@ -151,97 +262,26 @@ def mark_eval_cells_stopped(
         value_infos = json.dumps({"reason": reason})
         display = reason[:500]
 
-        dataset_ids = {user_eval_metric.dataset_id}
-        if user_eval_metric.source_id:
-            # Group-applied experiment metrics retain the source dataset, while
-            # their result columns belong to the experiment's snapshot. Only
-            # include a snapshot when this metric is linked to that experiment.
-            experiments = ExperimentsTable.objects.filter(
-                user_eval_template_ids=user_eval_metric,
-                dataset_id=user_eval_metric.dataset_id,
-                dataset__organization_id=user_eval_metric.organization_id,
-                snapshot_dataset__organization_id=user_eval_metric.organization_id,
-                snapshot_dataset__deleted=False,
-                deleted=False,
-            ).values_list("id", "snapshot_dataset_id")
-            for experiment_id, snapshot_id in experiments:
-                if str(experiment_id) == str(user_eval_metric.source_id):
-                    dataset_ids.add(snapshot_id)
-
-        updated = 0
-        for dataset_id in dataset_ids:
-            eval_column_ids = list(
-                Column.objects.filter(
-                    Q(
-                        source=SourceChoices.EVALUATION.value,
-                        source_id=eval_id,
-                    )
-                    | Q(
-                        source__in=[
-                            SourceChoices.EXPERIMENT_EVALUATION.value,
-                            SourceChoices.OPTIMISATION_EVALUATION.value,
-                        ],
-                        source_id__endswith=f"-sourceid-{eval_id}",
-                    ),
-                    dataset_id=dataset_id,
-                    dataset__organization_id=user_eval_metric.organization_id,
-                    deleted=False,
-                ).values_list("id", flat=True)
-            )
-
-            reason_column_ids = list(
-                Column.objects.filter(
-                    source=SourceChoices.EVALUATION_REASON.value,
-                    source_id__endswith=f"-sourceid-{eval_id}",
-                    dataset_id=dataset_id,
-                    dataset__organization_id=user_eval_metric.organization_id,
-                    deleted=False,
-                ).values_list("id", flat=True)
-            )
-
-            if eval_column_ids:
-                eval_qs = Cell.objects.filter(
-                    column_id__in=eval_column_ids,
-                    dataset_id=dataset_id,
-                    row__dataset_id=dataset_id,
-                    deleted=False,
-                    status=CellStatus.RUNNING.value,
-                )
-                if preserve_existing_values:
-                    eval_cells = list(eval_qs)
-                    for cell in eval_cells:
-                        preserved = prior_score_value(cell)
-                        cell.value = preserved if preserved is not None else display
-                        cell.status = CellStatus.ERROR.value
-                        cell.value_infos = merge_error_value_infos(
-                            cell.value_infos,
-                            {"reason": display},
-                            preserved_value=preserved,
-                        )
-                    if eval_cells:
-                        Cell.objects.bulk_update(
-                            eval_cells, ["status", "value", "value_infos"]
-                        )
-                        updated += len(eval_cells)
-                else:
-                    updated += eval_qs.update(
-                        status=CellStatus.ERROR.value,
-                        value=display,
-                        value_infos=value_infos,
-                    )
-
-            if reason_column_ids:
-                updated += Cell.objects.filter(
-                    column_id__in=reason_column_ids,
-                    dataset_id=dataset_id,
-                    row__dataset_id=dataset_id,
-                    deleted=False,
-                    status=CellStatus.RUNNING.value,
-                ).update(
-                    status=CellStatus.ERROR.value,
-                    value=display,
+        using = router.db_for_write(Cell)
+        if transaction.get_connection(using).in_atomic_block:
+            with transaction.atomic(using=using):
+                updated = _mark_eval_cells_stopped_in_db(
+                    user_eval_metric,
+                    eval_id=eval_id,
+                    display=display,
                     value_infos=value_infos,
+                    dataset_ids=dataset_ids,
+                    preserve_existing_values=preserve_existing_values,
                 )
+        else:
+            updated = _mark_eval_cells_stopped_in_db(
+                user_eval_metric,
+                eval_id=eval_id,
+                display=display,
+                value_infos=value_infos,
+                dataset_ids=dataset_ids,
+                preserve_existing_values=preserve_existing_values,
+            )
         logger.info(
             "marked_eval_cells_stopped",
             eval_id=eval_id,

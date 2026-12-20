@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   DialogActions,
@@ -27,6 +28,7 @@ import { createUploadUndo } from "./uploadUndo";
 import { IMPORTS_PATH } from "src/sections/common/AddData/mappingModel";
 import { fileImportBody } from "../AddRowDrawer/fileImport";
 import ImportFileExtras from "./ImportFileExtras";
+import { getImportSnapshotWarning } from "../snapshotSizeWarning";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { LoadingButton } from "@mui/lab";
 import { useNavigate } from "react-router";
@@ -591,6 +593,20 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                 )}
               </Box>
             )}
+            {(() => {
+              const sizeWarning = getImportSnapshotWarning(
+                field?.value,
+                parsed?.total ?? null,
+              );
+              return sizeWarning ? (
+                <Alert
+                  severity="warning"
+                  data-testid="dataset-import-size-warning"
+                >
+                  {sizeWarning}
+                </Alert>
+              ) : null;
+            })()}
             {!parsed && (
               <Typography typography="s2" color="text.secondary">
                 Not sure about the columns?{" "}

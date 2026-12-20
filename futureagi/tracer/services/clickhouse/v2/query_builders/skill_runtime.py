@@ -6,6 +6,7 @@ Project permissions and catalogue identities are resolved by the caller.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime
 from itertools import product
@@ -17,6 +18,7 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.query_builders.filters import (
     SKILL_REPLAY_BATCH_SIZE,
+    SKILL_VALID_BATCH_SQL,
     SKILL_VERSION_IDS_SQL,
     SkillEvidenceWindow,
 )
@@ -36,6 +38,13 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 # A runtime fact statement returns this extra row solely to signal overflow.
 _FACT_SENTINEL = 20_001
 _TRACE_LOAD_SENTINEL = 10_001
+# Member loads (other skills in cohort traces): a caller accepts at most
+# MEMBER_LOAD_LIMIT rows; the statement returns one more only to signal overflow.
+MEMBER_LOAD_LIMIT = 20_000
+_MEMBER_LOAD_SENTINEL = MEMBER_LOAD_LIMIT + 1
+# Cohort trace ids come from stored rows; the builder refuses longer ones and
+# callers must check first so one odd id cannot fail a whole comparison.
+MEMBER_TRACE_ID_MAX_LENGTH = 256
 # The native driver renders %(...)s before sending the SQL, even for an array.
 # At most two arrays per replay, leaving 64 KiB of the 256 KiB query budget
 # for the fixed statement, settings, and up to 50 authorized project IDs.
@@ -82,6 +91,17 @@ def _array_batches(values):
         yield batch
 
 
+def _member_load_order(row: dict[str, Any]) -> tuple[str, str, str, str, str]:
+    # Physical discovery order is not stable; publish identities in one order.
+    return (
+        str(row["project_id"]),
+        row["trace_id"],
+        row["skill_id"],
+        row["skill_version_id"],
+        row["skill_digest"],
+    )
+
+
 def iter_runtime_load_replays(
     compiler,
     read_keys,
@@ -91,6 +111,7 @@ def iter_runtime_load_replays(
     max_keys=SKILL_REPLAY_BATCH_SIZE,
     params=None,
     verified_identities_param=None,
+    files_read=False,
 ):
     """Bound both the number of discovered keys and their native SQL bytes."""
     for source, binds in compiler.iter_skill_load_replays(
@@ -100,6 +121,8 @@ def iter_runtime_load_replays(
         batch_size=min(max_keys, SKILL_REPLAY_BATCH_SIZE),
         params=params,
         verified_identities_param=verified_identities_param,
+        # Only the file breakdown requests the batch columns in the result.
+        **({"files_read": True} if files_read else {}),
     ):
         for keys in _array_batches(binds["skill_replay_keys"]):
             yield source, {**binds, "skill_replay_keys": keys}
@@ -130,7 +153,12 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         )
 
     def _live_source(
-        self, *, failed=False, skill_window=None, verified_identities_param=None
+        self,
+        *,
+        failed=False,
+        skill_window=None,
+        verified_identities_param=None,
+        files_read=False,
     ):
         method = getattr(self.compiler, "skill_live_rows_sql", None)
         if method is None:
@@ -141,6 +169,8 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             failed=failed,
             skill_window=skill_window,
             verified_identities_param=verified_identities_param,
+            # Only the file breakdown requests the batch columns in the result.
+            **({"files_read": True} if files_read else {}),
         )
 
     def build_filter_values(
@@ -225,6 +255,20 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             params,
         )
 
+    def build_observed_files(self, *, verified_identities, limit):
+        source = self._live_source(
+            verified_identities_param="verified_identities", files_read=True
+        )
+        return (
+            "SELECT DISTINCT skill_version_id AS value, arrayJoin(files_read_ordinals) AS ordinal "
+            f"FROM ({source}) WHERE {SKILL_VALID_BATCH_SQL} LIMIT %(pair_limit)s",
+            {
+                **self.params,
+                "verified_identities": list(verified_identities),
+                "pair_limit": limit + 1,
+            },
+        )
+
     def build_usage_loads(
         self,
         *,
@@ -235,9 +279,16 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         agent=None,
         failed=False,
         mismatch=False,
+        files_read=False,
         identity_windows=None,
     ):
-        """Bounded facts for exact overlapping cohorts; never return a prefix."""
+        """Bounded facts for exact overlapping cohorts; never return a prefix.
+
+        ``files_read`` adds each successful load's per-file read evidence:
+        ordinals and counts, never a path.
+        """
+        if failed and files_read:
+            raise ValueError("Failed loads have no file read evidence")
         params = {
             **self.params,
             "identities": tuple(identities),
@@ -334,13 +385,18 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                     return read_keys(catalogue + sql, {**scope, **binds})
 
                 for source, binds in iter_runtime_load_replays(
-                    self.compiler, nominate, skill_window=window, failed=failed
+                    self.compiler,
+                    nominate,
+                    skill_window=window,
+                    failed=failed,
+                    files_read=files_read,
                 ):
                     yield _append_v2_settings(facts(source)), {**batch_params, **binds}
 
-        return facts(self._live_source(failed=failed, skill_window=window)), _FactPages(
-            params, statements
+        source = self._live_source(
+            failed=failed, skill_window=window, files_read=files_read
         )
+        return facts(source), _FactPages(params, statements)
 
     def build_context_members(self, *, resource_id, identities):
         """Context cohorts include stamped spans even without a leaf skill load.
@@ -529,7 +585,8 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         )
         return (
             f"""
-            SELECT count() AS loads, uniqExact(tuple(project_id, trace_id)) AS traces
+            SELECT uniqExact(tuple(project_id, trace_id, skill_version_id, evidence)) AS loads,
+                   uniqExact(tuple(project_id, trace_id)) AS traces
             FROM ({self._live_source()})
             WHERE skill_id = %(skill_id)s AND status != 'ERROR' AND {predicate}
         """,
@@ -556,7 +613,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             "skill_name, error_type, requested_label, requested_version, context_id, context_version_id"
             if failed
             else "skill_id, skill_version_id, skill_digest, requested_label, requested_version, "
-            "evidence, cached, context_id, context_version_id, via_context_version_id, binding_id"
+            "evidence, cached, root_file, context_id, context_version_id, via_context_version_id, binding_id"
         )
         params = {**self.params, "trace_ids": trace_ids}
         compiler = ClickHouseFilterBuilderV2(
@@ -582,6 +639,84 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             statements,
             sentinel=_TRACE_LOAD_SENTINEL,
             order_key=itemgetter("start_time", "span_id"),
+        )
+
+    def build_member_loads(
+        self, *, members: Iterable[tuple[Any, str]]
+    ) -> tuple[str, _FactPages]:
+        """Identities of every live skill.load in the given cohort traces.
+
+        Members are (project, trace) pairs inside this builder's projects and
+        window. Every statement reads ONE project (trace ids collide across
+        projects), with its trace ids and its replay keys each bounded by
+        escaped bytes. Only identity columns return: no names, inputs, outputs
+        or attributes. Elections replay every revision, so a tombstoned or
+        re-versioned load is judged on its winning row, as in build_trace_loads.
+
+        The row cap is a rejection sentinel, not a partial success. The caller
+        must reject MEMBER_LOAD_LIMIT + 1 rows, never publish a prefix as all.
+        """
+        by_project: dict[str, list[str]] = {}
+        for project_id, trace_id in members:
+            project = str(UUID(str(project_id)))
+            if project not in self.project_ids:
+                raise ValueError("Member is outside the authorized project scope")
+            if (
+                not isinstance(trace_id, str)
+                or not trace_id
+                or len(trace_id) > MEMBER_TRACE_ID_MAX_LENGTH
+            ):
+                raise ValueError("Invalid trace id")
+            by_project.setdefault(project, []).append(trace_id)
+        if not by_project:
+            raise ValueError("Member loads require at least one trace")
+        projects = sorted(by_project)
+        sentinel = _MEMBER_LOAD_SENTINEL
+        # The base binds describe the first project's statement only; the paged
+        # statements below carry their own project and trace ids.
+        params: dict[str, Any] = {
+            **self.params,
+            "project_ids": (projects[0],),
+            "member_trace_ids": tuple(dict.fromkeys(by_project[projects[0]])),
+        }
+
+        def compiler_for(project: str) -> ClickHouseFilterBuilderV2:
+            return ClickHouseFilterBuilderV2(
+                project_ids=[project],
+                candidate_ids_param="member_trace_ids",
+                skill_window=self.skill_window,
+            )
+
+        def loads(source: str) -> str:
+            return f"""
+                SELECT DISTINCT project_id, trace_id, skill_id, skill_version_id, skill_digest
+                FROM ({source}) LIMIT {sentinel}
+            """
+
+        def statements(
+            _sql: str,
+            read_keys: Callable[[str, dict[str, Any]], Iterable[dict[str, Any]]],
+        ) -> Iterator[tuple[str, dict[str, Any]]]:
+            for project in projects:
+                compiler = compiler_for(project)
+                for trace_ids in _array_batches(by_project[project]):
+                    binds: dict[str, Any] = {
+                        **params,
+                        "project_ids": (project,),
+                        "member_trace_ids": tuple(trace_ids),
+                    }
+                    for source, replay in compiler.iter_skill_load_replays(
+                        read_keys, skill_window=self.skill_window, params=binds
+                    ):
+                        for keys in _array_batches(replay["skill_replay_keys"]):
+                            yield (
+                                _append_v2_settings(loads(source)),
+                                {**replay, "skill_replay_keys": keys},
+                            )
+
+        first = compiler_for(projects[0])
+        return loads(first.skill_live_rows_sql()), _FactPages(
+            params, statements, sentinel=sentinel, order_key=_member_load_order
         )
 
     def build_latest_load(self, *, resource_id, kind, version_ids):
@@ -714,10 +849,14 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                        sum(scope_cost) AS scope_cost_total,
                        countIf(stamped) / nullIf(count(), 0) AS scope_coverage
                 FROM per_trace
+            ), logical_loads AS (
+                SELECT argMin(cached, tuple(start_time, span_id)) AS first_cached,
+                       min(start_time) AS first_at, max(start_time) AS last_at
+                FROM loads GROUP BY project_id, trace_id, skill_version_id, evidence
             ), load_metrics AS (
-                SELECT count() AS loads, avg(cached) AS cached_share,
-                       minOrNull(start_time) AS first_seen, maxOrNull(start_time) AS last_seen
-                FROM loads
+                SELECT count() AS loads, avg(first_cached) AS cached_share,
+                       minOrNull(first_at) AS first_seen, maxOrNull(last_at) AS last_seen
+                FROM logical_loads
             ), overhead AS (
                 SELECT if(count() = 0, NULL, quantileExact(0.5)(latency_ms)) AS load_overhead_ms_p50
                 FROM live_spans

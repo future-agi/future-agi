@@ -66,15 +66,20 @@ function Test-ReplaceablePepper {
     $Value.StartsWith('CHANGEME-', [System.StringComparison]::Ordinal)
 }
 
+function Test-ReplaceableFreshPepper {
+  param([string]$Value, [string]$Published)
+  (Test-ReplaceablePepper $Value $Published) -or ($Value.Length -lt 32)
+}
+
 function Set-FreshApiSecretPepper {
   $published = 'local-dev-only-api-secret-pepper-replace-me'
   if (Test-Path Env:FI_API_SECRET_PEPPER) {
     $current = [Environment]::GetEnvironmentVariable('FI_API_SECRET_PEPPER')
-    if (-not (Test-ReplaceablePepper $current $published)) { return }
-    throw 'Unset FI_API_SECRET_PEPPER in the shell before generating one; it overrides .env. Peppers unchanged'
+    if (-not (Test-ReplaceableFreshPepper $current $published)) { return }
+    throw 'Unset FI_API_SECRET_PEPPER in the shell (or set a value of at least 32 characters) before generating one; it overrides .env. Peppers unchanged'
   }
   $current = Get-PepperEnvValue 'FI_API_SECRET_PEPPER'
-  if (-not (Test-ReplaceablePepper $current $published)) { return }
+  if (-not (Test-ReplaceableFreshPepper $current $published)) { return }
   $newPepper = New-HexSecret 32
   if ($newPepper -cnotmatch '^[0-9a-f]{64}$') {
     throw 'Could not generate FI_API_SECRET_PEPPER; .env unchanged'

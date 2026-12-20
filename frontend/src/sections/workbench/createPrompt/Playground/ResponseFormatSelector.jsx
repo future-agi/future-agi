@@ -240,8 +240,6 @@ const ResponseFormatSelector = ({
           >
             <ListItemIcon
               sx={{
-                minWidth: "20px !important",
-                mr: 1,
                 color: "text.secondary",
               }}
             >
@@ -269,8 +267,6 @@ const ResponseFormatSelector = ({
             >
               <ListItemIcon
                 sx={{
-                  minWidth: "20px !important",
-                  mr: 1,
                   color: "primary.main",
                 }}
               >

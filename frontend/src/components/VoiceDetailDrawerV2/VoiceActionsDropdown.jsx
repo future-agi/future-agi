@@ -88,7 +88,7 @@ const VoiceActionsDropdown = ({ onAction, actions = VOICE_ACTIONS }) => {
             }}
             dense
           >
-            <ListItemIcon sx={{ minWidth: 0, mr: 1 }}>
+            <ListItemIcon>
               <Iconify icon={a.icon} width={16} />
             </ListItemIcon>
             <ListItemText

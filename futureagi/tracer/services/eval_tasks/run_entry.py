@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
@@ -41,6 +42,23 @@ RECLAIMED = "reclaimed"
 # Prefix of the skip reason recorded when billing refuses an entry's evaluator
 # call; billing's error code and its own message follow it.
 USAGE_LIMIT_SKIP = "usage_limit"
+
+
+def usage_limit_refusal_message(skipped_reason: str | None) -> str | None:
+    """Extract billing's refusal message from a ``USAGE_LIMIT_SKIP`` reason."""
+    if not skipped_reason:
+        return None
+    prefix = f"{USAGE_LIMIT_SKIP}:"
+    if not skipped_reason.startswith(prefix):
+        return None
+    rest = skipped_reason[len(prefix) :].strip()
+    if not rest:
+        return None
+    if ":" in rest:
+        _, message = rest.split(":", 1)
+        message = message.strip()
+        return message or None
+    return rest
 
 
 def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
@@ -169,8 +187,15 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                 type(e).__name__,
                 extra={"exception_traceback": sanitized_exception_traceback(e)},
             )
+            sandbox_cause = code_sandbox_cause(e)
             reason = (
-                str(e) if isinstance(e, ObjectDoesNotExist) else _run_failure_text(e)
+                sandbox_cause["reason"]
+                if sandbox_cause
+                else (
+                    str(e)
+                    if isinstance(e, ObjectDoesNotExist)
+                    else _run_failure_text(e)
+                )
             )
             denial = _denial_metadata(e)
             metadata = None

@@ -24,6 +24,7 @@ def _reliability(calls, trials, *, ended=False):
             None,
             True,
             entry[3] if len(entry) > 3 else None,
+            entry[4] if len(entry) > 4 else False,
         )
         for index, entry in enumerate(calls)
     )
@@ -136,10 +137,10 @@ def test_pass_hat_metrics_leave_inconclusive_trials_out():
         ("two-of-three", "Two of three", "failed"),
         ("pass-error", "Pass plus error", "passed"),
         ("pass-error", "Pass plus error", "passed"),
-        ("pass-error", "Pass plus error", "error"),
-        ("all-error", "All error", "error"),
+        ("pass-error", "Pass plus error", "error", None, True),
+        ("all-error", "All error", "error", None, True),
         ("all-error", "All error", "inconclusive"),
-        ("all-error", "All error", "error"),
+        ("all-error", "All error", "error", None, True),
     ]
 
     result = _reliability(calls, trials=3)
@@ -218,8 +219,8 @@ def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
 
     all_voice = _reliability(
         [
-            ("s1", "S1", "error", "voice_dispatch_unacknowledged"),
-            ("s2", "S2", "error", "voice_dispatch_unacknowledged"),
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged", True),
+            ("s2", "S2", "error", "voice_dispatch_unacknowledged", True),
         ],
         trials=1,
         ended=True,
@@ -229,8 +230,8 @@ def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
 
     mixed_codes = _reliability(
         [
-            ("s1", "S1", "error", "voice_dispatch_unacknowledged"),
-            ("s2", "S2", "error", "other_error"),
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged", True),
+            ("s2", "S2", "error", "other_error", True),
         ],
         trials=1,
         ended=True,
@@ -239,8 +240,8 @@ def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
 
     mixed_with_none = _reliability(
         [
-            ("s1", "S1", "error", "voice_dispatch_unacknowledged"),
-            ("s2", "S2", "error", None),
+            ("s1", "S1", "error", "voice_dispatch_unacknowledged", True),
+            ("s2", "S2", "error", None, True),
         ],
         trials=1,
         ended=True,
@@ -250,7 +251,7 @@ def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
     some_scored = _reliability(
         [
             ("s1", "S1", "passed", None),
-            ("s2", "S2", "error", "voice_dispatch_unacknowledged"),
+            ("s2", "S2", "error", "voice_dispatch_unacknowledged", True),
         ],
         trials=1,
         ended=True,
@@ -258,7 +259,7 @@ def test_not_scored_cause_set_only_when_every_trial_shares_known_fixed_code():
     assert some_scored["not_scored_cause"] is None
 
     unknown_code = _reliability(
-        [("s1", "S1", "error", "some_unknown_code")],
+        [("s1", "S1", "error", "some_unknown_code", True)],
         trials=1,
         ended=True,
     )
@@ -274,7 +275,19 @@ def test_build_run_reliability_db_query_sets_not_scored_cause_from_receipt_code(
 ):
     """Exercises the real Postgres KT('call_metadata__hosted_harness_receipt__failure__code')
     annotation end-to-end via build_run_reliability."""
-    from simulate.models import CallExecution, RunTest, Scenarios, TestExecution
+    import uuid
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        RunTest,
+        Scenarios,
+        TestExecution,
+    )
     from simulate.services.run_results_v3 import _FIXED_FAILURE_REASONS
     from simulate.services.run_results_v3_queries import build_run_reliability
 
@@ -293,13 +306,31 @@ def test_build_run_reliability_db_query_sets_not_scored_cause_from_receipt_code(
         status=TestExecution.ExecutionStatus.COMPLETED,
         trials=1,
     )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        test_execution=execution,
+        name="voice-reliability-env",
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=3,
+        payload={"source": {"kind": "github"}, "metadata": {}},
+    )
     for key in ("s1", "s2"):
-        CallExecution.objects.create(
+        call = CallExecution.objects.create(
             test_execution=execution,
             scenario=scenario,
             status=CallExecution.CallStatus.FAILED,
             call_metadata={
                 "harness_scenario_key": key,
+                "harness_outcome_status": "error",
                 "hosted_harness_receipt": {
                     "failure": {
                         "code": "voice_dispatch_unacknowledged",
@@ -307,6 +338,11 @@ def test_build_run_reliability_db_query_sets_not_scored_cause_from_receipt_code(
                     }
                 },
             },
+        )
+        HostedHarnessScenario.objects.create(
+            job=job,
+            scenario_key=key,
+            call_execution=call,
         )
 
     reliability = build_run_reliability(execution)
@@ -317,15 +353,21 @@ def test_build_run_reliability_db_query_sets_not_scored_cause_from_receipt_code(
     )
 
     # Adding a call with a different failure code clears not_scored_cause.
-    CallExecution.objects.create(
+    other_call = CallExecution.objects.create(
         test_execution=execution,
         scenario=scenario,
         status=CallExecution.CallStatus.FAILED,
         call_metadata={
             "harness_scenario_key": "s3",
+            "harness_outcome_status": "error",
             "hosted_harness_receipt": {
                 "failure": {"code": "other_failure", "message": "boom"}
             },
         },
+    )
+    HostedHarnessScenario.objects.create(
+        job=job,
+        scenario_key="s3",
+        call_execution=other_call,
     )
     assert build_run_reliability(execution)["not_scored_cause"] is None

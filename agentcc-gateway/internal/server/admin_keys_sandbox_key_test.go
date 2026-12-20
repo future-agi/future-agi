@@ -12,6 +12,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	keyscope "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -26,19 +27,22 @@ const pythonISOFormat = "2006-01-02T15:04:05.000000-07:00"
 
 // sandboxKeyCreateBody is the create request Simulate sends for one sandbox
 // run (futureagi/simulate/services/sandbox_ephemeral_key.py): a models-scoped
-// key with an expiry and its spend cap in metadata, and no org_id or user_id.
+// key with an expiry and its spend cap (a grant budget) in metadata, and no
+// org_id or user_id.
 // It returns the body and the expiry it carries.
 func sandboxKeyCreateBody(t *testing.T) (string, time.Time) {
 	t.Helper()
 	expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 	expiresAt := expiry.Format(pythonISOFormat)
 	metadata := map[string]string{
-		"scope":         "simulate_sandbox",
-		"run_id":        "attempt-synthetic-1",
-		"ephemeral":     "true",
-		"expires_at":    expiresAt,
-		"ttl_seconds":   "3600",
-		"max_spend_usd": "25.00",
+		"scope":            "simulate_sandbox",
+		"run_id":           "attempt-synthetic-1",
+		"ephemeral":        "true",
+		"expires_at":       expiresAt,
+		"ttl_seconds":      "3600",
+		"max_spend_usd":    "25.00",
+		"budget_limit_usd": "25.00",
+		"budget_period":    "grant",
 	}
 	body, err := json.Marshal(map[string]any{
 		"name":       "sandbox-attempt-synthetic-1",
@@ -103,6 +107,33 @@ func TestAdminCreateSandboxKeyByDeploymentMode(t *testing.T) {
 				t.Fatalf("created sandbox key expiry = %v, want %v", key.ExpiresAt, expiry)
 			}
 		})
+	}
+}
+
+// The sandbox key's metadata parses as a valid grant budget of its spend cap,
+// and GET /-/keys/{id} reports that budget.
+func TestSandboxKeyCarriesItsSpendCapAsAGrantBudget(t *testing.T) {
+	body, _ := sandboxKeyCreateBody(t)
+	var sent struct {
+		Metadata map[string]string `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	b, ok := keyscope.ParseBudget(sent.Metadata)
+	if !ok || !b.Valid() || b.Period != keyscope.PeriodGrant || b.LimitMicros != 25_000_000 {
+		t.Fatalf("ParseBudget = %+v ok=%v, want a valid 25.00 grant", b, ok)
+	}
+
+	h := newTestHandlers("admin-secret")
+	h.SetKeyScopeSpend(keyscope.NewSpend(nil))
+	id := createKeyFor(t, h, body)
+	budget, ok := getKeyBudget(t, h, id)
+	if !ok {
+		t.Fatal("sandbox key has no budget in GET /-/keys/{id}")
+	}
+	if budget["state"] != "ok" || budget["period"] != "grant" || budget["limit_usd"] != 25.0 || budget["spent_usd"] != 0.0 {
+		t.Fatalf("budget = %v, want ok grant 25 spent 0", budget)
 	}
 }
 

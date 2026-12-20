@@ -28,6 +28,27 @@ const APPS = [
   [{ id: "custom-shopify", name: "Shopify" }, "SP"],
 ];
 
+const DEV_FALLBACK_REGRESSION_CASES = [
+  // Vowel-initial single words: origin/dev starts scanning at index 1 so the
+  // leading vowel is not treated as the first vowel run (Abacum -> AC, not AB).
+  [{ id: "abacum", name: "Abacum" }, "AC"],
+  [{ id: "custom-asana-fallback", name: "Asana" }, "AN"],
+  [{ id: "custom-uber-fallback", name: "Uber" }, "UR"],
+  [{ id: "custom-odoo-fallback", name: "Odoo" }, "OD"],
+  // Single-word consonant clusters, vowelless, single-letter, and empty names.
+  [{ id: "custom-post", name: "Post" }, "PS"],
+  [{ id: "custom-crm", name: "Crm" }, "CR"],
+  [{ id: "custom-single-char", name: "X" }, "X"],
+  [{ id: "custom-empty", name: "" }, "?"],
+  [{ id: "custom-punct", name: "---" }, "?"],
+  // Multi-word, separator-delimited, and CamelCase / digit-boundary names.
+  [{ id: "custom-two-words", name: "Acme Docs" }, "AD"],
+  [{ id: "custom-hyphenated", name: "Alpha-Beta" }, "AB"],
+  [{ id: "custom-underscored", name: "Foo_Bar Baz" }, "FB"],
+  [{ id: "custom-digit-camel", name: "1Password" }, "1P"],
+  [{ id: "custom-mid-digit-camel", name: "my2App" }, "MA"],
+];
+
 describe("initials for an app with no bundled logo", () => {
   it("has no bundled logo for the apps it names", () => {
     for (const [app] of APPS) expect(APP_LOGOS[app.id], app.id).toBeUndefined();
@@ -72,5 +93,13 @@ describe("initials for an app with no bundled logo", () => {
     expect(tileOf({ id: "test-r2-acme", name: "Acme Docs" }).textContent).toBe(
       "AD",
     );
+  });
+
+  it("matches origin/dev fallback initials for Abacum and single/multi-word edge cases", () => {
+    expect(APP_LOGOS.abacum).toBeUndefined();
+    for (const [app, expected] of DEV_FALLBACK_REGRESSION_CASES) {
+      expect(APP_LOGOS[app.id], app.id).toBeUndefined();
+      expect(tileOf(app).textContent, `${app.id} (${app.name})`).toBe(expected);
+    }
   });
 });

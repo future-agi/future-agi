@@ -247,3 +247,43 @@ class QuickTestThrottle(PlatformFeatureThrottle):
             f"{who} tried too many rows. Try again in {_wait_in_words(seconds)}.",
             seconds,
         )
+
+
+class CodeColumnThrottle(PlatformFeatureThrottle):
+    """Custom code columns: creating, re-running or previewing one runs customer
+    code in the executor, so each such POST draws on a budget per organization
+    and per user. A POST that does not run code (another preview or re-run
+    operation) is not counted. ``CODE_COLUMN_ORG_THROTTLE_RATE`` and
+    ``CODE_COLUMN_USER_THROTTLE_RATE`` are rates such as ``30/min``."""
+
+    scope = "platform_code_column"
+    organization_rate = ("CODE_COLUMN_ORG_THROTTLE_RATE", "30/min")
+    user_rate = ("CODE_COLUMN_USER_THROTTLE_RATE", "15/min")
+    messages = {
+        ORGANIZATION: "CODE_COLUMN_ORGANIZATION_THROTTLED",
+        USER: "CODE_COLUMN_USER_THROTTLED",
+    }
+
+    @staticmethod
+    def _runs_code(request, view):
+        from model_hub.views.utils.disabled_code import custom_code_columns_enabled
+
+        if not custom_code_columns_enabled():
+            # Refusals while the switch is off run nothing and cost nothing.
+            return False
+        if getattr(view, "always_runs_code", False):
+            return True
+        operation = getattr(view, "kwargs", {}).get("operation_type")
+        if operation is None:
+            data = getattr(request, "data", None)
+            operation = data.get("operation_type") if isinstance(data, dict) else None
+        return operation == "execute_code"
+
+    def windows(self, request, view):
+        if not self._runs_code(request, view):
+            return None
+        return super().windows(request, view)
+
+
+QUICK_TEST_USER_RATE = "30/hour"
+QUICK_TEST_DATASET_RATE = "60/hour"

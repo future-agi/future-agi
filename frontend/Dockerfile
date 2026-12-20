@@ -15,7 +15,7 @@
 #     none of the modules alpine-slim leaves out (njs, geoip, image-filter,
 #     xslt, acme) nor nginx:alpine's curl are used.
 ARG NODE_IMAGE=futureagi/frontend-base:v1.1.0-dev@sha256:bc90d2229b7155ed6ba69c47f3e5a634a0cd85fafab1e8f6c6609f0c1762e2ad
-ARG NGINX_IMAGE=nginx:1.31.11-alpine-slim@sha256:4914b6d4001f5e5b0543ff428395c5ed68f636cd0316559d5f510bc2ec07f8ca
+ARG NGINX_IMAGE=nginx:1.31.11-alpine-slim@sha256:16e1ee2677b0d3bd86f318c5d92e53e77fd84ee60a51313f712b805367059865
 
 # Stage 1: Build the React app.
 # dist/ is architecture-independent, so build it once on the build host

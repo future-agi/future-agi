@@ -333,6 +333,13 @@ class FoundAgentSerializer(serializers.Serializer):
         required=False,
         default="none",
     )
+    code_project = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+    )
 
 
 class ScanErrorSerializer(serializers.Serializer):

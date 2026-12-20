@@ -179,10 +179,13 @@ export function useUpdateProvider() {
   return useGatewayConfigWrite(
     async ({ gatewayId, name, config }) => {
       try {
-        return await postForResult(endpoints.gateway.updateProvider(gatewayId), {
-          name,
-          config,
-        });
+        return await postForResult(
+          endpoints.gateway.updateProvider(gatewayId),
+          {
+            name,
+            config,
+          },
+        );
       } catch (err) {
         throw asRequestError(err, "Saving the provider");
       }
@@ -246,6 +249,52 @@ export function useUpdateConfig() {
       postForResult(endpoints.gateway.updateConfig(gatewayId), config),
     refreshWithProviderHealth,
   );
+}
+
+// Edit one alert channel in place: `name` is its current name, `channel` its
+// new name, type, url and headers. A URL or header value sent back as the
+// config read shows it keeps the stored value; a rename follows into the
+// rules that notify the channel (agentcc update-alert-channel).
+export function useUpdateAlertChannel() {
+  return useGatewayConfigWrite(
+    async ({ gatewayId, name, channel }) => {
+      try {
+        return await postForResult(
+          endpoints.gateway.updateAlertChannel(gatewayId),
+          { name, channel },
+        );
+      } catch (err) {
+        throw asRequestError(err, "Saving the channel");
+      }
+    },
+    refreshWithProviderHealth,
+    // The dialog shows a refused save itself.
+    { meta: { errorHandled: true } },
+  );
+}
+
+// The gateway sends one sample alert through a saved channel and answers
+// { delivered, status_code, refused, error, response_body }. A destination's
+// error is an answer, not a failed request; the mutation fails only when the
+// platform refuses the request (an unknown or switched-off channel).
+const TEST_ALERT_CHANNEL_CONFIG = { timeout: 45000 };
+
+export function useTestAlertChannel() {
+  return useMutation({
+    mutationFn: async ({ gatewayId, name }) => {
+      try {
+        const { data } = await axios.post(
+          endpoints.gateway.testAlertChannel(gatewayId),
+          { name },
+          TEST_ALERT_CHANNEL_CONFIG,
+        );
+        return data.result;
+      } catch (err) {
+        throw asRequestError(err, "Sending the test");
+      }
+    },
+    meta: { errorHandled: true },
+  });
 }
 
 export function useReloadConfig() {

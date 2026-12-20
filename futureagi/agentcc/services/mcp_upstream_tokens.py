@@ -34,6 +34,7 @@ signed in at; a person's request never gets it, nor it a person's. Its audit
 row names no user.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, timedelta
@@ -69,6 +70,7 @@ UNKNOWN_EXPIRY_HORIZON = timedelta(minutes=15)
 REFUSALS = ("no_credential", "needs_reauth", "revoked", "expired", "unavailable")
 MAX_ID_CHARS = 64
 # An end user's external_user_id (X-Agentcc-End-User): 1-128 characters.
+END_USER_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}")
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,11 @@ def valid_request(body) -> bool:
         keys = ("org_id", "server_id")
     elif fields == {"org_id", "user_id", "server_id"}:
         keys = ("org_id", "user_id", "server_id")  # type: ignore[assignment]
+    elif fields == {"org_id", "end_user", "server_id"}:
+        end_user = body["end_user"]
+        if not (isinstance(end_user, str) and END_USER_PATTERN.fullmatch(end_user)):
+            return False
+        keys = ("org_id", "server_id")
     else:
         return False
     return all(
@@ -146,11 +153,50 @@ def valid_request(body) -> bool:
 def answer_request(body: dict) -> TokenAnswer:
     """The audited answer for a request ``valid_request`` accepted."""
     refresh = body.get("refresh", True)
+    if "end_user" in body:
+        return end_user_token(body["org_id"], body["end_user"], body["server_id"])
     if body.get("scope") == shared_account.SHARED:
         return shared_token(body["org_id"], body["server_id"], refresh=refresh)
     return upstream_token(
         body["org_id"], body["user_id"], body["server_id"], refresh=refresh
     )
+
+
+def end_user_token(org_id: str, end_user: str, server_id: str) -> TokenAnswer:
+    """An end user's token, from the credential their hosted connect stored
+    (scope ``end_user``), served and refreshed as a person's is. Only that
+    organization's own end user has one: another organization's, a credential
+    that is no longer active and a person's credential under the same id all
+    answer ``no_credential``, with no connect_hint, because only the
+    developer's backend can start a connection for its end user."""
+    answer, credential, policy_refused, label = _end_user_answer(
+        org_id, end_user, server_id
+    )
+    if not policy_refused:
+        _audit(org_id, label, server_id, answer, credential)
+    return answer  # type: ignore[no-any-return]
+
+
+def _end_user_answer(org_id, external_id, server_id):
+    from agentcc.models.hosted_connect import AgentccEndUser
+
+    refuse = _refusal(server_id)
+    label = f"end_user:{external_id}"[:64]
+    org = _get(Organization, org_id)
+    if org is None or not SERVER_ID.fullmatch(server_id):
+        return refuse("no_credential", hint=False), None, False, label
+    subject = AgentccEndUser.objects.filter(
+        organization=org, external_user_id=external_id
+    ).first()
+    if subject is None:
+        return refuse("no_credential", hint=False), None, False, label
+    label = f"end_user:{subject.pk}"
+    with transaction.atomic():
+        lock_org(org.pk)
+        answer, credential, policy_refused = _policy_selected_answer(
+            org, None, server_id, shared=False, refresh=True, end_user=subject
+        )
+    return answer, credential, policy_refused, label
 
 
 def _microsoft_refusal(org, server_id, entry, row):
@@ -181,7 +227,7 @@ def _held(server_id, row):
     )
 
 
-def _policy_selected_answer(org, user, server_id, *, shared, refresh):
+def _policy_selected_answer(org, user, server_id, *, shared, refresh, end_user=None):
     """Select once under the caller's transaction and pass THAT row to _fresh.
 
     Keep the protected historical selectors unchanged. Their membership,
@@ -191,7 +237,15 @@ def _policy_selected_answer(org, user, server_id, *, shared, refresh):
     """
     refuse = _refusal(server_id)
     entry = connect.server_entry(org.pk, server_id, include_hidden=True)
-    if shared:
+    if end_user is not None:
+        rows = AgentccMCPCredential.objects.filter(
+            organization=org,
+            server_id=server_id,
+            scope=Scope.END_USER,
+            end_user=end_user,
+            kind=Kind.OAUTH,
+        )
+    elif shared:
         rows = shared_account.active_rows(org.pk, server_id)
     else:
         rows = AgentccMCPCredential.objects.filter(
@@ -213,6 +267,8 @@ def _policy_selected_answer(org, user, server_id, *, shared, refresh):
     if microsoft.blocked(entry, server_id=server_id, issuer=issuer):
         return _held(server_id, row), None, True
     if row is None:
+        if end_user is not None:
+            return refuse("no_credential", hint=False), lapsed, False
         return refuse(lapsed.status if lapsed else "no_credential"), lapsed, False
     if shared:
         # Classify the selected identity before a missing config reference, but
@@ -230,12 +286,12 @@ def _policy_selected_answer(org, user, server_id, *, shared, refresh):
     else:
         if row.gateway_purge_pending:
             return refuse("needs_reauth"), row, False
-        if not connect.is_member(user, org):
+        if end_user is None and not connect.is_member(user, org):
             return refuse("revoked", hint=False), row, False
         try:
             url = connect.per_user_server_url(org.pk, server_id)
         except connect.ConnectRefused as refused:
-            hint = refused.code != "sign_in_not_served"
+            hint = end_user is None and refused.code != "sign_in_not_served"
             return refuse("no_credential", hint=hint), row, False
         entry = connect.server_entry(org.pk, server_id)
     # Refusal is read-only, including when the selected row has old provenance.
@@ -244,7 +300,21 @@ def _policy_selected_answer(org, user, server_id, *, shared, refresh):
     if not row.origin or origin_of(url) != row.origin:
         return refuse("needs_reauth"), row, False
     answer, credential = _fresh(row, url, refresh=refresh)  # type: ignore[arg-type]
+    if end_user is not None:
+        answer = _end_user_refusal(answer)
     return answer, credential, False
+
+
+def _end_user_refusal(answer: TokenAnswer) -> TokenAnswer:
+    """An end user's lapsed grant is no credential, and no refusal of theirs
+    carries a connect_hint: the developer's backend starts the connection."""
+    if answer.access is not None:
+        return answer
+    if answer.outcome in ("revoked", "expired"):
+        return TokenAnswer("no_credential", answer.server_id, hint=False)
+    return TokenAnswer(
+        answer.outcome, answer.server_id, hint=False, message=answer.message
+    )
 
 
 def _policy_answer(org_id, server_id, user_id=None, *, refresh):

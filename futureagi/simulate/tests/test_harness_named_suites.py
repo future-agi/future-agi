@@ -750,3 +750,36 @@ def test_scenario_list_skips_member_digest_queries_without_suites_or_reviews_and
     ]
     assert len(suite_member_queries) == 1
     assert "DISTINCT ON" in suite_member_queries[0]
+
+
+def test_create_and_update_named_suite_refuse_archived_scenarios(user, environment):
+    from django.utils import timezone
+
+    first, second = _keys(environment)[:2]
+    HostedHarnessScenario.no_workspace_objects.filter(
+        job=environment,
+        scenario_key=second,
+    ).update(archived_at=timezone.now())
+
+    client = _client(user, environment)
+    create_resp = client.post(
+        _base(environment),
+        {"name": "Has archived", "scenario_keys": [first, second]},
+        format="json",
+    )
+    assert create_resp.status_code == 400
+    assert create_resp.json()["error"] == "named_suite_invalid"
+
+    created = suite_services.create_named_suite(
+        environment=environment,
+        name="Live suite",
+        scenario_keys=[first],
+        user=user,
+    )
+    update_resp = client.patch(
+        f"{_base(environment)}{created['id']}/",
+        {"add_keys": [second]},
+        format="json",
+    )
+    assert update_resp.status_code == 400
+    assert update_resp.json()["error"] == "named_suite_invalid"

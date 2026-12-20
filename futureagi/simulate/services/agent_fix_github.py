@@ -55,7 +55,9 @@ from simulate.selectors.agent_fix_wording import (
 from simulate.selectors.held_back import held_back
 from simulate.services.agent_fix_engine import (
     ChangedFile,
+    _declared_agent_subfolder,
     counted_files,
+    refuse_disallowed_paths,
     verified_candidate_patch,
 )
 from simulate.services.agent_fix_runs import (
@@ -767,6 +769,8 @@ def _push(
     title: str,
     body: str,
     token: str,
+    *,
+    subfolder: str | None = None,
 ) -> None:
     """Make the patch, applied on ``commit``, the head of ``branch`` through GitHub's Git
     Data API. GitHub signs a commit the App makes that way, with no author, committer or
@@ -798,6 +802,18 @@ def _push(
 
         local("apply", "--index", "--binary", "-", data=patch)
         tree = local("write-tree").decode().strip()
+        effective_subfolder = (
+            subfolder
+            if subfolder is not None
+            else _declared_agent_subfolder(getattr(candidate, "fix_run", None))
+        )
+        diff_fields = local(
+            "diff-tree", "-r", "-z", "--no-renames", commit, tree
+        ).split(b"\0")
+        refuse_disallowed_paths(
+            [path.decode() for path in diff_fields[1::2]],
+            subfolder=effective_subfolder,
+        )
         # Before anything is uploaded, so a retry writes nothing.
         if _branch_holds(repository, branch, tree, commit, token):
             return
@@ -806,7 +822,9 @@ def _push(
             "trees",
             token,
             base_tree=local("rev-parse", f"{commit}^{{tree}}").decode().strip(),
-            tree=_tree_entries(repository, local, commit, tree, token),
+            tree=_tree_entries(
+                repository, local, commit, tree, token, subfolder=effective_subfolder
+            ),
         )
         if made["sha"] != tree:
             raise HostedHarnessError(
@@ -854,12 +872,19 @@ def _tree_entries(
     commit: str,
     tree: str,
     token: str,
+    *,
+    subfolder: str | None = None,
 ) -> list[dict[str, Any]]:
     """Each path the patch changes, as GitHub's tree takes it: its new content, uploaded,
     with its mode; none for a path it removes."""
     fields = local("diff-tree", "-r", "-z", "--no-renames", commit, tree).split(b"\0")
+    pairs = list(zip(fields[0::2], fields[1::2], strict=False))
+    refuse_disallowed_paths(
+        [path.decode() for _, path in pairs],
+        subfolder=subfolder,
+    )
     entries = []
-    for meta, path in zip(fields[0::2], fields[1::2], strict=False):
+    for meta, path in pairs:
         old_mode, new_mode, _, new_sha, status = meta.decode().lstrip(":").split(" ")
         mode = old_mode if status == "D" else new_mode
         kind = "commit" if mode == "160000" else "blob"
