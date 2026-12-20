@@ -1,8 +1,6 @@
 import PropTypes from "prop-types";
 import { Alert, Button, Collapse } from "@mui/material";
 
-export { getCurrentPageInfo, pageSelectedCount } from "./selectAllBannerHelpers";
-
 // "Select all matching filter" opt-in banner. Appears above the
 // grid when the user ticks the header "Select all" checkbox and the grid
 // enters ag-grid's inverted-selection mode. Clicking the link hides the
