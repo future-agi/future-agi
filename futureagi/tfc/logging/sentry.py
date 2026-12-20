@@ -313,7 +313,7 @@ _HARNESS_PUBLIC_CODES = frozenset(
     "credentials_missing credentials_rejected cua_endpoint_auth_failed "
     "cua_endpoint_protocol_error cua_endpoint_timeout cua_endpoint_unreachable "
     "dependency_exited dependency_install_failed design_unfinished "
-    "service_schema_change_refused",
+    "service_schema_change_refused "
     "design_waiting egress_blocked entrypoint_ambiguous env_var_missing "
     "internal_error language_unsupported lockfile_out_of_sync "
     "provider_endpoint_invalid python_extra_missing python_version_unsupported "
