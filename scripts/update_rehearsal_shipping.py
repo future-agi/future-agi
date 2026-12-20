@@ -881,33 +881,45 @@ def _complete_output_before_shutdown_crash(result):
 # A seed program's own assert messages are its '<family>_reference: ...' literals.
 _REFERENCE_LITERAL = re.compile(r"""(['"])([a-z][a-z_]*_reference: [^'"\\\n]*)\1""")
 _PROGRAM_WORD = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+# Every suffixed reference assert appends one to three dot-separated names
+# (a model, model.field or app.model.field).
+_MAX_SUFFIX_PARTS = 3
+_MAX_SUFFIX_CHARS = 160
 
 
 def program_assertion(source, message):
     """Rebuild `message` from words of the program `source`, or return None.
 
     Public diagnostics carry closed values, never process output
-    (update_rehearsal_milestone.py). The longest reference literal of the
-    program that starts the message is kept, copied from the program. The rest
-    is kept only when each dot-separated part is a whole word of the program
-    (a model, field or kind name), so the result only holds text the
-    repository already publishes. Applying it to its own result returns it.
+    (update_rehearsal_milestone.py). A literal of the program without a
+    trailing space must be the whole message. A literal ending in a space
+    starts a message that continues after that space, or is the message
+    without it. The longest such literal is kept, copied from the program.
+    What follows it is kept only when it is one to three dot-separated whole
+    words of the program (a model, field or kind name), at most 160
+    characters, each copied from the program, so the result only holds text
+    the repository already publishes. Applying it to its own result returns it.
     """
     if not isinstance(source, str) or not isinstance(message, str):
         return None
-    literals = [m.group(2) for m in _REFERENCE_LITERAL.finditer(source)
-                if message.startswith(m.group(2).rstrip())]
+    literals = []
+    for match in _REFERENCE_LITERAL.finditer(source):
+        literal = match.group(2)
+        core = literal.rstrip()
+        if message == core or (literal != core and message.startswith(literal)):
+            literals.append(literal)
     if not literals:
         return None
-    literal = max(literals, key=lambda value: len(value.rstrip()))
+    literal = max(literals, key=lambda value: (len(value.rstrip()), len(value)))
     core = literal.rstrip()
-    rest = message[len(core):]
-    spacing = literal[len(core):]
-    if rest.startswith(spacing):
-        words = set(_PROGRAM_WORD.findall(source))
-        tail = rest[len(spacing):]
-        if tail and all(part in words for part in tail.split('.')):
-            return literal + tail
+    if literal == core or not message.startswith(literal):
+        return core
+    tail = message[len(literal):]
+    parts = tail.split('.')
+    words = {word: word for word in _PROGRAM_WORD.findall(source)}
+    if (len(tail) <= _MAX_SUFFIX_CHARS and len(parts) <= _MAX_SUFFIX_PARTS
+            and all(part in words for part in parts)):
+        return literal + '.'.join(words[part] for part in parts)
     return core
 
 
