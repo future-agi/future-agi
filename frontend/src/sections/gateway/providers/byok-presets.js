@@ -120,6 +120,20 @@ export const REGISTRY_HOSTS = Object.freeze([
     docsUrl: "https://docs.fireworks.ai/api-reference/post-chatcompletions",
     status: "preset",
   },
+  // GreenPT's default host serves EU inference; its US host
+  // (https://api.us.greenpt.ai) takes the same /v1 prefix and is entered as a
+  // custom base URL.
+  {
+    id: "greenpt",
+    displayName: "GreenPT",
+    apiFormat: "openai",
+    extraFormats: [],
+    baseUrl: "https://api.greenpt.ai",
+    apiPathPrefix: "/v1",
+    endpoints: ["chat", "embeddings"],
+    docsUrl: "https://docs.greenpt.ai/get-started",
+    status: "preset",
+  },
   {
     id: "groq",
     displayName: "Groq",
@@ -421,6 +435,7 @@ export const PROVIDER_GROUPS = Object.freeze([
       "deepinfra",
       "deepseek",
       "fireworks",
+      "greenpt",
       "groq",
       "huggingface",
       "mistral",
