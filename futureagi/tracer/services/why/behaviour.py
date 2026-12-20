@@ -75,7 +75,8 @@ REASONS = (NO_SAME_DAYS, TOO_FEW_TRACES, PATH_BUDGET_EXCEEDED)
 PER_RUN = "per run"
 PERCENT = "%"
 TOKENS = "tokens"
-OTHERS = {PROMPT: "Other versions", MODEL: "Other models"}
+# The side without the change, as the Why page names it everywhere else.
+OTHERS = {PROMPT: "Earlier versions", MODEL: "Other models"}
 UNNAMED_TOOL = "Unnamed tool"
 UNNAMED_STEP = "Unnamed step"
 SIDES = (False, True)

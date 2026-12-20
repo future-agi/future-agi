@@ -1162,7 +1162,10 @@ def test_only_an_overflowing_peer_list_marks_side_a_as_limited(
     candidate = PromptVersion.objects.create(
         original_template=template, template_version="1"
     )
-    for number, label in [(2, "Other versions"), (3, "Other versions (newest 1 only)")]:
+    for number, label in [
+        (2, "Earlier versions"),
+        (3, "Earlier versions (newest 1 only)"),
+    ]:
         peer = PromptVersion.objects.create(
             original_template=template, template_version=str(number)
         )
