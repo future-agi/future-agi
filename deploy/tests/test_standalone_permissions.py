@@ -32,7 +32,7 @@ class StandalonePermissionsTests(unittest.TestCase):
         )
         # Only what is not owned yet: a restart only walks /data.
         self.assertIn(
-            'find "$dir/objects" \\( ! -user objects -o ! -group objects \\) -exec chown -h objects:objects {} +',
+            'find "$path" \\( ! -user objects -o ! -group objects \\) -exec chown -h objects:objects {} +',
             start_script,
         )
         self.assertIn('chmod 710 "$dir"', start_script)

@@ -566,6 +566,7 @@ def _rollup_outcome(row: Mapping[str, Any]) -> str | None:
     return rollup_trial_outcome(
         outcome,
         environment_error=bool(row.get("result_environment_error")),
+        stopped_skip=bool(row.get("result_stopped_skip")),
     )
 
 

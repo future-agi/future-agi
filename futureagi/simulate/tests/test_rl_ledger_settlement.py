@@ -81,14 +81,34 @@ def _make_funded_org(
     return org
 
 
+def _per_million_tokens(usd_per_million: str, dimension: str) -> Decimal:
+    """A $/1M-token rate expressed per display unit of the loaded billing config.
+
+    rl_ledger divides the native token count by the dimension's
+    ``native_to_display_divisor`` before applying the unit price; billing.yaml
+    prices tokens per token (divisor 1), and without it rl_ledger falls back to
+    a divisor of 1,000,000. Scaling the rate the same way keeps these tests at
+    $2.00 per million tokens either way.
+    """
+    from ee.usage.services.config import BillingConfig
+
+    try:
+        divisor = Decimal(
+            BillingConfig.get().get_dimension(dimension).native_to_display_divisor
+        )
+    except Exception:  # noqa: BLE001 - same fallback as rl_ledger without billing.yaml
+        divisor = Decimal(1_000_000)
+    return Decimal(usd_per_million) * divisor / Decimal(1_000_000)
+
+
 def _mock_dimension_unit_usd(dimension: str, *, org_id: str | None = None, config=None):
     rates = {
         "sandbox_vcpu_hours": Decimal("0.048"),
         "sandbox_ram_gib_hours": Decimal("0.015"),
-        "text_sim_tokens": Decimal("2.00"),
-        "simulate_text_tokens": Decimal("2.00"),
         "rl_environment_model_usd": Decimal("1.00"),
     }
+    if dimension in ("text_sim_tokens", "simulate_text_tokens"):
+        return _per_million_tokens("2.00", dimension)
     return rates.get(dimension, Decimal("0"))
 
 
