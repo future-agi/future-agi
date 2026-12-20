@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from simulate.models.call_execution import CallExecution
+from simulate.models import CallExecution
 from simulate.services.run_results_v3 import _background_noise_fields, build_call_rows
 
 pytestmark = pytest.mark.unit
