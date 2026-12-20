@@ -1,8 +1,16 @@
 export function getExistingDatasetConfigValues(
   sourceColumns = [],
-  { isAddingToExistingDataset = false, targetColumns = [] } = {},
+  {
+    isAddingToExistingDataset = false,
+    targetColumns = [],
+    existingMapping = null,
+    skipValue = "__skip__",
+  } = {},
 ) {
   const mapping = {};
+  const validTargetIds = new Set(
+    targetColumns.filter((column) => column?.id).map((column) => column.id),
+  );
   const targetColumnIdByName = new Map(
     targetColumns
       .filter((column) => column?.name && column?.id)
@@ -11,9 +19,20 @@ export function getExistingDatasetConfigValues(
 
   if (sourceColumns.length > 0) {
     for (const column of sourceColumns) {
-      mapping[column.name] = isAddingToExistingDataset
-        ? targetColumnIdByName.get(column.name) || ""
-        : column.name;
+      const prev = existingMapping?.[column.name];
+      const hasPreservedTarget =
+        typeof prev === "string" &&
+        prev.trim().length > 0 &&
+        (isAddingToExistingDataset
+          ? prev === skipValue || validTargetIds.has(prev)
+          : true);
+      if (hasPreservedTarget) {
+        mapping[column.name] = prev;
+      } else {
+        mapping[column.name] = isAddingToExistingDataset
+          ? targetColumnIdByName.get(column.name) || ""
+          : column.name;
+      }
     }
   } else {
     mapping.key = "";

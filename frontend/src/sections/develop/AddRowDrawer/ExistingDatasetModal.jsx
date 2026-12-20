@@ -16,7 +16,7 @@ import {
 import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import { v1LineText } from "../AddDatasetDrawer/v1Line";
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import { dsSize } from "src/theme/ds-tokens";
 import { existingDatasetValidationSchema, SKIP_FIELD } from "./validation";
@@ -185,6 +185,7 @@ const ExistingDatasetModal = ({
     handleSubmit,
     reset,
     watch,
+    getValues,
     setValue,
     trigger,
     formState: { errors, isDirty },
@@ -287,10 +288,10 @@ const ExistingDatasetModal = ({
   useEffect(() => {
     if (!open) return;
     if (dataset) {
-      refetchCurrentDatasetColumns?.();
+      refetchCurrentDatasetColumns();
     }
     if (selectedValue && dataType) {
-      refetchSelectedDatasetColumns?.();
+      refetchSelectedDatasetColumns();
     }
   }, [
     open,
@@ -301,32 +302,54 @@ const ExistingDatasetModal = ({
     refetchSelectedDatasetColumns,
   ]);
 
+  const prevSourceRef = useRef(selectedValue);
+
   useEffect(() => {
-    setSelectedDatasetColumns([]);
-    if (selectedDatasetColumn?.length > 0) {
-      setValue(
-        "config",
-        getExistingDatasetConfigValues(selectedDatasetColumn, {
-          isAddingToExistingDataset: Boolean(dataset),
-          targetColumns: currentDatasetColumns || [],
-        }),
-      );
+    const sourceChanged = prevSourceRef.current !== selectedValue;
+    prevSourceRef.current = selectedValue;
 
-      const updatedWithCheckbox = selectedDatasetColumn.map((col) => ({
-        ...col,
-        checked: true,
-      }));
-
-      setSelectedDatasetColumns(updatedWithCheckbox);
-
-      const checkboxState = updatedWithCheckbox.reduce((acc, col) => {
-        acc[col.name] = true;
-        return acc;
-      }, {});
-
-      setCheckboxHandle(checkboxState);
+    if (!selectedDatasetColumn?.length) {
+      setSelectedDatasetColumns([]);
+      return;
     }
-  }, [currentDatasetColumns, dataset, selectedDatasetColumn, setValue]);
+
+    const mergedTargets = mergeTargetDatasetColumns(
+      currentDatasetColumns || [],
+      dataset ? newColumnData : [],
+    );
+    setValue(
+      "config",
+      getExistingDatasetConfigValues(selectedDatasetColumn, {
+        isAddingToExistingDataset: Boolean(dataset),
+        targetColumns: mergedTargets,
+        existingMapping: sourceChanged ? null : getValues("config.mapping"),
+        skipValue: SKIP_FIELD,
+      }),
+    );
+
+    setCheckboxHandle((prev) => {
+      const next = {};
+      selectedDatasetColumn.forEach((col) => {
+        next[col.name] =
+          !sourceChanged && prev[col.name] !== undefined ? prev[col.name] : true;
+      });
+      setSelectedDatasetColumns(
+        selectedDatasetColumn.map((col) => ({
+          ...col,
+          checked: next[col.name],
+        })),
+      );
+      return next;
+    });
+  }, [
+    currentDatasetColumns,
+    dataset,
+    getValues,
+    newColumnData,
+    selectedDatasetColumn,
+    selectedValue,
+    setValue,
+  ]);
 
   // W3-7: the create door says what it will make before it makes it (IM1
   // preview of a `dataset` source with `target.new`; writes nothing).
@@ -407,7 +430,7 @@ const ExistingDatasetModal = ({
         },
       });
       setNewColumnsData((pre) => [...pre, createdColumn]);
-      refetchCurrentDatasetColumns?.();
+      refetchCurrentDatasetColumns();
       enqueueSnackbar("Successfully Created New Column", {
         variant: "success",
       });
