@@ -52,7 +52,7 @@ def test_custom_prompt_evaluator_routes_audio_turing_calls_to_turing_large(
         ),
         patch(
             "ee.turing.client.TuringClient.chat_completion",
-            return_value='{"output": "Pass", "reason": "ok"}',
+            return_value='{"output": "Pass", "explanation": "ok"}',
         ) as chat_mock,
     ):
         evaluator._evaluate()
@@ -74,7 +74,7 @@ def test_custom_prompt_evaluator_keeps_turing_flash_for_non_audio_inputs():
         ),
         patch(
             "ee.turing.client.TuringClient.chat_completion",
-            return_value='{"output": "Pass", "reason": "ok"}',
+            return_value='{"output": "Pass", "explanation": "ok"}',
         ) as chat_mock,
     ):
         evaluator._evaluate()
