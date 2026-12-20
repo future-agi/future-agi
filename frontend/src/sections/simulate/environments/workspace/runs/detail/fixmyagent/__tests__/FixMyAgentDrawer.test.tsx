@@ -30,7 +30,9 @@ const { default: FixMyAgentDrawer } = await import("../FixMyAgentDrawer");
 
 const TOO_FEW = "You need at least 15 connected calls to debug failures.";
 
-const renderDrawer = (overrides: { diagnosisOnly?: boolean } = {}) => {
+const renderDrawer = (
+  overrides: { diagnosisOnly?: boolean; blockedReason?: string | null } = {},
+) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -41,7 +43,7 @@ const renderDrawer = (overrides: { diagnosisOnly?: boolean } = {}) => {
         onClose={() => {}}
         executionId="ex1"
         stats={{ failed: 1 }}
-        blockedReason={null}
+        blockedReason={overrides.blockedReason ?? null}
         diagnosisOnly={overrides.diagnosisOnly ?? false}
         onLaunch={() => {}}
         onViewCalls={() => {}}
@@ -86,6 +88,47 @@ describe("FixMyAgentDrawer request errors", () => {
 
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
     expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("does not auto-POST when blockedReason is set after a read retry returns not_requested", async () => {
+    axios.get
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValueOnce({ data: { status: "not_requested" } });
+    const user = userEvent.setup();
+    renderDrawer({ blockedReason: TOO_FEW });
+
+    expect(
+      await screen.findByText("Couldn't read this run. Try again."),
+    ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText(TOO_FEW)).toBeVisible();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("retries POST in one click when cached diagnosis failed and a refetch fails", async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: { status: "failed", error_message: "Debug analysis failed" },
+      })
+      .mockRejectedValueOnce(new Error("Network Error"));
+    axios.post.mockResolvedValue({ data: { status: "running" } });
+    const user = userEvent.setup();
+    const { setOpen } = renderDrawer();
+
+    expect(await screen.findByText(/Debug analysis failed/)).toBeVisible();
+
+    setOpen(false);
+    setOpen(true);
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByText(/Debug analysis failed/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
   });
 
   it("says so when a retry of a failed diagnosis fails too", async () => {
