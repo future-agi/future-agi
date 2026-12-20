@@ -843,6 +843,11 @@ def _build_voice_job(
         raise HostedRunnerBuildError(
             f"mode {mode} does not match transport {transport_kind}"
         )
+    # Only phone runs pick a carrier, so a bad TELEPHONY_PROVIDER cannot fail
+    # a web or chat voice build.
+    telephony_provider = (
+        _telephony_provider() if transport_kind in _SIP_TRANSPORTS else None
+    )
 
     # A run whose target DIALS our leased number (sip_inbound with an
     # originator) serves one scenario per leased room; a multi-scenario run
@@ -928,6 +933,8 @@ def _build_voice_job(
             "secret_env": secret_env,
         },
     }
+    if telephony_provider is not None:
+        job["metadata"]["telephony_provider"] = telephony_provider
     return job
 
 
@@ -1213,13 +1220,16 @@ def _voice_agent_definition(
             raise HostedRunnerBuildError(
                 f"voice runner job disallowed agent contact_number: {destination_error}"
             )
+        carrier = _telephony_provider()
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
-                _voice_setting("LIVEKIT_OUTBOUND_TRUNK_ID"), "LIVEKIT_OUTBOUND_TRUNK_ID"
+                _carrier_setting("LIVEKIT_OUTBOUND_TRUNK_ID", carrier),
+                _carrier_setting_name("LIVEKIT_OUTBOUND_TRUNK_ID", carrier),
             ),
             "sip_number": _require(
-                _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
+                _carrier_setting("PSTN_CALLER_NUMBER", carrier),
+                _carrier_setting_name("PSTN_CALLER_NUMBER", carrier),
             ),
             "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
@@ -1528,3 +1538,40 @@ def _credential_or_env(env_var: str, credentials, field: str) -> dict[str, Any]:
 
 def _voice_setting(name: str) -> str | None:
     return getattr(settings, name, None) or os.getenv(name)
+
+
+_SIP_TRANSPORTS = frozenset({"sip_inbound", "sip_outbound"})
+_DEFAULT_TELEPHONY_PROVIDER = "twilio"
+_TELEPHONY_PROVIDERS = frozenset({_DEFAULT_TELEPHONY_PROVIDER, "telnyx"})
+
+
+def _telephony_provider() -> str:
+    """PSTN carrier for hosted phone runs (``TELEPHONY_PROVIDER``).
+
+    Unset or blank keeps ``twilio``, so existing runs are unchanged. Any value
+    outside the supported set fails the build rather than guessing a carrier.
+    """
+    configured = _voice_setting("TELEPHONY_PROVIDER")
+    value = (
+        configured.strip().lower()
+        if isinstance(configured, str) and configured.strip()
+        else _DEFAULT_TELEPHONY_PROVIDER
+    )
+    if value not in _TELEPHONY_PROVIDERS:
+        raise HostedRunnerBuildError(f"unsupported telephony provider: {value}")
+    return value
+
+
+def _carrier_setting_name(name: str, carrier: str) -> str:
+    """Setting name for ``carrier``: Twilio keeps the shared ``<NAME>``, any
+    other carrier uses ``<NAME>_<CARRIER>``."""
+    if carrier == _DEFAULT_TELEPHONY_PROVIDER:
+        return name
+    return f"{name}_{carrier.upper()}"
+
+
+def _carrier_setting(name: str, carrier: str) -> str | None:
+    """Carrier-scoped voice setting with no fallback to the shared Twilio value,
+    so a half-configured Telnyx run fails the build instead of dialing out over
+    the Twilio trunk or caller id."""
+    return _voice_setting(_carrier_setting_name(name, carrier))
