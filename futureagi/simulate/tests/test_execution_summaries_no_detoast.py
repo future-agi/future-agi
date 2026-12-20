@@ -1,4 +1,10 @@
-"""Regression tests proving summary polling avoids detoasting execution_metadata."""
+"""Regression tests for summary polling of run executions.
+
+Summary rows no longer load the whole execution_metadata column. Completed runs
+and hosted runs with a job row never read it. Non-hosted failed or cancelled
+runs read only the status_reason and run_budget keys in one batched query
+(the database still reads the stored value to extract those keys).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +12,10 @@ import ast
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from simulate.constants.run_unfinished import UnfinishedReason
+from simulate.models import AgentDefinition, AgentVersion, RunTest, TestExecution
 from simulate.selectors import run_resume
 from simulate.services.harness_usage import NATIVE_RUN_BUDGET_KEY
 
@@ -175,3 +184,111 @@ def test_status_reasons_still_reads_loaded_execution_metadata_in_memory():
 
     assert reasons == {"exec-loaded": UnfinishedReason.USAGE_LIMIT}
     mock_mgr.filter.assert_not_called()
+
+
+# Keys the runs filter index reads from each summary row (executionToRun in
+# frontend/src/api/simulate-environments/runs.js).
+_SUMMARY_ROW_KEYS = {
+    "id",
+    "status",
+    "agent_version",
+    "stop",
+    "status_reason",
+    "environment_version",
+    "suite_version",
+    "pinned_agent_version",
+    "agent_differs",
+    "split",
+    "locked_version",
+}
+
+
+@pytest.mark.django_db
+def test_summary_endpoint_reads_reasons_from_json_keys(auth_client, user, workspace):
+    """The summary endpoint derives every fallback reason from the narrow JSON-key query."""
+    agent = AgentDefinition.objects.create(
+        agent_name="Summary json keys agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    agent_version = agent.create_version(
+        description="v1",
+        commit_message="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    run_test = RunTest.objects.create(
+        name="Summary json keys run test",
+        organization=user.organization,
+        workspace=workspace,
+    )
+
+    def _run(status, metadata):
+        return TestExecution.objects.create(
+            run_test=run_test,
+            agent_definition=agent,
+            agent_version=agent_version,
+            status=status,
+            execution_metadata=metadata,
+        )
+
+    statuses = TestExecution.ExecutionStatus
+    recorded = _run(statuses.FAILED, {"status_reason": "timed_out", "notes": "x" * 4096})
+    run_limit = _run(
+        statuses.FAILED,
+        {NATIVE_RUN_BUDGET_KEY: {"limit_reached_at": "2026-12-19T00:00:00Z"}},
+    )
+    org_limit = _run(
+        statuses.FAILED,
+        {
+            NATIVE_RUN_BUDGET_KEY: {
+                "usage_limit": {"allowed": False, "error_code": "ORG_LIMIT"}
+            }
+        },
+    )
+    check_failed = _run(
+        statuses.CANCELLED,
+        {
+            NATIVE_RUN_BUDGET_KEY: {
+                "usage_limit": {"allowed": False, "error_code": "usage_check_failed"}
+            }
+        },
+    )
+    no_reason = _run(statuses.FAILED, {"unrelated": True})
+    no_metadata = _run(statuses.CANCELLED, {})
+    completed = _run(statuses.COMPLETED, {"status_reason": "timed_out"})
+
+    # The page the runs filter index polls.
+    url = f"/simulate/run-tests/{run_test.id}/executions/"
+    resp = auth_client.get(url, {"page": 1, "limit": 500, "summary": "true"})
+    assert resp.status_code == 200, resp.content
+    body = resp.json()
+    assert body["count"] == 7
+    assert body["total_pages"] == 1
+    rows = {row["id"]: row for row in body["results"]}
+    assert len(rows) == 7
+
+    for row in rows.values():
+        assert _SUMMARY_ROW_KEYS.issubset(row.keys())
+        assert row["agent_version"] == agent_version.version_name
+
+    assert rows[str(recorded.id)]["status_reason"] == "timed_out"
+    assert rows[str(run_limit.id)]["status_reason"] == "usage_limit"
+    assert rows[str(org_limit.id)]["status_reason"] == "usage_limit"
+    assert rows[str(check_failed.id)]["status_reason"] == "platform_error"
+    assert rows[str(no_reason.id)]["status_reason"] is None
+    assert rows[str(no_metadata.id)]["status_reason"] is None
+    assert rows[str(completed.id)]["status_reason"] is None
+    assert rows[str(completed.id)]["status"] == "Completed"
+
+    # The targeted refresh of older active runs omits summary and passes ids.
+    targeted = auth_client.get(
+        url, {"page": 1, "limit": 2, "ids": f"{recorded.id},{run_limit.id}"}
+    )
+    assert targeted.status_code == 200, targeted.content
+    targeted_rows = {row["id"]: row for row in targeted.json()["results"]}
+    assert set(targeted_rows) == {str(recorded.id), str(run_limit.id)}
+    assert targeted_rows[str(recorded.id)]["status_reason"] == "timed_out"
+    assert targeted_rows[str(run_limit.id)]["status_reason"] == "usage_limit"
