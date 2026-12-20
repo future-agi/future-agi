@@ -322,8 +322,7 @@ def test_owned_session_fixture_target_guard(key, value, monkeypatch):
     with pytest.raises(
         RuntimeError, match="Refusing nonlocal or preselected ClickHouse"
     ):
-        # pytest 9 types fixtures as FixtureFunctionDefinition.
-        wrapped = owned_session_db.__wrapped__  # type: ignore[attr-defined]
+        wrapped = owned_session_db.__wrapped__
         next(wrapped(Mock(), monkeypatch))
 
 
@@ -506,8 +505,7 @@ def test_owned_session_fixture_postgres_identity_guard(monkeypatch):
         lambda env: pytest.fail("CH port lookup reached"),
     )
     with pytest.raises(RuntimeError, match="Unexpected active PostgreSQL database"):
-        # pytest 9 types fixtures as FixtureFunctionDefinition.
-        wrapped = owned_session_db.__wrapped__  # type: ignore[attr-defined]
+        wrapped = owned_session_db.__wrapped__
         next(wrapped(Mock(), monkeypatch))
 
 
@@ -567,8 +565,7 @@ def test_owned_session_fixture_clickhouse_identity_guard(
     refused = expected is RuntimeError
     match = "Unexpected active ClickHouse database" if refused else None
     with pytest.raises(expected, match=match):
-        # pytest 9 types fixtures as FixtureFunctionDefinition.
-        wrapped = owned_session_db.__wrapped__  # type: ignore[attr-defined]
+        wrapped = owned_session_db.__wrapped__
         next(wrapped(Mock(), monkeypatch))
     name = opened["native"]
     assert opened["http"] == name and _OWNED_NAME.fullmatch(name)
