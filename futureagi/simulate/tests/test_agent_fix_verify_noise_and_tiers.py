@@ -1,0 +1,345 @@
+"""Unit tests for noise-aware verify scoring, repeat matching, and verdict tiers."""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from simulate.models import AgentFixRun
+from simulate.pydantic_schemas.agent_fix import (
+    CandidateOutcome,
+    FixRequest,
+    LaunchScenario,
+    Surface,
+    VerifyChangeSpec,
+)
+from simulate.services.agent_fix_verify import (
+    VERIFY_TRIALS,
+    _baseline_spread_pts,
+    _RunSpanMetrics,
+    _score_and_finish,
+    _verify_trials,
+)
+from simulate.services.run_traces_v3 import CallUsage
+
+SERVICE = "simulate.services.agent_fix_verify"
+
+
+def _trials(key: str, outcomes: str) -> LaunchScenario:
+    trial_outcomes = [{"p": "passed", "f": "failed"}[ch] for ch in outcomes]
+    return LaunchScenario(
+        key=key,
+        name=key,
+        passed="f" not in outcomes,
+        failing_sub_goals=["policy_followed"] if "f" in outcomes else [],
+        trial_outcomes=trial_outcomes,
+    )
+
+
+def _request(
+    *,
+    target_keys: list[str],
+    held_back_keys: list[str] | None = None,
+    protected_keys: list[str] | None = None,
+    allowed_models: list[str] | None = None,
+    observes_models: bool = False,
+    meters_agent_cost: bool = False,
+    reply_latency_margin_pct: int = 25,
+    cost_margin_pct: int = 25,
+    cost_limit_usd: float | None = None,
+) -> FixRequest:
+    held = list(held_back_keys or [])
+    all_targets = list(dict.fromkeys([*target_keys, *held]))
+    return FixRequest(
+        target_scenario_keys=all_targets,
+        held_back_scenario_keys=held,
+        protected_scenario_keys=list(protected_keys or []),
+        failing_sub_goals=["policy_followed"],
+        surfaces=[Surface.PROMPT],
+        allowed_models=list(allowed_models or []),
+        observes_models=observes_models,
+        meters_agent_cost=meters_agent_cost,
+        reply_latency_margin_pct=reply_latency_margin_pct,
+        cost_margin_pct=cost_margin_pct,
+        cost_limit_usd=cost_limit_usd,
+        budget_usd=15.0,
+        max_minutes=60,
+        verify_change=VerifyChangeSpec(
+            candidate_agent_version_id=uuid.uuid4(),
+            candidate_version_number=8,
+            summary="Verify candidate",
+            number=1,
+        ),
+    )
+
+
+def _run_score(
+    *,
+    base_rows: list[LaunchScenario],
+    cand_rows: list[LaunchScenario],
+    req: FixRequest,
+    base_metrics: _RunSpanMetrics | None = None,
+    cand_metrics: _RunSpanMetrics | None = None,
+):
+    candidate = SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_version=SimpleNamespace(version_number=8),
+        verdict=None,
+        outcome=CandidateOutcome.PENDING.value,
+        save=MagicMock(),
+    )
+    candidates_mgr = MagicMock()
+    candidates_mgr.all.return_value = [candidate]
+    fix_run = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        environment_id=uuid.uuid4(),
+        workspace_id=None,
+        state=AgentFixRun.State.RUNNING,
+        stage="verify",
+        step="verify",
+        report=None,
+        finished_at=None,
+        candidates=candidates_mgr,
+        save=MagicMock(),
+    )
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    check_run = SimpleNamespace(id=uuid.uuid4())
+
+    def fake_results(run):
+        return base_rows if run is source_run else cand_rows
+
+    def fake_metrics(run, *, read_spans: bool):
+        if run is source_run:
+            return base_metrics or _RunSpanMetrics()
+        return cand_metrics or _RunSpanMetrics()
+
+    locked_qs = MagicMock()
+    locked_qs.select_for_update.return_value.get.return_value = fix_run
+
+    with (
+        patch(f"{SERVICE}.scenario_results", side_effect=fake_results),
+        patch(f"{SERVICE}._collect_run_span_metrics", side_effect=fake_metrics),
+        patch(f"{SERVICE}.close_fix_run"),
+        patch(f"{SERVICE}.transaction.atomic", return_value=nullcontext()),
+        patch.object(AgentFixRun, "no_workspace_objects", locked_qs),
+        patch(f"{SERVICE}.notify_fix_run_completed"),
+        patch(f"{SERVICE}.schedule_epoch_update"),
+    ):
+        _score_and_finish(fix_run, source_run, check_run, req)
+    return SimpleNamespace(fix_run=fix_run, candidate=candidate)
+
+
+def test_verify_matches_source_run_repeat_count_when_above_default() -> None:
+    env = SimpleNamespace(id=uuid.uuid4())
+    source = SimpleNamespace(payload={"trials": 5})
+    with patch(
+        "simulate.services.public_benchmarks.benchmark_release_metadata",
+        return_value=None,
+    ):
+        assert _verify_trials(env, source) == 5
+        assert _verify_trials(env, source, base_rows=[_trials("a", "fffff")]) == 5
+        assert _verify_trials(env, SimpleNamespace(payload={"trials": 1})) == (
+            VERIFY_TRIALS
+        )
+
+
+def test_baseline_spread_pts_computed_from_source_run_repeats() -> None:
+    rows = {
+        "a": _trials("a", "pfp"),
+        "b": _trials("b", "ffp"),
+    }
+    # Repeat pass rates: trial 0 -> 1/2 (50%), trial 1 -> 0/2 (0%), trial 2 -> 2/2 (100%)
+    assert _baseline_spread_pts(["a", "b"], rows) == 100
+    assert _baseline_spread_pts(["a"], {"a": _trials("a", "p")}) == 0
+
+
+def test_flaky_target_noise_gain_is_rejected_while_clear_gain_passes() -> None:
+    req = _request(target_keys=["a"])
+    # Baseline 1/3 -> Candidate 2/3 is p = 0.50 (> 0.30): within run-to-run variation.
+    noisy = _run_score(
+        base_rows=[_trials("a", "ffp")],
+        cand_rows=[_trials("a", "pfp")],
+        req=req,
+    )
+    assert noisy.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert noisy.candidate.verdict["accepted"] is False
+    assert "run-to-run variation" in noisy.candidate.verdict["reason"]
+
+    # Baseline 1/3 -> Candidate 3/3 is p = 0.20 (<= 0.30): clear gain.
+    clear = _run_score(
+        base_rows=[_trials("a", "ffp")],
+        cand_rows=[_trials("a", "ppp")],
+        req=req,
+    )
+    assert clear.fix_run.state == AgentFixRun.State.READY
+    assert clear.candidate.verdict["accepted"] is True
+
+
+def test_flaky_must_pass_drop_within_noise_is_not_a_regression() -> None:
+    req = _request(target_keys=["a"], protected_keys=["m"])
+    # Must-pass "m" passed 2/3 on baseline (flaky) and 1/3 on candidate -> within noise.
+    within = _run_score(
+        base_rows=[_trials("a", "fff"), _trials("m", "pfp")],
+        cand_rows=[_trials("a", "ppp"), _trials("m", "pff")],
+        req=req,
+    )
+    assert within.fix_run.state == AgentFixRun.State.READY
+    assert within.candidate.verdict["must_pass_regressions"] == []
+    assert within.candidate.verdict["must_pass_within_noise"] == ["m: policy_followed"]
+
+    # Must-pass "m" failing EVERY candidate trial (0/3) IS a regression.
+    broken = _run_score(
+        base_rows=[_trials("a", "fff"), _trials("m", "pfp")],
+        cand_rows=[_trials("a", "ppp"), _trials("m", "fff")],
+        req=req,
+    )
+    assert broken.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert broken.candidate.verdict["must_pass_regressions"] == ["m: policy_followed"]
+
+
+def test_always_passed_must_pass_gets_no_noise_allowance() -> None:
+    req = _request(target_keys=["a"], protected_keys=["m"])
+    out = _run_score(
+        base_rows=[_trials("a", "fff"), _trials("m", "ppp")],
+        cand_rows=[_trials("a", "ppp"), _trials("m", "pff")],
+        req=req,
+    )
+    assert out.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert out.candidate.verdict["must_pass_regressions"] == ["m: policy_followed"]
+    assert out.candidate.verdict["must_pass_within_noise"] == []
+
+
+def test_verdict_records_repeats_ceilings_and_model_lock_tiers() -> None:
+    req = _request(target_keys=["a"], held_back_keys=["h"], protected_keys=["m"])
+    out = _run_score(
+        base_rows=[_trials("a", "fff"), _trials("h", "ppp"), _trials("m", "ppp")],
+        cand_rows=[_trials("a", "ppp"), _trials("h", "ppp"), _trials("m", "ppp")],
+        req=req,
+    )
+    assert out.fix_run.state == AgentFixRun.State.READY
+    tiers = out.candidate.verdict["tiers"]
+    assert [t["name"] for t in tiers] == [
+        "target",
+        "held-back",
+        "must-pass",
+        "repeats",
+        "ceilings",
+        "model-lock",
+    ]
+    by_name = {t["name"]: t for t in tiers}
+    assert by_name["repeats"]["status"] == "passed"
+    assert by_name["ceilings"]["status"] == "skipped"
+    assert by_name["model-lock"]["status"] == "skipped"
+
+
+def test_ceilings_tier_rejects_latency_or_cost_breach_and_passes_within_margin() -> (
+    None
+):
+    req = _request(
+        target_keys=["a"],
+        meters_agent_cost=True,
+        reply_latency_margin_pct=25,
+        cost_margin_pct=25,
+    )
+    base_metrics = _RunSpanMetrics(
+        latency_by_call={"b1": 1.0, "b2": 1.0, "b3": 1.0},
+        repeat_latencies={0: [1.0], 1: [1.0], 2: [1.0]},
+        call_scenario_key={"b1": "a", "b2": "a", "b3": "a"},
+        usage={
+            "b1": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.01),
+            "b2": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.01),
+            "b3": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.01),
+        },
+    )
+    ok_metrics = _RunSpanMetrics(
+        latency_by_call={"c1": 1.2, "c2": 1.2, "c3": 1.2},
+        repeat_latencies={0: [1.2], 1: [1.2], 2: [1.2]},
+        call_scenario_key={"c1": "a", "c2": "a", "c3": "a"},
+        usage={
+            "c1": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.012),
+            "c2": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.012),
+            "c3": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.012),
+        },
+    )
+    passed = _run_score(
+        base_rows=[_trials("a", "fff")],
+        cand_rows=[_trials("a", "ppp")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=ok_metrics,
+    )
+    assert passed.fix_run.state == AgentFixRun.State.READY
+    c_tier = next(
+        t for t in passed.candidate.verdict["tiers"] if t["name"] == "ceilings"
+    )
+    assert c_tier["status"] == "passed"
+    assert [p["status"] for p in c_tier["parts"]] == ["passed", "passed"]
+
+    slow_metrics = _RunSpanMetrics(
+        latency_by_call={"c1": 1.8, "c2": 1.8, "c3": 1.8},
+        repeat_latencies={0: [1.8], 1: [1.8], 2: [1.8]},
+        call_scenario_key={"c1": "a", "c2": "a", "c3": "a"},
+        usage=ok_metrics.usage,
+    )
+    breached = _run_score(
+        base_rows=[_trials("a", "fff")],
+        cand_rows=[_trials("a", "ppp")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=slow_metrics,
+    )
+    assert breached.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert breached.candidate.verdict["accepted"] is False
+    assert "ceiling" in breached.candidate.verdict["reason"]
+
+
+def test_model_lock_tier_rejects_disallowed_model_and_allows_provider_prefix() -> None:
+    req = _request(
+        target_keys=["a"],
+        allowed_models=["gpt-4o-mini"],
+        observes_models=True,
+    )
+    base_metrics = _RunSpanMetrics(
+        call_scenario_key={"b1": "a"},
+        usage={"b1": CallUsage(models=["gpt-4o-mini"], llm_spans=1, cost_usd=0.01)},
+    )
+    prefixed_metrics = _RunSpanMetrics(
+        call_scenario_key={"c1": "a"},
+        usage={
+            "c1": CallUsage(models=["openai/gpt-4o-mini"], llm_spans=1, cost_usd=0.01)
+        },
+    )
+    ok_out = _run_score(
+        base_rows=[_trials("a", "fff")],
+        cand_rows=[_trials("a", "ppp")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=prefixed_metrics,
+    )
+    assert ok_out.fix_run.state == AgentFixRun.State.READY
+    lock_ok = next(
+        t for t in ok_out.candidate.verdict["tiers"] if t["name"] == "model-lock"
+    )
+    assert lock_ok["status"] == "passed"
+
+    disallowed_metrics = _RunSpanMetrics(
+        call_scenario_key={"c1": "a"},
+        usage={"c1": CallUsage(models=["gpt-4o"], llm_spans=1, cost_usd=0.05)},
+    )
+    bad_out = _run_score(
+        base_rows=[_trials("a", "fff")],
+        cand_rows=[_trials("a", "ppp")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=disallowed_metrics,
+    )
+    assert bad_out.fix_run.state == AgentFixRun.State.NO_IMPROVEMENT
+    assert bad_out.candidate.verdict["accepted"] is False
+    lock_bad = next(
+        t for t in bad_out.candidate.verdict["tiers"] if t["name"] == "model-lock"
+    )
+    assert lock_bad["status"] == "failed"
+    assert "gpt-4o" in lock_bad["detail"]
