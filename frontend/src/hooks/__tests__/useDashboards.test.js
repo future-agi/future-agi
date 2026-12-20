@@ -2477,53 +2477,6 @@ describe("useDatasetColumnValues exact failure semantics", () => {
     vi.clearAllMocks();
   });
 
-describe("useResolveDashboardWorkspace", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("does not auto-fetch (enabled: false) and returns null data by default", () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    const { result } = renderHook(
-      () => useResolveDashboardWorkspace("dash-1"),
-      { wrapper: createQueryWrapper(queryClient) },
-    );
-
-    expect(result.current.data).toBeUndefined();
-    expect(result.current.isFetching).toBe(false);
-  });
-
-  it("resolves workspace when refetch is called", async () => {
-    mocks.get.mockResolvedValueOnce({
-      data: { result: { workspace_id: "ws-1", workspace_name: "Test WS" } },
-    });
-
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    const { result } = renderHook(
-      () => useResolveDashboardWorkspace("dash-1"),
-      { wrapper: createQueryWrapper(queryClient) },
-    );
-
-    result.current.refetch();
-
-    await waitFor(() => expect(result.current.isFetching).toBe(false));
-
-    expect(mocks.get).toHaveBeenCalledWith(
-      "/tracer/dashboard/dash-1/resolve-workspace/",
-    );
-    expect(result.current.data).toEqual({
-      workspace_id: "ws-1",
-      workspace_name: "Test WS",
-    });
-});
-
-});
   it("sends the stable dataset-column identity and normalizes exact options", async () => {
     mocks.get.mockResolvedValue({
       data: {
@@ -2858,5 +2811,52 @@ describe("useDashboardQuery error boundary", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual([]);
+  });
+});
+
+describe("useResolveDashboardWorkspace", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("does not auto-fetch (enabled: false) and returns null data by default", () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { result } = renderHook(
+      () => useResolveDashboardWorkspace("dash-1"),
+      { wrapper: createQueryWrapper(queryClient) },
+    );
+
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.isFetching).toBe(false);
+  });
+
+  it("resolves workspace when refetch is called", async () => {
+    mocks.get.mockResolvedValueOnce({
+      data: { result: { workspace_id: "ws-1", workspace_name: "Test WS" } },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { result } = renderHook(
+      () => useResolveDashboardWorkspace("dash-1"),
+      { wrapper: createQueryWrapper(queryClient) },
+    );
+
+    result.current.refetch();
+
+    await waitFor(() => expect(result.current.isFetching).toBe(false));
+
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/tracer/dashboard/dash-1/resolve-workspace/",
+    );
+    expect(result.current.data).toEqual({
+      workspace_id: "ws-1",
+      workspace_name: "Test WS",
+    });
   });
 });

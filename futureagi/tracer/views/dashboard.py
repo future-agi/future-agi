@@ -6462,23 +6462,15 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         ).exists()
 
         if not has_access:
-            try:
-                from accounts.utils import resolve_org_role
-                from tfc.constants.roles import RolePermissions
+            # An organization-wide role (Owner/Admin) reaches every workspace
+            # of the organization without a workspace seat.
+            from accounts.utils import resolve_org_role
+            from tfc.constants.roles import RolePermissions
 
-                org_role = resolve_org_role(request.user, workspace.organization)
-                has_access = bool(
-                    org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES
-                )
-            except Exception as exc:
-                logger.warning(
-                    "resolve_workspace_role_check_failed",
-                    dashboard_id=str(pk),
-                    workspace_id=str(workspace.id),
-                    error_type=type(exc).__name__,
-                    error=str(exc)[:200],
-                )
-                has_access = False
+            org_role = resolve_org_role(request.user, workspace.organization)
+            has_access = bool(
+                org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES
+            )
 
         if not has_access:
             return self._gm.not_found("Dashboard not found")
