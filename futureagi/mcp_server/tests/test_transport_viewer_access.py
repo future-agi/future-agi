@@ -54,8 +54,13 @@ def _viewer_api_key_client(organization, workspace):
 
 def _concrete_tool_path(tool) -> str:
     path = tool.request["path"]
+    properties = tool.input_schema.get("properties", {})
     for field in tool.request.get("parameters", {}).get("path", []):
-        if field == "edit_id":
+        # A path parameter is filled by the type its tool declares, so an
+        # integer route segment (<int:...>) gets a number, not a UUID.
+        if properties.get(field, {}).get("type") == "integer":
+            value = "1"
+        elif field == "edit_id":
             value = FIXED_HEX_ID
         elif field == "piece":
             value = "environment"
