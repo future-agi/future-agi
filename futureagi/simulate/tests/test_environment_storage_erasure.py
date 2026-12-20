@@ -8,7 +8,7 @@ import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import pytest
 from django.conf import settings
@@ -57,9 +57,11 @@ def test_organization_pre_delete_receiver_registered_on_app_ready():
         "django.setup(); "
         "from django.db.models.signals import pre_delete; "
         "from accounts.models import Organization; "
-        "assert pre_delete.has_listeners(Organization); "
+        "if not pre_delete.has_listeners(Organization): "
+        "raise SystemExit('Organization has no pre_delete listeners'); "
         "uids = {entry[0][0] for entry in pre_delete.receivers}; "
-        "assert 'simulate_erase_organization_environment_storage' in uids, uids"
+        "if 'simulate_erase_organization_environment_storage' not in uids: "
+        "raise SystemExit(f'missing dispatch_uid in {sorted(map(str, uids))}')"
     )
     app_root = str(Path(__file__).resolve().parents[2])
     env = os.environ.copy()
@@ -76,6 +78,7 @@ def test_organization_pre_delete_receiver_registered_on_app_ready():
         env=env,
         capture_output=True,
         text=True,
+        timeout=120,
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
@@ -153,11 +156,16 @@ def test_purge_organization_environment_storage_removes_only_target_org_objects(
             org_a, test_execution_ids=[str(exec_a)]
         )
 
-    assert result == {"removed": len(org_a_keys), "errors": 0, "has_more": False}
+    assert result == {
+        "removed": len(org_a_keys),
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
     assert fake_client.keys == set(org_b_keys + unrelated_keys)
 
 
-def test_purge_task_paginates_and_requeues_until_drained():
+def test_purge_task_paginates_and_requeues_with_prefix_cursor_until_drained():
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
     )
@@ -184,10 +192,17 @@ def test_purge_task_paginates_and_requeues_until_drained():
             batch_size=2,
             max_batches=1,
         )
-        assert first == {"removed": 2, "errors": 0, "has_more": True}
+        assert first == {
+            "removed": 2,
+            "errors": 0,
+            "has_more": True,
+            "next_prefix_cursor": 0,
+        }
         mock_delay.assert_called_once_with(
             str(org_a),
+            include_org_prefixes=True,
             test_execution_ids=[exec_a],
+            prefix_cursor=0,
             batch_size=2,
             max_batches=1,
         )
@@ -195,11 +210,42 @@ def test_purge_task_paginates_and_requeues_until_drained():
         second = purge_organization_environment_storage_task(
             str(org_a),
             test_execution_ids=[exec_a],
+            prefix_cursor=0,
             batch_size=2,
             max_batches=5,
         )
-        assert second == {"removed": 3, "errors": 0, "has_more": False}
+        assert second == {
+            "removed": 3,
+            "errors": 0,
+            "has_more": False,
+            "next_prefix_cursor": None,
+        }
         assert fake_client.keys == set()
+
+
+def test_enqueue_chunks_hosted_runner_jobs_and_keeps_org_task_independent(monkeypatch):
+    from simulate.services import erasure
+    from simulate.tasks.environment_erasure import (
+        purge_organization_environment_storage_task,
+    )
+
+    monkeypatch.setattr(erasure, "HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE", 2)
+    org_id = str(uuid.uuid4())
+    exec_ids = [f"exec-{i}" for i in range(5)]
+
+    with patch.object(
+        purge_organization_environment_storage_task, "delay"
+    ) as mock_delay:
+        erasure._enqueue_organization_environment_purge(
+            org_id, test_execution_ids=exec_ids
+        )
+
+    assert mock_delay.call_args_list == [
+        call(org_id),
+        call(org_id, include_org_prefixes=False, test_execution_ids=["exec-0", "exec-1"]),
+        call(org_id, include_org_prefixes=False, test_execution_ids=["exec-2", "exec-3"]),
+        call(org_id, include_org_prefixes=False, test_execution_ids=["exec-4"]),
+    ]
 
 
 def test_purge_raises_on_delete_errors_so_task_retries():
@@ -259,7 +305,10 @@ def test_hard_erase_organization_enqueues_durable_purge_after_commit(
         with django_capture_on_commit_callbacks(execute=True):
             hard_erase_organization(org_a)
 
-    mock_delay.assert_called_once_with(org_a_id, test_execution_ids=[exec_a_id])
+    assert mock_delay.call_args_list == [
+        call(org_a_id),
+        call(org_a_id, include_org_prefixes=False, test_execution_ids=[exec_a_id]),
+    ]
 
 
 @pytest.mark.django_db

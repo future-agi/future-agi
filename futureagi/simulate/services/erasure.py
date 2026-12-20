@@ -2,10 +2,11 @@
 
 Soft-deleting a harness environment leaves its stored objects intact. Only
 hard-erasing the owning organization (via ``hard_erase_organization`` or
-``Organization.delete()``) enqueues a durable, resumable background task after
+``Organization.delete()``) enqueues durable, resumable background tasks after
 transaction commit to purge the organization's stored environment objects,
-including per-execution ``harness-bundles/hosted-runner-jobs/<test_execution_id>/``
-prefixes collected before cascade deletion.
+including chunked per-execution
+``harness-bundles/hosted-runner-jobs/<test_execution_id>/`` prefixes collected
+before cascade deletion.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 # S3 DeleteObjects accepts at most 1,000 keys per request.
 DEFAULT_BATCH_SIZE = 1000
 DEFAULT_MAX_BATCHES = 50
+HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE = 2000
 
 # Execution-keyed hosted-runner bundle prefix: objects live under
 # ``harness-bundles/hosted-runner-jobs/<test_execution_id>/...``.
@@ -62,12 +64,28 @@ ENVIRONMENT_STORAGE_PREFIXES: tuple[str, ...] = (
 NON_ENVIRONMENT_PRIVATE_PREFIXES: dict[str, str] = {
     "agent-fix/": "Agent fix-run artifacts owned by the agent-fix service.",
     "code-archives/": "Connected repository and uploaded agent code archives.",
+    "compare/": (
+        "Dataset comparison page snapshots owned by model_hub, keyed by "
+        "comparison id, removed by compare_cleanup after COMPARE_MAX_AGE_SECONDS."
+    ),
     "falcon-ai/": "Falcon AI assistant uploads owned by ee.falcon_ai.",
     "agent-contracts/": "Agent contract artifacts owned by agent contracts.",
     "knowledge-base/": "Knowledge base documents owned by model_hub.",
 }
 
 _MISSING_OBJECT_CODES = frozenset({"NoSuchBucket", "NoSuchKey"})
+
+
+def hosted_runner_job_prefixes(test_execution_ids: Iterable[object]) -> tuple[str, ...]:
+    """Return deduplicated hosted-runner-jobs prefixes for ``test_execution_ids``."""
+    prefixes: list[str] = []
+    seen_execs: set[str] = set()
+    for exec_id in test_execution_ids or ():
+        exec_key = str(exec_id or "").strip()
+        if exec_key and exec_key not in seen_execs:
+            seen_execs.add(exec_key)
+            prefixes.append(f"{HOSTED_RUNNER_JOBS_PREFIX}{exec_key}/")
+    return tuple(prefixes)
 
 
 def organization_environment_prefixes(
@@ -79,12 +97,7 @@ def organization_environment_prefixes(
     if not org_key:
         return ()
     prefixes = [f"{prefix}{org_key}/" for prefix in ENVIRONMENT_STORAGE_PREFIXES]
-    seen_execs: set[str] = set()
-    for exec_id in test_execution_ids or ():
-        exec_key = str(exec_id or "").strip()
-        if exec_key and exec_key not in seen_execs:
-            seen_execs.add(exec_key)
-            prefixes.append(f"{HOSTED_RUNNER_JOBS_PREFIX}{exec_key}/")
+    prefixes.extend(hosted_runner_job_prefixes(test_execution_ids))
     return tuple(prefixes)
 
 
@@ -113,25 +126,41 @@ def _delete_batch(
 def purge_organization_environment_storage(
     organization_id: object,
     *,
+    include_org_prefixes: bool = True,
     test_execution_ids: Iterable[object] = (),
+    prefix_cursor: int = 0,
     batch_size: int = DEFAULT_BATCH_SIZE,
     max_batches: int = DEFAULT_MAX_BATCHES,
-) -> dict[str, int | bool]:
+) -> dict[str, int | bool | None]:
     """Delete stored environment objects for ``organization_id`` in bounded batches.
 
-    Uses paginated ``list_objects`` + batch ``remove_objects`` so large
-    organizations can be drained across multiple resumable task invocations.
-    Raises on transient storage errors so the caller's retry policy re-runs.
+    Uses paginated ``list_objects`` + batch ``remove_objects`` with a
+    ``prefix_cursor`` so large organizations drain across multiple resumable
+    task invocations without starving later prefixes. Raises on transient
+    storage errors so the caller's retry policy re-runs.
     """
-    prefixes = organization_environment_prefixes(
-        organization_id, test_execution_ids=test_execution_ids
-    )
-    if not prefixes:
-        return {"removed": 0, "errors": 0, "has_more": False}
+    all_prefixes: list[str] = []
+    if include_org_prefixes:
+        all_prefixes.extend(organization_environment_prefixes(organization_id))
+    all_prefixes.extend(hosted_runner_job_prefixes(test_execution_ids))
+
+    start_index = max(0, int(prefix_cursor))
+    if not all_prefixes or start_index >= len(all_prefixes):
+        return {
+            "removed": 0,
+            "errors": 0,
+            "has_more": False,
+            "next_prefix_cursor": None,
+        }
 
     bucket = getattr(settings, "UPLOAD_BUCKET_NAME", None)
     if not bucket:
-        return {"removed": 0, "errors": 0, "has_more": False}
+        return {
+            "removed": 0,
+            "errors": 0,
+            "has_more": False,
+            "next_prefix_cursor": None,
+        }
 
     client = get_storage_client()
     effective_batch_size = max(1, min(int(batch_size), DEFAULT_BATCH_SIZE))
@@ -141,10 +170,13 @@ def purge_organization_environment_storage(
     errors = 0
     batches_used = 0
     has_more = False
+    next_prefix_cursor: int | None = None
 
-    for prefix in prefixes:
+    for idx in range(start_index, len(all_prefixes)):
+        prefix = all_prefixes[idx]
         if batches_used >= effective_max_batches:
             has_more = True
+            next_prefix_cursor = idx
             break
 
         try:
@@ -163,6 +195,7 @@ def purge_organization_environment_storage(
             if len(chunk) >= effective_batch_size:
                 if batches_used >= effective_max_batches:
                     has_more = True
+                    next_prefix_cursor = idx
                     chunk = []
                     break
                 batch_removed, batch_errors = _delete_batch(
@@ -176,6 +209,7 @@ def purge_organization_environment_storage(
         if chunk:
             if batches_used >= effective_max_batches:
                 has_more = True
+                next_prefix_cursor = idx
             else:
                 batch_removed, batch_errors = _delete_batch(
                     client, bucket, chunk, organization_id
@@ -187,17 +221,19 @@ def purge_organization_environment_storage(
         if has_more:
             break
 
-    result: dict[str, int | bool] = {
+    result: dict[str, int | bool | None] = {
         "removed": removed,
         "errors": errors,
         "has_more": has_more,
+        "next_prefix_cursor": next_prefix_cursor,
     }
     logger.info(
-        "simulate_environment_storage_purged organization_id=%s removed=%s errors=%s has_more=%s",
+        "simulate_environment_storage_purged organization_id=%s removed=%s errors=%s has_more=%s next_prefix_cursor=%s",
         organization_id,
         removed,
         errors,
         has_more,
+        next_prefix_cursor,
     )
     if errors > 0:
         raise RuntimeError(
@@ -210,26 +246,53 @@ def _enqueue_organization_environment_purge(
     organization_id: str,
     test_execution_ids: list[str] | None = None,
 ) -> None:
-    """Enqueue the durable background task to purge environment storage."""
+    """Enqueue durable background tasks to purge org and execution storage.
+
+    Always enqueues the org-keyed prefixes task independently so large
+    execution counts never starve or block org-keyed cleanup, then enqueues
+    bounded chunks of ``test_execution_ids``.
+    """
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
     )
 
     try:
-        purge_organization_environment_storage_task.delay(
-            organization_id,
-            test_execution_ids=test_execution_ids or [],
-        )
+        purge_organization_environment_storage_task.delay(organization_id)
         logger.info(
-            "simulate_environment_storage_erasure_enqueued organization_id=%s executions=%s",
+            "simulate_environment_storage_erasure_enqueued organization_id=%s scope=org",
             organization_id,
-            len(test_execution_ids or ()),
         )
     except Exception:  # noqa: BLE001 - log visibly without breaking post-commit
         logger.exception(
-            "simulate_environment_storage_erasure_enqueue_failed organization_id=%s",
+            "simulate_environment_storage_erasure_enqueue_failed organization_id=%s scope=org",
             organization_id,
         )
+
+    exec_ids = list(test_execution_ids or ())
+    if not exec_ids:
+        return
+
+    chunk_size = max(1, int(HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE))
+    for offset in range(0, len(exec_ids), chunk_size):
+        chunk = exec_ids[offset : offset + chunk_size]
+        try:
+            purge_organization_environment_storage_task.delay(
+                organization_id,
+                include_org_prefixes=False,
+                test_execution_ids=chunk,
+            )
+            logger.info(
+                "simulate_environment_storage_erasure_enqueued organization_id=%s scope=hosted_runner_jobs chunk_size=%s offset=%s",
+                organization_id,
+                len(chunk),
+                offset,
+            )
+        except Exception:  # noqa: BLE001 - continue enqueueing remaining chunks
+            logger.exception(
+                "simulate_environment_storage_erasure_enqueue_failed organization_id=%s scope=hosted_runner_jobs offset=%s",
+                organization_id,
+                offset,
+            )
 
 
 @receiver(
