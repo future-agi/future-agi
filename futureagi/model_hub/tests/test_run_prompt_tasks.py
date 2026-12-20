@@ -1849,6 +1849,12 @@ class TestRunPromptPersistence:
         state.cells = Mock()
         state.cells.create.side_effect = persist_cell
         state.cells.get.return_value = state.cell
+        # The row worker looks the cell up with filter().order_by().first();
+        # no existing cell means it creates one.
+        state.existing_cell = (
+            state.cells.filter.return_value.order_by.return_value.first
+        )
+        state.existing_cell.return_value = None
         state.missing_cell = MissingCell
         monkeypatch.setattr(
             module,
@@ -1919,6 +1925,8 @@ class TestRunPromptPersistence:
         execution.runner.is_editing = cell_path != "create"
         if cell_path == "edit_missing":
             execution.cells.get.side_effect = execution.missing_cell
+        elif cell_path == "edit":
+            execution.existing_cell.return_value = execution.cell
 
     @pytest.mark.parametrize("cell_path", ["create", "edit", "edit_missing"])
     @pytest.mark.parametrize("save_failures", [0, 1, 2])

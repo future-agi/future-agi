@@ -2045,19 +2045,34 @@ class RunPrompts:
                 .order_by("created_at", "id")
                 .first()
             )
-            if cell is None:
-                cell = Cell(
-                    dataset=self.run_prompt_model.dataset, column=column, row=row
-                )
             info = value_info or {}
             usage = info.get("metadata", {}).get("usage", {})
-            cell.value = str(response)
-            cell.value_infos = json.dumps(info)
-            cell.status = status
-            cell.prompt_tokens = usage.get("prompt_tokens")
-            cell.completion_tokens = usage.get("completion_tokens")
-            cell.response_time = info.get("metadata", {}).get("response_time")
-            cell.save()
+            fields = {
+                "value": str(response),
+                "value_infos": json.dumps(info),
+                "status": status,
+                "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"),
+                "response_time": info.get("metadata", {}).get("response_time"),
+            }
+            if cell is None:
+                cell = Cell.objects.create(
+                    dataset=self.run_prompt_model.dataset,
+                    column=column,
+                    row=row,
+                    **fields,
+                )
+            else:
+                for name, value in fields.items():
+                    setattr(cell, name, value)
+                cell.save()
+            logger.info(
+                "cell_saved",
+                cell_id=str(cell.id),
+                row_id=str(row.id),
+                run_prompt_id=str(self.run_prompt_id),
+                status=status,
+            )
 
     def _fenced(self) -> bool:
         """True once OwnershipLease reports the lock is gone."""
