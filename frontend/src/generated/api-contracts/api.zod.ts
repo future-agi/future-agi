@@ -192035,6 +192035,7 @@ export const TracerTopicsChangesListResponse = zod.object({
           "grew",
           "fewer",
           "worth_a_look",
+          "cheaper",
         ]),
         series: zod.array(
           zod.object({
@@ -193384,6 +193385,8 @@ export const tracerTopicsLensesCreateBodyLabelsItemMax = 60;
 
 export const tracerTopicsLensesCreateBodyLabelsMax = 20;
 
+export const tracerTopicsLensesCreateBodyAttributeMax = 255;
+
 export const TracerTopicsLensesCreateBody = zod.object({
   project_id: zod.guid(),
   name: zod.string().min(1).max(tracerTopicsLensesCreateBodyNameMax),
@@ -193401,6 +193404,10 @@ export const TracerTopicsLensesCreateBody = zod.object({
       task_id: zod.guid(),
       config_id: zod.guid().optional(),
     })
+    .optional(),
+  attribute: zod
+    .string()
+    .max(tracerTopicsLensesCreateBodyAttributeMax)
     .optional(),
 });
 
@@ -193436,6 +193443,8 @@ export const tracerTopicsLensesPreviewGroupsCreateBodyLabelsMax = 20;
 export const tracerTopicsLensesPreviewGroupsCreateBodySampleSizeDefault = 500;
 export const tracerTopicsLensesPreviewGroupsCreateBodySampleSizeMax = 500;
 
+export const tracerTopicsLensesPreviewGroupsCreateBodyAttributeMax = 255;
+
 export const TracerTopicsLensesPreviewGroupsCreateBody = zod.object({
   project_id: zod.guid(),
   name: zod
@@ -193463,6 +193472,10 @@ export const TracerTopicsLensesPreviewGroupsCreateBody = zod.object({
     .min(1)
     .max(tracerTopicsLensesPreviewGroupsCreateBodySampleSizeMax)
     .default(tracerTopicsLensesPreviewGroupsCreateBodySampleSizeDefault),
+  attribute: zod
+    .string()
+    .max(tracerTopicsLensesPreviewGroupsCreateBodyAttributeMax)
+    .optional(),
 });
 
 export const tracerTopicsLensesPreviewGroupsCreateResponseStatusDefault = true;
@@ -193489,6 +193502,9 @@ export const tracerTopicsLensesPreviewCreateBodyLabelsMax = 20;
 export const tracerTopicsLensesPreviewCreateBodySampleSizeDefault = 5;
 export const tracerTopicsLensesPreviewCreateBodySampleSizeMax = 10;
 
+export const tracerTopicsLensesPreviewCreateBodyPageDefault = 0;
+export const tracerTopicsLensesPreviewCreateBodyPageMin = 0;
+
 export const TracerTopicsLensesPreviewCreateBody = zod.object({
   project_id: zod.guid(),
   question: zod
@@ -193509,6 +193525,11 @@ export const TracerTopicsLensesPreviewCreateBody = zod.object({
     .min(1)
     .max(tracerTopicsLensesPreviewCreateBodySampleSizeMax)
     .default(tracerTopicsLensesPreviewCreateBodySampleSizeDefault),
+  preview_id: zod.guid().optional(),
+  page: zod
+    .number()
+    .min(tracerTopicsLensesPreviewCreateBodyPageMin)
+    .default(tracerTopicsLensesPreviewCreateBodyPageDefault),
 });
 
 export const tracerTopicsLensesPreviewCreateResponseStatusDefault = true;
@@ -193695,6 +193716,7 @@ export const TracerTopicsMapListResponse = zod.object({
             outcome_mix: zod.looseObject({}).optional(),
             top_attrs: zod.looseObject({}).optional(),
             since_day: zod.number().optional(),
+            since_date: zod.string().min(1).optional(),
             why: zod.string().optional(),
             whole: zod.boolean().optional(),
             whole_share: zod.number().optional(),

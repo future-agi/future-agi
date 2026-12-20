@@ -149965,6 +149965,12 @@
                             "$ref": "#/definitions/TopicLensPreviewResponse"
                         }
                     },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "422": {
                         "description": "",
                         "schema": {
@@ -381564,7 +381570,8 @@
                         "concentrated",
                         "grew",
                         "fewer",
-                        "worth_a_look"
+                        "worth_a_look",
+                        "cheaper"
                     ]
                 },
                 "series": {
@@ -384047,6 +384054,11 @@
                 },
                 "from": {
                     "$ref": "#/definitions/TopicLensFrom"
+                },
+                "attribute": {
+                    "title": "Attribute",
+                    "type": "string",
+                    "maxLength": 255
                 }
             }
         },
@@ -384160,6 +384172,11 @@
                     "default": 500,
                     "maximum": 500,
                     "minimum": 1
+                },
+                "attribute": {
+                    "title": "Attribute",
+                    "type": "string",
+                    "maxLength": 255
                 }
             }
         },
@@ -384234,6 +384251,18 @@
                     "default": 5,
                     "maximum": 10,
                     "minimum": 1
+                },
+                "preview_id": {
+                    "title": "Preview id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
                 }
             }
         },
@@ -384818,6 +384847,12 @@
                 "since_day": {
                     "title": "Since day",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "since_date": {
+                    "title": "Since date",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "why": {

@@ -166249,6 +166249,11 @@ export type tracerTopicsLensesPreviewCreateResponse404 = {
   status: 404;
 };
 
+export type tracerTopicsLensesPreviewCreateResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
 export type tracerTopicsLensesPreviewCreateResponse422 = {
   data: ApiErrorResponseApi;
   status: 422;
@@ -166268,7 +166273,7 @@ export type tracerTopicsLensesPreviewCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 422 | 429 | 503
+    200 | 400 | 402 | 403 | 404 | 409 | 422 | 429 | 503
   >;
 };
 
@@ -166281,6 +166286,7 @@ export type tracerTopicsLensesPreviewCreateResponseError = (
   | tracerTopicsLensesPreviewCreateResponse402
   | tracerTopicsLensesPreviewCreateResponse403
   | tracerTopicsLensesPreviewCreateResponse404
+  | tracerTopicsLensesPreviewCreateResponse409
   | tracerTopicsLensesPreviewCreateResponse422
   | tracerTopicsLensesPreviewCreateResponse429
   | tracerTopicsLensesPreviewCreateResponse503
