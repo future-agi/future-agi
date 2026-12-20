@@ -276,6 +276,19 @@ def _grant_connection_on_fresh_connection(
         close_old_connections()
 
 
+def _org_is_gated_on_fresh_connection(organization_id) -> bool:
+    """The launch waitlist gate, with the same connection handling as above."""
+    from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
+
+    if not waitlist_env_enabled():
+        return False
+    close_old_connections()
+    try:
+        return org_is_gated(organization_id)
+    finally:
+        close_old_connections()
+
+
 def _access_token_hash(token: str) -> str:
     # Hash the decoded bytes, decoded the way Fernet decodes them: base64
     # decoding skips stray characters, so one token has many spellings that
@@ -1236,6 +1249,17 @@ class FutureAGIOAuthProvider:
                 error="invalid_grant",
                 error_description="authorization code expired or already used",
             )
+        # Refused before the owner claim, so a refusal consumes nothing.
+        if await sync_to_async(_org_is_gated_on_fresh_connection)(
+            authorization_code.organization_id
+        ):
+            logger.warning(
+                "oauth_code_org_waitlisted", user_id=authorization_code.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is no longer valid",
+            )
 
         client_key = f"{CLIENT_PREFIX}{authorization_code.client_id}"
         if await sync_to_async(cache.get)(client_key) is None:
@@ -1553,6 +1577,9 @@ class FutureAGIOAuthProvider:
                 refresh_token.api_key_id,
                 session_hash=token_session_hash,
             )
+            gated = active and await sync_to_async(_org_is_gated_on_fresh_connection)(
+                refresh_token.organization_id
+            )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
                 "oauth_refresh_principal_check_unavailable",
@@ -1563,6 +1590,14 @@ class FutureAGIOAuthProvider:
         if not active:
             logger.warning(
                 "oauth_refresh_token_principal_inactive", user_id=refresh_token.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+        if gated:
+            logger.warning(
+                "oauth_refresh_token_org_waitlisted", user_id=refresh_token.user_id
             )
             raise TokenError(
                 error="invalid_grant",

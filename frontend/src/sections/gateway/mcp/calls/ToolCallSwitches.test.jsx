@@ -15,6 +15,10 @@ import ToolCallDrawer from "./ToolCallDrawer";
 
 const state = vi.hoisted(() => ({ status: {}, get: vi.fn() }));
 vi.mock("src/hooks/use-responsive", () => ({ useResponsive: () => false })); // this file resets mocks, which clears the matchMedia stub the hook reads
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", async (original) => {
   const actual = await original();
   return { ...actual, default: { ...actual.default, get: state.get } };

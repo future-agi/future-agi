@@ -1,8 +1,9 @@
 import json
 import re
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import requests as http_requests
 import structlog
@@ -90,6 +91,9 @@ _SYSTEM_ONE_API_FORMATS = ("systemone", "typesafe")
 
 _DEEPGRAM_API_FORMAT = "deepgram"
 _DEEPGRAM_BASE_URL = "https://api.deepgram.com"
+_OPENROUTER_HOST = "openrouter.ai"
+_OPENROUTER_BASE_URL = "https://openrouter.ai/api"
+_OPENROUTER_KEY_PATH = "/api/v1/key"
 
 _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
@@ -321,6 +325,25 @@ def _google_key_rejected(response):
     return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
 
 
+def _is_openrouter_provider(provider_name: str | None, base_url: str) -> bool:
+    """Return True when the credential targets OpenRouter."""
+    if (provider_name or "").strip().lower() == "openrouter":
+        return True
+    host = (urlsplit(base_url).hostname or "").lower() if base_url else ""
+    return host == _OPENROUTER_HOST or host.endswith(f".{_OPENROUTER_HOST}")
+
+
+def _openrouter_key_url(base_url: str, api_path_prefix: str | None = None) -> str:
+    """Build OpenRouter's fixed authenticated /api/v1/key probe URL."""
+    _ = api_path_prefix
+    if not base_url:
+        return f"{_OPENROUTER_BASE_URL}/v1/key"
+    parsed = urlsplit(base_url)
+    if parsed.scheme and parsed.netloc:
+        return urlunsplit((parsed.scheme, parsed.netloc, _OPENROUTER_KEY_PATH, "", ""))
+    return f"{_OPENROUTER_BASE_URL}/v1/key"
+
+
 def _join_api_endpoint(base_url, api_path_prefix, path):
     """Mirror of the gateway's ``config.JoinEndpoint``.
 
@@ -504,7 +527,26 @@ class AgentccProviderCredentialViewSet(
             throttles = [*throttles, ProviderTestOrgThrottle()]
         return throttles
 
+    @staticmethod
+    def _request_saved_models_only(request) -> bool:
+        if request is None:
+            return False
+        try:
+            data = request.data
+        except Exception:  # noqa: BLE001 - malformed body is handled in the action
+            return False
+        return isinstance(data, Mapping) and data.get("saved_models_only") is True
+
+    def _is_saved_models_only_fetch(self) -> bool:
+        if self.action != "fetch_models":
+            return False
+        return self._request_saved_models_only(getattr(self, "request", None))
+
     def get_permissions(self):
+        # Reading stored models (saved_models_only=True) makes no outbound call
+        # and writes nothing; it follows the same read scope as list/retrieve.
+        if self._is_saved_models_only_fetch():
+            return [IsAuthenticated()]
         # Every change needs the organization role
         # GatewaySettingsWritePermissionMixin asks for, checked first; these
         # writes also need an organization Owner or Admin. Support sessions
@@ -877,6 +919,7 @@ class AgentccProviderCredentialViewSet(
         api_path_prefix = None
         cred = None
         saved_models = []
+        organization = None
 
         if provider_name:
             organization = getattr(request, "organization", None)
@@ -888,31 +931,9 @@ class AgentccProviderCredentialViewSet(
             # none were saved.
             cred = self.get_queryset().filter(provider_name=provider_name).first()
             if cred:
-                try:
-                    decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
-                except (TypeError, ValueError) as e:
-                    # What decrypt raises for a missing or wrong key, a token
-                    # it cannot read, or text that is not JSON.
-                    logger.warning(
-                        "provider_credential_decrypt_failed",
-                        provider_name=provider_name,
-                        organization_id=str(organization.id),
-                        **error_log_fields(e),
-                    )
-                    return self._gm.bad_request(
-                        "Saved provider credential could not be decrypted. "
-                        "Rotate the credential or check the encryption configuration."
-                    )
-                # A row an older save left its key in extra_config for is
-                # listed with the key the config push sends for it.
-                fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
-                api_key = decrypted.get("api_key") or fallback.get("api_key", "")
-                base_url = cred.base_url.rstrip("/") if cred.base_url else ""
-                api_format = cred.api_format
-                api_path_prefix = stated_api_path_prefix(cred.extra_config)
                 saved_models = list(cred.models_list or [])
 
-        if request.data.get("saved_models_only"):
+        if self._request_saved_models_only(request):
             if cred is None:
                 msg = (
                     f"No saved credential found for provider '{provider_name}'."
@@ -921,6 +942,32 @@ class AgentccProviderCredentialViewSet(
                 )
                 return self._gm.bad_request(msg)
             return self._gm.success_response({"models": saved_models})
+
+        if cred:
+            try:
+                decrypted = CredentialManager.decrypt(cred.encrypted_credentials)
+            except (TypeError, ValueError) as e:
+                # What decrypt raises for a missing or wrong key, a token
+                # it cannot read, or text that is not JSON.
+                logger.warning(
+                    "provider_credential_decrypt_failed",
+                    provider_name=provider_name,
+                    organization_id=str(organization.id)
+                    if organization is not None
+                    else "",
+                    **error_log_fields(e),
+                )
+                return self._gm.bad_request(
+                    "Saved provider credential could not be decrypted. "
+                    "Rotate the credential or check the encryption configuration."
+                )
+            # A row an older save left its key in extra_config for is
+            # listed with the key the config push sends for it.
+            fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
+            api_key = decrypted.get("api_key") or fallback.get("api_key", "")
+            base_url = cred.base_url.rstrip("/") if cred.base_url else ""
+            api_format = cred.api_format
+            api_path_prefix = stated_api_path_prefix(cred.extra_config)
 
         requested_base_url = (request.data.get("base_url") or "").rstrip("/")
         requested_format = request.data.get("api_format")
@@ -1115,14 +1162,22 @@ class AgentccProviderCredentialViewSet(
         if isinstance(api_key, str) and _malformed_key(api_key):
             return self._gm.bad_request(_MALFORMED_SAVED_KEY)
         try:
-            self._fetch_models_from_provider(
-                cred.provider_name,
-                base_url,
-                api_key,
-                api_format,
-                api_path_prefix,
-                refuse_redirects=True,
-            )
+            if _is_openrouter_provider(cred.provider_name, base_url):
+                self._probe_openrouter_key(
+                    base_url,
+                    api_key,
+                    api_path_prefix,
+                    refuse_redirects=True,
+                )
+            else:
+                self._fetch_models_from_provider(
+                    cred.provider_name,
+                    base_url,
+                    api_key,
+                    api_format,
+                    api_path_prefix,
+                    refuse_redirects=True,
+                )
             return outcome("connected", "Connected.")
         except InvalidProviderCredentialContext:
             return self._gm.custom_error_response(
@@ -1146,6 +1201,42 @@ class AgentccProviderCredentialViewSet(
             RuntimeError,
         ) as e:
             return outcome(*_provider_test_error_outcome(e))
+
+    def _probe_openrouter_key(
+        self,
+        base_url: str,
+        api_key: str,
+        api_path_prefix: str | None = None,
+        *,
+        refuse_redirects: bool = True,
+    ) -> None:
+        """Verify an OpenRouter key against /api/v1/key instead of public /models."""
+        _validate_header_api_key(api_key)
+        timeout = (3.05, 15)
+        if base_url:
+            allow_private = private_provider_urls_allowed()
+            ensure_public_http_url(
+                base_url,
+                PROVIDER_URL_ERROR,
+                allow_private=allow_private,
+                private_message=PROVIDER_PRIVATE_URL_ERROR,
+            )
+            http_get = build_ssrf_safe_session(
+                _BLOCKED_CONNECTION_ERROR, allow_private=allow_private
+            ).get
+        else:
+            http_get = http_requests.get
+
+        url = _openrouter_key_url(base_url, api_path_prefix)
+        response = http_get(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=timeout,
+            allow_redirects=not refuse_redirects,
+        )
+        if refuse_redirects:
+            _refuse_provider_redirect(response)
+        response.raise_for_status()
 
     def _fetch_models_from_provider(
         self,

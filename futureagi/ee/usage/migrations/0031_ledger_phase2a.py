@@ -8,6 +8,26 @@ import django.utils.timezone
 from django.conf import settings
 from django.db import migrations, models
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["not_null"],
+    "tables": [
+        "postgres:usage_managedcreditaccount",
+        "postgres:usage_managedcreditentry",
+    ],
+    "mitigation": (
+        "0030 creates both tables and no stable release up to v1.67.0 ships it or "
+        "any code that uses them, so a stable upgrade applies 0030 and 0031 "
+        "together on empty tables: the NOT NULL columns, checks and indexes have "
+        "no rows to rewrite or validate, and no earlier release writes here "
+        "during a rollout or after a rollback. An install already on an unreleased "
+        "build with 0030 gets constant defaults for existing rows."
+    ),
+    "reviewer": "KarthikAvinashFI",
+    "review": "https://github.com/future-agi/future-agi/pull/11451#discussion_r4937500768",
+    "large_volume_rehearsal": True,
+}
+
 
 class Migration(migrations.Migration):
     dependencies = [

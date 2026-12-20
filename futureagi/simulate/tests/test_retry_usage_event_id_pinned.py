@@ -100,5 +100,17 @@ async def test_a_call_cost_event_id_is_pinned():
             DeductCostInput(call_id=CALL_ID, org_id=ORG_ID, cost=0)
         )
 
-    (event,) = events
+    from ee.usage.schemas.event_types import BillingEventType
+    from simulate.services.voice_billing import is_voice_per_minute_retired
+
+    voice_events = [e for e in events if e.event_type == BillingEventType.VOICE_CALL]
+    model_events = [e for e in events if e.event_type == "rl_environment_model_micros"]
+    (event,) = voice_events
     assert event.event_id == "3f63df98-88e4-5457-91ad-c39f64a5355f"
+    if is_voice_per_minute_retired(ORG_ID):
+        (model_event,) = model_events
+        assert model_event.event_id == "74cce240-53b1-5b4a-a222-b70c059d21ed"
+        assert len(events) == 2
+    else:
+        assert model_events == []
+        assert len(events) == 1

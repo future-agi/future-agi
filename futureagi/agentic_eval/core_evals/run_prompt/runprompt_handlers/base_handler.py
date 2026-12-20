@@ -88,6 +88,12 @@ class ModelHandlerContext:
 
     # Whether api_key is the organization's key saved under AI Providers
     uses_saved_provider_key: bool = False
+    # Whether api_key came from AI Gateway > Providers (BYOK)
+    uses_gateway_provider_key: bool = False
+    # Platform metadata forwarded to AI Gateway request logs
+    dataset_id: str | None = None
+    run_id: str | None = None
+    source: str | None = None
 
     @classmethod
     def from_run_prompt(
@@ -144,6 +150,31 @@ class ModelHandlerContext:
             thinking_budget=getattr(run_prompt_instance, "thinking_budget", None),
             show_reasoning_process=getattr(
                 run_prompt_instance, "show_reasoning_process", None
+            ),
+            dataset_id=getattr(run_prompt_instance, "dataset_id", None)
+            or (
+                run_prompt_instance.run_prompt_config.get("dataset_id")
+                if isinstance(
+                    getattr(run_prompt_instance, "run_prompt_config", None), dict
+                )
+                else None
+            ),
+            run_id=getattr(run_prompt_instance, "run_id", None)
+            or (
+                run_prompt_instance.run_prompt_config.get("run_id")
+                or run_prompt_instance.run_prompt_config.get("experiment_id")
+                if isinstance(
+                    getattr(run_prompt_instance, "run_prompt_config", None), dict
+                )
+                else None
+            ),
+            source=getattr(run_prompt_instance, "source", None)
+            or (
+                run_prompt_instance.run_prompt_config.get("source")
+                if isinstance(
+                    getattr(run_prompt_instance, "run_prompt_config", None), dict
+                )
+                else None
             ),
         )
 

@@ -39,9 +39,11 @@ from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.services.call_provider import call_agent_provider_expression
 from simulate.services.harness_scenarios import level_label
 from simulate.services.run_reliability_v3 import (
+    rollup_trial_outcome,
     scenario_ref,
     scenario_rollup,
     scenario_trials,
+    stopped_skip_expression,
     trial_number,
 )
 from simulate.services.run_results_v3 import (
@@ -69,12 +71,15 @@ from simulate.services.run_results_v3_queries import (
 )
 from simulate.services.run_results_v3_scan import scan_call_values
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_FAILED,
     HARNESS_PASSED,
+    WITHHELD_UNMEASURED_HARNESS_STATUSES,
     LiveEvals,
     live_eval_specs,
     live_eval_specs_by_run_test,
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_values
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +97,7 @@ CALL_VALUE_FIELDS = (
     *dict.fromkeys(GROUP_FIELDS.values()),
     "result_failure_domain",
     "result_environment_error",
+    "result_stopped_skip",
     "result_persona_name",
     "result_scenario_name",
     "result_situation",
@@ -101,16 +107,19 @@ CALL_VALUE_FIELDS = (
     "result_actors",
     "surface_measurement_status",
     "result_harness_passed",
+    "result_harness_failed",
+    "result_verdict_withheld",
+    "result_withheld_unmeasured",
     "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v12"
-GRADING_RULES_VERSION = "v5"
+ROWS_SHAPE = "calls:v15"
+GRADING_RULES_VERSION = "v6"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
-RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
+RUN_VERDICTS_SHAPE = f"run-verdicts:v4:{GRADING_RULES_VERSION}"
 TRIALS_SHAPE = f"trials:v2:{GRADING_RULES_VERSION}"
-# scenarios v4: a trial that never finished in an ended run is not scored.
-SCENARIOS_SHAPE = f"scenarios:v5:{GRADING_RULES_VERSION}"
+# scenarios v6: non-hosted-environment errors count as failed in scenario rollups.
+SCENARIOS_SHAPE = f"scenarios:v7:{GRADING_RULES_VERSION}"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -309,6 +318,7 @@ def _call_values(
             "call_metadata", "hosted_harness_receipt", "failure", "domain"
         ),
         result_environment_error=F("result_environment_error"),
+        result_stopped_skip=stopped_skip_expression(),
         # Twin: the same fields in run_results_v3_scan; change both.
         result_scenario_ref=scenario_ref(),
         result_trial_index=KT("call_metadata__harness_trial_index"),
@@ -317,7 +327,40 @@ def _call_values(
         ),
         result_harness_passed=Case(
             When(
+                **{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True},
+                then=Value(False),
+            ),
+            When(
                 call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_harness_failed=Case(
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_verdict_withheld=Case(
+            When(
+                **{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True},
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_withheld_unmeasured=Case(
+            When(
+                **{
+                    f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True,
+                    "call_metadata__harness_outcome_status__in": list(
+                        WITHHELD_UNMEASURED_HARNESS_STATUSES
+                    ),
+                },
                 then=Value(True),
             ),
             default=Value(False),
@@ -1222,6 +1265,16 @@ def scenario_page(
                         for row in rows
                     ),
                     ended=ended,
+                    rollup_outcomes=[
+                        rollup_trial_outcome(
+                            row["result_outcome"],
+                            environment_error=bool(row.get("result_environment_error")),
+                            stopped_skip=bool(row.get("result_stopped_skip")),
+                        )
+                        for row in sorted(
+                            rows, key=lambda r: trial_number(r["result_trial_index"])
+                        )
+                    ],
                 ),
                 "metrics": {
                     name: _average([row[field] for row in rows])

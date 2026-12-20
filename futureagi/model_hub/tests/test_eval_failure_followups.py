@@ -26,6 +26,13 @@ from tfc.utils.general_methods import GeneralMethods
 MARKER = "synthetic-judge-reply-marker-91b7c3"
 
 
+def _skip_connection_cleanup(monkeypatch, module) -> None:
+    """These tests use no database. The production code calls
+    close_old_connections(), which reaches pytest-django's blocker as soon as
+    an earlier test on the same worker has left a connection open."""
+    monkeypatch.setattr(module, "close_old_connections", lambda: None)
+
+
 def _marked_error() -> RuntimeError:
     return RuntimeError(f"provider raw reply: {MARKER}")
 
@@ -103,7 +110,10 @@ def test_sdk_crafted_refusal_code_without_enterprise_class_gets_fixed_reason():
 def test_async_evaluation_activity_hides_marker_in_row_result_and_logs(monkeypatch):
     from model_hub.models.evaluation import Evaluation, StatusChoices
     from sdk.utils import evaluations as sdk_evals
+    from tfc.temporal.evaluations import activities
+    from tfc.temporal.evaluations import activities as eval_activities
 
+    _skip_connection_cleanup(monkeypatch, activities)
     eval_id = str(uuid.uuid4())
     fake_eval = SimpleNamespace(
         id=eval_id,
@@ -120,6 +130,7 @@ def test_async_evaluation_activity_hides_marker_in_row_result_and_logs(monkeypat
         save=MagicMock(),
     )
 
+    monkeypatch.setattr(eval_activities, "close_old_connections", lambda: None)
     monkeypatch.setattr(
         Evaluation.objects,
         "select_related",
@@ -149,6 +160,8 @@ def test_xl_run_simulate_evaluations_sanitizes_outer_exception(monkeypatch):
     from simulate.temporal.activities import xl
     from simulate.temporal.types.activities import RunSimulateEvaluationsInput
 
+    _skip_connection_cleanup(monkeypatch, xl)
+
     class _FakeHeartbeater:
         def __init__(self, **_kwargs):
             self.details = None
@@ -161,11 +174,8 @@ def test_xl_run_simulate_evaluations_sanitizes_outer_exception(monkeypatch):
 
     monkeypatch.setattr("tfc.temporal.common.heartbeat.Heartbeater", _FakeHeartbeater)
     monkeypatch.setattr(xl.activity, "is_cancelled", lambda: False)
-    monkeypatch.setattr(
-        xl.CallExecution.objects,
-        "select_related",
-        MagicMock(side_effect=_marked_error()),
-    )
+    select_related = MagicMock(side_effect=_marked_error())
+    monkeypatch.setattr(xl.CallExecution.objects, "select_related", select_related)
 
     with capture_logs() as logs:
         output = asyncio.run(
@@ -181,11 +191,15 @@ def test_xl_run_simulate_evaluations_sanitizes_outer_exception(monkeypatch):
     ]
     assert failed["error_type"] == "RuntimeError"
     assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    # The marked error came from the call, not from an earlier step.
+    select_related.assert_called_once()
     _assert_marker_absent(logs, output)
 
 
 def test_xl_run_evaluations_standalone_sanitizes_outer_exception(monkeypatch):
     from simulate.temporal.activities import xl
+
+    _skip_connection_cleanup(monkeypatch, xl)
 
     call_execution = SimpleNamespace(
         id=uuid.uuid4(),
@@ -198,6 +212,8 @@ def test_xl_run_evaluations_standalone_sanitizes_outer_exception(monkeypatch):
     with capture_logs() as logs:
         xl._run_evaluations_standalone(call_execution)
 
+    # The marked error came from the call, not from an earlier step.
+    call_execution.refresh_from_db.assert_called_once()
     [failed] = [
         e for e in logs if e.get("event") == "simulate_evaluations_standalone_failed"
     ]
@@ -209,6 +225,8 @@ def test_xl_run_evaluations_standalone_sanitizes_outer_exception(monkeypatch):
 def test_xl_run_tool_call_evaluation_sanitizes_outer_exception(monkeypatch):
     from simulate.temporal.activities import xl
     from simulate.temporal.types.activities import RunToolCallEvaluationInput
+
+    _skip_connection_cleanup(monkeypatch, xl)
 
     class _FakeHeartbeater:
         def __init__(self, **_kwargs):
@@ -222,11 +240,8 @@ def test_xl_run_tool_call_evaluation_sanitizes_outer_exception(monkeypatch):
 
     monkeypatch.setattr("tfc.temporal.common.heartbeat.Heartbeater", _FakeHeartbeater)
     monkeypatch.setattr(xl.activity, "is_cancelled", lambda: False)
-    monkeypatch.setattr(
-        xl.CallExecution.objects,
-        "select_related",
-        MagicMock(side_effect=_marked_error()),
-    )
+    select_related = MagicMock(side_effect=_marked_error())
+    monkeypatch.setattr(xl.CallExecution.objects, "select_related", select_related)
 
     with capture_logs() as logs:
         output = asyncio.run(
@@ -244,6 +259,8 @@ def test_xl_run_tool_call_evaluation_sanitizes_outer_exception(monkeypatch):
     ]
     assert failed["error_type"] == "RuntimeError"
     assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    # The marked error came from the call, not from an earlier step.
+    select_related.assert_called_once()
     _assert_marker_absent(logs, output)
 
 
@@ -574,6 +591,7 @@ def test_eval_runner_cell_upsert_sanitizes_logs(monkeypatch):
 def test_user_evaluation_task_handlers_sanitize_logs(monkeypatch):
     from model_hub.tasks import user_evaluation
 
+    _skip_connection_cleanup(monkeypatch, user_evaluation)
     metric = SimpleNamespace(
         id=uuid.uuid4(),
         source_id=uuid.uuid4(),
@@ -592,6 +610,7 @@ def test_user_evaluation_task_handlers_sanitize_logs(monkeypatch):
         _get_all_column_ids_being_used=lambda: [],
         experiment=SimpleNamespace(id=uuid.uuid4()),
     )
+    monkeypatch.setattr(user_evaluation, "close_old_connections", lambda: None)
     monkeypatch.setattr(
         user_evaluation.evaluation_tracker,
         "is_running",

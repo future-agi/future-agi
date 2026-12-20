@@ -28,7 +28,7 @@ def scope(request, *, lock=False):
     if lock:
         # A stable row also serializes creation into a currently empty folder tree.
         get_object_or_404(
-            Workspace.no_workspace_objects.select_for_update(),
+            Workspace.no_workspace_objects.select_for_update(no_key=True),
             pk=workspace.pk,
             organization=organization,
             is_active=True,

@@ -57,7 +57,8 @@ class SchemaReadinessChecker:
 
     def has_no_migrations_table(self) -> bool:
         """Return True only when the latest check saw a fresh unmigrated DB."""
-        return self._state is SchemaState.PENDING and not self._has_migrations_table
+        with self._lock:
+            return self._state is SchemaState.PENDING and not self._has_migrations_table
 
     def _read_state(self) -> SchemaState:
         connection = connections[DEFAULT_DB_ALIAS]

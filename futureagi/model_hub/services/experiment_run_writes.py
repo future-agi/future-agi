@@ -8,7 +8,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 from django.db import transaction
@@ -109,6 +109,108 @@ def _uuid(value: UUID | str) -> str:
         raise RunWriteError("identifier must be a valid UUID") from exc
 
 
+class ExampleLookup(TypedDict):
+    by_example_id: dict[str, str]
+    by_legacy_row_id: dict[str, str]
+    by_external_id: dict[str, str]
+    ordered_example_ids: list[str]
+
+
+def build_example_lookup(dataset_version_id: UUID | str) -> ExampleLookup:
+    """Build a deterministic lookup of active examples within one dataset version."""
+    rows = list(
+        DatasetVersionItem.no_workspace_objects.filter(
+            dataset_version_id=UUID(_uuid(dataset_version_id)),
+            deleted=False,
+        )
+        .select_related("legacy_row")
+        .order_by("legacy_row__order", "created_at", "id")
+        .values_list("example_id", "legacy_row_id", "external_id")
+    )
+    by_example_id: dict[str, str] = {}
+    by_legacy_row_id: dict[str, str] = {}
+    by_external_id: dict[str, str] = {}
+    ordered_example_ids: list[str] = []
+    for example_id, legacy_row_id, external_id in rows:
+        canonical = str(example_id)
+        by_example_id[canonical] = canonical
+        ordered_example_ids.append(canonical)
+        if legacy_row_id is not None:
+            by_legacy_row_id[str(legacy_row_id)] = canonical
+        if isinstance(external_id, str) and external_id.strip():
+            by_external_id[external_id.strip()] = canonical
+    return {
+        "by_example_id": by_example_id,
+        "by_legacy_row_id": by_legacy_row_id,
+        "by_external_id": by_external_id,
+        "ordered_example_ids": ordered_example_ids,
+    }
+
+
+def resolve_example_id(
+    value: UUID | str | int | None,
+    *,
+    dataset_version_id: UUID | str | None = None,
+    lookup: ExampleLookup | None = None,
+) -> str:
+    """Resolve a UUID, legacy row UUID, external_id, or 1-based row number to a canonical example UUID."""
+    if isinstance(value, UUID):
+        canonical = str(value)
+        if lookup is not None and canonical not in lookup["by_example_id"]:
+            return lookup["by_legacy_row_id"].get(canonical, canonical)
+        return canonical
+    if isinstance(value, bool) or value is None:
+        raise RunWriteError(
+            "identifier must be a valid UUID, external_id, or positive row number"
+        )
+    if isinstance(value, int):
+        if value < 1:
+            raise RunWriteError("numbered row identity must be a positive integer")
+        token = str(value)
+    elif isinstance(value, str):
+        token = value.strip()
+        if not token:
+            raise RunWriteError(
+                "identifier must be a non-empty UUID, external_id, or positive row number"
+            )
+        parsed_uuid: str | None
+        try:
+            parsed_uuid = str(UUID(token))
+        except (TypeError, ValueError, AttributeError):
+            parsed_uuid = None
+        if parsed_uuid is not None:
+            if lookup is not None and parsed_uuid not in lookup["by_example_id"]:
+                return lookup["by_legacy_row_id"].get(parsed_uuid, parsed_uuid)
+            return parsed_uuid
+    else:
+        raise RunWriteError("identifier must be a valid UUID")
+
+    resolved_lookup = lookup
+    if resolved_lookup is None and dataset_version_id is not None:
+        resolved_lookup = build_example_lookup(dataset_version_id)
+    if resolved_lookup is None:
+        raise RunWriteError("identifier must be a valid UUID")
+
+    if token in resolved_lookup["by_external_id"]:
+        return resolved_lookup["by_external_id"][token]
+
+    if token.isascii() and token.isdigit():
+        index = int(token)
+        if index >= 1 and str(index) == token:
+            ordered = resolved_lookup["ordered_example_ids"]
+            if 1 <= index <= len(ordered):
+                return ordered[index - 1]
+            raise RunWriteError(
+                f"numbered row identity {token!r} is out of range for dataset version "
+                f"({len(ordered)} items)"
+            )
+
+    raise RunWriteError(
+        f"identifier {token!r} must be a valid UUID, external_id, or 1-based row number "
+        "in this dataset version"
+    )
+
+
 def _receipt(value: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise RunWriteError("receipt_key must be a non-empty string")
@@ -174,22 +276,31 @@ def _save_run(run: ExperimentRun, fields: Sequence[str]) -> ExperimentRun:
 
 
 def _identities(
-    values: Iterable[tuple[UUID | str, int] | Mapping[str, Any]] | None,
+    values: Iterable[tuple[UUID | str | int, int] | Mapping[str, Any]] | None,
+    *,
+    dataset_version_id: UUID | str | None = None,
 ) -> list[dict[str, Any]]:
     if values is None:
         raise RunWriteError("expected item identities")
+    lookup = (
+        build_example_lookup(dataset_version_id)
+        if dataset_version_id is not None
+        else None
+    )
     result: dict[tuple[str, int], dict[str, Any]] = {}
     count = 0
     for value in values:
         count += 1
         if isinstance(value, Mapping):
-            example_id, trial = value.get("example_id"), value.get("trial_number", 1)
+            example_id = value.get("example_id", value.get("row_id"))
+            trial = value.get("trial_number", 1)
         else:
             try:
                 example_id, trial = value
             except (TypeError, ValueError) as exc:
                 raise RunWriteError("expected item identities") from exc
-        identity = (_uuid(example_id), trial)
+        resolved_id = resolve_example_id(example_id, lookup=lookup)
+        identity = (resolved_id, trial)
         if type(trial) is not int or trial < 1 or identity in result:
             raise RunWriteError(
                 "item identities must have unique positive trial numbers"
@@ -273,14 +384,18 @@ def pin_run_plan(
     *,
     run_id: UUID | str,
     organization_id: UUID | str,
-    expected_items: Iterable[tuple[UUID | str, int] | Mapping[str, Any]],
+    expected_items: Iterable[tuple[UUID | str | int, int] | Mapping[str, Any]],
     workspace_id: UUID | str | None = None,
 ) -> ExperimentRun:
     """Pin the exact active example/trial set required for finalization."""
-    plan_items = _identities(expected_items)
-    if not plan_items:
-        raise RunWriteError("run plan must contain at least one item")
+    if expected_items is None:
+        raise RunWriteError("expected item identities")
     with _run(run_id, organization_id, workspace_id) as run:
+        plan_items = _identities(
+            expected_items, dataset_version_id=run.dataset_version_id
+        )
+        if not plan_items:
+            raise RunWriteError("run plan must contain at least one item")
         ids = [item["example_id"] for item in plan_items]
         available = {
             str(value)
@@ -311,7 +426,7 @@ def pin_run_plan(
 def claim_run_item(
     *,
     run_id: UUID | str,
-    example_id: UUID | str,
+    example_id: UUID | str | int,
     trial_number: int = 1,
     receipt_key: str,
     organization_id: UUID | str,
@@ -323,11 +438,13 @@ def claim_run_item(
     carried=True is for results copied from an earlier run while the new run is
     still being admitted: the item may be claimed before the run executes.
     """
-    example_id = _uuid(example_id)
     if type(trial_number) is not int or trial_number < 1:
         raise RunWriteError("trial_number must be a positive integer")
     receipt_key = _receipt(receipt_key)
     with _run(run_id, organization_id, workspace_id) as run:
+        example_id = resolve_example_id(
+            example_id, dataset_version_id=run.dataset_version_id
+        )
         if not carried:
             from model_hub.services.experiment_spend_cap import SpendCapReached
             from model_hub.services.experiment_submit import (

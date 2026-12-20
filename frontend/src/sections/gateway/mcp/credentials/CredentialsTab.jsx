@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
@@ -82,32 +83,34 @@ TimeCell.propTypes = { value: PropTypes.string };
 function ActionsCell({ data, context }) {
   if (data.kind === "oauth") {
     const personal = data.scope === "user";
-    // The pinned column is narrow: the button reads "Manage", its name says
+    const blocked = !personal && !context.canEdit;
+    // The pinned column is narrow: the link reads "Manage", its name says
     // whose account.
     return (
-      <Button
-        component="a"
-        size="small"
+      <Link
+        underline="always"
+        typography="s1"
         aria-label={personal ? "Manage your account" : "Manage shared account"}
         href={personal
           ? `${paths.dashboard.gateway.integrations}?connect=${encodeURIComponent(data.server_id)}`
           : paths.dashboard.gateway.integrations}
-        disabled={!personal && !context.canEdit}
+        aria-disabled={blocked || undefined}
         onClick={(event) => event.stopPropagation()}
+        sx={blocked ? { pointerEvents: "none", color: "text.disabled" } : undefined}
       >
         Manage
-      </Button>
+      </Link>
     );
   }
   if (data.status !== "active") return null;
   return (
     <Box
-      sx={{ display: "flex", gap: 0.5, height: "100%", alignItems: "center" }}
+      sx={{ display: "flex", gap: 1, height: "100%", alignItems: "center" }}
     >
       {["bearer", "api_key"].includes(data.kind) && (
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           disabled={!context.canEdit || context.writeHeld}
           onClick={(event) => {
             event.stopPropagation();
@@ -119,7 +122,7 @@ function ActionsCell({ data, context }) {
       )}
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled={!context.canEdit || context.writeHeld}
         color="error"
         onClick={(event) => {

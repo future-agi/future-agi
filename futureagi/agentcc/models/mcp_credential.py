@@ -95,6 +95,8 @@ class AgentccMCPCredential(EncryptedAtRestModel):
     class Scope(models.TextChoices):
         SHARED = "shared"
         USER = "user"
+        # An app's own end user (hosted connect); never a Future AGI person.
+        END_USER = "end_user"
 
     class Kind(models.TextChoices):
         BEARER = "bearer"
@@ -122,6 +124,14 @@ class AgentccMCPCredential(EncryptedAtRestModel):
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="agentcc_mcp_credentials",
+        null=True,
+        blank=True,
+    )
+    # Set exactly when scope is "end_user"; ``user`` stays NULL then.
+    end_user = models.ForeignKey(
+        "prism.AgentccEndUser",
+        on_delete=models.CASCADE,
+        related_name="credentials",
         null=True,
         blank=True,
     )
@@ -208,6 +218,7 @@ class AgentccMCPCredential(EncryptedAtRestModel):
                     "server_id",
                     "scope",
                     "user",
+                    "end_user",
                     "account_label",
                 ],
                 condition=models.Q(status="active"),
@@ -216,8 +227,11 @@ class AgentccMCPCredential(EncryptedAtRestModel):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(scope="shared", user__isnull=True)
-                    | models.Q(scope="user", user__isnull=False)
+                    models.Q(scope="shared", user__isnull=True, end_user__isnull=True)
+                    | models.Q(scope="user", user__isnull=False, end_user__isnull=True)
+                    | models.Q(
+                        scope="end_user", user__isnull=True, end_user__isnull=False
+                    )
                 ),
                 name="agentcc_mcp_credential_user_scope",
             ),

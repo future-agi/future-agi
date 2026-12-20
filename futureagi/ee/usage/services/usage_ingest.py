@@ -41,13 +41,20 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from tfc.logging.sentry import capture_message
+
+if TYPE_CHECKING:
+    from accounts.models.organization import Organization
+    from ee.usage.models.billing_ledger import (
+        LedgerCredentialBinding,
+        LedgerServiceCredential,
+    )
 
 logger = structlog.get_logger(__name__)
 
@@ -145,10 +152,14 @@ def create_service_credential(
     systems: list[str],
     products: list[str],
     bindings: list[tuple[Any, str | None]],
+    auto_bind_orgs: bool = False,
 ) -> tuple[Any, str]:
     """Create a credential; returns it and its token (shown once, never stored).
 
     ``bindings`` is ``[(org, workspace_id or None), ...]``.
+    Set ``auto_bind_orgs=True`` only for platform-level service credentials
+    (never ``ee_daemon``) that should bind newly provisioned or funded
+    organizations automatically.
     """
     import secrets
 
@@ -157,19 +168,88 @@ def create_service_credential(
         LedgerServiceCredential,
     )
 
+    systems_list = list(systems)
+    if auto_bind_orgs and "ee_daemon" in systems_list:
+        raise ValueError(
+            "ee_daemon credentials require explicit per-workspace bindings and "
+            "cannot enable auto_bind_orgs."
+        )
+
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     with transaction.atomic():
         credential = LedgerServiceCredential.objects.create(
             name=name,
             token_sha256=token_sha256(token),
-            systems=list(systems),
+            systems=systems_list,
             products=list(products),
+            auto_bind_orgs=bool(auto_bind_orgs),
         )
         for org, workspace_id in bindings:
             LedgerCredentialBinding.objects.create(
                 credential=credential, organization=org, workspace_id=workspace_id
             )
     return credential, token
+
+
+def bind_service_credential_to_org(
+    credential: LedgerServiceCredential,
+    org: Organization,
+    *,
+    workspace_id: str | uuid.UUID | None = None,
+) -> tuple[LedgerCredentialBinding, bool]:
+    """Idempotently bind ``credential`` to ``org`` (optionally scoped to a workspace).
+
+    Uses an explicit ``workspace_id__isnull=True`` lookup for org-wide bindings
+    because PostgreSQL treats NULLs as distinct in standard unique constraints.
+    """
+    from ee.usage.models.billing_ledger import LedgerCredentialBinding
+
+    with transaction.atomic():
+        if workspace_id is None:
+            existing = LedgerCredentialBinding.objects.filter(
+                credential=credential,
+                organization=org,
+                workspace_id__isnull=True,
+            ).first()
+            if existing is not None:
+                return existing, False
+            return (
+                LedgerCredentialBinding.objects.create(
+                    credential=credential,
+                    organization=org,
+                    workspace_id=None,
+                ),
+                True,
+            )
+        return LedgerCredentialBinding.objects.get_or_create(
+            credential=credential,
+            organization=org,
+            workspace_id=workspace_id,
+        )
+
+
+def bind_organization_to_auto_bind_credentials(org: Organization | None) -> int:
+    """Bind ``org`` org-wide to every enabled platform ``auto_bind_orgs`` credential.
+
+    Skips disabled credentials and any credential whose ``systems`` includes
+    ``ee_daemon`` (which requires explicit per-workspace bindings). Returns the
+    number of newly created bindings.
+    """
+    if org is None:
+        return 0
+    from ee.usage.models.billing_ledger import LedgerServiceCredential
+
+    credentials = list(
+        LedgerServiceCredential.objects.filter(enabled=True, auto_bind_orgs=True)
+    )
+    created_count = 0
+    for credential in credentials:
+        if "ee_daemon" in (credential.systems or []):
+            continue
+        _, created = bind_service_credential_to_org(credential, org, workspace_id=None)
+        if created:
+            created_count += 1
+    return created_count
 
 
 def authenticate(token: str) -> Any:

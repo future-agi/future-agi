@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -313,6 +313,7 @@ export default function ScenariosStep({
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
   const { canEdit } = useSimulationAccess();
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const lockedRepeats =
     benchmarkLocked && env?.benchmarkRelease?.repeats > 0
@@ -446,6 +447,7 @@ export default function ScenariosStep({
   // Hidden groups — click-to-hide directly on the group header. IDs are
   // dimension-specific, so switching the axis clears the hidden set.
   const [hiddenGroupIds, setHiddenGroupIds] = useState([]);
+  const groupTotals = useRef({ key: null, totals: {} });
   const setGroupBy = (next) => {
     setGroupByRaw(next);
     setHiddenGroupIds([]);
@@ -672,7 +674,9 @@ export default function ScenariosStep({
   };
 
   // Only versioned environments carry lifecycle counts; unversioned ones show no line and no State filter.
-  const countsText = countsLine(pageData.proofCounts);
+  const countsText = isBenchmark
+    ? "Graded by the benchmark"
+    : countsLine(pageData.proofCounts);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
@@ -685,6 +689,24 @@ export default function ScenariosStep({
       (pageData.proofCounts.not_proved ?? 0)
     : 0;
   const hiddenCount = hiddenGroupIds.length;
+  // Each group's total from every page seen for this list, so a hidden group
+  // still counts on a page where none of its rows land.
+  const totalsKey = JSON.stringify([debouncedQuery, listFilters, groupBy]);
+  if (groupTotals.current.key !== totalsKey)
+    groupTotals.current = { key: totalsKey, totals: {} };
+  if (!pageData.loading && !pageData.switching)
+    (pageData.pageGroups || []).forEach((group) => {
+      groupTotals.current.totals[group.id] = group.totalInGroup ?? 0;
+    });
+  // shortcut: a row in several hidden list-field groups (sub-goals, tags) is subtracted once per group; exact needs a server count.
+  const shownAfterHiding = Math.max(
+    0,
+    (pageData.total ?? 0) -
+      hiddenGroupIds.reduce(
+        (sum, id) => sum + (groupTotals.current.totals[id] ?? 0),
+        0,
+      ),
+  );
   const hasSearchOrFilters = query.length > 0 || filterCount > 0;
   const showingArchived = filters[STATE_FIELD]?.[0] === ARCHIVED_LABEL;
   const toggleArchived = () => {
@@ -1233,14 +1255,23 @@ export default function ScenariosStep({
     });
   };
 
+  const pickLiveSuiteScenarioKey = (row) => {
+    const key = runnableScenarioKey(row);
+    if (!key || row?.draft_change === "dropped" || isArchived(row)) {
+      return null;
+    }
+    return key;
+  };
+
   const handleCreateSuiteFromBar = async (suiteName) => {
     if (!env?.id) return;
     let scenarioKeys = [];
+    const fromSelectionOrFilter = sel.count > 0 || hasSearchOrFilters;
     if (sel.count > 0) {
       try {
-        scenarioKeys = (await resolveSelection(runnableScenarioKey)).filter(
-          Boolean,
-        );
+        scenarioKeys = (
+          await resolveSelection(pickLiveSuiteScenarioKey)
+        ).filter(Boolean);
       } catch {
         enqueueSnackbar("Couldn't read selected scenarios. Try again", {
           variant: "error",
@@ -1254,7 +1285,7 @@ export default function ScenariosStep({
             search: debouncedQuery,
             filters: listFilters,
             mode: "all",
-            pick: runnableScenarioKey,
+            pick: pickLiveSuiteScenarioKey,
           })
         ).filter(Boolean);
       } catch {
@@ -1263,6 +1294,13 @@ export default function ScenariosStep({
         });
         return;
       }
+    }
+    if (fromSelectionOrFilter && scenarioKeys.length === 0) {
+      enqueueSnackbar(
+        "Only saved, non-archived scenarios can be added to a suite.",
+        { variant: "info" },
+      );
+      return;
     }
     createNamedSuite.mutate(
       { name: suiteName, scenario_keys: scenarioKeys },
@@ -1595,7 +1633,7 @@ export default function ScenariosStep({
                 severity="error"
                 sx={{ mb: 2, flexShrink: 0 }}
                 action={
-                  <Button color="inherit" size="small" onClick={retryLoad}>
+                  <Button variant="outlined" color="inherit" size="small" onClick={retryLoad}>
                     Retry
                   </Button>
                 }
@@ -1899,14 +1937,22 @@ export default function ScenariosStep({
               onToggleArchived={toggleArchived}
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
-              onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+              onFilterNotProved={
+                hasStates && !isBenchmark ? handleFilterNotProved : undefined
+              }
               showValidateControls={Boolean(
-                versioningEnabled && !rowsLocked && env?.id && pageData.proofCounts,
+                !isBenchmark &&
+                  versioningEnabled &&
+                  !rowsLocked &&
+                  env?.id &&
+                  pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
-            {!rowsLocked && env?.id && !versioningEnabled && (
-              <Typography sx={{ typography: "s3", color: "text.secondary", pb: 1 }}>
+            {!isBenchmark && !rowsLocked && env?.id && !versioningEnabled && (
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", pb: 1 }}
+              >
                 Validating scenarios requires environment versioning.
               </Typography>
             )}
@@ -1941,7 +1987,9 @@ export default function ScenariosStep({
                   canEditMustPass ? toggleRowMustPass : undefined
                 }
                 onValidateRow={
-                  pageData.proofCounts ? validateSingleRow : undefined
+                  !isBenchmark && pageData.proofCounts
+                    ? validateSingleRow
+                    : undefined
                 }
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
@@ -1966,7 +2014,7 @@ export default function ScenariosStep({
                 readout={
                   hasSearchOrFilters || hiddenCount > 0
                     ? {
-                        shown: pageData.total,
+                        shown: shownAfterHiding,
                         total: suiteTotal,
                         hiddenCount,
                         onShowAll: () => setHiddenGroupIds([]),
@@ -1998,6 +2046,7 @@ export default function ScenariosStep({
       <ScenarioDrawer
         envId={env?.id}
         worldSurface={env?.worldSurface || null}
+        isBenchmark={isBenchmark}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,

@@ -200,7 +200,9 @@ def _applied(
             "release_not_found", "the composition's environment no longer exists", 404
         )
     with _owned_by(organization):
-        row = _store_suite(organization, suite_dir, suite, personas, release)
+        row = _store_suite(
+            organization, suite_dir, suite, personas, release, release.workspace
+        )
     trajectories = _read(change / "trajectories.json")
     updated = {
         **composition,

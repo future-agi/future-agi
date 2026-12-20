@@ -167,3 +167,6 @@ export const AUTH0_API = {
 };
 
 export const MAPBOX_API = import.meta.env.VITE_MAPBOX_API;
+
+// Launch page linked from the waitlist "Post on X" text.
+export const WAITLIST_LAUNCH_URL = "https://futureagi.com";
