@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.emotive.io/",
+    "sha256": "e2e8c8c1de840982389e216bc5095f5c2096ef4dc16f6460e2e621dd45459dda"
+  },
+  "tools": [
+    {
+      "name": "list_emotive_contacts",
+      "title": "List Emotive emotive contacts",
+      "description": "Retrieve a paginated list of emotive contacts from Emotive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emotive contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emotive_contact",
+      "title": "Get Emotive emotive contact",
+      "description": "Fetch full details for one Emotive emotive contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Emotive emotive contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emotive_contact",
+      "title": "Create Emotive emotive contact",
+      "description": "Create a new emotive contact record in Emotive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "description": "Mobile phone E.164"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_emotive_contact",
+      "title": "Update Emotive emotive contact",
+      "description": "Update fields on an existing Emotive emotive contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Emotive emotive contact identifier"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Mobile phone E.164"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_emotive_contact",
+      "title": "Delete Emotive emotive contact",
+      "description": "Permanently delete a emotive contact from Emotive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Emotive emotive contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sms_experiences",
+      "title": "List Emotive sms experiences",
+      "description": "Retrieve a paginated list of sms experiences from Emotive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/experiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sms experiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sms_experience",
+      "title": "Get Emotive sms experience",
+      "description": "Fetch full details for one Emotive sms experience by experience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/experiences/{experience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experience_id": {
+            "type": "string",
+            "description": "Emotive sms experience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "experience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sms_experience",
+      "title": "Create Emotive sms experience",
+      "description": "Create a new sms experience record in Emotive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/experiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Two-way SMS journey name"
+          },
+          "trigger_keyword": {
+            "type": "string",
+            "description": "Entry keyword"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sms_experience",
+      "title": "Update Emotive sms experience",
+      "description": "Update fields on an existing Emotive sms experience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/experiences/{experience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experience_id": {
+            "type": "string",
+            "description": "Emotive sms experience identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Two-way SMS journey name"
+          },
+          "trigger_keyword": {
+            "type": "string",
+            "description": "Entry keyword"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "experience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emotive_broadcasts",
+      "title": "List Emotive emotive broadcasts",
+      "description": "Retrieve a paginated list of emotive broadcasts from Emotive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emotive broadcasts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emotive_broadcast",
+      "title": "Get Emotive emotive broadcast",
+      "description": "Fetch full details for one Emotive emotive broadcast by broadcast_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcast_id": {
+            "type": "string",
+            "description": "Emotive emotive broadcast identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emotive_broadcast",
+      "title": "Create Emotive emotive broadcast",
+      "description": "Create a new emotive broadcast record in Emotive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/broadcasts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SMS broadcast name"
+          },
+          "message": {
+            "type": "string",
+            "description": "Message body"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Target list ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "name",
+          "message",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_emotive_broadcast",
+      "title": "Delete Emotive emotive broadcast",
+      "description": "Permanently delete a emotive broadcast from Emotive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/broadcasts/{broadcast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "broadcast_id": {
+            "type": "string",
+            "description": "Emotive emotive broadcast identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "broadcast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_emotive_lists",
+      "title": "List Emotive emotive lists",
+      "description": "Retrieve a paginated list of emotive lists from Emotive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum emotive lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emotive_list",
+      "title": "Get Emotive emotive list",
+      "description": "Fetch full details for one Emotive emotive list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Emotive emotive list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_emotive_list",
+      "title": "Create Emotive emotive list",
+      "description": "Create a new emotive list record in Emotive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Subscriber list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_emotive_list",
+      "title": "Update Emotive emotive list",
+      "description": "Update fields on an existing Emotive emotive list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Emotive emotive list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_emotive_reply",
+      "title": "Send Emotive two-way SMS reply",
+      "description": "Respond directly inside an active conversational SMS thread with a shopper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations/{contact_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Reply SMS text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "contact_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_emotive_revenue_report",
+      "title": "Get Emotive attributed revenue",
+      "description": "Fetch SMS-attributed revenue, conversion rate, and opt-out stats.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/revenue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.emotive.io",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

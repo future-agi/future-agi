@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Tab, Tabs, useTheme } from "@mui/material";
+import { Box, Button, Tab, Tabs } from "@mui/material";
+import TabSvgIcon from "src/components/tabs/tab-svg-icon";
 import SvgColor from "src/components/svg-color";
 import { useTestDetailStoreShallow } from "./states";
 import { useFixMyAgentBlocked } from "./common";
@@ -15,14 +16,13 @@ const TestExecutionDetailTabsComponent = ({
   onTabChange,
   agentType: _agentType,
 }) => {
-  const theme = useTheme();
   const { setFixMyAgentDrawerOpen } = useTestDetailStoreShallow((state) => ({
     setFixMyAgentDrawerOpen: state.setFixMyAgentDrawerOpen,
   }));
 
   const { executionId } = useParams();
 
-  const { disabled, reason } = useFixMyAgentBlocked(executionId);
+  const { disabled, reason, checking } = useFixMyAgentBlocked(executionId);
 
   const { setOpenSection } = useFixMyAgentDrawerStoreShallow((s) => ({
     setOpenSection: s.setOpenSection,
@@ -51,47 +51,9 @@ const TestExecutionDetailTabsComponent = ({
       }}
     >
       <Tabs
+        sx={{ boxShadow: "none" }}
         value={currentTab?.id || tabs[0]?.id}
         onChange={handleTabChange}
-        textColor="primary"
-        TabIndicatorProps={{
-          style: {
-            backgroundColor: theme.palette.primary.main,
-          },
-        }}
-        sx={{
-          minHeight: 42,
-          "& .MuiTabs-flexContainer": {
-            gap: 0,
-          },
-          "& .MuiTab-root": {
-            minHeight: 42,
-            paddingX: theme.spacing(1.5),
-            margin: theme.spacing(0),
-            marginRight: theme.spacing(0) + "!important",
-            minWidth: "auto",
-            fontWeight: "fontWeightMedium",
-            typography: "s1",
-            color: "text.disabled",
-            textTransform: "none",
-            transition: theme.transitions.create(
-              ["color", "background-color"],
-              {
-                duration: theme.transitions.duration.short,
-              },
-            ),
-            "&.Mui-selected": {
-              color: "primary.main",
-              fontWeight: "fontWeightSemiBold",
-            },
-            "&:not(.Mui-selected)": {
-              color: `${theme.palette.text.disabled}`,
-            },
-            "&:first-of-type": {
-              marginLeft: 0,
-            },
-          },
-        }}
       >
         {tabs.map((tab) => {
           return (
@@ -99,22 +61,14 @@ const TestExecutionDetailTabsComponent = ({
               key={tab.id}
               label={tab.title}
               value={tab.id}
-              icon={
-                <SvgColor
-                  sx={{
-                    height: "20px",
-                    width: "20px",
-                  }}
-                  src={tab.icon}
-                />
-              }
+              icon={<TabSvgIcon src={tab.icon} size={20} />}
             />
           );
         })}
       </Tabs>
 
       <CustomTooltip
-        show={disabled}
+        show={disabled && Boolean(reason)}
         title={reason}
         placement="bottom"
         arrow
@@ -126,6 +80,7 @@ const TestExecutionDetailTabsComponent = ({
             variant="contained"
             color="primary"
             size="small"
+            aria-busy={checking || undefined}
             startIcon={<SvgColor src="/assets/icons/navbar/ic_optimize.svg" />}
             onClick={() => {
               setFixMyAgentDrawerOpen(true);
@@ -135,7 +90,7 @@ const TestExecutionDetailTabsComponent = ({
             }}
             disabled={disabled}
           >
-            Fix My Agent
+            Debug failures
           </Button>
         </Box>
       </CustomTooltip>

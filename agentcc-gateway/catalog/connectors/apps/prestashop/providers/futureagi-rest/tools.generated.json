@@ -1,0 +1,740 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://devdocs.prestashop-project.org/8/webservice/",
+    "sha256": "126c6f8c903586cd24550107b33041aacbb391bd9275d1b4b0292bf033364fda"
+  },
+  "tools": [
+    {
+      "name": "list_ps_products",
+      "title": "List PrestaShop ps products",
+      "description": "Retrieve a paginated list of ps products from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_product",
+      "title": "Get PrestaShop ps product",
+      "description": "Fetch full details for one PrestaShop ps product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "PrestaShop ps product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_product",
+      "title": "Create PrestaShop ps product",
+      "description": "Create a new ps product record in PrestaShop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "reference": {
+            "type": "string",
+            "description": "SKU reference"
+          },
+          "price": {
+            "type": "number",
+            "description": "Wholesale or retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "name",
+          "price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_product",
+      "title": "Update PrestaShop ps product",
+      "description": "Update fields on an existing PrestaShop ps product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "PrestaShop ps product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product name"
+          },
+          "reference": {
+            "type": "string",
+            "description": "SKU reference"
+          },
+          "price": {
+            "type": "number",
+            "description": "Wholesale or retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ps_product",
+      "title": "Delete PrestaShop ps product",
+      "description": "Permanently delete a ps product from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "PrestaShop ps product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_orders",
+      "title": "List PrestaShop ps orders",
+      "description": "Retrieve a paginated list of ps orders from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_order",
+      "title": "Get PrestaShop ps order",
+      "description": "Fetch full details for one PrestaShop ps order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "PrestaShop ps order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_order",
+      "title": "Create PrestaShop ps order",
+      "description": "Create a new ps order record in PrestaShop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id_customer": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "id_cart": {
+            "type": "integer",
+            "description": "Cart ID"
+          },
+          "payment": {
+            "type": "string",
+            "description": "Payment module label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "id_customer",
+          "id_cart",
+          "payment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_order",
+      "title": "Update PrestaShop ps order",
+      "description": "Update fields on an existing PrestaShop ps order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "PrestaShop ps order identifier"
+          },
+          "id_customer": {
+            "type": "integer",
+            "description": "Customer ID"
+          },
+          "id_cart": {
+            "type": "integer",
+            "description": "Cart ID"
+          },
+          "payment": {
+            "type": "string",
+            "description": "Payment module label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_availables",
+      "title": "List PrestaShop stock availables",
+      "description": "Retrieve a paginated list of stock availables from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stock_availables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock availables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_available",
+      "title": "Get PrestaShop stock available",
+      "description": "Fetch full details for one PrestaShop stock available by stock_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/stock_availables/{stock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_id": {
+            "type": "string",
+            "description": "PrestaShop stock available identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "stock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stock_available",
+      "title": "Update PrestaShop stock available",
+      "description": "Update fields on an existing PrestaShop stock available.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/stock_availables/{stock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_id": {
+            "type": "string",
+            "description": "PrestaShop stock available identifier"
+          },
+          "id_product": {
+            "type": "integer",
+            "description": "Product ID"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Available units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "stock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stock_available",
+      "title": "Delete PrestaShop stock available",
+      "description": "Permanently delete a stock available from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/stock_availables/{stock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_id": {
+            "type": "string",
+            "description": "PrestaShop stock available identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "stock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_customers",
+      "title": "List PrestaShop ps customers",
+      "description": "Retrieve a paginated list of ps customers from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_customer",
+      "title": "Get PrestaShop ps customer",
+      "description": "Fetch full details for one PrestaShop ps customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "PrestaShop ps customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_customer",
+      "title": "Create PrestaShop ps customer",
+      "description": "Create a new ps customer record in PrestaShop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "firstname": {
+            "type": "string",
+            "description": "First name"
+          },
+          "lastname": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "email",
+          "firstname",
+          "lastname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_customer",
+      "title": "Update PrestaShop ps customer",
+      "description": "Update fields on an existing PrestaShop ps customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "PrestaShop ps customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "firstname": {
+            "type": "string",
+            "description": "First name"
+          },
+          "lastname": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ps_customer",
+      "title": "Delete PrestaShop ps customer",
+      "description": "Permanently delete a ps customer from PrestaShop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "PrestaShop ps customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prestashop_order_state",
+      "title": "Add PrestaShop order status history",
+      "description": "Transition a PrestaShop order into Payment Accepted, Shipped, or Delivered.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/order_histories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id_order": {
+            "type": "integer",
+            "description": "Order ID"
+          },
+          "id_order_state": {
+            "type": "integer",
+            "description": "State code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com",
+        "required": [
+          "id_order",
+          "id_order_state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prestashop_carriers",
+      "title": "List PrestaShop store carriers",
+      "description": "Fetch configured storefront shipping methods and delivery zones.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/carriers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output_format": {
+            "type": "string",
+            "description": "JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prestashop.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

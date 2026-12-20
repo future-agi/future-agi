@@ -17,6 +17,7 @@ from unittest.mock import patch
 import pytest
 from rest_framework import status as drf_status
 
+from tfc.capabilities import testing as capability_testing
 from tfc.capabilities.registry import PAID_FEATURES
 from tfc.ee_gating import (
     EE_FEATURES_OSS,
@@ -29,6 +30,8 @@ from tfc.ee_gating import (
     require_ee_feature,
 )
 from tfc.ee_loader import has_ee
+
+check_capability_isolation = capability_testing.check_capability_isolation
 
 # ── FeatureUnavailable ────────────────────────────────────────────────────
 
@@ -150,7 +153,29 @@ class TestCheckEEFeature:
             patch("tfc.ee_gating._try_capability_service", return_value=False),
             patch("tfc.ee_gating.is_oss", return_value=True),
         ):
-            check_ee_feature(EEFeature.SCIM)  # unlocked → free off-cloud
+            check_ee_feature(EEFeature.OPTIMIZATION)  # unlocked → free off-cloud
+
+    @pytest.mark.parametrize(
+        "feature",
+        [
+            EEFeature.ERROR_FEED,
+            EEFeature.SCIM,
+            EEFeature.AUDIT_LOGS,
+            EEFeature.CUSTOM_ROLES,
+            EEFeature.PROJECT_RBAC,
+            EEFeature.DATA_MASKING,
+            EEFeature.EXTENDED_RETENTION,
+            EEFeature.FIX_MY_AGENT,
+        ],
+    )
+    def test_oss_denies_enterprise_locked_features_in_fallback(self, feature):
+        with (
+            patch("tfc.ee_gating._try_capability_service", return_value=False),
+            patch("tfc.ee_gating.is_oss", return_value=True),
+        ):
+            with pytest.raises(FeatureUnavailable) as exc_info:
+                check_ee_feature(feature)
+            assert exc_info.value.feature == feature.value
 
     def test_oss_denies_with_activity_flag(self):
         """activity=True must raise a Temporal ApplicationError (non-retryable)."""
@@ -276,8 +301,17 @@ class TestRequireEEFeatureDecorator:
         def endpoint():
             return "ok"
 
-        with patch("tfc.ee_gating.is_oss", return_value=False):
+        with (
+            patch("tfc.ee_gating._try_capability_service", return_value=False),
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=False),
+            patch(
+                "ee.usage.services.entitlements.Entitlements.has_feature_unified",
+                return_value=True,
+            ) as has_feature,
+        ):
             assert endpoint() == "ok"
+        has_feature.assert_called_once_with("", "optimization")
 
 
 # ── Stubs ─────────────────────────────────────────────────────────────────

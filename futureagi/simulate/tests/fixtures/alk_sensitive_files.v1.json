@@ -1,0 +1,17 @@
+{
+  "names": [
+    ".env",
+    ".npmrc",
+    ".pypirc",
+    "credentials",
+    "credentials.json",
+    "id_ed25519",
+    "id_rsa"
+  ],
+  "suffixes": [
+    ".key",
+    ".p12",
+    ".pem",
+    ".pfx"
+  ]
+}

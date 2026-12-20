@@ -1,0 +1,145 @@
+{
+  "description": "How the gateway spells the numbers of an approval's canonical arguments (CanonicalApprovalBytes) and whether the console, which reads them back from the stored tool-call row through Python json and Postgres jsonb, reproduces that spelling and so its args_hash. approvable is true when the console's fingerprint of the stored call is args_hash; otherwise the number keeps its own spelling and the call can only be denied. Synthetic values only.",
+  "cases": [
+    {
+      "name": "trailing zero",
+      "arguments": "{\"amount\":10.50}",
+      "canonical": "{\"amount\":10.5}",
+      "args_hash": "cf77325aa98df9164b2fdcca533c320e8948f3b764819f87481f4891bfaf00ad",
+      "approvable": true
+    },
+    {
+      "name": "exponent",
+      "arguments": "{\"n\":1e2}",
+      "canonical": "{\"n\":100.0}",
+      "args_hash": "cd335adeab0fa9937c3b48f5cc77a73277f079068caedb1c43a8bbfcc1de6915",
+      "approvable": true
+    },
+    {
+      "name": "upper-case exponent with sign",
+      "arguments": "{\"n\":1E+2}",
+      "canonical": "{\"n\":100.0}",
+      "args_hash": "cd335adeab0fa9937c3b48f5cc77a73277f079068caedb1c43a8bbfcc1de6915",
+      "approvable": true
+    },
+    {
+      "name": "negative zero integer",
+      "arguments": "{\"n\":-0}",
+      "canonical": "{\"n\":0}",
+      "args_hash": "f3013f933b9fb80ab6d995e7ad9da36f683837ba1d81e950c943d40111eac2f0",
+      "approvable": true
+    },
+    {
+      "name": "negative zero with a fraction",
+      "arguments": "{\"n\":-0.0}",
+      "canonical": "{\"n\":0.0}",
+      "args_hash": "0d28d3cd77714ad63fcc1827274f09b04ecd51aaa513304f214e5aa9bb3c3219",
+      "approvable": true
+    },
+    {
+      "name": "one point zero",
+      "arguments": "{\"n\":1.0}",
+      "canonical": "{\"n\":1.0}",
+      "args_hash": "3b6b06ecd1c968c8e738e0f11c4bb361fca80a9a694de22fe66a05286afbd081",
+      "approvable": true
+    },
+    {
+      "name": "integer from 1e16",
+      "arguments": "{\"n\":1e16}",
+      "canonical": "{\"n\":10000000000000000}",
+      "args_hash": "eeaabeef190f1cc3c67e3f9fb3c801baa5703ab64870a35f3f0d404117cc5c0b",
+      "approvable": true
+    },
+    {
+      "name": "integer from 1.5e16",
+      "arguments": "{\"n\":-1.5e16}",
+      "canonical": "{\"n\":-15000000000000000}",
+      "args_hash": "92feb30bc0e14677006d36d5b90be7a6d0b9e5df64db26ab0873af980a5e89b2",
+      "approvable": true
+    },
+    {
+      "name": "small exponent",
+      "arguments": "{\"n\":1e-5}",
+      "canonical": "{\"n\":1e-05}",
+      "args_hash": "a4aaff4cb2776bd827d3e6a14a54ccc534ca6b62e36579fc1c53b537c89752a4",
+      "approvable": true
+    },
+    {
+      "name": "small exponent with trailing zero",
+      "arguments": "{\"n\":2.50e-7}",
+      "canonical": "{\"n\":2.5e-07}",
+      "args_hash": "5034734d1571f3b029afeaa7a9c8ae2341d47b171c4b3234570461ed0b8a1f32",
+      "approvable": true
+    },
+    {
+      "name": "fixed below one",
+      "arguments": "{\"n\":0.000100}",
+      "canonical": "{\"n\":0.0001}",
+      "args_hash": "eb596b9a807e0fbf971473088cea777fe589a090d1b5b9cc930861de6b95e2aa",
+      "approvable": true
+    },
+    {
+      "name": "fraction with exponent",
+      "arguments": "{\"n\":123.456e1}",
+      "canonical": "{\"n\":1234.56}",
+      "args_hash": "7563e6afb8daddb4833f9f8c055c17f23a614891ff54b126efa8ae7ab6c14abb",
+      "approvable": true
+    },
+    {
+      "name": "large integer",
+      "arguments": "{\"n\":12345678901234567890}",
+      "canonical": "{\"n\":12345678901234567890}",
+      "args_hash": "8716eed5e3ea73042324b69568de421fc67f1547923dcb85ab0d1e156d6e0588",
+      "approvable": true
+    },
+    {
+      "name": "integer above 2^53",
+      "arguments": "{\"n\":9007199254740993}",
+      "canonical": "{\"n\":9007199254740993}",
+      "args_hash": "4ac8309cc76123ef6c5325ef925fc873e9b5856ec4f844ef1462f9303960378a",
+      "approvable": true
+    },
+    {
+      "name": "nested",
+      "arguments": "{\"a\":[1.50,{\"b\":-0,\"c\":2E1}],\"z\":\"10.50\"}",
+      "canonical": "{\"a\":[1.5,{\"b\":0,\"c\":20.0}],\"z\":\"10.50\"}",
+      "args_hash": "2ee2277352b67ac223ef8b2d25c8000c6942cdc5463f0dddcdfe5c3fb931da19",
+      "approvable": true
+    },
+    {
+      "name": "more digits than a float keeps",
+      "arguments": "{\"n\":0.10000000000000000001}",
+      "canonical": "{\"n\":0.10000000000000000001}",
+      "args_hash": "7965076908742716b16d70d79864c3ce7f2c969ac5f256048bb0bd8ba5662706",
+      "approvable": false
+    },
+    {
+      "name": "integer with a fraction above 2^53",
+      "arguments": "{\"n\":9007199254740993.0}",
+      "canonical": "{\"n\":9007199254740993.0}",
+      "args_hash": "bb1df88f1851e9e20fed35f71436358b40555f5d9af2b9881700ea879311e104",
+      "approvable": false
+    },
+    {
+      "name": "rounded in the last place",
+      "arguments": "{\"n\":1234567890123456.7}",
+      "canonical": "{\"n\":1234567890123456.7}",
+      "args_hash": "50432809c9217d5ea83e8b3cac0f2883e443da0d2970161fb433963ba787342d",
+      "approvable": false
+    },
+    {
+      "name": "beyond a float",
+      "arguments": "{\"n\":1e400}",
+      "canonical": "{\"n\":1e400}",
+      "args_hash": "99450423054b8646b3dc4c0bc12384edb68977ec153e96189686618fafdc584c",
+      "approvable": false
+    },
+    {
+      "name": "below a float",
+      "arguments": "{\"n\":1e-400}",
+      "canonical": "{\"n\":1e-400}",
+      "args_hash": "538e564ed8f2afd124c3989a53b0ff0b9b9cff48659eb69383a88db394a0f1bd",
+      "approvable": false
+    }
+  ]
+}

@@ -4,13 +4,13 @@ import {
   Button,
   DialogContent,
   Divider,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useEditSyntheticDataStore } from "./state";
 import SvgColor from "../../../../components/svg-color";
 import PropTypes from "prop-types";
@@ -26,7 +26,6 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useDatasetOriginStore } from "../../../develop-detail/states";
 import CustomDialog from "../../../develop-detail/Common/CustomDialog/CustomDialog";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
-
 const titleProps = {
   variant: "s1",
   fontWeight: "fontWeightMedium",
@@ -247,6 +246,8 @@ export default function SyntheticSummaryDrawer() {
     setOpenEditDrawer,
     setOpenConfirmEdit,
     failedToGenerateData,
+    setFailedToGenerateData,
+    setSyntheticGenerationError,
     openConfirmEdit,
   } = useEditSyntheticDataStore();
   const navigate = useNavigate();
@@ -254,6 +255,14 @@ export default function SyntheticSummaryDrawer() {
 
   const { data: tableData } = useQuery(
     getDatasetQueryOptions(dataset, 0, [], [], "", { enabled: false }),
+  );
+  const tableResult = tableData?.data?.result;
+  const generationFailed = Boolean(
+    failedToGenerateData ||
+      tableResult?.synthetic_dataset_status === "failed" ||
+      tableResult?.dataset_config?.synthetic_generation_status === "failed" ||
+      tableResult?.synthetic_dataset_error ||
+      tableResult?.dataset_config?.synthetic_generation_error,
   );
 
   const { data, isLoading } = useQuery({
@@ -267,29 +276,33 @@ export default function SyntheticSummaryDrawer() {
     select: (d) => d.data?.result?.data,
   });
 
+  // A failed generation can be run again with the saved configuration:
+  // PUT update-synthetic-config/ with regenerate true clears the rows and
+  // columns and starts generation again (UpdateSyntheticDatasetConfigView).
   const { mutate: updateSyntheticData, isPending: isUpdating } = useMutation({
-    mutationFn: (data) => {
-      return axios.put(endpoints.develop.updateSyntheticDataset(dataset), data);
+    mutationFn: (body) => {
+      return axios.put(endpoints.develop.updateSyntheticDataset(dataset), body);
     },
     onSuccess: (res) => {
-      refreshGrid();
+      setFailedToGenerateData(false);
+      setSyntheticGenerationError(null);
+      refreshGrid?.();
       setOpenSummaryDrawer(false);
       enqueueSnackbar(res?.data?.result?.message || "Dataset updated", {
         variant: "success",
       });
+      // The response carries dataset_id (snake_case).
+      const datasetId = res?.data?.result?.data?.dataset_id || dataset;
       setTimeout(() => {
-        navigate(
-          `/dashboard/develop/${res?.data?.result?.data?.datasetId}?tab=data`,
-          {
-            replace: true,
-          },
-        );
+        navigate(`/dashboard/develop/${datasetId}?tab=data`, {
+          replace: true,
+        });
       }, 0);
     },
   });
 
   const handleRegenerate = useCallback(() => {
-    if (!dataset) return;
+    if (!dataset || !data) return;
     updateSyntheticData({ ...data, regenerate: true });
   }, [data, dataset, updateSyntheticData]);
 
@@ -317,8 +330,8 @@ export default function SyntheticSummaryDrawer() {
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={openSummaryDrawer}
         onClose={() => setOpenSummaryDrawer(false)}
         PaperProps={{
@@ -326,11 +339,6 @@ export default function SyntheticSummaryDrawer() {
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            boxShadow: "-10px 0px 100px #00000035",
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-            minWidth: "400px",
-            maxWidth: "500px",
           },
         }}
         ModalProps={{
@@ -367,9 +375,9 @@ export default function SyntheticSummaryDrawer() {
             justifyContent={"flex-end"}
             gap={2}
           >
-            <ShowComponent condition={Boolean(failedToGenerateData)}>
+            <ShowComponent condition={generationFailed}>
               <Button
-                disabled={isUpdating}
+                disabled={isUpdating || !data}
                 onClick={handleRegenerate}
                 startIcon={
                   <SvgColor
@@ -400,13 +408,7 @@ export default function SyntheticSummaryDrawer() {
                 }
               }}
               startIcon={
-                <SvgColor
-                  sx={{
-                    height: 16,
-                    width: 16,
-                  }}
-                  src="/assets/icons/ic_edit.svg"
-                />
+                <SvgColor width={16} src="/assets/icons/ic_edit.svg" />
               }
               size="small"
               color="primary"
@@ -416,7 +418,7 @@ export default function SyntheticSummaryDrawer() {
             </Button>
           </Stack>
         </Box>
-      </Drawer>
+      </SideDrawer>
       {/* <EditSyntheticDataDrawer
         open={openEditDrawer}
         onClose={() => setOpenEditDrawer(false)}

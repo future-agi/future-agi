@@ -8,10 +8,10 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // The eval runs inside the worker container, so its judge model must reach the
 // gateway over the compose network — E2E.gatewayUrl is a host port the worker
 // cannot resolve. Address + shared key are the root compose defaults
-// (docker-compose.yml AGENTCC_INTERNAL_URL / AGENTCC_INTERNAL_API_KEY); the key
+// (docker-compose.distributed.yml AGENTCC_INTERNAL_URL / AGENTCC_INTERNAL_API_KEY); the key
 // is the same one harness/mock-llm.spec.ts authenticates with.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 // One of the models the gateway maps to the mock provider (stack/gateway.e2e.yaml).
 const JUDGE_MODEL = 'gpt-4o-mini';
 // The only attribute lib/otlp.ts puts on a span, and only on the llm child —
@@ -22,7 +22,7 @@ interface CreatedId { result: { id: string } }
 
 interface EvalResultRow {
   status: string;
-  output_bool: number | null;
+  output_bool: boolean | number | null;
   eval_explanation: string | null;
   output_metadata: string;
 }
@@ -156,7 +156,7 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
       return row?.status;
     }, POLL.CDC_VISIBLE).toBe('completed');
 
-    expect(row?.output_bool).toBe(1);
+    expect([true, 1]).toContain(row?.output_bool);
     expect(row?.eval_explanation).toBe(`${verdict} saw llm`);
     const metadata = JSON.parse(row?.output_metadata ?? '{}') as { usage?: Record<string, number> };
     expect(metadata.usage).toEqual(MOCK_USAGE);
@@ -164,6 +164,12 @@ test('EVAL-E2E-001: eval task runs over ingested spans via the mock LLM', {
 
   await test.step('UI: the eval result shows on the span in Observe', async () => {
     await page.goto(`/dashboard/observe/${projectId}/llm-tracing?selectedTab=spans`);
+    // This is the context's first page load: the app boots cold and the tab is
+    // a lazy chunk, shown as a "Loading…" status until it arrives. On a busy
+    // runner that alone can take most of 30 s, so wait for the tab's toolbar
+    // and for the loader to go before the span click gets its own 30 s.
+    await expect(page.getByRole('group', { name: 'Group traces by' })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('status', { name: 'Loading', exact: true })).toHaveCount(0, { timeout: 60_000 });
     await page.getByText('e2e.llm-call').first().click({ timeout: 30_000 });
     await page.getByRole('tab', { name: 'Evals' }).click();
     await expect(page.getByText(evalName)).toBeVisible({ timeout: 15_000 });

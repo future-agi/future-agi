@@ -1,14 +1,41 @@
+import {
+  CONNECTOR_AUTH_REQUIRED,
+  CONNECTOR_AUTH_REQUIRED_MESSAGE,
+  connectorErrorText,
+} from "./connectorErrors";
+
 /**
  * Pull a human-readable reason out of a failed connector request. Shared with
  * ConnectorSettingsPage so the two surfaces don't drift out of sync.
+ *
+ * An action on a connector whose saved credential can't be read here is
+ * refused with a code and no words. The code arrives as the refusal's code
+ * (on the error itself, where the shared client spreads the response body,
+ * or in a raw response's body) and as its message. Either way the person
+ * reads the shared sentence for that state, never the code.
  */
 export function toolActionErrorMessage(error, fallback) {
-  return (
-    error?.response?.data?.detail ||
-    error?.response?.data?.error ||
-    error?.response?.data?.message ||
-    error?.message ||
-    fallback
+  if (
+    error?.code === CONNECTOR_AUTH_REQUIRED ||
+    error?.response?.data?.code === CONNECTOR_AUTH_REQUIRED
+  ) {
+    return CONNECTOR_AUTH_REQUIRED_MESSAGE;
+  }
+  // The shared Axios instance rejects with the response body spread flat
+  // (`{ error, message, detail, statusCode }`), so the reason is top-level
+  // there; a raw Axios error keeps it under response.data. Read both, and
+  // only accept text so an object can never reach the screen.
+  const text = (value) =>
+    typeof value === "string" && value.trim() ? value : null;
+  const data = error?.response?.data;
+  return connectorErrorText(
+    text(data?.detail) ||
+      text(data?.error) ||
+      text(data?.message) ||
+      text(error?.detail) ||
+      text(error?.error) ||
+      text(error?.message) ||
+      fallback,
   );
 }
 
@@ -54,4 +81,21 @@ export const LAST_ENABLED_TOOL_HINT =
 export function isOnlyEnabledTool(connector, toolName) {
   const enabled = resolveEnabledNames(connector);
   return enabled.length === 1 && enabled[0] === toolName;
+}
+
+/**
+ * True only when an MCP tool explicitly declares read-only behavior without
+ * a contradictory destructive hint. Tools with missing annotations, write
+ * hints, or destructive hints are treated as interactive and require an
+ * explicit grant outside the read-only bulk action.
+ */
+export function isExplicitlyReadOnlyTool(tool) {
+  if (!tool || typeof tool !== "object") return false;
+  const annotations =
+    tool.annotations && typeof tool.annotations === "object"
+      ? tool.annotations
+      : tool;
+  const readOnlyHint = annotations.readOnlyHint;
+  const destructiveHint = annotations.destructiveHint;
+  return readOnlyHint === true && destructiveHint !== true;
 }

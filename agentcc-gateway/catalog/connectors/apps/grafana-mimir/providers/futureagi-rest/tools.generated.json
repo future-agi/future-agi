@@ -1,0 +1,572 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://grafana.com/docs/mimir/latest/references/http-api/",
+    "sha256": "aa8e6a173f7590c6035522592e7052dbab0f320625b49b8f2cdbc3960b14eee2"
+  },
+  "tools": [
+    {
+      "name": "list_mimir_rule_groups",
+      "title": "List Grafana Mimir mimir rule groups",
+      "description": "Retrieve a paginated list of mimir rule groups from Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/config/v1/rules/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Ruler namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimir rule groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimir_rule_group",
+      "title": "Get Grafana Mimir mimir rule group",
+      "description": "Fetch full details for one Grafana Mimir mimir rule group by group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/config/v1/rules/{namespace}/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Ruler namespace"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Grafana Mimir mimir rule group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "namespace",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mimir_rule_group",
+      "title": "Create Grafana Mimir mimir rule group",
+      "description": "Create a new mimir rule group record in Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/prometheus/config/v1/rules/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Ruler namespace"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rule group name"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Evaluation interval"
+          },
+          "rules": {
+            "type": "array",
+            "description": "PromQL alert/recording rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "namespace",
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mimir_rule_group",
+      "title": "Delete Grafana Mimir mimir rule group",
+      "description": "Permanently delete a mimir rule group from Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/prometheus/config/v1/rules/{namespace}/{group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Ruler namespace"
+          },
+          "group_name": {
+            "type": "string",
+            "description": "Grafana Mimir mimir rule group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "namespace",
+          "group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimir_alert_config",
+      "title": "Get Grafana Mimir mimir alert config",
+      "description": "Fetch full details for one Grafana Mimir mimir alert config by config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/api/v1/alerts/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Grafana Mimir mimir alert config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mimir_alert_config",
+      "title": "Create Grafana Mimir mimir alert config",
+      "description": "Create a new mimir alert config record in Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/prometheus/api/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alertmanager_config": {
+            "type": "string",
+            "description": "Alertmanager YAML payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "alertmanager_config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mimir_alert_config",
+      "title": "Delete Grafana Mimir mimir alert config",
+      "description": "Permanently delete a mimir alert config from Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/prometheus/api/v1/alerts/{config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_id": {
+            "type": "string",
+            "description": "Grafana Mimir mimir alert config identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mimir_cardinality",
+      "title": "List Grafana Mimir mimir cardinality",
+      "description": "Retrieve a paginated list of mimir cardinality from Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/api/v1/cardinality/label_names"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimir cardinality per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimir_cardinality_stat",
+      "title": "Get Grafana Mimir mimir cardinality stat",
+      "description": "Fetch full details for one Grafana Mimir mimir cardinality stat by label_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/api/v1/cardinality/label_names/{label_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_name": {
+            "type": "string",
+            "description": "Grafana Mimir mimir cardinality stat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "label_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mimir_ring_members",
+      "title": "List Grafana Mimir mimir ring members",
+      "description": "Retrieve a paginated list of mimir ring members from Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/ingester/ring"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mimir ring members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mimir_ring_member",
+      "title": "Get Grafana Mimir mimir ring member",
+      "description": "Fetch full details for one Grafana Mimir mimir ring member by ingester_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/ingester/ring/{ingester_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingester_id": {
+            "type": "string",
+            "description": "Grafana Mimir mimir ring member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "ingester_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_mimir_range",
+      "title": "Query Grafana Mimir range metrics",
+      "description": "Evaluate a multi-tenant PromQL range query against Grafana Mimir.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/api/v1/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "PromQL expression"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start timestamp"
+          },
+          "end": {
+            "type": "string",
+            "description": "End timestamp"
+          },
+          "step": {
+            "type": "string",
+            "description": "Step duration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "query",
+          "start",
+          "end",
+          "step"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_mimir_active_series",
+      "title": "Get Mimir active series count",
+      "description": "Inspect per-tenant active series counts and cardinality limits in Mimir.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/api/v1/cardinality/active_series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "selector": {
+            "type": "string",
+            "description": "Metric label selector"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flush_mimir_ingester",
+      "title": "Flush Mimir ingester blocks",
+      "description": "Trigger an administrative block flush on a Grafana Mimir ingester.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/prometheus/ingester/flush"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "description": "Target tenant header"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "tenant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_mimir_namespace",
+      "title": "Delete Mimir ruler namespace",
+      "description": "Remove all rule groups within a Grafana Mimir ruler namespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/prometheus/config/v1/rules/{namespace}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Ruler namespace"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mimir_buildinfo",
+      "title": "Fetch Mimir runtime build info",
+      "description": "Retrieve Grafana Mimir build version, Go runtime, and component flags.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prometheus/api/v1/status/buildinfo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://mimir.grafana.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

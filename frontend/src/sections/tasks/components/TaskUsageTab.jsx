@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import {
   Box,
+  Button,
   Chip,
   IconButton,
   MenuItem,
@@ -9,6 +10,9 @@ import {
   Slide,
   Tooltip,
   Typography,
+  useMediaQuery,
+  useTheme,
+  ButtonBase,
 } from "@mui/material";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import CellMarkdown from "src/sections/common/CellMarkdown";
@@ -17,38 +21,43 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { alpha } from "@mui/material/styles";
 import Editor from "@monaco-editor/react";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import EmptyContent from "src/components/empty-content";
 import Iconify from "src/components/iconify";
-import { useSettingsContext } from "src/components/settings/context";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 import DateTimeRangePicker from "src/sections/projects/DateTimeRangePicker";
 
 import { useTaskUsageChart, useTaskUsageLogs } from "../hooks/useTaskUsage";
-import { DATE_OPTION, DEFAULT_USAGE_PERIOD, USAGE_PERIOD } from "../constants";
+import { DATE_OPTION, DEFAULT_USAGE_PERIOD } from "../constants";
 import UsageChart from "src/sections/evals/components/UsageChart";
 import { JsonValueTree } from "src/sections/evals/components/DatasetTestMode";
 import { classifyTaskError } from "src/sections/common/EvalsTasks/classifyTaskError";
-import PartialInputWarningDetails, {
-  PARTIAL_INPUT_WARNING_TYPE,
-} from "src/sections/common/EvalsTasks/PartialInputWarningDetails";
+import PartialInputWarningDetails from "src/sections/common/EvalsTasks/PartialInputWarningDetails";
+import { PARTIAL_INPUT_WARNING_TYPE } from "src/sections/common/EvalsTasks/warningTypes";
 import { isEditableElement } from "src/utils/keyboardUtils";
+import { formatTraceTimestamp, toValidDate } from "src/utils/format-time";
 import { parsePythonReprIfNeeded } from "src/sections/develop-detail/DataTab/common";
 import { DATE_OPTION_TO_PERIOD } from "src/sections/evals/Helpers/evalUsageColumns";
+import { QUERY_FAILED_RETRY_MESSAGE } from "src/utils/queryReadState";
+import { copyToClipboard } from "src/utils/utils";
+import { enqueueSnackbar } from "src/components/snackbar";
+import TaskRunTraceDrawer from "./TaskRunTraceDrawer";
+import {
+  findAdjacentTraceRunIndex,
+  getRunSpanId,
+  getRunTraceId,
+} from "../taskRunTrace";
 
 // ── Inline stat ──
-const StatPill = ({ label, value, color }) => (
+const StatPill = ({ label, value }) => (
   <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
     <Typography
       variant="caption"
       color="text.secondary"
-      sx={{ fontSize: "11px" }}
+      sx={{ fontSize: "12px" }}
     >
       {label}:
     </Typography>
-    <Typography
-      variant="caption"
-      fontWeight={700}
-      color={color}
-      sx={{ fontSize: "12px" }}
-    >
+    <Typography variant="caption" fontWeight={600} sx={{ fontSize: "12px" }}>
       {value}
     </Typography>
   </Box>
@@ -59,6 +68,7 @@ const ScoreCell = ({ value }) => {
   if (value == null)
     return (
       <Typography
+        component="span"
         variant="body2"
         color="text.disabled"
         sx={{ fontSize: "12px" }}
@@ -66,30 +76,176 @@ const ScoreCell = ({ value }) => {
         —
       </Typography>
     );
+  // Same bands as the eval Usage tab: 0.7 and up passes, below 0.3 fails.
   if (typeof value === "number")
     return (
-      <Chip
+      <StatusBadge
+        role={value >= 0.7 ? "success" : value >= 0.3 ? "warning" : "danger"}
         label={value.toFixed(2)}
-        size="small"
-        color={value >= 0.7 ? "success" : value >= 0.3 ? "warning" : "error"}
-        sx={{ fontSize: "11px", height: 20, fontWeight: 600 }}
+        variant="badge"
+        dot={false}
+        size="sm"
       />
     );
   return (
-    <Chip
-      label={String(value)}
-      size="small"
-      color="default"
-      sx={{ fontSize: "11px", height: 20 }}
-    />
+    <Typography component="span" variant="body2" color="text.primary">
+      {String(value)}
+    </Typography>
   );
 };
+
+const RunScore = ({ run }) => {
+  const { score, result } = run;
+  if (score != null || result == null) return <ScoreCell value={score} />;
+
+  const parsed = parsePythonReprIfNeeded(result);
+  const resultScore =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed.score
+      : null;
+  return <ScoreCell value={resultScore} />;
+};
+
+const RunResult = ({ run, compact = false }) => {
+  const raw = run.result;
+  if (!raw) return null;
+  const parsed = parsePythonReprIfNeeded(raw);
+  const v =
+    parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed.choice ?? parsed.score ?? raw
+      : parsed;
+  const isPassed = v === "Passed" || v === "Pass";
+  const isFailed = v === "Failed" || v === "Fail";
+  const isError = v === "Error";
+  const partialWarning = run.warnings?.find(
+    (w) => w?.type === PARTIAL_INPUT_WARNING_TYPE,
+  );
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        gap: 0.5,
+        ...(compact && { minWidth: 0, maxWidth: "100%" }),
+      }}
+    >
+      <Chip
+        component="span"
+        label={v}
+        title={compact ? String(v) : undefined}
+        sx={compact ? { maxWidth: "100%" } : undefined}
+        size="small"
+        color={isPassed ? "success" : isFailed || isError ? "error" : "default"}
+        variant="outlined"
+      />
+      {partialWarning && (
+        <Tooltip
+          title={
+            partialWarning.message ||
+            "Eval ran with some inputs empty. Result may be less reliable. Ignore if this is intentional."
+          }
+          arrow
+        >
+          <Iconify
+            icon="solar:danger-triangle-bold"
+            width={14}
+            sx={{ color: "warning.main", cursor: "help" }}
+          />
+        </Tooltip>
+      )}
+    </Box>
+  );
+};
+
+const RunTime = ({ value, compact = false }) => {
+  const date = toValidDate(value);
+  if (!date) return compact ? "—" : null;
+  return (
+    <Typography
+      component="time"
+      dateTime={date.toISOString()}
+      variant="body2"
+      noWrap={!compact}
+      sx={{
+        fontSize: "12px",
+        color: compact ? "text.secondary" : "text.disabled",
+      }}
+    >
+      {formatTraceTimestamp(date)}
+    </Typography>
+  );
+};
+
+const CompactRun = ({ run, tabIndex, onClick }) => (
+  <ButtonBase
+    tabIndex={tabIndex}
+    onClick={(event) => {
+      event.stopPropagation();
+      onClick(run);
+    }}
+    sx={{
+      width: "100%",
+      minWidth: 0,
+      flexDirection: "column",
+      alignItems: "flex-start",
+      textAlign: "left",
+      gap: 0.5,
+      "&.Mui-focusVisible": {
+        outline: "2px solid",
+        outlineColor: "primary.main",
+        outlineOffset: 2,
+      },
+    }}
+  >
+    <Typography
+      component="span"
+      variant="body2"
+      fontWeight={600}
+      noWrap
+      title={run.eval_name}
+      sx={{ maxWidth: "100%" }}
+    >
+      {run.eval_name || "Evaluation run"}
+    </Typography>
+    <Box
+      component="span"
+      sx={{
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        gap: 1,
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
+    >
+      <Typography variant="caption" color="text.secondary">
+        Result
+      </Typography>
+      {run.result ? <RunResult run={run} compact /> : "—"}
+      <RunScore run={run} />
+    </Box>
+    <Box
+      component="span"
+      sx={{ display: "flex", alignItems: "baseline", gap: 1 }}
+    >
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ flexShrink: 0 }}
+      >
+        Ran at
+      </Typography>
+      <RunTime value={run.created_at} compact />
+    </Box>
+  </ButtonBase>
+);
 
 // ── Columns ──
 // Lean version of EvalUsageTab columns. Tasks add an "Eval" chip column
 // since a task can run multiple evals (eval-usage tab is implicitly
 // scoped to one template, so it doesn't need this).
-const useColumns = () =>
+const useDesktopColumns = () =>
   useMemo(
     () => [
       {
@@ -129,74 +285,14 @@ const useColumns = () =>
         accessorKey: "score",
         header: "Score",
         size: 80,
-        cell: ({ getValue, row }) => {
-          const score = getValue();
-          const rawResult = row.original?.result;
-          let resultScore = null;
-          // Only parse the result when there's no direct score to fall back on.
-          if (score == null && rawResult != null) {
-            const parsed = parsePythonReprIfNeeded(rawResult);
-            resultScore =
-              parsed && typeof parsed === "object" && !Array.isArray(parsed)
-                ? parsed.score
-                : null;
-          }
-          return <ScoreCell value={score ?? resultScore ?? null} />;
-        },
+        cell: ({ row }) => <RunScore run={row.original} />,
       },
       {
         id: "result",
         accessorKey: "result",
         header: "Result",
         size: 100,
-        cell: ({ getValue, row }) => {
-          const raw = getValue();
-          if (!raw) return null;
-          const parsed = parsePythonReprIfNeeded(raw);
-          const v =
-            parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? parsed.choice ?? parsed.score ?? raw
-              : parsed;
-          const isPassed = v === "Passed" || v === "Pass";
-          const isFailed = v === "Failed" || v === "Fail";
-          const isError = v === "Error";
-          const warnings = row.original.warnings || [];
-          const partialWarning = warnings.find(
-            (w) => w?.type === PARTIAL_INPUT_WARNING_TYPE,
-          );
-          return (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Chip
-                label={v}
-                size="small"
-                color={
-                  isPassed
-                    ? "success"
-                    : isFailed || isError
-                      ? "error"
-                      : "default"
-                }
-                variant="outlined"
-                sx={{ fontSize: "11px", height: 20 }}
-              />
-              {partialWarning && (
-                <Tooltip
-                  title={
-                    partialWarning.message ||
-                    "Eval ran with some inputs empty. Result may be less reliable. Ignore if this is intentional."
-                  }
-                  arrow
-                >
-                  <Iconify
-                    icon="solar:danger-triangle-bold"
-                    width={14}
-                    sx={{ color: "warning.main", cursor: "help" }}
-                  />
-                </Tooltip>
-              )}
-            </Box>
-          );
-        },
+        cell: ({ row }) => <RunResult run={row.original} />,
       },
       {
         id: "eval_name",
@@ -213,8 +309,6 @@ const useColumns = () =>
                 size="small"
                 variant="outlined"
                 sx={{
-                  fontSize: "10px",
-                  height: 18,
                   maxWidth: 130,
                   "& .MuiChip-label": {
                     overflow: "hidden",
@@ -267,29 +361,8 @@ const useColumns = () =>
         id: "createdAt",
         accessorKey: "created_at",
         header: "Ran at",
-        size: 140,
-        cell: ({ getValue }) => {
-          const v = getValue();
-          if (!v) return null;
-          const d = new Date(v);
-          return (
-            <Typography
-              variant="body2"
-              noWrap
-              sx={{ fontSize: "11px", color: "text.disabled" }}
-            >
-              {d.toLocaleDateString(undefined, {
-                month: "short",
-                day: "numeric",
-              })}
-              ,{" "}
-              {d.toLocaleTimeString(undefined, {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </Typography>
-          );
-        },
+        size: 260,
+        cell: ({ getValue }) => <RunTime value={getValue()} />,
       },
     ],
     [],
@@ -317,7 +390,16 @@ ExpandableJson.propTypes = {
   value: PropTypes.any,
 };
 
-const DetailRow = ({ label, value, color, chip, chipColor, mono }) => {
+const DetailRow = ({
+  label,
+  value,
+  dateTime,
+  color,
+  chip,
+  chipColor,
+  mono,
+  copyable,
+}) => {
   // If value is a non-null object/array, render it through JsonValueTree
   // so users can drill into nested keys (e.g. `prompt.messages.0.content`)
   // instead of seeing "[object Object]". Strings, numbers, booleans, and
@@ -367,7 +449,8 @@ const DetailRow = ({ label, value, color, chip, chipColor, mono }) => {
             pr: 1,
             overflow: "hidden",
             textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            whiteSpace: { xs: "normal", sm: "nowrap" },
+            overflowWrap: "anywhere",
           }}
         >
           {label}
@@ -380,7 +463,16 @@ const DetailRow = ({ label, value, color, chip, chipColor, mono }) => {
             size="small"
             color={chipColor || "default"}
             variant="outlined"
-            sx={{ fontSize: "11px", height: 20 }}
+            sx={(theme) => ({
+              [theme.breakpoints.down("sm")]: {
+                height: "auto",
+                "& .MuiChip-label": {
+                  py: 0.5,
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                },
+              },
+            })}
           />
         ) : isJsonValue ? (
           <ExpandableJson value={resolvedValue} />
@@ -394,22 +486,53 @@ const DetailRow = ({ label, value, color, chip, chipColor, mono }) => {
               wordBreak: "break-word",
             }}
           >
-            {resolvedValue}
+            {dateTime ? (
+              <Box component="time" dateTime={dateTime}>
+                {resolvedValue}
+              </Box>
+            ) : (
+              resolvedValue
+            )}
           </Typography>
         )}
       </Box>
+      {copyable && (
+        <Tooltip title={`Copy ${label}`}>
+          <IconButton
+            size="small"
+            aria-label={`Copy ${label}`}
+            onClick={async () => {
+              if (await copyToClipboard(value)) {
+                enqueueSnackbar(`${label} copied`, {
+                  variant: "info",
+                  autoHideDuration: 1500,
+                });
+              }
+            }}
+            sx={{ ml: 0.5, p: 0.25, flexShrink: 0 }}
+          >
+            <Iconify
+              icon="solar:copy-linear"
+              width={12}
+              sx={{ color: "text.secondary" }}
+            />
+          </IconButton>
+        </Tooltip>
+      )}
     </Box>
   );
 };
 
 DetailRow.propTypes = {
   label: PropTypes.string.isRequired,
+  dateTime: PropTypes.string,
   // eslint-disable-next-line react/forbid-prop-types
   value: PropTypes.any,
   color: PropTypes.string,
   chip: PropTypes.bool,
   chipColor: PropTypes.string,
   mono: PropTypes.bool,
+  copyable: PropTypes.bool,
 };
 
 // ── Error details — structured display for failed eval rows ──
@@ -441,19 +564,16 @@ const ErrorDetails = ({ rawError }) => {
 
       {/* Title row — icon + classified title */}
       <Box
-        sx={(t) => ({
+        sx={{
           display: "flex",
           alignItems: "flex-start",
           gap: 1,
           p: 1.25,
           borderRadius: "6px",
           border: "1px solid",
-          borderColor: alpha(t.palette.error.main, 0.25),
-          bgcolor: alpha(
-            t.palette.error.main,
-            t.palette.mode === "dark" ? 0.1 : 0.05,
-          ),
-        })}
+          borderColor: "status.danger.border",
+          bgcolor: "status.danger.bg",
+        }}
       >
         <Box
           sx={(t) => ({
@@ -484,7 +604,7 @@ const ErrorDetails = ({ rawError }) => {
           <Typography
             variant="body2"
             sx={{
-              fontSize: "11px",
+              fontSize: "12px",
               fontFamily: "monospace",
               color: "text.secondary",
               wordBreak: "break-word",
@@ -504,8 +624,8 @@ const ErrorDetails = ({ rawError }) => {
             fontWeight={600}
             sx={{
               display: "block",
-              fontSize: "10px",
-              textTransform: "uppercase",
+              fontSize: "12px",
+              textTransform: "none",
               letterSpacing: "0.5px",
               color: "text.disabled",
               mb: 0.5,
@@ -530,7 +650,7 @@ const ErrorDetails = ({ rawError }) => {
                 component="li"
                 variant="body2"
                 sx={{
-                  fontSize: "11px",
+                  fontSize: "12px",
                   lineHeight: 1.5,
                   color: "text.secondary",
                 }}
@@ -544,9 +664,8 @@ const ErrorDetails = ({ rawError }) => {
 
       {/* Raw error — collapsed by default, available for support context */}
       <Box sx={{ mt: 1.25 }}>
-        <Box
-          component="button"
-          type="button"
+        <ButtonBase
+          disableRipple
           onClick={() => setShowRaw((v) => !v)}
           sx={{
             display: "flex",
@@ -555,8 +674,8 @@ const ErrorDetails = ({ rawError }) => {
             border: "none",
             background: "transparent",
             color: "text.disabled",
-            fontSize: "10px",
-            textTransform: "uppercase",
+            fontSize: "12px",
+            textTransform: "none",
             letterSpacing: "0.5px",
             fontWeight: 600,
             cursor: "pointer",
@@ -573,7 +692,7 @@ const ErrorDetails = ({ rawError }) => {
             width={12}
           />
           Raw error
-        </Box>
+        </ButtonBase>
         {showRaw && (
           <Box
             sx={(t) => ({
@@ -587,7 +706,7 @@ const ErrorDetails = ({ rawError }) => {
           >
             <Typography
               sx={{
-                fontSize: "11px",
+                fontSize: "12px",
                 fontFamily: "monospace",
                 color: "text.secondary",
                 whiteSpace: "pre-wrap",
@@ -613,8 +732,9 @@ PartialInputWarningDetails.propTypes = {
 };
 
 // ── Detail panel content (Formatted / JSON toggle) ──
-const DetailPanelContent = ({ row, isDark }) => {
+const DetailPanelContent = ({ row, isDark, onOpenTrace }) => {
   const [viewMode, setViewMode] = useState("formatted");
+  const runDate = toValidDate(row.created_at);
   const detail = row.detail || {};
   const warnings = row.warnings || detail.warnings || [];
   const json = useMemo(() => JSON.stringify(detail, null, 2), [detail]);
@@ -643,30 +763,48 @@ const DetailPanelContent = ({ row, isDark }) => {
           gap: 0.5,
         }}
       >
-        {["formatted", "json"].map((m) => (
-          <Box
-            key={m}
-            onClick={() => setViewMode(m)}
-            sx={{
-              px: 1.5,
-              py: 0.375,
-              borderRadius: "5px",
-              fontSize: "11px",
-              cursor: "pointer",
-              fontWeight: viewMode === m ? 600 : 400,
-              color: viewMode === m ? "text.primary" : "text.disabled",
-              backgroundColor:
-                viewMode === m
-                  ? (t) =>
-                      t.palette.mode === "dark"
-                        ? "rgba(255,255,255,0.08)"
-                        : "action.hover"
-                  : "transparent",
-            }}
+        <Box
+          role="group"
+          aria-label="Run detail view"
+          sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
+        >
+          {["formatted", "json"].map((m) => (
+            <ButtonBase
+              key={m}
+              disableRipple
+              aria-pressed={viewMode === m}
+              onClick={() => setViewMode(m)}
+              sx={{
+                px: 1.5,
+                py: 0.375,
+                borderRadius: "6px",
+                fontSize: "12px",
+                fontWeight: viewMode === m ? 600 : 400,
+                color: viewMode === m ? "text.primary" : "text.secondary",
+                backgroundColor:
+                  viewMode === m ? "action.hover" : "transparent",
+                "&.Mui-focusVisible": {
+                  outline: "2px solid",
+                  outlineColor: "primary.main",
+                  outlineOffset: 1,
+                },
+              }}
+            >
+              {m === "formatted" ? "Formatted" : "JSON"}
+            </ButtonBase>
+          ))}
+        </Box>
+        {onOpenTrace && (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Iconify icon="solar:eye-linear" width={14} />}
+            onClick={onOpenTrace}
+            sx={{ ml: "auto" }}
           >
-            {m === "formatted" ? "Formatted" : "JSON"}
-          </Box>
-        ))}
+            Open trace
+          </Button>
+        )}
       </Box>
 
       {/* Scrollable content area. `pb: 6` keeps the last field above
@@ -748,11 +886,38 @@ const DetailPanelContent = ({ row, isDark }) => {
                 }
               />
               <PartialInputWarningDetails warnings={warnings} />
+              {detail.detail_complete === false && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: "block", py: 0.75, fontSize: "12px" }}
+                >
+                  Some large fields are not shown here.
+                  {onOpenTrace && " Open the trace to see the full span."}
+                </Typography>
+              )}
               {detail.eval_name && (
                 <DetailRow label="Eval" value={detail.eval_name} />
               )}
               {detail.model && (
-                <DetailRow label="Model" value={detail.model} mono />
+                <DetailRow
+                  label="Model"
+                  value={
+                    detail.ran_on_label
+                      ? `Chosen: ${detail.model}`
+                      : detail.model
+                  }
+                  mono
+                />
+              )}
+              {detail.ran_on_label && (
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ display: "block", py: 0.75, fontSize: "12px" }}
+                >
+                  {`Ran on ${detail.ran_on_label}`}
+                </Typography>
               )}
 
               {detail.target_type === "session" ? (
@@ -769,6 +934,7 @@ const DetailPanelContent = ({ row, isDark }) => {
                       label="Session ID"
                       value={detail.session_id}
                       mono
+                      copyable
                     />
                   )}
                 </>
@@ -786,17 +952,28 @@ const DetailPanelContent = ({ row, isDark }) => {
                     <DetailRow label="Span" value={detail.span_name} mono />
                   )}
                   {detail.span_id && (
-                    <DetailRow label="Span ID" value={detail.span_id} mono />
+                    <DetailRow
+                      label="Span ID"
+                      value={detail.span_id}
+                      mono
+                      copyable
+                    />
                   )}
                   {detail.trace_id && (
-                    <DetailRow label="Trace ID" value={detail.trace_id} mono />
+                    <DetailRow
+                      label="Trace ID"
+                      value={detail.trace_id}
+                      mono
+                      copyable
+                    />
                   )}
                 </>
               )}
-              {row.created_at && (
+              {runDate && (
                 <DetailRow
                   label="Ran at"
-                  value={new Date(row.created_at).toLocaleString()}
+                  value={formatTraceTimestamp(runDate)}
+                  dateTime={runDate.toISOString()}
                 />
               )}
 
@@ -817,8 +994,8 @@ const DetailPanelContent = ({ row, isDark }) => {
                         mt: 1.5,
                         mb: 0.5,
                         display: "block",
-                        fontSize: "11px",
-                        textTransform: "uppercase",
+                        fontSize: "12px",
+                        textTransform: "none",
                         letterSpacing: "0.5px",
                         color: "text.disabled",
                       }}
@@ -876,10 +1053,14 @@ const DetailPanelContent = ({ row, isDark }) => {
   );
 };
 
+// Usage runs completed without an execution error, regardless of verdict.
+const NO_COMPLETED_RUNS_MESSAGE = "No completed evaluation runs in this period";
+
 // ── Main ──
-const TaskUsageTab = ({ taskId }) => {
-  const settings = useSettingsContext();
-  const isDark = settings.themeMode === "dark";
+const TaskUsageTab = ({ taskId, projectId, onViewLogs }) => {
+  const theme = useTheme();
+  const isDark = theme.palette.mode === "dark";
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
 
   const [dateOption, setDateOption] = useState(DATE_OPTION.THIRTY_DAYS);
   const [dateFilter, setDateFilter] = useState(null);
@@ -887,41 +1068,49 @@ const TaskUsageTab = ({ taskId }) => {
   // Default to 50 per page — tasks typically have many runs and 25 felt
   // too narrow once users started exploring all-time data.
   const [pageSize, setPageSize] = useState(50);
-  const [detailIndex, setDetailIndex] = useState(null);
+  // The open run is tracked by id, not position: runs are newest-first, so in
+  // a continuous task a refetch shifts every row down as new runs arrive.
+  // Changing the date range, page or eval filter swaps the list entirely, so
+  // those close the run panel and trace drawer.
+  const [detailRunId, setDetailRunId] = useState(null);
+  // The trace drawer always shows the selected run's trace, so closing it
+  // lands back on the run panel for whichever run it was showing.
+  const [traceDrawerOpen, setTraceDrawerOpen] = useState(false);
   const [evalIdFilter, setEvalIdFilter] = useState("all");
 
   const period = DATE_OPTION_TO_PERIOD[dateOption] || DEFAULT_USAGE_PERIOD;
   const apiEvalId = evalIdFilter === "all" ? undefined : evalIdFilter;
+  // DateTimeRangePicker already supplies an exclusive end, including for Custom.
+  const explicitDateRange = [
+    DATE_OPTION.CUSTOM,
+    DATE_OPTION.TODAY,
+    DATE_OPTION.YESTERDAY,
+  ].includes(dateOption)
+    ? dateFilter
+    : undefined;
 
-  // Only the Custom option carries an explicit range; every other option is
-  // expressed by `period` alone.
-  const customDateParams = useMemo(() => {
-    if (
-      dateOption !== DATE_OPTION.CUSTOM ||
-      !dateFilter?.[0] ||
-      !dateFilter?.[1]
-    )
-      return {};
-    return {
-      startDate: new Date(dateFilter[0]).toISOString(),
-      endDate: new Date(dateFilter[1]).toISOString(),
-    };
-  }, [dateOption, dateFilter]);
-
-  const { data: chartData, isLoading: chartLoading } = useTaskUsageChart(
-    taskId,
-    { period, evalId: apiEvalId, ...customDateParams },
-  );
+  const {
+    data: chartData,
+    isLoading: chartLoading,
+    isError: chartError,
+    refetch: retryChart,
+  } = useTaskUsageChart(taskId, {
+    period,
+    evalId: apiEvalId,
+    dateRange: explicitDateRange,
+  });
   const {
     data: logsData,
     isLoading: logsLoading,
     isFetching: logsFetching,
+    isError: logsError,
+    refetch: retryLogs,
   } = useTaskUsageLogs(taskId, {
     page,
     pageSize,
     period,
     evalId: apiEvalId,
-    ...customDateParams,
+    dateRange: explicitDateRange,
   });
 
   const stats = chartData?.stats || {};
@@ -929,13 +1118,19 @@ const TaskUsageTab = ({ taskId }) => {
   const evalsList = chartData?.evals || [];
   const logItems = logsData?.results || [];
   const totalLogs = logsData?.count || 0;
-  // Backend may have widened the window to "all time" if the requested
-  // period excluded every run. Surface that to the user as a hint so
-  // they don't think the date filter is broken.
-  const periodFallback =
-    Boolean(chartData?.periodRequested) &&
-    chartData?.periodUsed === USAGE_PERIOD.ALL &&
-    chartData?.periodRequested !== USAGE_PERIOD.ALL;
+  const logsCountIsLowerBound = !!logsData?.count_is_lower_bound;
+  const summaryIsSampled = !!stats.runs_period_is_lower_bound;
+  const lowerBoundSuffix = summaryIsSampled ? "+" : "";
+  const hasMoreLogs = !!logsData?.has_more;
+  const pageLimitReached = !!logsData?.page_limit_reached;
+  // The server flags only its last allowed page, so the runs browsed up to
+  // and including this page are everything the list can show.
+  const browsedRunCount = (page + 1) * pageSize;
+  const paginationTotal = pageLimitReached
+    ? browsedRunCount
+    : hasMoreLogs
+      ? Math.max(totalLogs, (page + 1) * pageSize + 1)
+      : totalLogs;
 
   // Pick the chart's output type. With the "all evals" filter we default
   // to pass_fail. With a specific eval selected, we use that eval's
@@ -959,16 +1154,62 @@ const TaskUsageTab = ({ taskId }) => {
   // wired through to the backend as a query param.
   const visibleLogs = logItems;
 
-  const columns = useColumns();
-  const handleRowClick = useCallback(
-    (row) => {
-      const idx = visibleLogs.findIndex((l) => l.id === row.id);
-      setDetailIndex(idx >= 0 ? idx : 0);
-    },
+  const desktopColumns = useDesktopColumns();
+  const handleRowClick = useCallback((row) => setDetailRunId(row.id), []);
+  const columns = useMemo(
+    () =>
+      isPhone
+        ? [
+            {
+              id: "eval_name",
+              header: "Evaluation",
+              meta: { flex: 1 },
+              enableSorting: false,
+              cell: ({ row, tabIndex }) => (
+                <CompactRun
+                  run={row.original}
+                  tabIndex={tabIndex}
+                  onClick={handleRowClick}
+                />
+              ),
+            },
+          ]
+        : desktopColumns,
+    [desktopColumns, handleRowClick, isPhone],
+  );
+  const showRunAt = useCallback(
+    (index) => setDetailRunId(visibleLogs[index]?.id ?? null),
     [visibleLogs],
   );
 
+  const foundDetailIndex =
+    detailRunId === null
+      ? -1
+      : visibleLogs.findIndex((l) => l.id === detailRunId);
+  // The open run dropped off this page (enough newer runs pushed it past the
+  // page size): close the panel rather than reopen it if it scrolls back.
+  if (detailRunId !== null && foundDetailIndex === -1) setDetailRunId(null);
+  const detailIndex = foundDetailIndex === -1 ? null : foundDetailIndex;
   const detailRow = detailIndex !== null ? visibleLogs[detailIndex] : null;
+  const detailTraceId = getRunTraceId(detailRow);
+  // Landing on a run without a trace (a session-level row, or the row going
+  // away on refetch) ends the trace view, so a later run with a trace doesn't
+  // reopen the drawer unasked.
+  if (traceDrawerOpen && !detailTraceId) setTraceDrawerOpen(false);
+  const isTraceDrawerShown = traceDrawerOpen && !!projectId && !!detailTraceId;
+  const prevTraceRunIndex =
+    detailIndex !== null
+      ? findAdjacentTraceRunIndex(visibleLogs, detailIndex, -1)
+      : -1;
+  const nextTraceRunIndex =
+    detailIndex !== null
+      ? findAdjacentTraceRunIndex(visibleLogs, detailIndex, 1)
+      : -1;
+
+  const closeDetail = useCallback(() => {
+    setDetailRunId(null);
+    setTraceDrawerOpen(false);
+  }, []);
 
   // Keyboard shortcuts: j/k for next/prev, Esc to close — same as eval usage
   useEffect(() => {
@@ -976,19 +1217,34 @@ const TaskUsageTab = ({ taskId }) => {
     const handler = (e) => {
       if (e.repeat) return;
       if (isEditableElement(e)) return;
+      // The trace drawer handles j/k/Esc itself (on `document`, so before
+      // this `window` listener): skip keys it handled. While it is open it
+      // owns the keyboard, j/k at either end of the run list included. The
+      // voice call drawer has no Esc of its own, so Esc closes it here.
+      if (e.defaultPrevented) return;
+      if (isTraceDrawerShown) {
+        if (e.key === "Escape") setTraceDrawerOpen(false);
+        return;
+      }
       if (e.key === "k") {
         e.preventDefault();
-        setDetailIndex((i) => Math.max(0, (i ?? 0) - 1));
+        showRunAt(Math.max(0, detailIndex - 1));
       } else if (e.key === "j") {
         e.preventDefault();
-        setDetailIndex((i) => Math.min(visibleLogs.length - 1, (i ?? 0) + 1));
+        showRunAt(Math.min(visibleLogs.length - 1, detailIndex + 1));
       } else if (e.key === "Escape") {
-        setDetailIndex(null);
+        closeDetail();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [detailIndex, visibleLogs.length]);
+  }, [
+    detailIndex,
+    visibleLogs.length,
+    isTraceDrawerShown,
+    closeDetail,
+    showRunAt,
+  ]);
 
   return (
     // `position: relative` so the absolutely-positioned detail panel
@@ -1009,8 +1265,11 @@ const TaskUsageTab = ({ taskId }) => {
           flexDirection: "column",
           minHeight: 0,
           minWidth: 0,
+          // On a phone the chart leaves little room under it, so the tab
+          // scrolls down to a runs grid of usable height.
+          overflowY: { xs: "auto", sm: "visible" },
           p: 2,
-          transition: "margin-right 0.25s",
+          transition: "margin-right 0.2s",
         }}
       >
         {/* Date picker + eval filter + stats */}
@@ -1025,25 +1284,62 @@ const TaskUsageTab = ({ taskId }) => {
             flexWrap: "wrap",
           }}
         >
+          {/* Capped at the line's width and free to shrink below the chips'
+              total width, so on a phone the picker's own strip scrolls
+              sideways instead of running past the screen. A chip reached
+              with Tab is scrolled fully into that strip, not left cut off
+              at its edge. */}
           <Box
-            sx={{
+            onFocusCapture={(e) => {
+              if (e.currentTarget.contains(e.target)) {
+                e.target.scrollIntoView?.({
+                  block: "nearest",
+                  inline: "nearest",
+                });
+              }
+            }}
+            sx={(t) => ({
               display: "flex",
               alignItems: "center",
               gap: 1,
               flexShrink: 0,
-            }}
+              flexWrap: { xs: "wrap", sm: "nowrap" },
+              minWidth: 0,
+              maxWidth: "100%",
+              [t.breakpoints.down("sm")]: {
+                // The shared picker is a scroll container around a fixed-height
+                // preset strip. Let that strip reflow here without shrinking chips.
+                "& > .MuiBox-root > .MuiBox-root": {
+                  flexWrap: "wrap",
+                  minWidth: 0,
+                  width: "100%",
+                  height: "auto",
+                  border: 0,
+                  gap: 0.5,
+                  "& > .MuiButton-root": {
+                    flexShrink: 0,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: "4px",
+                  },
+                },
+              },
+            })}
           >
             <DateTimeRangePicker
+              includeOneHour
               dateOption={dateOption}
               setDateOption={(opt) => {
                 setDateOption(opt);
                 setPage(0);
+                closeDetail();
               }}
               setParentDateFilter={(range) => {
                 // The custom range feeds the API query, so editing it while on
                 // page N can land past the end of the new result set.
                 setDateFilter(range);
                 setPage(0);
+                closeDetail();
               }}
               dateFilter={dateFilter}
             />
@@ -1054,7 +1350,7 @@ const TaskUsageTab = ({ taskId }) => {
                 onChange={(e) => {
                   setEvalIdFilter(e.target.value);
                   setPage(0);
-                  setDetailIndex(null);
+                  closeDetail();
                 }}
                 size="small"
                 sx={{
@@ -1063,18 +1359,16 @@ const TaskUsageTab = ({ taskId }) => {
                   minWidth: 180,
                 }}
               >
-                <MenuItem value="all" sx={{ fontSize: "12px" }}>
-                  All evaluations
-                </MenuItem>
+                <MenuItem value="all">All evaluations</MenuItem>
                 {evalsList.map((ev) => (
-                  <MenuItem key={ev.id} value={ev.id} sx={{ fontSize: "12px" }}>
+                  <MenuItem key={ev.id} value={ev.id}>
                     {ev.name}
                   </MenuItem>
                 ))}
               </Select>
             )}
           </Box>
-          {!chartLoading && (
+          {!chartLoading && !chartError && (
             <Box
               sx={{
                 display: "flex",
@@ -1088,99 +1382,13 @@ const TaskUsageTab = ({ taskId }) => {
                 py: 0.5,
               }}
             >
-              <StatPill label="Runs" value={stats.runs_period ?? 0} />
-              <Box
-                sx={{ width: "1px", height: 14, backgroundColor: "divider" }}
-              />
               <StatPill
-                label="Success"
-                value={stats.success_count ?? 0}
-                color="success.main"
-              />
-              <Box
-                sx={{ width: "1px", height: 14, backgroundColor: "divider" }}
-              />
-              <StatPill
-                label="Errors"
-                value={stats.error_count ?? 0}
-                color="error.main"
-              />
-              <Box
-                sx={{ width: "1px", height: 14, backgroundColor: "divider" }}
-              />
-              <StatPill
-                label="Task Completion Rate"
-                value={`${stats.pass_rate ?? 0}%`}
-                color="info.main"
+                label="Completed runs"
+                value={`${stats.runs_period ?? 0}${lowerBoundSuffix}`}
               />
             </Box>
           )}
         </Box>
-
-        {/* Period fallback hint — backend widened to "all time" because
-            the user-selected window had no runs */}
-        {periodFallback && (
-          <Box
-            sx={(t) => ({
-              display: "flex",
-              alignItems: "center",
-              gap: 1.5,
-              px: 2,
-              py: 1.5,
-              mb: 1.5,
-              borderRadius: "10px",
-              border: "1px solid",
-              borderColor: alpha(t.palette.info.main, 0.32),
-              borderLeft: `4px solid ${t.palette.info.main}`,
-              bgcolor: alpha(
-                t.palette.info.main,
-                t.palette.mode === "dark" ? 0.16 : 0.1,
-              ),
-            })}
-          >
-            <Box
-              sx={(t) => ({
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                width: 36,
-                height: 36,
-                borderRadius: "50%",
-                flexShrink: 0,
-                bgcolor: alpha(t.palette.info.main, 0.2),
-              })}
-            >
-              <Iconify
-                icon="solar:info-circle-bold"
-                width={22}
-                sx={{ color: "info.main" }}
-              />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography
-                sx={{
-                  display: "block",
-                  fontSize: "14px",
-                  fontWeight: 700,
-                  color: "info.main",
-                  lineHeight: 1.4,
-                }}
-              >
-                No runs in the selected window
-              </Typography>
-              <Typography
-                sx={{
-                  display: "block",
-                  fontSize: "12.5px",
-                  color: "text.secondary",
-                  lineHeight: 1.4,
-                }}
-              >
-                Showing all-time data instead.
-              </Typography>
-            </Box>
-          </Box>
-        )}
 
         {/* Chart */}
         <Box
@@ -1192,14 +1400,30 @@ const TaskUsageTab = ({ taskId }) => {
             borderColor: "divider",
             p: 1.5,
             mb: 1.5,
-            backgroundColor: (t) =>
-              t.palette.mode === "dark"
-                ? "rgba(255,255,255,0.01)"
-                : "background.default",
+            backgroundColor: "background.default",
           }}
         >
           {chartLoading ? (
             <Skeleton variant="rounded" width="100%" height="100%" />
+          ) : chartError ? (
+            <Box
+              role="alert"
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 1,
+                height: "100%",
+              }}
+            >
+              <Typography variant="caption" color="warning.main">
+                {QUERY_FAILED_RETRY_MESSAGE}
+              </Typography>
+              <Button size="small" onClick={() => retryChart()}>
+                Retry
+              </Button>
+            </Box>
           ) : chart.length > 0 ? (
             <UsageChart data={chart} outputType={chartOutputType} />
           ) : (
@@ -1212,7 +1436,7 @@ const TaskUsageTab = ({ taskId }) => {
               }}
             >
               <Typography variant="caption" color="text.disabled">
-                No data for this period
+                {NO_COMPLETED_RUNS_MESSAGE}
               </Typography>
             </Box>
           )}
@@ -1221,7 +1445,7 @@ const TaskUsageTab = ({ taskId }) => {
         {/* Logs table */}
         <Box
           sx={{
-            flex: 1,
+            flex: { xs: "1 0 auto", sm: 1 },
             minHeight: 0,
             display: "flex",
             flexDirection: "column",
@@ -1237,7 +1461,7 @@ const TaskUsageTab = ({ taskId }) => {
             }}
           >
             <Typography variant="body2" fontWeight={600}>
-              Evaluation Runs
+              Completed evaluation runs
               {logsFetching && (
                 <Typography
                   component="span"
@@ -1249,41 +1473,113 @@ const TaskUsageTab = ({ taskId }) => {
                 </Typography>
               )}
             </Typography>
-            {totalLogs > 0 && (
-              <Typography
-                variant="caption"
-                color="text.disabled"
-                sx={{ fontSize: "11px" }}
-              >
-                {totalLogs.toLocaleString()} total run
-                {totalLogs !== 1 ? "s" : ""}
-              </Typography>
-            )}
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              {pageLimitReached && (
+                <Typography
+                  variant="caption"
+                  color="warning.main"
+                  sx={{ fontSize: "12px" }}
+                >
+                  Showing the most recent {browsedRunCount.toLocaleString()}{" "}
+                  runs. Narrow the date range or pick one evaluation to see
+                  older runs.
+                </Typography>
+              )}
+              {totalLogs > 0 && (
+                <Typography
+                  variant="caption"
+                  color="text.disabled"
+                  sx={{ fontSize: "12px" }}
+                >
+                  {totalLogs.toLocaleString()}
+                  {logsCountIsLowerBound ? "+" : ""} total run
+                  {totalLogs !== 1 ? "s" : ""}
+                </Typography>
+              )}
+            </Box>
           </Box>
           {/* `display: flex` is required here so the inner DataTable Box
               (which itself uses `flex: 1`) actually inherits a bounded
               height. Without it the DataGrid renders every row at
               natural height and the table grows past the viewport,
               hiding the pagination footer and breaking internal scroll. */}
-          <Box sx={{ flex: 1, minHeight: 0, minWidth: 0, display: "flex" }}>
+          <Box
+            sx={{
+              // On a phone the grid keeps its own scroller at the height of a
+              // header row plus several compact runs (about nine when the
+              // screen has room), instead of being squeezed under the chart.
+              flex: { xs: "1 0 360px", sm: 1 },
+              minHeight: { xs: 360, sm: 0 },
+              minWidth: 0,
+              display: "flex",
+            }}
+          >
             <DataTable
               columns={columns}
+              rowHeight={isPhone ? 80 : undefined}
               data={visibleLogs}
               isLoading={logsLoading && !logsData}
               rowCount={totalLogs}
               onRowClick={handleRowClick}
-              emptyMessage="No evaluation runs for this period"
+              activeRowId={detailRow?.id}
+              emptyMessage={
+                logsError
+                  ? QUERY_FAILED_RETRY_MESSAGE
+                  : NO_COMPLETED_RUNS_MESSAGE
+              }
+              // A failed read keeps the plain retry message above.
+              emptyContent={
+                logsError ? undefined : (
+                  <EmptyContent
+                    title={NO_COMPLETED_RUNS_MESSAGE}
+                    description="Runs that ended in an error are in the Logs tab."
+                    action={
+                      onViewLogs ? (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={onViewLogs}
+                        >
+                          View logs
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                )
+              }
             />
           </Box>
+          {logsError && (
+            <Box
+              role="alert"
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                color: "warning.main",
+                fontSize: 12,
+                py: 0.5,
+              }}
+            >
+              {QUERY_FAILED_RETRY_MESSAGE}
+              <Button size="small" onClick={() => retryLogs()}>
+                Retry
+              </Button>
+            </Box>
+          )}
           <Box sx={{ flexShrink: 0 }}>
             <DataTablePagination
               page={page}
               pageSize={pageSize}
-              total={totalLogs}
-              onPageChange={setPage}
+              total={paginationTotal}
+              onPageChange={(p) => {
+                setPage(p);
+                closeDetail();
+              }}
               onPageSizeChange={(s) => {
                 setPageSize(s);
                 setPage(0);
+                closeDetail();
               }}
               pageSizeOptions={[25, 50, 100]}
             />
@@ -1316,6 +1612,8 @@ const TaskUsageTab = ({ taskId }) => {
             right: 0,
             bottom: 0,
             width: 480,
+            maxWidth: "100%",
+            boxSizing: "border-box",
             zIndex: 10,
             borderLeft: "1px solid",
             borderColor: "divider",
@@ -1347,28 +1645,26 @@ const TaskUsageTab = ({ taskId }) => {
               <Tooltip title="Previous (k)">
                 <span>
                   <IconButton
+                    aria-label="Previous run"
+                    aria-keyshortcuts="k"
                     size="small"
                     disabled={detailIndex === 0}
-                    onClick={() =>
-                      setDetailIndex((i) => Math.max(0, (i ?? 0) - 1))
-                    }
+                    onClick={() => showRunAt(detailIndex - 1)}
                   >
-                    <Iconify icon="mingcute:arrow-up-line" width={16} />
+                    <Iconify icon="solar:arrow-up-linear" width={16} />
                   </IconButton>
                 </span>
               </Tooltip>
               <Tooltip title="Next (j)">
                 <span>
                   <IconButton
+                    aria-label="Next run"
+                    aria-keyshortcuts="j"
                     size="small"
                     disabled={detailIndex >= visibleLogs.length - 1}
-                    onClick={() =>
-                      setDetailIndex((i) =>
-                        Math.min(visibleLogs.length - 1, (i ?? 0) + 1),
-                      )
-                    }
+                    onClick={() => showRunAt(detailIndex + 1)}
                   >
-                    <Iconify icon="mingcute:arrow-down-line" width={16} />
+                    <Iconify icon="solar:arrow-down-linear" width={16} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1386,8 +1682,8 @@ const TaskUsageTab = ({ taskId }) => {
                   sx={{
                     px: 0.5,
                     py: 0.125,
-                    borderRadius: "3px",
-                    fontSize: "9px",
+                    borderRadius: "4px",
+                    fontSize: "12px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -1401,8 +1697,8 @@ const TaskUsageTab = ({ taskId }) => {
                   sx={{
                     px: 0.5,
                     py: 0.125,
-                    borderRadius: "3px",
-                    fontSize: "9px",
+                    borderRadius: "4px",
+                    fontSize: "12px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -1419,25 +1715,61 @@ const TaskUsageTab = ({ taskId }) => {
                 <Typography
                   variant="caption"
                   color="text.disabled"
-                  sx={{ fontFamily: "monospace", fontSize: "10px" }}
+                  sx={{ fontFamily: "monospace", fontSize: "12px" }}
                 >
                   {detailRow.id?.slice(0, 12)}
                 </Typography>
               )}
-              <IconButton size="small" onClick={() => setDetailIndex(null)}>
-                <Iconify icon="mingcute:close-line" width={16} />
-              </IconButton>
+              <Tooltip title="Close (Esc)">
+                <IconButton
+                  aria-label="Close run details"
+                  aria-keyshortcuts="Escape"
+                  size="small"
+                  onClick={closeDetail}
+                >
+                  <Iconify icon="solar:close-linear" width={16} />
+                </IconButton>
+              </Tooltip>
             </Box>
           </Box>
-          {detailRow && <DetailPanelContent row={detailRow} isDark={isDark} />}
+          {detailRow && (
+            <DetailPanelContent
+              row={detailRow}
+              isDark={isDark}
+              onOpenTrace={
+                projectId && detailTraceId
+                  ? () => setTraceDrawerOpen(true)
+                  : undefined
+              }
+            />
+          )}
         </Box>
       </Slide>
+
+      {/* Mounted only while open: each Open trace starts fresh on the
+          evaluated span, not on whichever span was clicked last time. */}
+      {isTraceDrawerShown && (
+        <TaskRunTraceDrawer
+          open
+          onClose={() => setTraceDrawerOpen(false)}
+          projectId={projectId}
+          traceId={detailTraceId}
+          spanId={getRunSpanId(detailRow)}
+          onPrev={() => showRunAt(prevTraceRunIndex)}
+          onNext={() => showRunAt(nextTraceRunIndex)}
+          hasPrev={prevTraceRunIndex !== -1}
+          hasNext={nextTraceRunIndex !== -1}
+        />
+      )}
     </Box>
   );
 };
 
 TaskUsageTab.propTypes = {
   taskId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
+  // Switches the task page to its Logs tab, where failed runs are listed.
+  onViewLogs: PropTypes.func,
 };
 
 export default TaskUsageTab;

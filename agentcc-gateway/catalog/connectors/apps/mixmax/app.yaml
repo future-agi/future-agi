@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: mixmax
+version: 1.0.0
+name: Mixmax
+description: "Work with email engagement, sequences and meetings in Mixmax."
+vendor:
+  name: Mixmax
+  domains: [mixmax.com]
+eeCategory: productivity
+group: other
+categories: [meetings, productivity]
+tags: [email, meeting-notes]
+docsUrl: https://success.mixmax.com/en/articles/16548609-connect-other-ai-clients-to-mixmax-mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://success.mixmax.com/en/articles/16548609-connect-other-ai-clients-to-mixmax-mcp
+    fetchedAt: 2026-11-21

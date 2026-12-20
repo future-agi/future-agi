@@ -2,16 +2,14 @@ import React from "react";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
-import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 
 const UnsavedChangesDialog = ({
@@ -25,12 +23,13 @@ const UnsavedChangesDialog = ({
   const theme = useTheme();
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="unsaved-dialog"
       fullWidth
-      maxWidth="xs"
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 400 } }}
     >
       <DialogTitle
         id="unsaved-dialog"
@@ -60,19 +59,11 @@ const UnsavedChangesDialog = ({
             <Typography
               variant="m3"
               color={"text.primary"}
-              fontWeight={"fontWeightBold"}
+              fontWeight={"fontWeightSemiBold"}
             >
               {title}
             </Typography>
           </Box>
-          <IconButton onClick={onClose}>
-            <Iconify
-              icon="mdi:close"
-              width={24}
-              height={24}
-              color="text.primary"
-            />
-          </IconButton>
         </Box>
       </DialogTitle>
 
@@ -116,7 +107,7 @@ const UnsavedChangesDialog = ({
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

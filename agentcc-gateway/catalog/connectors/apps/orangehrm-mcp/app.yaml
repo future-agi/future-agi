@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "orangehrm-mcp"
+version: "1.0.0"
+name: "OrangeHRM MCP"
+description: "Local stdio MCP server managing self-hosted OrangeHRM employee PIM and leave records."
+vendor:
+  name: "OrangeHRM"
+  domains:
+    - "orangehrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-hris"
+  - "recruitment"
+  - "leave-management"
+tags:
+  - "orangehrm"
+  - "hris"
+  - "pim"
+  - "leave"
+docsUrl: "https://www.orangehrm.com/en/resources/documentation"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.orangehrm.com/en/resources/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

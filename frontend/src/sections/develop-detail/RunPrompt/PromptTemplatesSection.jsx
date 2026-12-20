@@ -70,7 +70,26 @@ const PromptTemplatesSection = ({
 
   const existingRoles = messages.map((p) => p?.role);
   return (
-    <Box sx={{ gap: "16px", display: "flex", flexDirection: "column" }}>
+    <Box
+      sx={(theme) => ({
+        gap: "16px",
+        display: "flex",
+        flexDirection: "column",
+        // On a phone a placeholder can take more than one line. The empty
+        // editor puts it and its first line in one grid cell, so it grows to
+        // every placeholder line instead of cutting the last one.
+        [theme.breakpoints.down("sm")]: {
+          "& .prompt-editor-card .ql-editor.ql-blank": { display: "grid" },
+          "& .prompt-editor-card .ql-editor.ql-blank::before": {
+            position: "static",
+            gridArea: "1 / 1",
+          },
+          "& .prompt-editor-card .ql-editor.ql-blank > *": {
+            gridArea: "1 / 1",
+          },
+        },
+      })}
+    >
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
         <TemplateFormatSelector
           value={templateFormat}
@@ -154,7 +173,9 @@ const PromptTemplatesSection = ({
               id={"invalid-variables-message"}
               typography="s2"
               color={
-                allInvalidVariables?.length > 0 ? "red.500" : "text.primary"
+                allInvalidVariables?.length > 0
+                  ? "status.danger.fg"
+                  : "text.primary"
               }
               fontWeight={"fontWeightRegular"}
               sx={{
@@ -177,7 +198,7 @@ const PromptTemplatesSection = ({
       >
         <Button
           size="small"
-          startIcon={<Iconify icon="material-symbols:add" />}
+          startIcon={<Iconify icon="solar:add-linear" />}
           onClick={() => {
             append({
               id: getRandomId(),
@@ -193,8 +214,6 @@ const PromptTemplatesSection = ({
           sx={{
             border: "1px solid",
             borderColor: "divider",
-            borderRadius: "8px",
-            padding: "6px 16px",
             color: "text.primary",
           }}
         >

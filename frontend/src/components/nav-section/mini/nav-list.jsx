@@ -7,9 +7,13 @@ import Popover from "@mui/material/Popover";
 import { alpha, useTheme } from "@mui/material/styles";
 
 import { usePathname } from "src/routes/hooks";
-import { useActiveLink } from "src/routes/hooks/use-active-link";
+import {
+  useActiveLink,
+  withActiveMatch,
+} from "src/routes/hooks/use-active-link";
 
 import NavItem from "./nav-item";
+import InertNavItem from "../inert-nav-item";
 
 // ----------------------------------------------------------------------
 
@@ -19,9 +23,14 @@ export default function NavList({ data, depth, slotProps }) {
 
   const pathname = usePathname();
 
-  const active = useActiveLink(
-    data.path,
-    !!data.children || !!data?.hasChildren,
+  const active = withActiveMatch(
+    useActiveLink(
+      data.activePath || data.path,
+      !!data.children || !!data?.hasChildren,
+      data.activeExcludes,
+    ),
+    data,
+    pathname,
   );
 
   const [openMenu, setOpenMenu] = useState(false);
@@ -42,6 +51,12 @@ export default function NavList({ data, depth, slotProps }) {
     }
   }, [data.children]);
 
+  if (data.inert) {
+    return (
+      <InertNavItem title={data.title} icon={data.icon} info={data.info} mini />
+    );
+  }
+
   return (
     <>
       <NavItem
@@ -56,6 +71,9 @@ export default function NavList({ data, depth, slotProps }) {
         info={data.info}
         roles={data.roles}
         caption={data.caption}
+        // The collapsed rail shows no `info` mark on a top-level row, so what
+        // it says (e.g. "Opens AI Gateway") rides on the row's tooltip.
+        tooltip={data.tooltip || data.infoDescription}
         disabled={data.disabled}
         disabledTooltip={data.disabledTooltip}
         //
@@ -68,15 +86,12 @@ export default function NavList({ data, depth, slotProps }) {
         className={active ? "active" : ""}
         sx={{
           mb: `${slotProps?.gap}px`,
-          bgcolor: active
-            ? alpha(theme.palette.primary.main, 0.1)
-            : "transparent",
-          borderRadius: "8px",
-          color: active ? "primary.main" : "text.secondary",
+          /* Design system: the current item is grey (bg.selected), never purple. */
+          bgcolor: active ? "action.selected" : "transparent",
+          borderRadius: "6px",
+          color: active ? "text.primary" : "text.secondary",
           "&:hover": {
-            bgcolor: active
-              ? alpha(theme.palette.primary.main, 0.1)
-              : "background.neutral",
+            bgcolor: active ? "action.selected" : "action.hover",
           },
           ...(depth === 1 ? slotProps?.rootItem : slotProps?.subItem),
         }}

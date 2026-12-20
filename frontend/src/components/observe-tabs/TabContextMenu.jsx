@@ -14,6 +14,8 @@ import {
   Button,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { enqueueSnackbar } from "notistack";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
   useUpdateSavedView,
   useDeleteSavedView,
@@ -25,6 +27,7 @@ const TabContextMenu = ({
   view,
   projectId,
   onClose,
+  onEdit,
   onRename,
   onTabChange,
 }) => {
@@ -53,6 +56,10 @@ const TabContextMenu = ({
             onTabChange(`view-${newView.id}`);
           }
         },
+        onError: (err) =>
+          enqueueSnackbar(getRequestErrorMessage(err, "Failed to duplicate view"), {
+            variant: "error",
+          }),
       },
     );
     onClose();
@@ -84,12 +91,29 @@ const TabContextMenu = ({
         anchorReference="anchorPosition"
         anchorPosition={{ top: anchorPosition.y, left: anchorPosition.x }}
         slotProps={{
-          paper: { sx: { minWidth: 180 } },
+          paper: { sx: { minWidth: 200 } },
         }}
       >
+        {onEdit && (
+          <MenuItem
+            onClick={() => {
+              onClose();
+              onEdit(view);
+            }}
+            dense
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:tuning-2-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText primaryTypographyProps={{ variant: "body2" }}>
+              Edit view & template
+            </ListItemText>
+          </MenuItem>
+        )}
+
         <MenuItem onClick={handleRename} dense>
           <ListItemIcon>
-            <Iconify icon="mdi:pencil-outline" width={18} />
+            <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
             Rename
@@ -98,7 +122,7 @@ const TabContextMenu = ({
 
         <MenuItem onClick={handleDuplicate} dense>
           <ListItemIcon>
-            <Iconify icon="mdi:content-copy" width={18} />
+            <Iconify icon="solar:copy-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
             Duplicate
@@ -110,8 +134,12 @@ const TabContextMenu = ({
         <MenuItem onClick={handleToggleVisibility} dense>
           <ListItemIcon>
             <Iconify
-              icon={isShared ? "mdi:lock-outline" : "mdi:account-group-outline"}
-              width={18}
+              icon={
+                isShared
+                  ? "solar:lock-linear"
+                  : "solar:users-group-rounded-linear"
+              }
+              width={16}
             />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
@@ -124,10 +152,9 @@ const TabContextMenu = ({
         <MenuItem
           onClick={() => setDeleteConfirmOpen(true)}
           dense
-          sx={{ color: "error.main" }}
         >
           <ListItemIcon sx={{ color: "inherit" }}>
-            <Iconify icon="mdi:delete-outline" width={18} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
             Delete
@@ -139,7 +166,8 @@ const TabContextMenu = ({
       <Dialog
         open={deleteConfirmOpen}
         onClose={() => setDeleteConfirmOpen(false)}
-        maxWidth="xs"
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 560 } }}
       >
         <DialogTitle>Delete &ldquo;{view.name}&rdquo;?</DialogTitle>
         <DialogContent>
@@ -180,6 +208,7 @@ TabContextMenu.propTypes = {
   }),
   projectId: PropTypes.string.isRequired,
   onClose: PropTypes.func.isRequired,
+  onEdit: PropTypes.func,
   onRename: PropTypes.func.isRequired,
   onTabChange: PropTypes.func.isRequired,
 };

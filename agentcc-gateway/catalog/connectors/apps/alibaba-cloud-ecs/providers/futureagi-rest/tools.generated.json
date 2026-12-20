@@ -1,0 +1,687 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-overview",
+    "sha256": "96355fe5cbda9e112a4b0b9a5db150b7c9083b0b36214d946c5406db4a60683f"
+  },
+  "tools": [
+    {
+      "name": "list_ecs_instances",
+      "title": "List Alibaba Cloud ECS ecs instances",
+      "description": "Retrieve a paginated list of ecs instances from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_instance",
+      "title": "Get Alibaba Cloud ECS ecs instance",
+      "description": "Fetch full details for one Alibaba Cloud ECS ecs instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_instance",
+      "title": "Create Alibaba Cloud ECS ecs instance",
+      "description": "Create a new ecs instance record in Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "RegionId": {
+            "type": "string",
+            "description": "Alibaba region ID"
+          },
+          "InstanceType": {
+            "type": "string",
+            "description": "ECS instance family"
+          },
+          "ImageId": {
+            "type": "string",
+            "description": "OS image ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "RegionId",
+          "InstanceType",
+          "ImageId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ecs_instance",
+      "title": "Update Alibaba Cloud ECS ecs instance",
+      "description": "Update fields on an existing Alibaba Cloud ECS ecs instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs instance identifier"
+          },
+          "RegionId": {
+            "type": "string",
+            "description": "Alibaba region ID"
+          },
+          "InstanceType": {
+            "type": "string",
+            "description": "ECS instance family"
+          },
+          "ImageId": {
+            "type": "string",
+            "description": "OS image ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_instance",
+      "title": "Delete Alibaba Cloud ECS ecs instance",
+      "description": "Permanently delete a ecs instance from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecs_disks",
+      "title": "List Alibaba Cloud ECS ecs disks",
+      "description": "Retrieve a paginated list of ecs disks from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs disks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_disk",
+      "title": "Get Alibaba Cloud ECS ecs disk",
+      "description": "Fetch full details for one Alibaba Cloud ECS ecs disk by disk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/disks/{disk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disk_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs disk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "disk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_disk",
+      "title": "Create Alibaba Cloud ECS ecs disk",
+      "description": "Create a new ecs disk record in Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "RegionId": {
+            "type": "string",
+            "description": "Region ID"
+          },
+          "ZoneId": {
+            "type": "string",
+            "description": "Zone ID"
+          },
+          "DiskCategory": {
+            "type": "string",
+            "description": "ESSD category"
+          },
+          "Size": {
+            "type": "integer",
+            "description": "Disk GiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "RegionId",
+          "ZoneId",
+          "DiskCategory",
+          "Size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_disk",
+      "title": "Delete Alibaba Cloud ECS ecs disk",
+      "description": "Permanently delete a ecs disk from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/disks/{disk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disk_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs disk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "disk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecs_snapshots",
+      "title": "List Alibaba Cloud ECS ecs snapshots",
+      "description": "Retrieve a paginated list of ecs snapshots from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_snapshot",
+      "title": "Get Alibaba Cloud ECS ecs snapshot",
+      "description": "Fetch full details for one Alibaba Cloud ECS ecs snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_snapshot",
+      "title": "Create Alibaba Cloud ECS ecs snapshot",
+      "description": "Create a new ecs snapshot record in Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DiskId": {
+            "type": "string",
+            "description": "Source disk ID"
+          },
+          "SnapshotName": {
+            "type": "string",
+            "description": "Snapshot label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "DiskId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_snapshot",
+      "title": "Delete Alibaba Cloud ECS ecs snapshot",
+      "description": "Permanently delete a ecs snapshot from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ecs_launch_templates",
+      "title": "List Alibaba Cloud ECS ecs launch templates",
+      "description": "Retrieve a paginated list of ecs launch templates from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/launchTemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ecs launch templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ecs_launch_template",
+      "title": "Get Alibaba Cloud ECS ecs launch template",
+      "description": "Fetch full details for one Alibaba Cloud ECS ecs launch template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/launchTemplates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs launch template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ecs_launch_template",
+      "title": "Create Alibaba Cloud ECS ecs launch template",
+      "description": "Create a new ecs launch template record in Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/launchTemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "RegionId": {
+            "type": "string",
+            "description": "Region ID"
+          },
+          "LaunchTemplateName": {
+            "type": "string",
+            "description": "Template name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "RegionId",
+          "LaunchTemplateName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ecs_launch_template",
+      "title": "Delete Alibaba Cloud ECS ecs launch template",
+      "description": "Permanently delete a ecs launch template from Alibaba Cloud ECS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/launchTemplates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Alibaba Cloud ECS ecs launch template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_ecs_instance",
+      "title": "Reboot Alibaba ECS instance",
+      "description": "Restart an Alibaba Cloud ECS virtual machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/instances/{instance_id}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "ECS instance ID"
+          },
+          "ForceStop": {
+            "type": "boolean",
+            "description": "Force power off before start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resize_ecs_disk",
+      "title": "Resize Alibaba ECS disk",
+      "description": "Expand capacity of an Alibaba Cloud ESSD block disk online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/disks/{disk_id}/resize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disk_id": {
+            "type": "string",
+            "description": "ECS disk ID"
+          },
+          "NewSize": {
+            "type": "integer",
+            "description": "Target disk size in GiB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ecs.aliyuncs.com",
+        "required": [
+          "disk_id",
+          "NewSize"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

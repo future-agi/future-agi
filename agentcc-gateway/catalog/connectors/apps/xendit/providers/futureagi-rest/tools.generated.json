@@ -1,0 +1,736 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.xendit.co/api-reference/",
+    "sha256": "a308d2c1bb5981ecb88cf5b21c492add85b1da88fbd42bc95cfd7f3da8223844"
+  },
+  "tools": [
+    {
+      "name": "list_xendit_invoices",
+      "title": "List Xendit xendit invoices",
+      "description": "Retrieve a paginated list of xendit invoices from Xendit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/PAID/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xendit invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xendit_invoice",
+      "title": "Get Xendit xendit invoice",
+      "description": "Fetch full details for one Xendit xendit invoice by xendit_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invoices/{xendit_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/PAID/EXPIRED"
+          },
+          "xendit_invoice_id": {
+            "type": "string",
+            "description": "Xendit xendit invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xendit_invoice",
+      "title": "Create Xendit xendit invoice",
+      "description": "Create a new xendit invoice record in Xendit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/PAID/EXPIRED"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Merchant invoice ref"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "IDR/PHP/THB/MYR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "external_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xendit_invoice",
+      "title": "Update Xendit xendit invoice",
+      "description": "Update fields on an existing Xendit xendit invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/invoices/{xendit_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/PAID/EXPIRED"
+          },
+          "xendit_invoice_id": {
+            "type": "string",
+            "description": "Xendit xendit invoice identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "Merchant invoice ref"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Invoice amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "IDR/PHP/THB/MYR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xendit_payouts",
+      "title": "List Xendit xendit payouts",
+      "description": "Retrieve a paginated list of xendit payouts from Xendit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/SUCCEEDED/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xendit payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xendit_payout",
+      "title": "Get Xendit xendit payout",
+      "description": "Fetch full details for one Xendit xendit payout by xendit_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/payouts/{xendit_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/SUCCEEDED/FAILED"
+          },
+          "xendit_payout_id": {
+            "type": "string",
+            "description": "Xendit xendit payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xendit_payout",
+      "title": "Create Xendit xendit payout",
+      "description": "Create a new xendit payout record in Xendit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/SUCCEEDED/FAILED"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Idempotent payout ref"
+          },
+          "channel_code": {
+            "type": "string",
+            "description": "Bank or eWallet channel"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disbursement total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "reference_id",
+          "channel_code",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xendit_payout",
+      "title": "Update Xendit xendit payout",
+      "description": "Update fields on an existing Xendit xendit payout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/payouts/{xendit_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACCEPTED/SUCCEEDED/FAILED"
+          },
+          "xendit_payout_id": {
+            "type": "string",
+            "description": "Xendit xendit payout identifier"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Idempotent payout ref"
+          },
+          "channel_code": {
+            "type": "string",
+            "description": "Bank or eWallet channel"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Disbursement total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xendit_virtual_accts",
+      "title": "List Xendit xendit virtual accts",
+      "description": "Retrieve a paginated list of xendit virtual accts from Xendit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/callback_virtual_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xendit virtual accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xendit_virtual_acct",
+      "title": "Get Xendit xendit virtual acct",
+      "description": "Fetch full details for one Xendit xendit virtual acct by xendit_virtual_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/callback_virtual_accounts/{xendit_virtual_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "xendit_virtual_acct_id": {
+            "type": "string",
+            "description": "Xendit xendit virtual acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_virtual_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xendit_virtual_acct",
+      "title": "Create Xendit xendit virtual acct",
+      "description": "Create a new xendit virtual acct record in Xendit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/callback_virtual_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "VA reference ID"
+          },
+          "bank_code": {
+            "type": "string",
+            "description": "BCA/BNI/MANDIRI/BPI"
+          },
+          "name": {
+            "type": "string",
+            "description": "VA display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "external_id",
+          "bank_code",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xendit_virtual_acct",
+      "title": "Update Xendit xendit virtual acct",
+      "description": "Update fields on an existing Xendit xendit virtual acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/callback_virtual_accounts/{xendit_virtual_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "xendit_virtual_acct_id": {
+            "type": "string",
+            "description": "Xendit xendit virtual acct identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "VA reference ID"
+          },
+          "bank_code": {
+            "type": "string",
+            "description": "BCA/BNI/MANDIRI/BPI"
+          },
+          "name": {
+            "type": "string",
+            "description": "VA display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_virtual_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xendit_qr_codes",
+      "title": "List Xendit xendit qr codes",
+      "description": "Retrieve a paginated list of xendit qr codes from Xendit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/qr_codes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xendit qr codes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xendit_qr_code",
+      "title": "Get Xendit xendit qr code",
+      "description": "Fetch full details for one Xendit xendit qr code by xendit_qr_code_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/qr_codes/{xendit_qr_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "xendit_qr_code_id": {
+            "type": "string",
+            "description": "Xendit xendit qr code identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_qr_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xendit_qr_code",
+      "title": "Create Xendit xendit qr code",
+      "description": "Create a new xendit qr code record in Xendit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/qr_codes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "QR reference ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Dynamic QRIS amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "IDR or PHP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "reference_id",
+          "amount",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xendit_qr_code",
+      "title": "Update Xendit xendit qr code",
+      "description": "Update fields on an existing Xendit xendit qr code.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/qr_codes/{xendit_qr_code_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/INACTIVE"
+          },
+          "xendit_qr_code_id": {
+            "type": "string",
+            "description": "Xendit xendit qr code identifier"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "QR reference ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Dynamic QRIS amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "IDR or PHP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "xendit_qr_code_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "expire_xendit_invoice",
+      "title": "Expire Xendit Invoice",
+      "description": "Cancel an unpaid Xendit hosted payment invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/invoices/{invoice_id}/expire!"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Xendit invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_xendit_balance",
+      "title": "Get Xendit Account Balance",
+      "description": "Retrieve live CASH, HOLDING, or TAX balance for a Xendit account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_type": {
+            "type": "string",
+            "description": "CASH/HOLDING/TAX"
+          },
+          "currency": {
+            "type": "string",
+            "description": "IDR/PHP/SGD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.xendit.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "helplama"
+version: "1.0.0"
+name: "Helplama"
+description: "Ecommerce helpdesk automating delivery delay alerts, return workflows, and agent training."
+vendor:
+  name: "Helplama"
+  domains:
+    - "helplama.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ecommerce-support"
+  - "helpdesk"
+  - "self-service"
+tags:
+  - "ecommerce-cx"
+  - "returns"
+  - "tickets"
+  - "training"
+docsUrl: "https://docs.helplama.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.helplama.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

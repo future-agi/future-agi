@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "fred-economic-mcp"
+version: "1.0.0"
+name: "FRED Economic Data MCP"
+description: "Local stdio MCP server querying 800,000+ Federal Reserve Economic Data macro time series."
+vendor:
+  name: "Federal Reserve Bank of St. Louis"
+  domains:
+    - "fred.stlouisfed.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "macroeconomics"
+  - "public-data"
+  - "finance"
+tags:
+  - "fred"
+  - "cpi"
+  - "gdp"
+  - "yield-curve"
+  - "fed"
+docsUrl: "https://fred.stlouisfed.org/docs/api/fred/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fred.stlouisfed.org/docs/api/fred/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -113,11 +113,11 @@ async function main() {
       "Prompts",
       "Guardrails",
       "Playground",
-      "MCP Status",
-      "Enabled",
-      "Active Sessions",
-      "Total Tools",
-      "Connected Servers",
+      "MCP configuration",
+      evidence.mcp_enabled ? "Enabled" : "Disabled",
+      "Active sessions",
+      "Total tools",
+      "Configured servers",
       "Server Health",
       "Server ID",
       "Status",
@@ -137,7 +137,6 @@ async function main() {
       evidence.server_url,
       "HTTP",
       "Auth: none",
-      "0 tools",
       "Cache TTL: 5m",
       "Edit",
       "Delete",
@@ -149,7 +148,7 @@ async function main() {
     for (const label of [
       "Edit MCP Server",
       "Server ID",
-      "Transport",
+      "Saving this URL does not connect the server or discover its tools.",
       "URL",
       "Auth Type",
       "Tools Cache TTL",
@@ -169,7 +168,7 @@ async function main() {
     for (const label of [
       "Server",
       "All Servers",
-      "No MCP tools registered. Connect an MCP server to discover tools.",
+      "No tools available. Saving a server does not connect it for tool discovery.",
     ]) {
       await waitForVisibleText(page, label, { exact: true });
     }
@@ -205,8 +204,6 @@ async function main() {
       evidence.blocked_tool,
       "Allowed Servers",
       evidence.server_id,
-      "Custom Injection Patterns",
-      evidence.custom_pattern,
       "Per-Tool Rate Limits",
       evidence.rate_limit_tool,
       "7/min",
@@ -220,11 +217,9 @@ async function main() {
 
     await clickVisibleText(page, "Playground", { exact: true });
     await waitForPath(page, "/dashboard/gateway/mcp/playground");
-    await waitForVisibleText(page, "Tool Selection", { exact: true });
-    await waitForVisiblePlaceholder(page, "Select a tool to test...");
     await waitForVisibleText(
       page,
-      "Select a tool above to test it. Arguments will be pre-filled from the tool's input schema.",
+      "No tools available to test. Saving a server does not connect it to the Playground.",
       { exact: true },
     );
 
@@ -308,25 +303,24 @@ async function preflightMCP(client, baseline, runId) {
   const serverUrl = "https://example.com/futureagi-browser-mcp";
   const blockedTool = `dangerous_${serverId}`;
   const rateLimitTool = `${serverId}_lookup`;
-  const customPattern = "(?i)secret";
 
   const mcpServer = await client.post(
     apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: gatewayId }),
     {
       server_id: serverId,
       config: {
-        name: serverId,
         url: serverUrl,
         transport: "http",
-        enabled: false,
-        timeout_seconds: 3,
         tools_cache_ttl: "5m",
       },
     },
   );
   assert(
-    mcpServer?.action === "updated" && mcpServer.server === serverId,
-    "Gateway MCP server update did not echo the server/action.",
+    mcpServer?.action === "updated" &&
+      mcpServer.server === serverId &&
+      mcpServer.config_saved === true &&
+      mcpServer.connection_state === "not_attempted",
+    "Gateway MCP update must acknowledge the saved server without claiming a connection.",
   );
 
   const mcpGuardrails = await client.post(
@@ -334,12 +328,10 @@ async function preflightMCP(client, baseline, runId) {
     {
       config: {
         enabled: true,
-        mode: "monitor",
         blocked_tools: [blockedTool],
         allowed_servers: [serverId],
         validate_inputs: true,
         validate_outputs: false,
-        custom_patterns: [customPattern],
         tool_rate_limits: {
           [rateLimitTool]: 7,
         },
@@ -408,7 +400,7 @@ async function preflightMCP(client, baseline, runId) {
     server_url: serverUrl,
     blocked_tool: blockedTool,
     rate_limit_tool: rateLimitTool,
-    custom_pattern: customPattern,
+    mcp_enabled: gatewayConfig.mcp?.enabled === true,
     status_server_count: statusServers.length,
     tool_count: mcpTools.length,
     resource_count: mcpResources.length,

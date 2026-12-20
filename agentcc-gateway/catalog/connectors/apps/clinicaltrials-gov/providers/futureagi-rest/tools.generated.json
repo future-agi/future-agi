@@ -1,0 +1,573 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://clinicaltrials.gov/data-api/api",
+    "sha256": "365119a892777c8d19fc98a5ede32d2a66e703625cbc6ed2a57bfa36f7b6277d"
+  },
+  "tools": [
+    {
+      "name": "list_nct_studies",
+      "title": "List ClinicalTrials.gov nct studies",
+      "description": "Retrieve a paginated list of nct studies from ClinicalTrials.gov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nct studies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nct_study",
+      "title": "Get ClinicalTrials.gov nct study",
+      "description": "Fetch full details for one ClinicalTrials.gov nct study by nct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials.gov nct study identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nct_studies",
+      "title": "Search ClinicalTrials.gov nct studies",
+      "description": "Search and filter ClinicalTrials.gov nct studies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nct studies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_study_arms",
+      "title": "List ClinicalTrials.gov study arms",
+      "description": "Retrieve a paginated list of study arms from ClinicalTrials.gov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/arms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum study arms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_study_arm",
+      "title": "Get ClinicalTrials.gov study arm",
+      "description": "Fetch full details for one ClinicalTrials.gov study arm by arm_label.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/arms/{arm_label}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "arm_label": {
+            "type": "string",
+            "description": "ClinicalTrials.gov study arm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id",
+          "arm_label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_study_arms",
+      "title": "Search ClinicalTrials.gov study arms",
+      "description": "Search and filter ClinicalTrials.gov study arms by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/arms/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for study arms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trial_locations",
+      "title": "List ClinicalTrials.gov trial locations",
+      "description": "Retrieve a paginated list of trial locations from ClinicalTrials.gov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trial locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trial_location",
+      "title": "Get ClinicalTrials.gov trial location",
+      "description": "Fetch full details for one ClinicalTrials.gov trial location by site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/locations/{site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "ClinicalTrials.gov trial location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trial_locations",
+      "title": "Search ClinicalTrials.gov trial locations",
+      "description": "Search and filter ClinicalTrials.gov trial locations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/locations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for trial locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_outcome_measures",
+      "title": "List ClinicalTrials.gov outcome measures",
+      "description": "Retrieve a paginated list of outcome measures from ClinicalTrials.gov.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/outcomes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum outcome measures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_outcome_measure",
+      "title": "Get ClinicalTrials.gov outcome measure",
+      "description": "Fetch full details for one ClinicalTrials.gov outcome measure by outcome_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/outcomes/{outcome_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "outcome_id": {
+            "type": "string",
+            "description": "ClinicalTrials.gov outcome measure identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id",
+          "outcome_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_outcome_measures",
+      "title": "Search ClinicalTrials.gov outcome measures",
+      "description": "Search and filter ClinicalTrials.gov outcome measures by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/{nct_id}/outcomes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nct_id": {
+            "type": "string",
+            "description": "ClinicalTrials NCT identifier"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for outcome measures"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "nct_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trial_field_stats",
+      "title": "Get ClinicalTrials field stats",
+      "description": "Retrieve aggregate value distributions across recruiting trial fields.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/stats/field/values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": "string",
+            "description": "Comma-separated study schema paths"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_trials_by_geo",
+      "title": "Find recruiting trials near location",
+      "description": "Locate actively recruiting clinical trial sites within a distance radius.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_geo": {
+            "type": "string",
+            "description": "distance(lat,lon,50mi) geo expression"
+          },
+          "query_cond": {
+            "type": "string",
+            "description": "Condition or indication"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov",
+        "required": [
+          "filter_geo",
+          "query_cond"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nct_metadata_schema",
+      "title": "Inspect ClinicalTrials data model",
+      "description": "Retrieve field definitions and enum metadata for ClinicalTrials.gov v2.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/studies/metadata"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_ctgov_version",
+      "title": "Check ClinicalTrials API version",
+      "description": "Verify dataset refresh timestamp and API schema release number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/version"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://clinicaltrials.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

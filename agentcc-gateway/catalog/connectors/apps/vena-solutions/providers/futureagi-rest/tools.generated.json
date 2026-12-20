@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.vena.io/",
+    "sha256": "224b6f6588a57b52fedcb482e7e1f9cb8d68c8ab414aeb5cf92c3896d4ef4dc0"
+  },
+  "tools": [
+    {
+      "name": "list_vena_models",
+      "title": "List Vena Solutions vena models",
+      "description": "Retrieve a paginated list of vena models from Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/ARCHIVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vena models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vena_model",
+      "title": "Get Vena Solutions vena model",
+      "description": "Fetch full details for one Vena Solutions vena model by vena_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models/{vena_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/ARCHIVED"
+          },
+          "vena_model_id": {
+            "type": "string",
+            "description": "Vena Solutions vena model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "vena_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vena_models",
+      "title": "Search Vena Solutions vena models",
+      "description": "Search and filter Vena Solutions vena models by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/ARCHIVED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for vena models"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vena_intersections",
+      "title": "List Vena Solutions vena intersections",
+      "description": "Retrieve a paginated list of vena intersections from Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models/{model_id}/intersections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vena intersections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vena_intersection",
+      "title": "Get Vena Solutions vena intersection",
+      "description": "Fetch full details for one Vena Solutions vena intersection by vena_intersection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models/{model_id}/intersections/{vena_intersection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "vena_intersection_id": {
+            "type": "string",
+            "description": "Vena Solutions vena intersection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "vena_intersection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vena_intersection",
+      "title": "Create Vena Solutions vena intersection",
+      "description": "Create a new vena intersection record in Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/models/{model_id}/intersections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "coordinates": {
+            "type": "object",
+            "description": "Dimension member map"
+          },
+          "value": {
+            "type": "number",
+            "description": "Cell numeric value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "coordinates",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vena_intersection",
+      "title": "Update Vena Solutions vena intersection",
+      "description": "Update fields on an existing Vena Solutions vena intersection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/models/{model_id}/intersections/{vena_intersection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "vena_intersection_id": {
+            "type": "string",
+            "description": "Vena Solutions vena intersection identifier"
+          },
+          "coordinates": {
+            "type": "object",
+            "description": "Dimension member map"
+          },
+          "value": {
+            "type": "number",
+            "description": "Cell numeric value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "vena_intersection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vena_etl_jobs",
+      "title": "List Vena Solutions vena etl jobs",
+      "description": "Retrieve a paginated list of vena etl jobs from Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/etl/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RUNNING/COMPLETED/FAILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vena etl jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vena_etl_job",
+      "title": "Get Vena Solutions vena etl job",
+      "description": "Fetch full details for one Vena Solutions vena etl job by vena_etl_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/etl/jobs/{vena_etl_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RUNNING/COMPLETED/FAILED"
+          },
+          "vena_etl_job_id": {
+            "type": "string",
+            "description": "Vena Solutions vena etl job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "vena_etl_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vena_etl_job",
+      "title": "Create Vena Solutions vena etl job",
+      "description": "Create a new vena etl job record in Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/etl/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RUNNING/COMPLETED/FAILED"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "ETL template ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "ETL run label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "template_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vena_etl_job",
+      "title": "Delete Vena Solutions vena etl job",
+      "description": "Permanently delete a vena etl job from Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/etl/jobs/{vena_etl_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RUNNING/COMPLETED/FAILED"
+          },
+          "vena_etl_job_id": {
+            "type": "string",
+            "description": "Vena Solutions vena etl job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "vena_etl_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vena_hierarchies",
+      "title": "List Vena Solutions vena hierarchies",
+      "description": "Retrieve a paginated list of vena hierarchies from Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models/{model_id}/hierarchies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vena hierarchies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vena_hierarchy",
+      "title": "Get Vena Solutions vena hierarchy",
+      "description": "Fetch full details for one Vena Solutions vena hierarchy by vena_hierarchy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/models/{model_id}/hierarchies/{vena_hierarchy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "vena_hierarchy_id": {
+            "type": "string",
+            "description": "Vena Solutions vena hierarchy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "vena_hierarchy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vena_hierarchy",
+      "title": "Create Vena Solutions vena hierarchy",
+      "description": "Create a new vena hierarchy record in Vena Solutions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/models/{model_id}/hierarchies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "dimension_name": {
+            "type": "string",
+            "description": "Dimension name"
+          },
+          "member_name": {
+            "type": "string",
+            "description": "New member alias"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "dimension_name",
+          "member_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vena_hierarchy",
+      "title": "Update Vena Solutions vena hierarchy",
+      "description": "Update fields on an existing Vena Solutions vena hierarchy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/models/{model_id}/hierarchies/{vena_hierarchy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena Solutions model id parameter"
+          },
+          "vena_hierarchy_id": {
+            "type": "string",
+            "description": "Vena Solutions vena hierarchy identifier"
+          },
+          "dimension_name": {
+            "type": "string",
+            "description": "Dimension name"
+          },
+          "member_name": {
+            "type": "string",
+            "description": "New member alias"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "vena_hierarchy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_vena_etl",
+      "title": "Start Vena ETL Import Job",
+      "description": "Kick off a configured Vena ETL pipeline to load ERP actuals.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/etl/templates/{template_id}/startWithFile"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "ETL template ID"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Source CSV URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "template_id",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_vena_intersections",
+      "title": "Export Vena Cube Intersections",
+      "description": "Query filtered multidimensional intersections using Vena MQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/models/{model_id}/intersections/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Vena model ID"
+          },
+          "mql_query": {
+            "type": "string",
+            "description": "Vena MQL expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://us1.vena.io",
+        "required": [
+          "model_id",
+          "mql_query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

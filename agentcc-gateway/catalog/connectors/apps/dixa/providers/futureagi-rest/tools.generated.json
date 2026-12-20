@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dixa.io/openapi/dixa-api/v1/",
+    "sha256": "66daf8546b60b3aaa0e1b12ae6e60d18211e7f7df45801d679469737e1202666"
+  },
+  "tools": [
+    {
+      "name": "list_dixa_conversations",
+      "title": "List Dixa dixa conversations",
+      "description": "Retrieve a paginated list of dixa conversations from Dixa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dixa conversations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dixa_conversation",
+      "title": "Get Dixa dixa conversation",
+      "description": "Fetch full details for one Dixa dixa conversation by conversation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Dixa dixa conversation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dixa_conversation",
+      "title": "Create Dixa dixa conversation",
+      "description": "Create a new dixa conversation record in Dixa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/conversations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requester_id": {
+            "type": "string",
+            "description": "End-user ID"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Email, Chat, Voice, or SMS"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Conversation subject"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "requester_id",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dixa_conversation",
+      "title": "Update Dixa dixa conversation",
+      "description": "Update fields on an existing Dixa dixa conversation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Dixa dixa conversation identifier"
+          },
+          "requester_id": {
+            "type": "string",
+            "description": "End-user ID"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Email, Chat, Voice, or SMS"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Conversation subject"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dixa_conversation",
+      "title": "Delete Dixa dixa conversation",
+      "description": "Permanently delete a dixa conversation from Dixa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/conversations/{conversation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Dixa dixa conversation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "conversation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dixa_queues",
+      "title": "List Dixa dixa queues",
+      "description": "Retrieve a paginated list of dixa queues from Dixa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dixa queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dixa_queue",
+      "title": "Get Dixa dixa queue",
+      "description": "Fetch full details for one Dixa dixa queue by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Dixa dixa queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dixa_queue",
+      "title": "Create Dixa dixa queue",
+      "description": "Create a new dixa queue record in Dixa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Support queue title"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Queue priority weight"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dixa_queue",
+      "title": "Update Dixa dixa queue",
+      "description": "Update fields on an existing Dixa dixa queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Dixa dixa queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support queue title"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Queue priority weight"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dixa_endusers",
+      "title": "List Dixa dixa endusers",
+      "description": "Retrieve a paginated list of dixa endusers from Dixa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/endusers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dixa endusers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dixa_enduser",
+      "title": "Get Dixa dixa enduser",
+      "description": "Fetch full details for one Dixa dixa enduser by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/endusers/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Dixa dixa enduser identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dixa_enduser",
+      "title": "Create Dixa dixa enduser",
+      "description": "Create a new dixa enduser record in Dixa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/endusers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Customer display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dixa_enduser",
+      "title": "Update Dixa dixa enduser",
+      "description": "Update fields on an existing Dixa dixa enduser.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/endusers/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Dixa dixa enduser identifier"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Customer display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dixa_tags",
+      "title": "List Dixa dixa tags",
+      "description": "Retrieve a paginated list of dixa tags from Dixa.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dixa tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dixa_tag",
+      "title": "Get Dixa dixa tag",
+      "description": "Fetch full details for one Dixa dixa tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Dixa dixa tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dixa_tag",
+      "title": "Create Dixa dixa tag",
+      "description": "Create a new dixa tag record in Dixa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Conversation tag label"
+          },
+          "color": {
+            "type": "string",
+            "description": "Tag hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dixa_tag",
+      "title": "Delete Dixa dixa tag",
+      "description": "Permanently delete a dixa tag from Dixa.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "Dixa dixa tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "claim_dixa_conversation",
+      "title": "Claim Dixa conversation",
+      "description": "Assign an open Dixa support conversation to an available support agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/conversations/{conversation_id}/claim"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "conversation_id",
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_dixa_conversation",
+      "title": "Close Dixa conversation",
+      "description": "Mark a Dixa conversation closed and record resolution metadata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/conversations/{conversation_id}/close"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "description": "Conversation ID"
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Closing agent ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.dixa.io",
+        "required": [
+          "conversation_id",
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

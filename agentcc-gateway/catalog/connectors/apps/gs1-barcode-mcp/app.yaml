@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gs1-barcode-mcp"
+version: "1.0.0"
+name: "GS1 Logistics Barcode MCP"
+description: "Decode and validate GS1-128, GTIN, SSCC pallet labels, and EPCIS 2.0 trace events locally."
+vendor:
+  name: "GS1 Global"
+  domains:
+    - "gs1.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "supply-chain"
+  - "barcodes"
+  - "mcp-local"
+tags:
+  - "gs1"
+  - "gtin"
+  - "sscc"
+  - "stdio"
+docsUrl: "https://www.gs1.org/standards/barcodes"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.gs1.org/standards/barcodes"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

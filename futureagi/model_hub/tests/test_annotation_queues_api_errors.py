@@ -127,8 +127,11 @@ def _add_item(auth_client, queue_id, row):
 
 
 def _second_user(organization, workspace=None):
+    """An active member of ``organization`` (and of ``workspace`` if given)."""
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
     member = User.objects.create_user(
@@ -138,11 +141,21 @@ def _second_user(organization, workspace=None):
         organization=organization,
         organization_role=OrganizationRoles.MEMBER,
     )
+    org_membership = OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
     if workspace:
         WorkspaceMembership.objects.get_or_create(
             workspace=workspace,
             user=member,
-            defaults={"role": OrganizationRoles.WORKSPACE_MEMBER},
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "organization_membership": org_membership,
+            },
         )
     return member
 
@@ -630,13 +643,14 @@ class TestExportToDatasetErrors:
                 "dataset_name": "Dup Export DS",
                 "column_mapping": [
                     {"field": f1["id"], "column": "SharedCol", "enabled": True},
-                    {"field": f2["id"], "column": "SharedCol", "enabled": True},
+                    {"field": f2["id"], "column": "sharedcol", "enabled": True},
                 ],
             },
             format="json",
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "Duplicate export column name" in str(resp.data)
+        assert not Dataset.objects.filter(name="Dup Export DS").exists()
 
     def test_all_columns_disabled_rejected(self, auth_client):
         queue_id = _create_queue(auth_client, name="Empty Export Q")
@@ -653,6 +667,21 @@ class TestExportToDatasetErrors:
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "at least one export column" in str(resp.data).lower()
+        assert not Dataset.objects.filter(name="Empty Export DS").exists()
+
+    def test_unknown_fields_rejected(self, auth_client):
+        queue_id = _create_queue(auth_client, name="Unknown Field Q")
+        resp = auth_client.post(
+            _export_to_dataset_url(queue_id),
+            {
+                "dataset_name": "Unknown Field DS",
+                "column_mapping": [{"field": "unrecognized_field"}],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at least one export column" in str(resp.data).lower()
+        assert not Dataset.objects.filter(name="Unknown Field DS").exists()
 
 
 # ===========================================================================
@@ -1059,8 +1088,44 @@ class TestAddItemsEnumeratedErrors:
             {"items": [{"source_type": "dataset_row", "source_id": str(uuid.uuid4())}]},
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert "Not found: dataset_row=" in str(resp.data)
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert resp.data.get("status") is False
+        assert resp.data.get("code") == "not_found"
+        assert "Not found: dataset_row=" in resp.data.get("detail", "")
+        assert "attr" not in resp.data
+        result = resp.data.get("result") or {}
+        assert result["added"] == 0
+        assert result["duplicates"] == 0
+        assert result["errors"]
+        assert "Not found: dataset_row=" in result["errors"][0]["error"]
+
+    def test_partial_add_and_duplicate_only_still_return_200(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Partial Add Q")
+        _, row = _create_dataset_row(organization, workspace)
+        partial_resp = auth_client.post(
+            _add_items_url(queue_id),
+            {
+                "items": [
+                    {"source_type": "dataset_row", "source_id": str(row.id)},
+                    {"source_type": "dataset_row", "source_id": str(uuid.uuid4())},
+                ]
+            },
+            format="json",
+        )
+        assert partial_resp.status_code == status.HTTP_200_OK, partial_resp.data
+        assert _result(partial_resp)["added"] == 1
+        assert len(_result(partial_resp)["errors"]) == 1
+
+        dup_resp = auth_client.post(
+            _add_items_url(queue_id),
+            {"items": [{"source_type": "dataset_row", "source_id": str(row.id)}]},
+            format="json",
+        )
+        assert dup_resp.status_code == status.HTTP_200_OK, dup_resp.data
+        assert _result(dup_resp)["added"] == 0
+        assert _result(dup_resp)["duplicates"] == 1
 
 
 @pytest.mark.django_db
@@ -1171,7 +1236,7 @@ class TestDiscussionInvalidUuid:
 
 @pytest.mark.django_db
 class TestImportInvalidScoreSource:
-    def test_invalid_score_source_is_skipped(
+    def test_invalid_score_source_is_rejected(
         self, auth_client, organization, workspace
     ):
         queue_id = _create_queue(auth_client, name="Import Src Q")
@@ -1195,8 +1260,8 @@ class TestImportInvalidScoreSource:
             },
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert _result(resp)["imported"] == 0
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "score_source must be 'imported'" in str(resp.data)
         assert not Score.objects.filter(queue_item=item, label=label).exists()
 
 
@@ -1724,7 +1789,7 @@ def _second_org_client():
         user=member,
         workspace=ws,
         defaults={
-            "role": "Workspace Owner",
+            "role": "workspace_admin",
             "level": Level.OWNER,
             "is_active": True,
             "organization_membership": org_mem,

@@ -1,5 +1,6 @@
 eval_id: 184
 name: balanced_accuracy
+display_name: "Balanced Accuracy"
 description: Computes balanced accuracy (average recall per class). Handles imbalanced datasets better than standard accuracy.
 eval_tags:
 - NLP Metrics

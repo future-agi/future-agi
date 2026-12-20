@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://otter.ai/help",
+    "sha256": "176d79c011dc208b117c2b022f66febca868395c7fd5b6a883de4bbdfa1dd824"
+  },
+  "tools": [
+    {
+      "name": "list_otter_speeches",
+      "title": "List Otter.ai otter speeches",
+      "description": "Retrieve a paginated list of otter speeches from Otter.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/speeches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otter speeches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otter_speech",
+      "title": "Get Otter.ai otter speech",
+      "description": "Fetch full details for one Otter.ai otter speech by otter_speech_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/speeches/{otter_speech_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_speech_id": {
+            "type": "string",
+            "description": "Otter.ai otter speech identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_speech_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otter_speech",
+      "title": "Create Otter.ai otter speech",
+      "description": "Create a new otter speech record in Otter.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/speeches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Meeting transcript title"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Uploaded audio URL"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Target folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "title",
+          "audio_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_otter_speech",
+      "title": "Update Otter.ai otter speech",
+      "description": "Update fields on an existing Otter.ai otter speech.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/speeches/{otter_speech_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_speech_id": {
+            "type": "string",
+            "description": "Otter.ai otter speech identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Meeting transcript title"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Uploaded audio URL"
+          },
+          "folder_id": {
+            "type": "string",
+            "description": "Target folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_speech_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_otter_speech",
+      "title": "Delete Otter.ai otter speech",
+      "description": "Permanently delete a otter speech from Otter.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/speeches/{otter_speech_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_speech_id": {
+            "type": "string",
+            "description": "Otter.ai otter speech identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_speech_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_otter_folders",
+      "title": "List Otter.ai otter folders",
+      "description": "Retrieve a paginated list of otter folders from Otter.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otter folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otter_folder",
+      "title": "Get Otter.ai otter folder",
+      "description": "Fetch full details for one Otter.ai otter folder by otter_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{otter_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_folder_id": {
+            "type": "string",
+            "description": "Otter.ai otter folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otter_folder",
+      "title": "Create Otter.ai otter folder",
+      "description": "Create a new otter folder record in Otter.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "folder_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_otter_folder",
+      "title": "Update Otter.ai otter folder",
+      "description": "Update fields on an existing Otter.ai otter folder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/folders/{otter_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_folder_id": {
+            "type": "string",
+            "description": "Otter.ai otter folder identifier"
+          },
+          "folder_name": {
+            "type": "string",
+            "description": "Folder name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_otter_highlights",
+      "title": "List Otter.ai otter highlights",
+      "description": "Retrieve a paginated list of otter highlights from Otter.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/speeches/{speech_id}/highlights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "speech_id": {
+            "type": "string",
+            "description": "Speech ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otter highlights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "speech_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otter_highlight",
+      "title": "Get Otter.ai otter highlight",
+      "description": "Fetch full details for one Otter.ai otter highlight by otter_highlight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/speeches/{speech_id}/highlights/{otter_highlight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "speech_id": {
+            "type": "string",
+            "description": "Speech ID"
+          },
+          "otter_highlight_id": {
+            "type": "string",
+            "description": "Otter.ai otter highlight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "speech_id",
+          "otter_highlight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otter_highlight",
+      "title": "Create Otter.ai otter highlight",
+      "description": "Create a new otter highlight record in Otter.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/speeches/{speech_id}/highlights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "speech_id": {
+            "type": "string",
+            "description": "Speech ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Highlighted excerpt"
+          },
+          "start_offset_ms": {
+            "type": "integer",
+            "description": "Timestamp offset ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "speech_id",
+          "text",
+          "start_offset_ms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_otter_channels",
+      "title": "List Otter.ai otter channels",
+      "description": "Retrieve a paginated list of otter channels from Otter.ai.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum otter channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_otter_channel",
+      "title": "Get Otter.ai otter channel",
+      "description": "Fetch full details for one Otter.ai otter channel by otter_channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/channels/{otter_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_channel_id": {
+            "type": "string",
+            "description": "Otter.ai otter channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_otter_channel",
+      "title": "Create Otter.ai otter channel",
+      "description": "Create a new otter channel record in Otter.ai.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Shared team channel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_otter_channel",
+      "title": "Update Otter.ai otter channel",
+      "description": "Update fields on an existing Otter.ai otter channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/channels/{otter_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otter_channel_id": {
+            "type": "string",
+            "description": "Otter.ai otter channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared team channel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "otter_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_otter_transcripts",
+      "title": "Search Otter.ai transcripts",
+      "description": "Full-text search across spoken meeting transcripts and highlights.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/speeches/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Keyword or speaker query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_otter_summary",
+      "title": "Export Otter meeting summary",
+      "description": "Generate formatted Markdown or DOCX summary with action items.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/speeches/{speech_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "speech_id": {
+            "type": "string",
+            "description": "Speech ID"
+          },
+          "format": {
+            "type": "string",
+            "description": "txt, docx, or srt"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.otter.ai",
+        "required": [
+          "speech_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

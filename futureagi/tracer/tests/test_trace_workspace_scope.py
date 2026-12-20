@@ -1,17 +1,29 @@
+import inspect
+import re
+import sys
 import uuid
 from datetime import timedelta
+from unittest.mock import Mock
 
 import pytest
+from clickhouse_driver.errors import ServerException
+from django.urls import get_resolver
 from django.utils import timezone
 from rest_framework import status
 
-from accounts.models.workspace import Workspace
+from accounts.authentication import APIKeyAuthentication
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import RESCORE_CONFIG_KEY
 
 
 def make_same_org_other_workspace_trace(organization, user, *, trace_type="experiment"):
@@ -206,6 +218,124 @@ class TestTraceWorkspaceScopeAPI:
         assert compare_response.data["result"]["total_traces"] == 0
         assert compare_response.data["result"]["trace_comparison"] == {}
 
+    @pytest.mark.parametrize("level", [Level.MEMBER, Level.ADMIN, Level.OWNER])
+    def test_eval_options_without_workspace_follow_org_membership(
+        self,
+        api_client,
+        user,
+        organization,
+        observe_project,
+        eval_template,
+        level,
+        monkeypatch,
+    ):
+        login = api_client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "testpassword123"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK
+        api_client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login.data['access']}",
+            HTTP_X_ORGANIZATION_ID=str(organization.pk),
+        )
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(level=level)
+        monkeypatch.setattr(
+            APIKeyAuthentication, "_get_user_default_workspace", lambda *_, **__: None
+        )
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        selected, other = [
+            CustomEvalConfig.objects.create(
+                name=name, project=observe_project, eval_template=eval_template
+            )
+            for name in ("Selected", "Other")
+        ]
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        lookup.return_value = [str(selected.pk), str(other.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+        # No workspace resolves: the caller holds no seat, and none is chosen.
+        WorkspaceMembership.no_workspace_objects.filter(user=user).update(
+            is_active=False
+        )
+
+        response = api_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk), "eval_id": str(selected.pk)},
+        )
+        if level == Level.MEMBER:
+            # Below Admin with no seat: refused before the view runs.
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+            assert response.json()["code"] == NO_WORKSPACE_ACCESS_CODE
+            catalog.assert_not_called()
+            return
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        lookup.assert_called_once_with(
+            str(observe_project.pk),
+            candidate_config_ids=[str(selected.pk)],
+            window_days=None,
+        )
+        assert response.json() == {
+            "status": True,
+            "result": [
+                {
+                    "id": str(selected.pk),
+                    "name": selected.name,
+                    "output_type": "Pass/Fail",
+                    "choices": ["Passed", "Failed"],
+                }
+            ],
+        }
+
+    def test_eval_names_leave_out_a_rescore_copy(
+        self, auth_client, observe_project, eval_template, monkeypatch
+    ):
+        """A Why re-score's pinned copy of an eval has results in the project,
+        and still is not offered as one of the project's evals."""
+        eval_template.config = {"output": "Pass/Fail"}
+        eval_template.choices = ["Passed", "Failed"]
+        eval_template.save(update_fields=["config", "choices"])
+        own = CustomEvalConfig.objects.create(
+            name="Helpfulness", project=observe_project, eval_template=eval_template
+        )
+        copy = CustomEvalConfig.objects.create(
+            name="Helpfulness · old v2 · re-score 1a2b3c4d",
+            project=observe_project,
+            eval_template=eval_template,
+            config={RESCORE_CONFIG_KEY: {"side": "old"}},
+        )
+        catalog = Mock()
+        lookup = catalog.return_value.get_eval_config_ids_with_data_ch
+        # ClickHouse holds results for both, as a finished re-score leaves them.
+        lookup.return_value = [str(own.pk), str(copy.pk)]
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", catalog)
+
+        response = auth_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk)},
+        )
+        by_id = auth_client.get(
+            "/tracer/trace/get_eval_names/",
+            {"project_id": str(observe_project.pk), "eval_id": str(copy.pk)},
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert [row["id"] for row in response.json()["result"]] == [str(own.pk)]
+        # Asked for by id, the copy is not found either: ClickHouse is asked
+        # about the project's own eval only, once.
+        assert by_id.status_code == status.HTTP_200_OK, by_id.content
+        assert by_id.json()["result"] == []
+        lookup.assert_called_once_with(
+            str(observe_project.pk),
+            candidate_config_ids=[str(own.pk)],
+            window_days=None,
+        )
+
     def test_get_properties_returns_graph_property_catalog(self, auth_client):
         response = auth_client.get("/tracer/trace/get_properties/")
 
@@ -213,17 +343,21 @@ class TestTraceWorkspaceScopeAPI:
         assert "Average" in response.data["result"]
         assert "P95" in response.data["result"]
 
-    def test_agent_graph_propagates_clickhouse_failure_without_pg_fallback(
-        self, auth_client, project, observation_span, child_span, monkeypatch
+    def test_agent_graph_preserves_sanitized_500_without_pg_fallback(
+        self, auth_client, project, monkeypatch
     ):
         # Post-migration contract (DECISIONS #027): agent_graph is CH-only.
         # The legacy "CH fails → silently rebuild graph from PG" path was
         # removed because PG is no longer the source of truth — falling back
-        # would return a partial graph that operators wrongly trust. CH errors
-        # now surface as a 4xx with a diagnostic so the data pipeline gets
-        # paged instead of silently degrading.
+        # would return a partial graph that operators wrongly trust. Programming
+        # failures now preserve the sanitized 500 boundary instead of silently
+        # degrading or exposing private query details.
+        # The public endpoint now schedules exact CH aggregation out of band.
+        # Patch the view's CH service boundary so this remains an HTTP error
+        # classification test rather than accidentally exercising eager-task
+        # wrappers used only by the Django test settings.
         monkeypatch.setattr(
-            "tracer.services.clickhouse.query_service.AnalyticsQueryService.execute_ch_query",
+            "tracer.views.trace.fetch_agent_graph_ch",
             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("ch down")),
         )
 
@@ -239,10 +373,8 @@ class TestTraceWorkspaceScopeAPI:
         #   • module-attr call: trace_helpers._build_agent_graph_pg(...)
         # Stays robust against tracer.views.trace circular-import path at
         # test setup time that defeated a runtime-sentinel approach.
-        import inspect
-        from django.urls import get_resolver
-        get_resolver().reverse_dict  # forces URL conf + view imports
-        import sys
+        _ = get_resolver().reverse_dict  # forces URL conf + view imports
+
         trace_module = sys.modules["tracer.views.trace"]
         agent_graph_fn = trace_module.TraceView.agent_graph
         src = inspect.getsource(agent_graph_fn)
@@ -251,7 +383,6 @@ class TestTraceWorkspaceScopeAPI:
         # over the function source so aliases and module-prefixed calls are
         # caught equally — re.search rather than substring to allow word-
         # boundary detection.
-        import re
         forbidden = [
             r"\b_build_agent_graph_pg\b",
             r"\b_agent_graph_pg\b",
@@ -271,8 +402,8 @@ class TestTraceWorkspaceScopeAPI:
             {"project_id": str(project.id)},
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, (
-            f"expected 400 when CH fails (no PG fallback); got {response.status_code}: "
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR, (
+            f"expected 500 when CH fails (no PG fallback); got {response.status_code}: "
             f"{getattr(response, 'data', None)!r}"
         )
         # Diagnostic must mention agent_graph so operators can route the alert.
@@ -281,6 +412,53 @@ class TestTraceWorkspaceScopeAPI:
         assert "agent graph" in message, (
             f"diagnostic must identify the failing endpoint; got {body!r}"
         )
+        assert "ch down" not in str(body)
+
+    @pytest.mark.parametrize(
+        ("failure", "expected_status"),
+        [
+            (
+                ServerException("secret timeout stack", 159),
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            ),
+            (
+                ServerException("secret unknown identifier", 47),
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ),
+            (
+                ServerException("secret unknown table", 60),
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ),
+            (
+                ServerException("secret syntax error", 62),
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ),
+        ],
+    )
+    def test_agent_graph_classifies_clickhouse_failures_without_leaking_details(
+        self,
+        auth_client,
+        project,
+        monkeypatch,
+        failure,
+        expected_status,
+    ):
+        monkeypatch.setattr(
+            "tracer.views.trace.fetch_agent_graph_ch",
+            lambda *args, **kwargs: (_ for _ in ()).throw(failure),
+        )
+
+        response = auth_client.get(
+            "/tracer/trace/agent_graph/",
+            {"project_id": str(project.id)},
+        )
+
+        assert response.status_code == expected_status
+        rendered = str(response.data)
+        assert "secret" not in rendered
+        assert "unknown identifier" not in rendered
+        assert "unknown table" not in rendered
+        assert "syntax error" not in rendered
 
     def test_generic_delete_cascades_trace_spans_and_eval_logs(
         self, auth_client, trace, observation_span, custom_eval_config

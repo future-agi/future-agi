@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: affinity
+version: 1.0.0
+name: Affinity
+description: "Search and update companies, opportunities, notes, meetings and reminders in Affinity."
+vendor:
+  name: Affinity
+  domains: [affinity.co]
+eeCategory: data
+group: other
+categories: [data, crm]
+tags: [relationships, pipeline]
+docsUrl: https://developer.affinity.co/pages/mcp/introduction
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.affinity.co/pages/mcp/other-clients
+    fetchedAt: 2026-11-19

@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.salt.security/docs/api-overview",
+    "sha256": "a1bbbc22d96a4bb1e41ff3e75b977073ace70682482a50a5e609df5dfd179ef5"
+  },
+  "tools": [
+    {
+      "name": "list_salt_discovered_apis",
+      "title": "List Salt Security salt discovered apis",
+      "description": "Retrieve a paginated list of salt discovered apis from Salt Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_pii": {
+            "type": "boolean",
+            "description": "Filter APIs exposing PII"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salt discovered apis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salt_discovered_api",
+      "title": "Get Salt Security salt discovered api",
+      "description": "Fetch full details for one Salt Security salt discovered api by salt_discovered_api_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apis/{salt_discovered_api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_pii": {
+            "type": "boolean",
+            "description": "Filter APIs exposing PII"
+          },
+          "salt_discovered_api_id": {
+            "type": "string",
+            "description": "Salt Security salt discovered api identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_discovered_api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_salt_discovered_apis",
+      "title": "Search Salt Security salt discovered apis",
+      "description": "Search and filter Salt Security salt discovered apis by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apis/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "has_pii": {
+            "type": "boolean",
+            "description": "Filter APIs exposing PII"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for salt discovered apis"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salt_attackers",
+      "title": "List Salt Security salt attackers",
+      "description": "Retrieve a paginated list of salt attackers from Salt Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/attackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salt attackers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salt_attacker",
+      "title": "Get Salt Security salt attacker",
+      "description": "Fetch full details for one Salt Security salt attacker by salt_attacker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/attackers/{salt_attacker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium"
+          },
+          "salt_attacker_id": {
+            "type": "string",
+            "description": "Salt Security salt attacker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_attacker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salt_attacker",
+      "title": "Create Salt Security salt attacker",
+      "description": "Create a new salt attacker record in Salt Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/attackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium"
+          },
+          "status": {
+            "type": "string",
+            "description": "active/blocked/reviewed"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Analyst triage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_salt_attacker",
+      "title": "Update Salt Security salt attacker",
+      "description": "Update fields on an existing Salt Security salt attacker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/attackers/{salt_attacker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "critical/high/medium"
+          },
+          "salt_attacker_id": {
+            "type": "string",
+            "description": "Salt Security salt attacker identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "active/blocked/reviewed"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Analyst triage note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_attacker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salt_posture_gaps",
+      "title": "List Salt Security salt posture gaps",
+      "description": "Retrieve a paginated list of salt posture gaps from Salt Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posture/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owasp_category": {
+            "type": "string",
+            "description": "OWASP API Top 10 tag"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salt posture gaps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salt_posture_gap",
+      "title": "Get Salt Security salt posture gap",
+      "description": "Fetch full details for one Salt Security salt posture gap by salt_posture_gap_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/posture/issues/{salt_posture_gap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owasp_category": {
+            "type": "string",
+            "description": "OWASP API Top 10 tag"
+          },
+          "salt_posture_gap_id": {
+            "type": "string",
+            "description": "Salt Security salt posture gap identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_posture_gap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salt_posture_gap",
+      "title": "Create Salt Security salt posture gap",
+      "description": "Create a new salt posture gap record in Salt Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/posture/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owasp_category": {
+            "type": "string",
+            "description": "OWASP API Top 10 tag"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/resolved/ignored"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Remediation owner"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_salt_posture_gap",
+      "title": "Update Salt Security salt posture gap",
+      "description": "Update fields on an existing Salt Security salt posture gap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/posture/issues/{salt_posture_gap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owasp_category": {
+            "type": "string",
+            "description": "OWASP API Top 10 tag"
+          },
+          "salt_posture_gap_id": {
+            "type": "string",
+            "description": "Salt Security salt posture gap identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "open/resolved/ignored"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Remediation owner"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_posture_gap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salt_block_rules",
+      "title": "List Salt Security salt block rules",
+      "description": "Retrieve a paginated list of salt block rules from Salt Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mitigations/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salt block rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salt_block_rule",
+      "title": "Get Salt Security salt block rule",
+      "description": "Fetch full details for one Salt Security salt block rule by salt_block_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/mitigations/rules/{salt_block_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "salt_block_rule_id": {
+            "type": "string",
+            "description": "Salt Security salt block rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_block_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salt_block_rule",
+      "title": "Create Salt Security salt block rule",
+      "description": "Create a new salt block rule record in Salt Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/mitigations/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "name": {
+            "type": "string",
+            "description": "API block rule name"
+          },
+          "match_criteria": {
+            "type": "object",
+            "description": "IP/token/path matcher"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "name",
+          "match_criteria"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_salt_block_rule",
+      "title": "Delete Salt Security salt block rule",
+      "description": "Permanently delete a salt block rule from Salt Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/mitigations/rules/{salt_block_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter active rules"
+          },
+          "salt_block_rule_id": {
+            "type": "string",
+            "description": "Salt Security salt block rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "salt_block_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "block_salt_attacker",
+      "title": "Block Salt API Attacker",
+      "description": "Push an immediate block instruction for a detected API attacker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/attackers/{attacker_id}/block"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attacker_id": {
+            "type": "string",
+            "description": "Attacker identifier"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Block TTL minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "attacker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_salt_openapi",
+      "title": "Export Discovered OpenAPI Spec",
+      "description": "Download inferred OpenAPI 3.0 specification for a discovered API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apis/{api_id}/openapi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_id": {
+            "type": "string",
+            "description": "Discovered API ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.salt.security",
+        "required": [
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

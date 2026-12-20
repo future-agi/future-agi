@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -26,6 +25,7 @@ import { getUniqueEvalRequiredKeys } from "./common";
 import { ShowComponent } from "../../../components/show";
 import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
+import SideDrawer from "src/components/side-drawer";
 
 const EvalCard = ({ name, description, onRemove }) => {
   const theme = useTheme();
@@ -58,7 +58,6 @@ const EvalCard = ({ name, description, onRemove }) => {
           sx={{
             border: "1px solid",
             borderColor: "divider",
-            borderRadius: theme.spacing(0.25),
           }}
           onClick={onRemove}
         >
@@ -402,29 +401,18 @@ export default function CreateEvaluationGroupDrawer({
   const isFormLoading = isPending || isUpdatingGroup || isUpdatingGroupEvalList;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      open={open}
+      onClose={handleConfirmClose}
       PaperProps={{
         sx: {
-          height: "100vh",
-          position: "fixed",
           overflowY: "hidden",
-          zIndex: 1,
-          borderRadius: "0 !important",
-          backgroundColor: "background.paper",
-          width: "600px",
           padding: 2,
           display: "flex",
           flexDirection: "column",
         },
       }}
-      ModalProps={{
-        BackdropProps: {
-          style: { backgroundColor: "transparent" },
-        },
-      }}
-      open={open}
-      onClose={handleConfirmClose}
     >
       <Stack
         direction={"column"}
@@ -461,10 +449,9 @@ export default function CreateEvaluationGroupDrawer({
             variant="outlined"
             startIcon={
               <SvgColor
+                width={16}
                 sx={{
                   rotate: "180deg",
-                  height: "16px",
-                  width: "16px",
                   color: "text.primary",
                 }}
                 src="/assets/icons/custom/lucide--chevron-right.svg"
@@ -474,7 +461,7 @@ export default function CreateEvaluationGroupDrawer({
             Back to Evaluations
           </Button>
           <IconButton disabled={isFormLoading} onClick={handleConfirmClose}>
-            <Iconify color="text.primary" icon="mingcute:close-line" />
+            <Iconify color="text.primary" icon="solar:close-linear" />
           </IconButton>
         </Stack>
         <Stack gap={0.25} sx={{ flexShrink: 0 }}>
@@ -601,9 +588,8 @@ export default function CreateEvaluationGroupDrawer({
                   variant="outlined"
                   startIcon={
                     <SvgColor
+                      width={12}
                       sx={{
-                        height: "12px !important",
-                        width: "12px !important",
                         color: "primary.main",
                       }}
                       src="/assets/icons/ic_pen.svg"
@@ -619,7 +605,7 @@ export default function CreateEvaluationGroupDrawer({
                   gap={1}
                   alignItems={"center"}
                   sx={{
-                    borderRadius: "2px",
+                    borderRadius: "4px",
                     border: "1px solid",
                     borderColor: "divider",
                     bgcolor: "background.neutral",
@@ -758,7 +744,7 @@ export default function CreateEvaluationGroupDrawer({
           </ShowComponent>
         </Stack>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

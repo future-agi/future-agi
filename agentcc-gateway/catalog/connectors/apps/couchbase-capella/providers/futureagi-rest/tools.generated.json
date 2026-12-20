@@ -1,0 +1,1017 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.couchbase.com/cloud/management-api-reference/index.html",
+    "sha256": "83b3f58ec1d1254899acccd0a8317ea9337debcb05c42c6bf4cd9a9a8389a347"
+  },
+  "tools": [
+    {
+      "name": "list_capella_clusters",
+      "title": "List Couchbase Capella capella clusters",
+      "description": "Retrieve a paginated list of capella clusters from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum capella clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_capella_cluster",
+      "title": "Get Couchbase Capella capella cluster",
+      "description": "Fetch full details for one Couchbase Capella capella cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_capella_cluster",
+      "title": "Create Couchbase Capella capella cluster",
+      "description": "Create a new capella cluster record in Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Capella cluster name"
+          },
+          "cloudProvider": {
+            "type": "object",
+            "description": "Cloud region spec"
+          },
+          "serviceGroups": {
+            "type": "array",
+            "description": "Data/Index/Query service groups",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "name",
+          "cloudProvider",
+          "serviceGroups"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_capella_cluster",
+      "title": "Update Couchbase Capella capella cluster",
+      "description": "Update fields on an existing Couchbase Capella capella cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Capella cluster name"
+          },
+          "cloudProvider": {
+            "type": "object",
+            "description": "Cloud region spec"
+          },
+          "serviceGroups": {
+            "type": "array",
+            "description": "Data/Index/Query service groups",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_capella_cluster",
+      "title": "Delete Couchbase Capella capella cluster",
+      "description": "Permanently delete a capella cluster from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_capella_buckets",
+      "title": "List Couchbase Capella capella buckets",
+      "description": "Retrieve a paginated list of capella buckets from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum capella buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_capella_bucket",
+      "title": "Get Couchbase Capella capella bucket",
+      "description": "Fetch full details for one Couchbase Capella capella bucket by bucket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_capella_bucket",
+      "title": "Create Couchbase Capella capella bucket",
+      "description": "Create a new capella bucket record in Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "memoryAllocationInMb": {
+            "type": "integer",
+            "description": "RAM quota MB"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "name",
+          "memoryAllocationInMb"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_capella_bucket",
+      "title": "Update Couchbase Capella capella bucket",
+      "description": "Update fields on an existing Couchbase Capella capella bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella bucket identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "memoryAllocationInMb": {
+            "type": "integer",
+            "description": "RAM quota MB"
+          },
+          "replicas": {
+            "type": "integer",
+            "description": "Replica count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_capella_bucket",
+      "title": "Delete Couchbase Capella capella bucket",
+      "description": "Permanently delete a capella bucket from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Organization UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_capella_scopes",
+      "title": "List Couchbase Capella capella scopes",
+      "description": "Retrieve a paginated list of capella scopes from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}/scopes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Bucket ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum capella scopes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_capella_scope",
+      "title": "Get Couchbase Capella capella scope",
+      "description": "Fetch full details for one Couchbase Capella capella scope by scope_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}/scopes/{scope_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Bucket ID"
+          },
+          "scope_name": {
+            "type": "string",
+            "description": "Couchbase Capella capella scope identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id",
+          "scope_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_capella_scope",
+      "title": "Create Couchbase Capella capella scope",
+      "description": "Create a new capella scope record in Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}/scopes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Bucket ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scope name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_capella_scope",
+      "title": "Delete Couchbase Capella capella scope",
+      "description": "Permanently delete a capella scope from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}/scopes/{scope_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Bucket ID"
+          },
+          "scope_name": {
+            "type": "string",
+            "description": "Couchbase Capella capella scope identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id",
+          "scope_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_capella_app_svcs",
+      "title": "List Couchbase Capella capella app svcs",
+      "description": "Retrieve a paginated list of capella app svcs from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/appservices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum capella app svcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_capella_app_svc",
+      "title": "Get Couchbase Capella capella app svc",
+      "description": "Fetch full details for one Couchbase Capella capella app svc by app_service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/appservices/{app_service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "app_service_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella app svc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "app_service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_capella_app_svc",
+      "title": "Create Couchbase Capella capella app svc",
+      "description": "Create a new capella app svc record in Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/appservices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "App Service name"
+          },
+          "nodes": {
+            "type": "integer",
+            "description": "Sync gateway nodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "name",
+          "nodes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_capella_app_svc",
+      "title": "Delete Couchbase Capella capella app svc",
+      "description": "Permanently delete a capella app svc from Couchbase Capella.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/appservices/{app_service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "app_service_id": {
+            "type": "string",
+            "description": "Couchbase Capella capella app svc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "app_service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "turn_off_capella_cluster",
+      "title": "Turn off Capella cluster",
+      "description": "Suspend compute nodes on a Couchbase Capella cluster on demand.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/activationState"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_capella_backup",
+      "title": "Trigger Capella bucket backup",
+      "description": "Initiate an immediate backup cycle for a Couchbase Capella bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/organizations/{org_id}/projects/{project_id}/clusters/{cluster_id}/buckets/{bucket_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org UUID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster UUID"
+          },
+          "bucket_id": {
+            "type": "string",
+            "description": "Bucket ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloudapi.cloud.couchbase.com",
+        "required": [
+          "org_id",
+          "project_id",
+          "cluster_id",
+          "bucket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
