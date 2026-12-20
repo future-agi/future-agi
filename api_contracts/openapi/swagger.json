@@ -14410,6 +14410,87 @@
                 }
             ]
         },
+        "/agentcc/gateways/{id}/mcp-served-tools/": {
+            "get": {
+                "operationId": "agentcc_gateways_mcp_served_tools",
+                "summary": "The tools the gateway's MCP runtime serves this organization now.",
+                "description": "Read-only, so every active member, Viewer and up, may read it.\n``vs``, ``key_id`` and ``server_id`` narrow the list within the\ncaller's own organization; the organization always comes from the\nsession.",
+                "parameters": [
+                    {
+                        "name": "vs",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    {
+                        "name": "key_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    {
+                        "name": "server_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 256
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPServedToolsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/gateways/{id}/mcp-status/": {
             "get": {
                 "operationId": "agentcc_gateways_mcp_status",
@@ -184630,6 +184711,94 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GatewayMCPResourceReadResult"
+                }
+            }
+        },
+        "GatewayMCPServedToolIdentity": {
+            "required": [
+                "platform",
+                "toolkit_slug",
+                "toolkit_name"
+            ],
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "title": "Platform",
+                    "type": "string",
+                    "enum": [
+                        "composio",
+                        "pipedream",
+                        "other"
+                    ]
+                },
+                "toolkit_slug": {
+                    "title": "Toolkit slug",
+                    "type": "string"
+                },
+                "toolkit_name": {
+                    "title": "Toolkit name",
+                    "type": "string"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPServedTool": {
+            "required": [
+                "name",
+                "server_id",
+                "upstream_name",
+                "quarantined",
+                "identity"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "upstream_name": {
+                    "title": "Upstream name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "string"
+                },
+                "quarantined": {
+                    "title": "Quarantined",
+                    "type": "boolean"
+                },
+                "identity": {
+                    "$ref": "#/definitions/GatewayMCPServedToolIdentity"
+                }
+            }
+        },
+        "GatewayMCPServedToolsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPServedTool"
+                    }
                 }
             }
         },

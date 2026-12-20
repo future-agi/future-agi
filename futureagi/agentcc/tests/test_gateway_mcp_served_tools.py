@@ -107,9 +107,7 @@ def test_route_name():
     )
 
 
-def test_lists_the_served_tools_of_the_callers_organization(
-    auth_client, organization
-):
+def test_lists_the_served_tools_of_the_callers_organization(auth_client, organization):
     Organization.objects.create(name="Other MCP Org")
     with _gateway(returns={"tools": [GATEWAY_TOOL]}) as served:
         response = auth_client.get(

@@ -354,9 +354,7 @@ class GatewayMCPServedToolsQuerySerializer(serializers.Serializer):
 
     vs = serializers.CharField(required=False, allow_blank=True, max_length=256)
     key_id = serializers.CharField(required=False, allow_blank=True, max_length=256)
-    server_id = serializers.CharField(
-        required=False, allow_blank=True, max_length=256
-    )
+    server_id = serializers.CharField(required=False, allow_blank=True, max_length=256)
 
 
 class GatewayMCPServedToolIdentitySerializer(serializers.Serializer):
