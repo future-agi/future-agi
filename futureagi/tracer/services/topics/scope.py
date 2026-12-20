@@ -225,10 +225,19 @@ def _unpacked(hit) -> set[str] | None:
     return None
 
 
+_CANONICAL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
+
+
 def _canonical(unit: str, row_id: str) -> str:
     """A session id as the facts key it (a dashed lower-case UUID when it
     parses); any other id as it is."""
     if unit != "sessions":
+        return row_id
+    if type(row_id) is str and _CANONICAL_UUID.fullmatch(row_id):
+        # Already as uuid.UUID writes it back: a broad filter's 100,000 ids
+        # are not parsed one by one.
         return row_id
     try:
         return str(uuid.UUID(str(row_id)))
@@ -332,6 +341,22 @@ def _keeps_every_session(rows_service, project_id: str, window, matched: int) ->
     return 0 < total <= matched
 
 
+def _read_more_than(project_id: str, unit: str, window, matched: int) -> bool:
+    """Whether Topics read more of the window's units than ``matched``: the
+    filters then can't keep every session, and the grid's count of them all
+    (``_keeps_every_session``, a second ClickHouse read of the window) is
+    not needed. One count on the facts' window index. A count that can't
+    be read answers False (the check is read then)."""
+    try:
+        from tracer.services.topics import store
+
+        read = store.facts(project_id, unit=unit, window=window).count()
+    except Exception:  # noqa: BLE001 - only a shortcut is lost
+        logger.warning("topics_scope_read_count_unreadable", exc_info=True)
+        return False
+    return int(read) > matched
+
+
 def matching_unit_ids(
     project_id: str,
     unit: str,
@@ -402,6 +427,7 @@ def matching_unit_ids(
         not limit
         and unit == "sessions"
         and len(ids) > CACHE_MAX_IDS
+        and not _read_more_than(project_id, unit, (start, end), len(ids))
         and _keeps_every_session(rows_service, project_id, (start, end), len(ids))
     ):
         # The filters keep every session of the window: reads over it need

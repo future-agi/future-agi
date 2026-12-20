@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timedelta
 
@@ -69,6 +70,10 @@ _OUTCOME_ALIASES = {"partial": FactOutcome.PARTIALLY_RESOLVED}
 # list that long is slow to send and to plan.
 ID_ARRAY_MIN = 1000
 _CANONICAL_CHARS = frozenset("0123456789abcdef-")
+# A dashed lower-case uuid: what ``canonical_unit_id`` writes back for one.
+_CANONICAL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 
 
 def _pid(project) -> str:
@@ -96,6 +101,17 @@ def canonical_unit_id(unit_id) -> str:
 
 
 def _canonical_ids(unit_ids) -> list[str]:
+    if isinstance(unit_ids, set | frozenset) and unit_ids:
+        # A hub filter's ids (``scope.matching_unit_ids``) come as a set of
+        # canonical uuids, tens of thousands of them, narrowed on every
+        # read: checked in one pass at C speed, they are kept as they are
+        # (a set holds each once), where one call an id took 0.2 s.
+        ids = list(unit_ids)
+        try:
+            if all(map(_CANONICAL_UUID.fullmatch, ids)):
+                return ids
+        except TypeError:  # an id that is not a string: one by one below
+            pass
     seen: dict[str, None] = {}
     for unit_id in unit_ids or ():
         canonical = canonical_unit_id(unit_id)

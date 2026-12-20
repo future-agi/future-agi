@@ -176,6 +176,21 @@ def _outcomes(facts) -> dict:
     return counts
 
 
+def _totals_outcomes(totals: dict | None, units: int) -> dict | None:
+    """The outcome buckets off a window's totals (``analytics.window_totals``
+    keeps them for a rate read off the outcomes, as Resolution rate is),
+    when they account for every one of its ``units``; else None, and they
+    are counted by themselves (``_outcomes``). Under a filter each count
+    narrows to the filtered units, so one read fewer is one fewer pass
+    over them."""
+    counts = (totals or {}).get("counts") or {}
+    keys = [f"o_{bucket}" for bucket in OUTCOME_BUCKETS]
+    if not all(key in counts for key in keys):
+        return None
+    found = {bucket: int(counts[f"o_{bucket}"] or 0) for bucket in OUTCOME_BUCKETS}
+    return found if sum(found.values()) == units else None
+
+
 def _row_outcomes(row: dict) -> dict:
     raw = row.get("outcomes") or {}
     return {bucket: int(raw.get(bucket) or 0) for bucket in OUTCOME_BUCKETS}
@@ -522,6 +537,108 @@ def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | 
     )
 
 
+def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
+    """The units ``filters`` keep in the window and in its compare window
+    (``previous``; None for no compare), each None when nothing narrows.
+
+    With filters the two are read at once, beside the SPARKLINE_DAYS the
+    topics' series, the hero card and the movers' sparklines read
+    (``scope.matching_unit_ids`` keeps each answer, so those reads find
+    it): a broad filter's three ClickHouse reads take the longest of them,
+    not their sum. A ScopeUnavailable from the window or its compare window
+    answers the request, read once; the 14 days' is left to the reads that
+    need them, which leave their series out as before."""
+    project_id = str(project.id)
+    if not filters:
+        return scope.matching_unit_ids(project_id, unit, filters, window), None
+    end = window[1]
+    span = (end - timedelta(days=SPARKLINE_DAYS), end)
+    out: dict[str, tuple[bool, Any]] = {}
+
+    def keep(name: str, read_window) -> Callable:
+        def run() -> None:
+            try:
+                out[name] = (
+                    True,
+                    scope.matching_unit_ids(project_id, unit, filters, read_window),
+                )
+            except Exception as exc:  # noqa: BLE001 - raised below, read once
+                out[name] = (False, exc)
+
+        return run
+
+    calls = {"now": keep("now", window)}
+    if previous is not None:
+        calls["before"] = keep("before", previous)
+    calls["span"] = keep("span", span)
+    prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
+    if prefetch is not None:
+        prefetch(list(calls.values()))
+    for name, call in calls.items():
+        if name not in out:
+            call()
+    found: dict[str, Any] = {}
+    for name in ("now", "before"):
+        if name not in out:
+            continue
+        done, value = out[name]
+        if not done:
+            raise value
+        found[name] = value
+    if not out["span"][0]:
+        logger.warning(
+            "topics_org_span_scope_unread",
+            project_id=project_id,
+            error=str(out["span"][1])[:200],
+        )
+    return found["now"], found.get("before")
+
+
+def _series_ahead(mods, project, unit: str, filters, window, stamp) -> Callable | None:
+    """Under filters, a call reading What users want's daily series over the
+    SPARKLINE_DAYS, as the hero card reads it and kept as it keeps it
+    (``analytics.daily`` under the lens's stamp): read beside the rows, the
+    card finds it rather than reading it after them, and the movers'
+    sparklines are drawn from it (``_sparklines``). None without filters
+    (the card reads it ahead itself) or a stamp."""
+    analytics = getattr(mods, "analytics", None)
+    if (
+        not filters
+        or stamp is None
+        or analytics is None
+        or not hasattr(analytics, "_open_topics")
+        or not _accepts(analytics.daily, "_stamp")
+    ):
+        return None
+    end = window[1]
+    span = (end - timedelta(days=SPARKLINE_DAYS), end)
+
+    def read() -> None:
+        try:
+            ids = [
+                str(pk)
+                for pk in analytics._open_topics(project, WANT).values_list(
+                    "id", flat=True
+                )
+            ]
+            if not ids:
+                return
+            unit_ids = scope.matching_unit_ids(str(project.id), unit, filters, span)
+            analytics.daily(
+                project,
+                WANT,
+                ids,
+                window=window,
+                measure_id=MEASURE_ID,
+                unit_ids=unit_ids,
+                _stamp=stamp,
+            )
+        except Exception:  # noqa: BLE001 - only a read ahead: read where needed
+            logger.warning("topics_org_series_ahead_unread", project_id=str(project.id))
+
+    return read
+
+
 # A project's topics that could not be read (the row shows without them).
 _UNREAD = object()
 
@@ -560,11 +677,15 @@ def _topic_reads(
     totals_of=None,
 ) -> tuple[dict, Callable]:
     """The row's Topics reads (What users want, Where it falls short and the
-    hero card) as calls to run beside its counts, and the card's call. With
-    filters the card is read after the counts, as none is read when they
-    keep no unit. ``want_context`` is What users want's (``_lens_context``)
+    hero card) as calls to run beside its counts, and the card's call. The
+    card is read beside them too (it shares What users want's grouped
+    reads), unless the filters keep no unit at all: then none is read. A
+    card read for filters whose units Topics never read is dropped once the
+    counts say so. ``want_context`` is What users want's (``_lens_context``)
     when read already; ``totals_of`` (``_totals_of``) gives both lists the
-    window's units."""
+    window's units. Under filters, Where it falls short is read without the
+    users and the daily series (``_context["lean"]``): the row reads neither,
+    and they are a pass each over the filtered units."""
     if mods is None:
         return {}, lambda: None
     # The filters narrow the compared window too: hand over its units, read
@@ -588,6 +709,8 @@ def _topic_reads(
                 )
                 if totals_of is not None:
                     context["matched_of"] = lambda: totals_of()["matched"]
+                if filters and lens == SHORT:
+                    context["lean"] = True
                 kwargs["_context"] = context
             return list(
                 rows_of(
@@ -622,7 +745,7 @@ def _topic_reads(
         _guarded(project, rows(SHORT)) if _lens_enabled(config, SHORT) else list
     )
     card_call = _guarded(project, card)
-    if not filters:
+    if not filters or matching is None or len(matching) > 0:
         calls["card"] = card_call
     return calls, card_call
 
@@ -636,12 +759,9 @@ def _live_row(
 
     row = _blank_row(project, config)
     unit = _unit(config)
-    matching = scope.matching_unit_ids(str(project.id), unit, filters, window)
-    facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
     compare, previous = _project_compare(mods, project, window, compare)
-    previous_ids = None
-    if previous is not None and filters:
-        previous_ids = scope.matching_unit_ids(str(project.id), unit, filters, previous)
+    matching, previous_ids = _scopes(mods, project, unit, filters, window, previous)
+    facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
     previous_facts = (
         store.facts(project, unit=unit, window=previous, unit_ids=previous_ids)
         if previous is not None
@@ -650,8 +770,14 @@ def _live_row(
     want_context = (
         _lens_context(mods, project, config, WANT) if mods is not None else None
     )
-    totals_of = _totals_of(
-        mods, project, unit, window, matching, (want_context or {}).get("stamp")
+    stamp = (want_context or {}).get("stamp")
+    totals_of = _totals_of(mods, project, unit, window, matching, stamp)
+    # The compare window's units, outcomes and rate: one read of its totals
+    # (kept as the window's are), else three counts.
+    before_of = (
+        _totals_of(mods, project, unit, previous, previous_ids, stamp)
+        if previous is not None
+        else None
     )
 
     def read_now() -> dict:
@@ -659,6 +785,7 @@ def _live_row(
         # lists and the card read too (one pass, kept), else counted here.
         totals = totals_of() if totals_of is not None else None
         sessions = int(totals["matched"]) if totals is not None else facts.count()
+        outcomes = _totals_outcomes(totals, sessions)
         found = {
             "sessions": sessions,
             "sessions_all": (
@@ -666,7 +793,7 @@ def _live_row(
                 if matching is None
                 else store.facts(project, unit=unit, window=window).count()
             ),
-            "outcomes": _outcomes(facts),
+            "outcomes": outcomes if outcomes is not None else _outcomes(facts),
             "daily": _daily(facts, window[1]),
             "value": None,
         }
@@ -685,6 +812,16 @@ def _live_row(
             "value": None,
         }
         if previous_facts is None:
+            return found
+        totals = before_of() if before_of is not None else None
+        if totals is not None:
+            found["sessions"] = int(totals["matched"])
+            outcomes = _totals_outcomes(totals, found["sessions"])
+            found["outcomes"] = (
+                outcomes if outcomes is not None else _outcomes(previous_facts)
+            )
+            if mods is not None and found["sessions"]:
+                found["value"] = totals["measure"]
             return found
         found["sessions"] = previous_facts.count()
         found["outcomes"] = _outcomes(previous_facts)
@@ -706,6 +843,10 @@ def _live_row(
     )
     # The longest first: a reader short of threads starts on the card.
     calls = {**topic_calls, "now": read_now, "before": read_before}
+    series = _series_ahead(mods, project, unit, filters, window, stamp)
+    if series is not None and "card" in topic_calls:
+        # Second: the card reads it once its rows are in.
+        calls = {"series": series, **calls}
     if "card" in calls:
         calls = {"card": calls.pop("card"), **calls}
     read = _at_once(mods, calls)
@@ -774,11 +915,11 @@ def _live_row(
     want, short = read["want"], read["short"]
     if want is _UNREAD or short is _UNREAD:
         return row, extra
-    if "card" in read:
-        card = read["card"]
-    elif filters and sessions == 0:
-        # Filters that keep no unit: no card is read.
+    if filters and sessions == 0:
+        # Filters that keep no unit: no card (one read beside is dropped).
         card = None
+    elif "card" in read:
+        card = read["card"]
     else:
         card = card_call()
     if card is _UNREAD:
@@ -787,7 +928,7 @@ def _live_row(
         1 for topic in [*want, *short] if "new" in (topic.get("chips") or [])
     )
     row["worth_a_look"] = _worth(card, filters)
-    extra.update({"want": want, "short": short})
+    extra.update({"want": want, "short": short, "stamp": stamp})
     return row, extra
 
 
@@ -997,6 +1138,8 @@ def _mover_candidates(live: list[tuple]) -> list[dict]:
                     "project": project,
                     "matching": extra.get("matching"),
                     "unit": extra.get("unit") or "sessions",
+                    "stamp": extra.get("stamp"),
+                    "want_ids": [str(row["id"]) for row in extra.get(WANT) or []],
                     "project_id": str(project.id),
                     "project_name": project.name,
                     "topic_id": str(topic["id"]),
@@ -1051,14 +1194,30 @@ def _sparklines(movers: list[dict], *, window, filters, mods) -> None:
                 if filters
                 else None
             )
-            series = mods.analytics.daily(
-                project,
-                WANT,
-                [mover["topic_id"] for mover in group],
-                window=spark_window,
-                measure_id=MEASURE_ID,
-                unit_ids=unit_ids,
-            )
+            daily = mods.analytics.daily
+            stamp = group[0].get("stamp")
+            if stamp is not None and _accepts(daily, "_stamp"):
+                # Every topic of the lens, kept under its stamp: the hero
+                # card's series (``_series_ahead``), read already. A topic's
+                # days are the same whichever others are read beside it.
+                series = daily(
+                    project,
+                    WANT,
+                    group[0]["want_ids"],
+                    window=spark_window,
+                    measure_id=MEASURE_ID,
+                    unit_ids=unit_ids,
+                    _stamp=stamp,
+                )
+            else:
+                series = daily(
+                    project,
+                    WANT,
+                    [mover["topic_id"] for mover in group],
+                    window=spark_window,
+                    measure_id=MEASURE_ID,
+                    unit_ids=unit_ids,
+                )
         except Exception:  # noqa: BLE001 - a mover without its line still shows
             logger.exception("topics_org_sparkline_unread", project_id=str(project.id))
             continue
@@ -1075,6 +1234,8 @@ def _movers(live: list[tuple], *, window, filters, mods) -> list[dict]:
         mover.pop("project", None)
         mover.pop("matching", None)
         mover.pop("unit", None)
+        mover.pop("stamp", None)
+        mover.pop("want_ids", None)
     return top
 
 

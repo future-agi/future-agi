@@ -21,7 +21,7 @@ import json
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import TypeVar, cast
@@ -167,13 +167,37 @@ def _ratio(part, whole) -> float | None:
     return (part / whole) if whole else None
 
 
+# A hub filter's ids (``scope.matching_unit_ids``), tens of thousands, name
+# every copy a filtered read keeps; sorting them took 0.1 s a time, a few
+# dozen times a page. The digest of each of the last few large sets is kept
+# with the set itself (so its id is not reused while kept); they are never
+# changed once read.
+_DIGESTS: OrderedDict[int, tuple[object, int, str]] = OrderedDict()
+_DIGESTS_LOCK = threading.Lock()
+DIGEST_KEPT = 16
+DIGEST_KEPT_MIN = 1000
+
+
 def ids_digest(unit_ids) -> str | None:
     """A short name for a set of unit ids (None: every unit)."""
     if unit_ids is None:
         return None
-    return hashlib.sha1(
+    kept = isinstance(unit_ids, set | frozenset) and len(unit_ids) >= DIGEST_KEPT_MIN
+    if kept:
+        with _DIGESTS_LOCK:
+            hit = _DIGESTS.get(id(unit_ids))
+        if hit is not None and hit[0] is unit_ids and hit[1] == len(unit_ids):
+            return hit[2]
+    digest = hashlib.sha1(
         "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
     ).hexdigest()
+    if kept:
+        with _DIGESTS_LOCK:
+            _DIGESTS[id(unit_ids)] = (unit_ids, len(unit_ids), digest)
+            _DIGESTS.move_to_end(id(unit_ids))
+            while len(_DIGESTS) > DIGEST_KEPT:
+                _DIGESTS.popitem(last=False)
+    return digest
 
 
 def data_stamp(read, version, topics: str) -> str:
@@ -1222,8 +1246,12 @@ def topic_rows(
     # draws the measure a day too (the topic page, the list's Over time view)
     # asks for it through ``_context["daily_measure"]`` and finds the series
     # in its context and each row's ``measure_daily``.
+    # A caller that shows neither the users nor the sparkline (All projects
+    # under a filter) asks for a lean read: both are left out (0 and []),
+    # each a pass over the filtered units fewer.
+    lean = bool((_context or {}).get("lean"))
     series_ids = unit_ids
-    if unit_ids is not None and filters:
+    if unit_ids is not None and filters and not lean:
         span = (end - timedelta(days=DAILY_DAYS), end)
         series_ids = _prev_unit_ids(project, config, filters, span)
     with_measure = bool((_context or {}).get("daily_measure"))
@@ -1236,6 +1264,7 @@ def topic_rows(
             unit_ids=unit_ids,
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
+            with_users=not lean,
             _stamp=stamp,
         )
 
@@ -1255,7 +1284,7 @@ def topic_rows(
         )
 
     def read_series() -> dict:
-        if not ids:
+        if not ids or lean:
             return {}
         return daily(
             project,
