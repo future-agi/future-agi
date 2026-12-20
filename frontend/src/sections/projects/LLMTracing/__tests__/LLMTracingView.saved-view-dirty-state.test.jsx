@@ -652,3 +652,72 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     );
   });
 });
+
+describe("LLMTracingView filter chip removal localStorage sync", () => {
+  const storageKey = "observe-filters-project-1";
+
+  it("clears persisted localStorage entry when removing the last active chip via onRemoveFilter", async () => {
+    window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
+    harness.observeHeader.activeViewConfig = null;
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: canonicalFilter("only") }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
+    );
+  });
+
+  it("keeps persisted localStorage entry when removing 1 of 2 active chips via onRemoveFilter", async () => {
+    window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
+    harness.observeHeader.activeViewConfig = null;
+    const seededPayload = JSON.stringify({
+      extra_filters: [...canonicalFilter("first"), ...canonicalFilter("second")],
+    });
+    window.localStorage.setItem(storageKey, seededPayload);
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+
+    expect(window.localStorage.getItem(storageKey)).toBe(seededPayload);
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+  });
+
+  it("clears persisted localStorage entry when removing all chips via onRemoveFilters([0, 1])", async () => {
+    window.history.replaceState({}, "", "/?tab=traces&selectedTab=trace");
+    harness.observeHeader.activeViewConfig = null;
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        extra_filters: [
+          ...canonicalFilter("first"),
+          ...canonicalFilter("second"),
+        ],
+      }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilters([0, 1]));
+
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
+    );
+  });
+});
