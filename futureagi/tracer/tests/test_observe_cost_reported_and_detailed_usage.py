@@ -255,9 +255,7 @@ def test_bulk_create_honours_reported_cost_in_span_attributes(
         format="json",
     )
     assert response.status_code == 200
-    spans = {
-        span.name: span for span in ObservationSpan.objects.filter(trace=trace)
-    }
+    spans = {span.name: span for span in ObservationSpan.objects.filter(trace=trace)}
     assert spans["sender-usage-cost"].cost == pytest.approx(0.42)
     assert (
         spans["sender-usage-cost"].span_attributes["fi.cost.kind"]

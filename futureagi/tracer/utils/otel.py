@@ -2183,11 +2183,7 @@ def _has_detailed_usage(attributes: dict) -> bool:
 
 
 def _is_positive_count(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and value > 0
-    )
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
 def _resolve_converted_span_cost(
