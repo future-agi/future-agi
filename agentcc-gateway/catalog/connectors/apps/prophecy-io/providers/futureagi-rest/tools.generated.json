@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.prophecy.io",
+    "sha256": "bb5d7fb9c0fcd035cd4b16a67186349b49ab0a229d4805166434a1b3229b233e"
+  },
+  "tools": [
+    {
+      "name": "list_spark_pipelines",
+      "title": "List Prophecy spark pipelines",
+      "description": "Retrieve a paginated list of spark pipelines from Prophecy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spark pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spark_pipeline",
+      "title": "Get Prophecy spark pipeline",
+      "description": "Fetch full details for one Prophecy spark pipeline by spark_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pipelines/{spark_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spark_pipeline_id": {
+            "type": "string",
+            "description": "Prophecy spark pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "spark_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spark_pipeline",
+      "title": "Create Prophecy spark pipeline",
+      "description": "Create a new spark pipeline record in Prophecy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Prophecy project ID"
+          },
+          "language": {
+            "type": "string",
+            "description": "python, scala, or sql"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "name",
+          "project_id",
+          "language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spark_pipeline",
+      "title": "Update Prophecy spark pipeline",
+      "description": "Update fields on an existing Prophecy spark pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pipelines/{spark_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spark_pipeline_id": {
+            "type": "string",
+            "description": "Prophecy spark pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Prophecy project ID"
+          },
+          "language": {
+            "type": "string",
+            "description": "python, scala, or sql"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "spark_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spark_pipeline",
+      "title": "Delete Prophecy spark pipeline",
+      "description": "Permanently delete a spark pipeline from Prophecy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pipelines/{spark_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spark_pipeline_id": {
+            "type": "string",
+            "description": "Prophecy spark pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "spark_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prophecy_gems",
+      "title": "List Prophecy prophecy gems",
+      "description": "Retrieve a paginated list of prophecy gems from Prophecy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prophecy gems per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prophecy_gem",
+      "title": "Get Prophecy prophecy gem",
+      "description": "Fetch full details for one Prophecy prophecy gem by prophecy_gem_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/gems/{prophecy_gem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prophecy_gem_id": {
+            "type": "string",
+            "description": "Prophecy prophecy gem identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "prophecy_gem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prophecy_gem",
+      "title": "Create Prophecy prophecy gem",
+      "description": "Create a new prophecy gem record in Prophecy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/gems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reusable gem name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Transform, Source, or Target"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "name",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prophecy_gem",
+      "title": "Update Prophecy prophecy gem",
+      "description": "Update fields on an existing Prophecy prophecy gem.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/gems/{prophecy_gem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prophecy_gem_id": {
+            "type": "string",
+            "description": "Prophecy prophecy gem identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reusable gem name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Transform, Source, or Target"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "prophecy_gem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prophecy_fabrics",
+      "title": "List Prophecy prophecy fabrics",
+      "description": "Retrieve a paginated list of prophecy fabrics from Prophecy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fabrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prophecy fabrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prophecy_fabric",
+      "title": "Get Prophecy prophecy fabric",
+      "description": "Fetch full details for one Prophecy prophecy fabric by prophecy_fabric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fabrics/{prophecy_fabric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prophecy_fabric_id": {
+            "type": "string",
+            "description": "Prophecy prophecy fabric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "prophecy_fabric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prophecy_fabric",
+      "title": "Create Prophecy prophecy fabric",
+      "description": "Create a new prophecy fabric record in Prophecy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/fabrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Execution fabric name"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Databricks, EMR, or Snowflake"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "name",
+          "provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prophecy_fabric",
+      "title": "Update Prophecy prophecy fabric",
+      "description": "Update fields on an existing Prophecy prophecy fabric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/fabrics/{prophecy_fabric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prophecy_fabric_id": {
+            "type": "string",
+            "description": "Prophecy prophecy fabric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Execution fabric name"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Databricks, EMR, or Snowflake"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "prophecy_fabric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_releases",
+      "title": "List Prophecy pipeline releases",
+      "description": "Retrieve a paginated list of pipeline releases from Prophecy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_release",
+      "title": "Get Prophecy pipeline release",
+      "description": "Fetch full details for one Prophecy pipeline release by pipeline_release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/releases/{pipeline_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_release_id": {
+            "type": "string",
+            "description": "Prophecy pipeline release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "pipeline_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipeline_release",
+      "title": "Create Prophecy pipeline release",
+      "description": "Create a new pipeline release record in Prophecy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "version_tag": {
+            "type": "string",
+            "description": "Semver release tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "project_id",
+          "version_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "build_prophecy_pipeline",
+      "title": "Build Prophecy pipeline",
+      "description": "Compile and validate Spark or SQL code for a Prophecy pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pipelines/{pipeline_id}/build"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_prophecy_release",
+      "title": "Deploy Prophecy release",
+      "description": "Publish a tagged pipeline release to a target execution fabric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/releases/{release_id}/deploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "release_id": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "fabric_id": {
+            "type": "string",
+            "description": "Target fabric ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prophecy.io",
+        "required": [
+          "release_id",
+          "fabric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

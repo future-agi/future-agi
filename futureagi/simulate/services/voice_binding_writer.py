@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
@@ -23,6 +24,7 @@ from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import (
     CURRENT,
     MARKER,
+    RETELL_COPY_BASE,
     STORAGE,
     Reason,
     Refused,
@@ -165,6 +167,7 @@ class WritePlan:
     # before bindings: the row whose values were carried, if any.
     legacy_compat: bool = False
     legacy_base: ProviderCredentials | None = field(default=None, repr=False)
+    retell_copy_base: int | None = None
 
     def apply(self, version):
         if self.successor is not None:
@@ -172,9 +175,22 @@ class WritePlan:
             version = self.successor
             version.description = version.agent_definition.description or ""
             version.save(force_insert=True)
-        if not self.row_values and not self.identity_fields:
+            # A destination edit that forks a version is use of the agent, and
+            # it may not have saved the agent row itself (a LiveKit destination
+            # or a credential-only edit): the Agents list orders by this. A
+            # queryset update, so no stale copy of the row is written back.
+            AgentDefinition.no_workspace_objects.using("default").filter(
+                pk=version.agent_definition_id
+            ).update(updated_at=timezone.now())
+        if (
+            not self.row_values
+            and not self.identity_fields
+            and self.retell_copy_base is None
+        ):
             return version
         snapshot = dict(version.configuration_snapshot or {})
+        if self.retell_copy_base is not None:
+            snapshot[RETELL_COPY_BASE] = self.retell_copy_base
         snapshot.update(self.identity_fields)
         if self.row_values:
             row = self.reuse or ProviderCredentials()
@@ -203,14 +219,15 @@ def _is_source(agent):
     return agent_is_source(agent)
 
 
-def _unbound_plan(plan, source, data, authored, *, key, label, copy):
+def _unbound_plan(plan, source, data, authored, *, key, label, copy, moved=False):
     """Today's write for a provider with no voice binding: an unstamped row, which
     no voice reader accepts, so it never authorizes a voice destination."""
     if not (data.provider_was_provided or authored):
         return plan
     row = source.row
     owned = row and source.version and row.agent_version_id == source.version.pk
-    base = row if owned and (not copy or (key and is_masked(key))) else None
+    same_owner = owned and not moved and (not copy or (key and is_masked(key)))
+    base = row if same_owner else None
     if base is not None and base.provider_type != "vapi":
         base = None  # A provider change starts from an empty row, as before.
     if _fresh(key):
@@ -232,8 +249,9 @@ def _unbound_plan(plan, source, data, authored, *, key, label, copy):
         or (base.max_concurrency if base else None)
         or settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY,
     }
-    plan.reuse = base if not copy else None
+    plan.reuse = row if owned and not copy else None
     plan.stamp = False
+    plan.clear_fallback = bool(moved and source.agent.api_key)
     if data.provider_was_provided or "assistant_id" in authored:
         kept = source.assistant if logical(label) == source.provider else ""
         plan.assistant = typed if "assistant_id" in authored else kept
@@ -323,12 +341,25 @@ def plan_write(
         ):
             return _copy_unstamped(plan, row, data.provider)
     elif not authored and not data.provider_was_provided:
-        if not (
+        vapi_carry_secret = bool(
+            copying
+            and provider == "vapi"
+            and row
+            and row.provider_type == "vapi"
+            and row.api_secret
+        )
+        if not vapi_carry_secret and not (
             row
             and proven
             and (copying or not row.agent_version_id)
             and (row.api_key or row.api_secret)
         ):
+            if copying and provider == "retell":
+                # No row will be written. Keep the selected copy base, not the
+                # highest-numbered sibling that activation happens to archive.
+                plan.retell_copy_base = (
+                    source.version.version_number if source.version else 0
+                )
             return plan
     lk = provider == "livekit"
     key = _value(data.livekit_api_key if lk else data.api_key)
@@ -346,24 +377,53 @@ def plan_write(
     moved_provider = provider != old_provider
     bound_move = moved_provider and proven and has_secrets
     # The destination a save of unstamped history keeps. A LiveKit row dispatches
-    # by its own agent name, which may differ from a stale snapshot's.
+    # by its own agent name, which may differ from a stale snapshot's. A Vapi,
+    # Bland or Retell row keeps its destination in its own assistant ID.
     kept_targets = {source.assistant}
     if lk:
         kept_targets.add(_value(source.snapshot.get("livekit_agent_name")))
         if row is not None and row.provider_type == "livekit":
             kept_targets.add(row.agent_name or "")
+    elif (
+        row is not None
+        and row.provider_type == STORAGE.get(provider)
+        # A masked copy can keep a definition-linked row. An in-place edit
+        # never takes one already owned by a different version.
+        and (
+            copying
+            or row.agent_version_id is None
+            or (source.version and row.agent_version_id == source.version.pk)
+        )
+    ):
+        kept_targets.add(_value(row.assistant_id))
     kept_targets.discard("")
+    # Either LiveKit name is the same destination. Any other stored key is kept
+    # only for the one assistant its row and snapshot agree on; a sent blank is
+    # a change too, so the key never outlives the assistant it was saved for.
+    target_moved = bool(
+        kept_targets
+        and (
+            bool(new_target) and new_target not in kept_targets
+            if lk
+            else "assistant_id" in authored and kept_targets != {new_target}
+        )
+    )
     if provider not in STORAGE:
         # Non-voice providers keep their compatibility fields on the definition;
-        # they do not have a version-owned binding to authenticate. A provider
-        # switch away from a voice destination with a key still needs re-entry.
+        # they do not have a version-owned binding to authenticate. Leaving a
+        # provider with stored secrets cannot carry those secrets to a new one.
         supplied_key = (
             key or _value(data.livekit_api_key) or _value(data.livekit_api_secret)
         )
-        leaving_voice = moved_provider and old_provider in STORAGE
-        if bound_move or (
-            reentry_enforced() and leaving_voice and (has_secrets or supplied_key)
-        ):
+        leaving_voice = (
+            old_provider in STORAGE
+            or logical(source.agent.provider) in STORAGE
+            or bool(row and row.provider_type in {"retell", "livekit"})
+        )
+        leaving_keyed = leaving_voice and has_secrets
+        enforced_leave = reentry_enforced() and leaving_voice and supplied_key
+        switched_keyed = moved_provider and has_secrets and not _fresh(key)
+        if bound_move or leaving_keyed or enforced_leave or switched_keyed:
             refuse(Reason.MOVED)
         # Until a key is typed, the save is today's: a resent mask keeps the
         # stored row, and nothing written here is read as a voice binding.
@@ -376,6 +436,7 @@ def plan_write(
                 key=key,
                 label=provider_label,
                 copy=copying,
+                moved=moved_provider,
             )
         # The definition's own key may be re-submitted as is (creation writes it
         # before the version row is synced); a different key would replace a
@@ -408,7 +469,7 @@ def plan_write(
         and not reentry_enforced()
         and not (explicit_pair and data.provider_was_provided)
         and not moved_provider
-        and not (new_target and kept_targets and new_target not in kept_targets)
+        and not target_moved
         # A row stored for another provider (say a LiveKit row under a Vapi
         # snapshot and definition) is not a same-destination save: rewriting it
         # would drop its secret and server.
@@ -538,6 +599,59 @@ def plan_write(
     config = (
         data.livekit_config_json if sent_config else (base.config_json if base else {})
     )
+    vapi_base = None
+    vapi_secret = ""
+    vapi_config: dict = {}
+    vapi_public_changed = False
+    if provider == "vapi":
+        vapi_base = (
+            base if (base is not None and base.provider_type == "vapi") else None
+        )
+        if (
+            vapi_base is None
+            and not moved_provider
+            and not target_moved
+            and row is not None
+            and row.provider_type == "vapi"
+        ):
+            own_pk = source.version.pk if source.version is not None else None
+            if (own_pk and row.agent_version_id == own_pk) or (
+                not copying
+                and row.agent_version_id is None
+                and row.agent_definition_id == source.agent.pk
+            ):
+                vapi_base = row
+        existing_vapi_secret = vapi_base.api_secret if vapi_base is not None else ""
+        existing_vapi_config = (
+            deepcopy(vapi_base.config_json)
+            if vapi_base is not None and isinstance(vapi_base.config_json, dict)
+            else {}
+        )
+        vapi_incoming = (data.vapi_public_key or "").strip()
+        if data.remove_vapi_public_key:
+            vapi_secret = ""
+            vapi_config = deepcopy(existing_vapi_config)
+            vapi_config.pop("public_api_key", None)
+            monitor_plan = vapi_config.get("monitorPlan")
+            monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
+            monitor_plan["controlAuthenticationEnabled"] = False
+            vapi_config["monitorPlan"] = monitor_plan
+            vapi_public_changed = True
+        elif vapi_incoming and not is_masked(vapi_incoming):
+            from simulate.services.agent_api_key_storage import require_persistent_key
+
+            require_persistent_key()
+            vapi_secret = vapi_incoming
+            vapi_config = deepcopy(existing_vapi_config)
+            vapi_config.pop("public_api_key", None)
+            monitor_plan = vapi_config.get("monitorPlan")
+            monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
+            monitor_plan["controlAuthenticationEnabled"] = True
+            vapi_config["monitorPlan"] = monitor_plan
+            vapi_public_changed = True
+        else:
+            vapi_secret = existing_vapi_secret
+            vapi_config = existing_vapi_config
     concurrency = (
         data.livekit_max_concurrency
         or (base.max_concurrency if base else None)
@@ -547,6 +661,7 @@ def plan_write(
         base
         or raw_key
         or raw_secret
+        or (provider == "vapi" and (bool(vapi_secret) or vapi_public_changed))
         or (lk and (name or server or config))
         or concurrency != settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
         # A platform LiveKit agent keeps its settings row even when every field is
@@ -556,11 +671,11 @@ def plan_write(
         plan.row_values = {
             "provider_type": STORAGE[provider],
             "api_key": raw_key,
-            "api_secret": raw_secret,
+            "api_secret": raw_secret if lk else vapi_secret,
             "assistant_id": "" if lk else assistant,
             "agent_name": name if lk else "",
             "server_url": server if lk else "",
-            "config_json": config if lk else {},
+            "config_json": config if lk else vapi_config,
             "max_concurrency": concurrency,
         }
         if (
@@ -571,12 +686,18 @@ def plan_write(
                 (source.version and row.agent_version_id == source.version.pk)
                 or (proven and not row.agent_version_id)
                 or (legacy_compat and base is row)
+                or (provider == "vapi" and vapi_base is row)
             )
         ):
             plan.reuse = row
         plan.stamp = bool(raw_key and (fresh or proven)) or (
             proven and MARKER in source.snapshot
         )
+    elif copying and provider == "retell" and not moved_provider:
+        # No row will be written (e.g. a copy that resends provider without
+        # credentials). Keep the selected copy base so Retell import follows
+        # the copied version rather than guessing across archived siblings.
+        plan.retell_copy_base = source.version.version_number if source.version else 0
     plan.assistant = assistant
     plan.identity_fields = {"provider": provider_label, "assistant_id": assistant}
     if legacy_compat:
@@ -652,6 +773,17 @@ def merge_definition_identity(agent, values, plan):
 @contextmanager
 def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     """Validate before the definition save; publish from its edited fields afterward."""
+    from simulate.services.harness_agent_versions import environment_owned
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    # An edit can rewrite the current version's provider row in place, which would
+    # change the environment's checked version without a new one.
+    if environment_owned(agent.pk):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
     source = writer_source(agent, selection, workspace=workspace, lock_siblings=True)
     if selection is not CURRENT and source.version != locked_version(agent):
         refuse(Reason.MOVED)
@@ -662,6 +794,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     data = ProviderCredentialsInput.from_request(values, submitted, fallback)
     plan = plan_write(source, data)
     merge_definition_identity(agent, values, plan)
+    saved_at = agent.updated_at
     yield
     version = source.version
     if version is None and plan.row_values:
@@ -674,6 +807,14 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
         )
     if version is not None:
         plan.apply(version)
+    # An in-place edit of the version's provider row (LiveKit settings, the
+    # Vapi public key) changes no column of the definition, so the caller never
+    # saved it; the agents list orders by when it was last used.
+    if plan.successor is None and plan.row_values and agent.updated_at == saved_at:
+        agent.updated_at = timezone.now()
+        AgentDefinition.no_workspace_objects.using("default").filter(
+            pk=agent.pk
+        ).update(updated_at=agent.updated_at)
 
 
 @primary_required

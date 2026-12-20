@@ -8,6 +8,7 @@ import {
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 
@@ -23,6 +24,7 @@ import {
   fixErrorOf,
   isNotFound,
   useEnvironmentFixRuns,
+  useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
 import { isOutsideAttempt } from "src/api/simulate-environments/codingAgent";
 import { useVerifyOptions } from "src/api/simulate-environments/verifyChange";
@@ -33,8 +35,10 @@ import SideDrawer from "../../components/SideDrawer";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace.constants";
+import { EpochRowMenu } from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
-import LaunchFixDialog, {
+import {
+  LaunchFixSetup,
   RunEpochButton,
   SetupFooter,
   SetupFrame,
@@ -45,8 +49,10 @@ import {
   ALL_STATUSES,
   STATUS_OPTIONS,
   displayState,
+  dispositionLabel,
   fixName,
   isShipped,
+  isStaleForShip,
   listResult,
   originOf,
   winnerOf,
@@ -132,16 +138,82 @@ export function FixResult({ fix }) {
 }
 FixResult.propTypes = { fix: PropTypes.object.isRequired };
 
+export function EpochStatusCell({ fix }) {
+  const disposition = dispositionLabel(fix);
+  const stale = isStaleForShip(fix);
+  const curLabel =
+    fix.current_agent_version?.label ||
+    (fix.current_agent_version?.version_number != null
+      ? `v${fix.current_agent_version.version_number}`
+      : "newer");
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75} minWidth={0}>
+      <FixStatusChip state={displayState(fix)} />
+      {fix.state === "queued" && fix.queue?.position != null && (
+        <Typography
+          noWrap
+          data-testid={`epoch-queue-position-${fix.id}`}
+          sx={{
+            typography: "s3",
+            color: "text.subtitle",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {`· #${fix.queue.position}`}
+        </Typography>
+      )}
+      {disposition && (
+        <Typography
+          noWrap
+          data-testid={`epoch-disposition-label-${fix.id}`}
+          sx={{ typography: "s3", color: "text.subtitle" }}
+        >
+          {`· ${disposition}`}
+        </Typography>
+      )}
+      {stale && (
+        <Tooltip
+          arrow
+          title={`Agent moved on to ${curLabel}. Open this epoch to re-check the change.`}
+        >
+          <Typography
+            noWrap
+            data-testid={`epoch-stale-chip-${fix.id}`}
+            sx={{
+              typography: "s3",
+              fontWeight: 500,
+              color: "status.warning.fg",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {`Stale · ${curLabel}`}
+          </Typography>
+        </Tooltip>
+      )}
+    </Stack>
+  );
+}
+EpochStatusCell.propTypes = { fix: PropTypes.object.isRequired };
+
+function compactVersionLabel(full) {
+  if (!full) return null;
+  // Compact "v3 · main @ 5a19d0e" -> "v3 · 5a19d0e" so the 6-column Env Epochs
+  // table keeps the ⋯ actions menu visible beside the builder rail.
+  return full.replace(/·\s*[^@]+@\s*/, "· ");
+}
+
 const columns = [
   {
     id: "name",
     header: "Name",
-    meta: { flex: 1.4 },
-    minSize: 170,
+    size: 112,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => (
       <Box minWidth={0}>
-        <Typography noWrap sx={{ typography: "s2", fontWeight: 600 }}>
+        <Typography
+          noWrap
+          sx={{ typography: "s2", fontWeight: 600, color: "text.primary" }}
+        >
           {fixName(fix)}
         </Typography>
         <AgentLine fix={fix} />
@@ -151,26 +223,27 @@ const columns = [
   {
     id: "status",
     header: "Status",
-    size: 145,
+    size: 228,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => (
-      <FixStatusChip state={displayState(fix)} />
-    ),
+    cell: ({ row: { original: fix } }) => <EpochStatusCell fix={fix} />,
   },
   {
     id: "version",
     header: "Version",
-    size: 125,
+    size: 105,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => {
-      const version = versionLabel(fix);
-      return version ? (
-        <Typography
-          noWrap
-          sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
-        >
-          {version}
-        </Typography>
+      const full = versionLabel(fix);
+      const compact = compactVersionLabel(full);
+      return compact ? (
+        <Tooltip arrow title={full}>
+          <Typography
+            noWrap
+            sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
+          >
+            {compact}
+          </Typography>
+        </Tooltip>
       ) : (
         dash
       );
@@ -179,22 +252,31 @@ const columns = [
   {
     id: "output",
     header: "Pull request",
-    size: 105,
+    size: 92,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => <HandOff fix={fix} />,
   },
   {
     id: "result",
     header: "Result",
-    size: 180,
+    meta: { flex: 1 },
+    minSize: 195,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
+  },
+  {
+    id: "actions",
+    header: "",
+    size: 44,
+    enableSorting: false,
+    cell: ({ row: { original: fix } }) => <EpochRowMenu fix={fix} />,
   },
 ];
 
 // Launches an Epoch from this environment's newest finished run when Run Epoch
 // is clicked on the Epochs tab. Only mounted while open so no extra query fires
-// on tab render.
+// on tab render. One drawer throughout: the setup takes over once the newest
+// run's launch options have loaded.
 function EnvRunEpochDrawer({ envId, onClose }) {
   const { data, isLoading, isError, error, refetch } = useVerifyOptions(
     envId,
@@ -202,43 +284,44 @@ function EnvRunEpochDrawer({ envId, onClose }) {
     { enabled: true },
   );
   const latestRunId = data?.baseline_runs?.[0]?.id ?? null;
-  if (latestRunId) {
-    return (
-      <LaunchFixDialog
-        open
-        envId={envId}
-        sourceRunId={latestRunId}
-        onClose={onClose}
-      />
-    );
-  }
+  const launch = useFixLaunchOptions(latestRunId);
+  const setupReady = latestRunId && (launch.options || launch.error);
   return (
-    <SideDrawer open onClose={onClose} width={520}>
-      <SetupFrame
-        titleId="env-run-epoch-title"
-        title="Run Epoch"
-        subtitle="Starts from this environment's newest finished run."
-        footer={
-          <SetupFooter onCancel={onClose}>
-            <RunEpochButton disabled />
-          </SetupFooter>
-        }
-      >
-        {isLoading ? (
-          <ContentSkeleton variant="rows" rows={3} />
-        ) : isError ? (
-          <ErrorState
-            title="Could not load runs for this environment"
-            detail={fixErrorOf(error).message || "Reload and try again."}
-            onRetry={() => refetch()}
-          />
-        ) : (
-          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            This environment has no finished run yet. Run a simulation first to
-            see what fails, then start an Epoch.
-          </Typography>
-        )}
-      </SetupFrame>
+    <SideDrawer open onClose={onClose} width={640}>
+      {setupReady ? (
+        <LaunchFixSetup
+          open
+          envId={envId}
+          sourceRunId={latestRunId}
+          onClose={onClose}
+        />
+      ) : (
+        <SetupFrame
+          titleId="env-run-epoch-title"
+          title="Run Epoch"
+          subtitle="Starts from this environment's newest finished run."
+          footer={
+            <SetupFooter onCancel={onClose}>
+              <RunEpochButton disabled />
+            </SetupFooter>
+          }
+        >
+          {isLoading || latestRunId ? (
+            <ContentSkeleton variant="rows" rows={3} />
+          ) : isError ? (
+            <ErrorState
+              title="Could not load runs for this environment"
+              detail={fixErrorOf(error).message || "Reload and try again."}
+              onRetry={() => refetch()}
+            />
+          ) : (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              This environment has no finished run yet. Run a simulation first
+              to see what fails, then start an Epoch.
+            </Typography>
+          )}
+        </SetupFrame>
+      )}
     </SideDrawer>
   );
 }

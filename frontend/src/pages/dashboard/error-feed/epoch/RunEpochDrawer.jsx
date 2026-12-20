@@ -282,10 +282,13 @@ const TYPE_ORDER = ["Chat", "Voice", "Other"];
 const typeOf = (env) => AGENT_TYPE[env.agent_type] || "Other";
 
 function EnvironmentPicker({ environments, value, onPick }) {
-  const readyOnly = environments.filter(isReadyEnvironment);
-  // Prefer ready environments when any exist; if every code environment is still
-  // building, show them so picking one lets the plan explain the build in progress.
-  const readyEnvironments = readyOnly.length > 0 ? readyOnly : environments;
+  // Keep non-ready environments visible alongside ready ones (ready first) and
+  // label them Not ready using the existing status field; the server's readiness
+  // check remains the final word if the state changes after selection.
+  const readyEnvironments = [
+    ...environments.filter(isReadyEnvironment),
+    ...environments.filter((env) => !isReadyEnvironment(env)),
+  ];
   const [picked, setPicked] = useState(value);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("All");
@@ -427,6 +430,23 @@ function EnvironmentPicker({ environments, value, onPick }) {
                 >
                   {env.name}
                 </Typography>
+                {!isReadyEnvironment(env) ? (
+                  <Box
+                    component="span"
+                    data-testid="environment-not-ready"
+                    sx={{
+                      typography: "s3",
+                      px: 0.75,
+                      py: 0.25,
+                      borderRadius: 0.75,
+                      bgcolor: "status.warning.bg",
+                      color: "status.warning.fg",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Not ready
+                  </Box>
+                ) : null}
                 <Typography
                   sx={{
                     typography: "s3",
@@ -505,7 +525,7 @@ function PickRow({ pick, projectId, taken, onSwap }) {
       {onSwap ? (
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           onClick={onSwap}
           sx={{ color: "text.secondary", minWidth: 0 }}
         >
@@ -530,19 +550,20 @@ function BlockedAlert({ blocked, environmentId, onChangeEnvironment }) {
   let action = null;
   if (next) {
     action = (
-      <Button
-        color="inherit"
-        size="small"
+      <Link
         component={RouterLink}
         href={next.href}
+        color="inherit"
+        underline="always"
+        typography="s1"
         data-testid="epoch-blocker-action"
       >
         {next.label}
-      </Button>
+      </Link>
     );
   } else if (blocked.code === "fix_agent_not_editable") {
     action = (
-      <Button color="inherit" size="small" onClick={onChangeEnvironment}>
+      <Button variant="outlined" color="inherit" size="small" onClick={onChangeEnvironment}>
         Pick another environment
       </Button>
     );
@@ -602,8 +623,14 @@ function PlanForm({
   const { environment, blocked, sample } = plan;
   const [picks, setPicks] = useState(sample.picks);
   const [spares, setSpares] = useState(sample.alternates);
-  const [editingDiagnosis, setEditingDiagnosis] = useState(false);
-  const [diagnosisOverride, setDiagnosisOverride] = useState("");
+  // The fix the issue's root-cause analysis proposed starts the suggested change: open
+  // (for an agent Epoch can edit) and sent as the diagnosis override unless the person
+  // edits or hides it.
+  const rcaFix = (plan.rca_fix || "").trim();
+  const [editingDiagnosis, setEditingDiagnosis] = useState(
+    Boolean(rcaFix) && plan.agent_editable !== false,
+  );
+  const [diagnosisOverride, setDiagnosisOverride] = useState(rcaFix);
   const failure = create.error ? fixErrorOf(create.error) : null;
   const taken = new Set(
     failure?.code === "issue_epoch_picks_in_review"
@@ -630,8 +657,14 @@ function PlanForm({
     AGENT_SOURCE[String(linkedAgent?.source_kind || "").toLowerCase()] || null;
   const diagnosis = plan.diagnosis ?? null;
   const hasDiagnosis = Boolean(
-    diagnosis?.description || diagnosis?.fix_hypothesis || diagnosis?.falsifier,
+    diagnosis?.description ||
+      diagnosis?.fix_hypothesis ||
+      diagnosis?.falsifier ||
+      rcaFix,
   );
+  // Read-only unless the root-cause fix fills the field below.
+  const suggested = rcaFix || diagnosis?.fix_hypothesis;
+  const overrideLabel = rcaFix ? "Suggested change" : "Diagnosis override";
   const fitWarnings = plan.fit_warnings ?? [];
   const showBlockedAlert =
     Boolean(blocked) && (editable || blocked.code !== "fix_agent_not_editable");
@@ -718,11 +751,11 @@ function PlanForm({
                     {diagnosis.description}
                   </Typography>
                 ) : null}
-                {diagnosis?.fix_hypothesis ? (
+                {suggested && !(rcaFix && editingDiagnosis) ? (
                   <Typography
                     sx={{ typography: "s3", color: "text.secondary" }}
                   >
-                    {`Suggested change: ${diagnosis.fix_hypothesis}`}
+                    {`Suggested change: ${suggested}`}
                   </Typography>
                 ) : null}
                 {diagnosis?.falsifier ? (
@@ -738,11 +771,11 @@ function PlanForm({
                     multiline
                     minRows={2}
                     size="small"
-                    label="Diagnosis override"
+                    label={overrideLabel}
                     placeholder="Steer what Epoch tries to fix instead of the stored diagnosis (optional)"
                     value={diagnosisOverride}
                     onChange={(e) => setDiagnosisOverride(e.target.value)}
-                    inputProps={{ "aria-label": "Diagnosis override" }}
+                    inputProps={{ "aria-label": overrideLabel }}
                     data-testid="epoch-diagnosis-override"
                     sx={{ mt: 0.75 }}
                   />
@@ -792,7 +825,7 @@ function PlanForm({
             severity="info"
             sx={{ mt: 1.5 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={onChangeEnvironment}
@@ -828,7 +861,7 @@ function PlanForm({
             severity="info"
             sx={{ mt: 1.5 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={onChangeEnvironment}
@@ -860,12 +893,12 @@ function PlanForm({
             size="small"
             variant="text"
             disabled={!!blocked || !picks.length}
-            onClick={() =>
-              setEditingDiagnosis((open) => {
-                if (open) setDiagnosisOverride("");
-                return !open;
-              })
-            }
+            onClick={() => {
+              // Hiding drops the override; opening again starts from the
+              // root-cause fix, or empty without one.
+              setDiagnosisOverride(editingDiagnosis ? "" : rcaFix);
+              setEditingDiagnosis(!editingDiagnosis);
+            }}
             sx={{ color: "text.secondary" }}
             data-testid="epoch-edit-plan"
           >
@@ -1012,7 +1045,7 @@ function NewPlan({ clusterId, projectId, issueTitle, traceCount }) {
             severity="info"
             sx={{ mx: 2, mt: 2 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={() => setLinking(true)}
@@ -1139,14 +1172,15 @@ function runFailure(error, environmentId) {
         severity="error"
         action={
           next ? (
-            <Button
-              color="inherit"
-              size="small"
+            <Link
               component={RouterLink}
               href={next.href}
+              color="inherit"
+              underline="always"
+              typography="s1"
             >
               {next.label}
-            </Button>
+            </Link>
           ) : null
         }
       >
@@ -1161,14 +1195,15 @@ function runFailure(error, environmentId) {
     <Alert
       severity="warning"
       action={
-        <Button
-          color="inherit"
-          size="small"
+        <Link
           component={RouterLink}
           href={scenariosHref(environmentId)}
+          color="inherit"
+          underline="always"
+          typography="s1"
         >
           Open scenarios
-        </Button>
+        </Link>
       }
     >
       {`This environment already holds ${held} of at most ${limit} scenarios from issues. Remove some on its Scenarios tab, then run the epoch.`}
@@ -1253,7 +1288,7 @@ function ReviewStep({ status }) {
         </Box>
       </Box>
       <Footer note={launch.error || "Nothing runs until you start it."}>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={() => stop.mutate()}
           disabled={stop.isPending}
@@ -1333,7 +1368,7 @@ function JobProgress({ status, onPlan }) {
             Plan again
           </Button>
         ) : (
-          <Button
+          <Button variant="outlined"
             size="small"
             onClick={() => stop.mutate()}
             disabled={stop.isPending}
@@ -1424,16 +1459,19 @@ function DrawerBody({
     enqueueSnackbar(live ? `${fixName(fix)} started.` : epochSentence(status), {
       variant: live ? "success" : "info",
       action: (id) => (
-        <Button
-          size="small"
+        <Link
+          component="button"
+          type="button"
           color="inherit"
+          underline="always"
+          typography="s1"
           onClick={() => {
             closeSnackbar(id);
             router.push(epochHref(fix));
           }}
         >
           {`View ${fixName(fix)}`}
-        </Button>
+        </Link>
       ),
     });
     onClose();

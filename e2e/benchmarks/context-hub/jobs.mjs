@@ -124,6 +124,29 @@ const jobs = [
       check('original-case-recovered', 'equal', ['guest']), check('unknown-consumer-remains-unknown', 'equal', ['api', 'pg']),
       check('revoked-quarantined-denied', 'equal', ['api'])],
   },
+  {
+    id: 'J7', title: 'Skill edit to verified host load, verdict and label move', phase: 'P',
+    population: { pinned_hosts: 2, skills: 1, label_moves: 1 },
+    fault_ids: ['modified-managed-copy', 'lock-behind-label', 'insufficient-evidence', 'stale-release-revision'],
+    audit_refs: ['LF22', 'LF23', 'LF17', 'LF18', 'LF19', 'LF16', 'LF14', 'LS-S42', 'LS-S43', 'CH22', 'CH23'],
+    // Each preregistration pins every host by profile, exact version and runtime digest.
+    // Both load checks must equal one verified, lock-matching row per pinned host.
+    host_cohort: Object.freeze({ profiles: Object.freeze(['claude-code', 'codex']),
+      load_checks: Object.freeze(['pinned-host-load-rows', 'post-move-loads-match-lock']) }),
+    steps: [step('install-pinned-hosts', 'cold', 'Install each pinned host at its exact version and runtime digest in an isolated project'),
+      step('sync-and-enable-loads', 'cold', 'Sync the locked skill to every host and enable verified load reporting'),
+      step('edit-and-publish-candidate', 'recurring', 'Edit the skill and publish an immutable candidate while the release label stays unchanged'),
+      step('sync-candidate', 'recurring', 'Sync the candidate into each host lock deliberately; the label never moves the lock'),
+      step('run-host-tasks', 'recurring', 'Run the preregistered task on every pinned host'),
+      step('verify-host-loads', 'recurring', 'Read one verified load row per host and compare its version and digest with that host lock'),
+      step('review-verdict', 'recurring', 'Review the verdict and its evidence, including unverified or insufficient loads'),
+      step('move-label', 'recurring', 'Authorize the exact label move against the reviewed release revision'),
+      step('confirm-next-loads', 'recurring', 'Confirm the next load on every host matches its lock after the move')],
+    checks: [check('pinned-host-load-rows', 'equal', ['clickhouse', 'filesystem']), check('modified-copy-unverified', 'equal', ['clickhouse']),
+      check('load-follows-lock-not-label', 'equal', ['clickhouse', 'filesystem']), check('verdict-evidence', 'equal', ['api', 'clickhouse']),
+      check('exact-label-move', 'equal', ['pg', 'api']), check('stale-move-refused', 'equal', ['api', 'pg']),
+      check('post-move-loads-match-lock', 'equal', ['clickhouse', 'filesystem'])],
+  },
 ];
 // Only explicitly human decisions require an operator primitive. Mechanical stages may
 // share a command/receipt or be automatic, so competent native batching receives credit.
@@ -134,6 +157,7 @@ const HUMAN_ACTIONS = {
   J4: { 'review-packet': ['review'], 'record-decision': ['approve'], 'renewed-review': ['review'], 'authorized-release': ['approve'] },
   J5: { 'establish-ownership': ['review'], 'review-plans': ['review'], 'authorize-exact-patches': ['approve'], 'reverse-plan': ['review'] },
   J6: { 'choose-eligible-release': ['review'], 'cas-rollback': ['approve'], 'resume-or-clean-thread': ['recovery_decision'] },
+  J7: { 'review-verdict': ['review'], 'move-label': ['approve'] },
 };
 // Registration is availability metadata, never qualification. Missing complete
 // drivers stay absent; the dispatcher records not_measured rather than running
@@ -147,6 +171,9 @@ const integrations = {
   // and 1,763 s under parallel load against the 1,800 s default; it documents its own bounded 60-minute deadline.
   J5: { status: 'incomplete', module: './drivers/j5.mjs', flow_id: 'SKILLS-E2E-050', flow: 'j5-inventory-gate.spec.ts', journey_deadline_ms: 3_600_000 },
   J6: { status: 'incomplete', module: './drivers/j6.mjs', flow_id: 'SKILLS-E2E-060', flow: 'j6-recovery-coverage.spec.ts' },
+  // J7: the install-and-turn flow is a prerequisite subset only. Pinned host probes and
+  // hosted load evidence are not available, so no driver module exists yet.
+  J7: { status: 'missing', module: null, flow_id: 'SKILLS-E2E-130', flow: 'install-turn.spec.ts' },
 };
 export const JOBS = Object.freeze(jobs.map((job) => Object.freeze({ ...job,
   integration: Object.freeze({ ...integrations[job.id], complete_job_qualified: false }),

@@ -1,9 +1,12 @@
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { CampaignBatch } from '../../../bin/lib/context-campaign-batch.mjs';
 import { reviewUnits } from '../../benchmarks/context-hub/drivers/j5.mjs';
 
@@ -43,6 +46,7 @@ function fakes(targets) {
   return { hub, executor, recorded };
 }
 
+describe('j5-batch', { concurrency: 6 }, () => {
 test('planAll groups only proven-identical deltas and keeps every exception individually', async () => {
   const targets = [target(1), target(2), target(3, { selector: { version: 1 } }), target(4), target(5), target(6)];
   const { hub, executor, recorded } = fakes(targets);
@@ -403,4 +407,261 @@ test('the batch refuses an invalid concurrency', () => {
   for (const concurrency of [0, 17, 1.5, '4']) {
     assert.throws(() => new CampaignBatch({ hub: async () => null, executor: {}, concurrency }), /invalid_concurrency/);
   }
+});
+
+// Persistent `--batch` stub exporter: logs one `spawn` per process launch and
+// handles target 1 from argv plus remaining targets over stdin NDJSON.
+async function batchStubPython(log, { failAfter = null, groups = {} } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'j5-batch-persistent-'));
+  const path = join(dir, 'python');
+  await writeFile(path, `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs');
+const readline = require('node:readline');
+const args = process.argv.slice(2);
+const log = ${JSON.stringify(log)};
+const groups = ${JSON.stringify(groups)};
+const failAfter = ${JSON.stringify(failAfter)};
+if (args[1] === '-m') { console.log('{}'); process.exit(0); }
+appendFileSync(log, 'spawn\\n');
+let count = 0;
+const emit = (repo, rev) => {
+  if (failAfter !== null && count >= failAfter) process.exit(1);
+  count += 1;
+  appendFileSync(log, 'export ' + repo + ' ' + rev + '\\n');
+  const key = Object.hasOwn(groups, repo) ? groups[repo] : 'sha256:same';
+  process.stdout.write(JSON.stringify({
+    plan: { desired_version_id: '${desired}', plan_digest: 'sha256:' + String(repo).padStart(64, '0'), local_review_required: false },
+    contents: {}, review_group: key ? { key, delta: {} } : null, review_exception: key ? null : 'local_segment_changed',
+  }) + '\\n');
+};
+emit(args[3], args[6]);
+if (args[7] !== '--batch') process.exit(0);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  const req = JSON.parse(trimmed);
+  emit(req.repository_id, req.campaign_revision);
+});
+rl.on('close', () => process.exit(0));
+`);
+  await chmod(path, 0o755);
+  return path;
+}
+
+test('planAll reuses one persistent exporter process across targets with chained revisions and identical review', async () => {
+  const outDir = await mkdtemp(join(tmpdir(), 'j5-batch-persist-'));
+  const sequential = await planWith(1, outDir);
+  const targets = AVAILABLE.map((n) => target(n));
+  const { hub, executor, recorded } = fakes(targets);
+  const log = join(outDir, 'batch-log');
+  const selected = selectedFor(AVAILABLE, outDir);
+  const python = await batchStubPython(log);
+  const review = await new CampaignBatch({ hub, executor, python, concurrency: 4 })
+    .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir });
+  const lines = await logLines(log);
+  assert.equal(lines.filter((line) => line === 'spawn').length, 1, 'one persistent exporter process per planAll');
+  assert.deepEqual(lines.filter((line) => line.startsWith('export ')),
+    AVAILABLE.map((n, i) => `export ${1000 + n} ${1 + i}`));
+  assert.deepEqual(recorded, AVAILABLE.map((n) => `/model-hub/skills/contexts/campaigns/${campaignId}/targets/${target(n).binding_id}/plan/`));
+  for (const key of ['revision', 'groups', 'exceptions', 'decisions']) {
+    assert.deepEqual(review[key], sequential.review[key], key);
+  }
+  assert.deepEqual(withoutCallId(review.patches), withoutCallId(sequential.review.patches));
+});
+
+test('planAll fails closed without single-shot fallback when the batch exporter exits non-zero', async () => {
+  for (const failAfter of [0, 2]) {
+    const outDir = await mkdtemp(join(tmpdir(), `j5-batch-crash-${failAfter}-`));
+    const targets = AVAILABLE.map((n) => target(n));
+    const { hub, executor, recorded } = fakes(targets);
+    const log = join(outDir, 'crash-log');
+    const selected = selectedFor(AVAILABLE, outDir);
+    const python = await batchStubPython(log, { failAfter });
+    await assert.rejects(
+      new CampaignBatch({ hub, executor, python, concurrency: 4 })
+        .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir }),
+      /export_process_failed/,
+    );
+    const lines = await logLines(log);
+    assert.equal(lines.filter((line) => line === 'spawn').length, 1, 'non-zero crash never falls back to single-shot');
+    assert.equal(recorded.length, failAfter);
+  }
+});
+
+test('context-campaign-export.py serves single-shot, --batch and first-arg --batch identically and fails closed on bad input', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'j5-export-py-'));
+  const exportScript = fileURLToPath(new URL('../../../bin/lib/context-campaign-export.py', import.meta.url));
+  const execFileAsync = promisify(execFile);
+  // Minimal stub fi.context package exercising context-campaign-export.py's real export_plan and batch loop.
+  await mkdir(join(dir, 'fi', 'context', 'adapters'), { recursive: true });
+  await writeFile(join(dir, 'fi', '__init__.py'), '');
+  await writeFile(join(dir, 'fi', 'context', '__init__.py'), '');
+  await writeFile(join(dir, 'fi', 'context', 'adapters', '__init__.py'), '');
+  await writeFile(join(dir, 'fi', 'context', 'adapters', 'codex.py'), [
+    'def split_managed(raw, context_id):',
+    '    marker = f"<!-- {context_id} -->".encode()',
+    '    head, rest = raw.split(marker, 1)',
+    '    block, tail = rest.split(marker, 1)',
+    '    return head, block, tail',
+    '',
+  ].join('\n'));
+  await writeFile(join(dir, 'fi', 'context', 'lock.py'), [
+    'import json',
+    'from types import SimpleNamespace',
+    'CONTEXT_LOCK = ".futureagi-context.lock.json"',
+    'def canonical_json(obj):',
+    '    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")',
+    'def parse_lock(raw):',
+    '    data = json.loads(raw)',
+    '    mat = data["materialization"]',
+    '    files = [SimpleNamespace(**row) for row in mat["files"]]',
+    '    return SimpleNamespace(',
+    '        context_id=data["context_id"],',
+    '        version_id=data["version_id"],',
+    '        materialization=SimpleNamespace(',
+    '            profile=mat["profile"],',
+    '            files=files,',
+    '            local_segment_sha256=mat["local_segment_sha256"],',
+    '            materialization_digest=mat["materialization_digest"],',
+    '        ),',
+    '    )',
+    '',
+  ].join('\n'));
+  await writeFile(join(dir, 'fi', 'context', 'journal.py'), [
+    'import base64, json',
+    'from types import SimpleNamespace',
+    'def decode(value):',
+    '    return None if value is None else base64.b64decode(value)',
+    'def parse_plan(raw):',
+    '    data = json.loads(raw)',
+    '    def wrap(row):',
+    '        return SimpleNamespace(',
+    '            path=row["path"],',
+    '            before_sha256=row["before_sha256"],',
+    '            after=row["after"],',
+    '            require_content=lambda r=row: base64.b64decode(r["after"]),',
+    '        )',
+    '    return SimpleNamespace(',
+    '        project=data["project"],',
+    '        operation=data["operation"],',
+    '        previous_lock=data["previous_lock"],',
+    '        changes=[wrap(row) for row in data["changes"]],',
+    '    )',
+    '',
+  ].join('\n'));
+  await writeFile(join(dir, 'fi', 'context', 'campaigns.py'), [
+    'def target_plan(plan, *, repository_id, base_commit, binding_revision, campaign_revision):',
+    '    return {',
+    '        "repository_id": repository_id,',
+    '        "base_commit": base_commit,',
+    '        "binding_revision": binding_revision,',
+    '        "campaign_revision": campaign_revision,',
+    '        "changes": [{"path": row.path} for row in plan.changes],',
+    '    }',
+    '',
+  ].join('\n'));
+
+  const makeTargetPlan = async (label, localText) => {
+    const project = join(dir, `proj-${label}`);
+    await mkdir(project, { recursive: true });
+    const beforeBytes = Buffer.from(localText, 'utf8');
+    await writeFile(join(project, 'AGENTS.md'), beforeBytes);
+    const afterBytes = Buffer.from(`<!-- ctx-1 -->managed v2<!-- ctx-1 -->${localText}`, 'utf8');
+    const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+    const lockBytes = Buffer.from(JSON.stringify({
+      context_id: 'ctx-1',
+      version_id: 'v2',
+      materialization: {
+        profile: 'codex',
+        files: [{ destination: 'AGENTS.md', sha256: sha256(afterBytes), transformation: 'entrypoint', ownership: 'managed' }],
+        local_segment_sha256: sha256(beforeBytes),
+        materialization_digest: 'd',
+      },
+    }), 'utf8');
+    const planPath = join(dir, `plan-${label}.json`);
+    await writeFile(planPath, JSON.stringify({
+      project,
+      operation: 'install',
+      previous_lock: null,
+      changes: [
+        { path: 'AGENTS.md', before_sha256: sha256(beforeBytes), after: afterBytes.toString('base64') },
+        { path: '.futureagi-context.lock.json', before_sha256: null, after: lockBytes.toString('base64') },
+      ],
+    }));
+    return planPath;
+  };
+
+  const p1 = await makeTargetPlan('one', 'Local A\n');
+  const p2 = await makeTargetPlan('two', 'Local B\n');
+  const req1 = { plan_path: p1, repository_id: '1001', base_commit: 'a'.repeat(40), binding_revision: 1, campaign_revision: 1 };
+  const req2 = { plan_path: p2, repository_id: '1002', base_commit: 'b'.repeat(40), binding_revision: 1, campaign_revision: 2 };
+  const pyEnv = { ...process.env, PYTHONPATH: dir };
+
+  const runPy = (args, stdin = null) => new Promise((resolve) => {
+    const proc = spawn('python3', [exportScript, ...args], { env: pyEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = ''; let stderr = '';
+    proc.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    proc.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    proc.on('close', (code) => resolve({ code, stdout, stderr }));
+    if (stdin !== null) proc.stdin.write(stdin);
+    proc.stdin.end();
+  });
+
+  // Single-shot baseline.
+  const single1 = JSON.parse((await execFileAsync('python3', [exportScript, req1.plan_path, req1.repository_id, req1.base_commit, '1', '1'], { env: pyEnv })).stdout);
+  const single2 = JSON.parse((await execFileAsync('python3', [exportScript, req2.plan_path, req2.repository_id, req2.base_commit, '1', '2'], { env: pyEnv })).stdout);
+  assert.ok(single1.review_group?.key && single1.review_group.key === single2.review_group?.key, 'same managed delta shares review group');
+
+  // First target on argv + second on stdin (`<5 args> --batch`), ignoring blank lines.
+  const hybrid = await runPy([req1.plan_path, req1.repository_id, req1.base_commit, '1', '1', '--batch'], `\n${JSON.stringify(req2)}\n\n`);
+  assert.equal(hybrid.code, 0, hybrid.stderr);
+  assert.deepEqual(hybrid.stdout.trim().split('\n').map((line) => JSON.parse(line)), [single1, single2]);
+
+  // Pure stdin batch mode (`--batch`).
+  const pure = await runPy(['--batch'], `${JSON.stringify(req1)}\n\n${JSON.stringify(req2)}\n`);
+  assert.equal(pure.code, 0, pure.stderr);
+  assert.deepEqual(pure.stdout.trim().split('\n').map((line) => JSON.parse(line)), [single1, single2]);
+
+  // Fail closed on invalid stdin JSON and invalid CLI arguments.
+  const badJson = await runPy(['--batch'], '{not-json\n');
+  assert.notEqual(badJson.code, 0);
+  const badArgv = await runPy([req1.plan_path, req1.repository_id, req1.base_commit, '1', '1', '--unknown']);
+  assert.notEqual(badArgv.code, 0);
+});
+
+test('batch exporter decodes split multi-byte UTF-8 chunks without corruption', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'j5-batch-utf8-'));
+  const python = join(dir, 'python');
+  // Emit a JSON response containing a 3-byte UTF-8 character (`—`) split across two writes.
+  await writeFile(python, `#!/usr/bin/env node
+const readline = require('node:readline');
+const args = process.argv.slice(2);
+if (args[1] === '-m') { console.log('{}'); process.exit(0); }
+const emitSplit = (repo) => {
+  const payload = Buffer.from(JSON.stringify({
+    plan: { desired_version_id: '${desired}', plan_digest: 'sha256:' + String(repo).padStart(64, '0'), local_review_required: false },
+    contents: {}, review_group: { key: 'sha256:utf8', delta: { note: 'review — ok' } }, review_exception: null,
+  }) + '\\n', 'utf8');
+  const splitAt = payload.indexOf(0xe2) + 1;
+  process.stdout.write(payload.subarray(0, splitAt));
+  setTimeout(() => process.stdout.write(payload.subarray(splitAt)), 10);
+};
+emitSplit(args[3]);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const trimmed = line.trim();
+  if (trimmed) emitSplit(JSON.parse(trimmed).repository_id);
+});
+rl.on('close', () => process.exit(0));
+`);
+  await chmod(python, 0o755);
+  const targets = [target(1), target(2)];
+  const { hub, executor } = fakes(targets);
+  const selected = selectedFor([1, 2], dir);
+  const review = await new CampaignBatch({ hub, executor, python, concurrency: 2 })
+    .planAll({ campaignId, selected, name: 'n', version: 2, client: 'codex', outDir: dir });
+  assert.equal(review.groups.length, 1);
+  assert.equal(review.groups[0].delta.note, 'review — ok');
+});
 });

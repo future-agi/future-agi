@@ -1,7 +1,9 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
+import { QueryClientContext } from "@tanstack/react-query";
+import { updateHarnessEnvironmentSurfaceSites } from "src/api/simulate-environments/harnessEnvironments";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import EmptyState from "src/components/empty-state";
@@ -11,6 +13,7 @@ import ToolsCard from "./ToolsCard";
 import ToolDrawer from "./ToolDrawer";
 import { isCodeSource } from "../overview/agentLine";
 import WorldCard from "./WorldCard";
+import BrowserSitesCard from "./BrowserSitesCard";
 import WorldFactsCard from "./WorldFactsCard";
 import SourcesSection from "../sources/SourcesSection";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
@@ -47,6 +50,7 @@ export default function WorldPanel({
   backed = false,
 }) {
   const { canEdit } = useSimulationAccess();
+  const queryClient = useContext(QueryClientContext);
   const [openTool, setOpenTool] = useState(null);
   const [removing, setRemoving] = useState(null);
   const canRemove = typeof chat?.send === "function";
@@ -72,6 +76,7 @@ export default function WorldPanel({
   const origin = repoOriginOf(env);
   const toolCount = toolStatus.length || toolNamesOf(env).length;
   const answered = toolStatus.filter((t) => t.status === "simulated").length;
+  const surfaceCount = toolStatus.filter((t) => t.status === "surface").length;
   const showGraph = Boolean(envState?.agent) || toolCount > 0;
   const drawerTool = tools.find((t) => t.tool === openTool) || null;
   const removal =
@@ -87,7 +92,7 @@ export default function WorldPanel({
         setOpenTool((current) => (current === tool.tool ? null : tool.tool))
     : null;
 
-  if (!noWorld && !tables.length && !toolStatus.length && !showGraph) {
+  if (!noWorld && !tables.length && !toolStatus.length && !showGraph && !env?.worldSurface) {
     return (
       <Box sx={{ p: 2 }}>
         <EmptyState
@@ -100,78 +105,117 @@ export default function WorldPanel({
     );
   }
 
+  // A connect-only agent with no tools has nothing for the strip to say.
+  const hasStrip = toolStatus.length > 0 || !noWorld || Boolean(origin);
+
   return (
     <Box sx={{ p: 2 }}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1.5}
-        sx={{ mb: 2, px: 0.5, minHeight: 24, flexWrap: "wrap", rowGap: 0.75 }}
-      >
-        {toolStatus.length > 0 && (
-          <Typography
-            sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
-          >
-            {WORLD_STRIP_COPY.summary(
-              agentLabel(env?.testSubject),
-              toolStatus.length,
-              answered,
-            )}
-          </Typography>
-        )}
-        <Box flex={1} />
-        {!noWorld && (
-          <Tooltip arrow title={WORLD_STRIP_COPY.kindTip}>
-            <Stack
-              direction="row"
-              spacing={0.5}
-              alignItems="center"
-              sx={{ cursor: "default", flexShrink: 0 }}
+      {env?.worldSurface && (
+        <BrowserSitesCard
+          surface={env.worldSurface}
+          canEdit={canEdit && !locked}
+          onSaveSites={
+            backed && env?.id
+              ? async (sites) => {
+                  const res = await updateHarnessEnvironmentSurfaceSites(
+                    env.id,
+                    {
+                      browser_allowed_sites: sites,
+                    },
+                  );
+                  queryClient?.invalidateQueries({
+                    queryKey: ["harness-environment", env.id],
+                  });
+                  enqueueSnackbar("Allowed sites updated", {
+                    variant: "success",
+                  });
+                  return res;
+                }
+              : null
+          }
+          onRequestSimulatedSite={
+            canRemove && !blockedReason
+              ? () => chat.send("Add a new simulated website to this environment.")
+              : null
+          }
+        />
+      )}
+      {hasStrip && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          sx={{ mb: 2, px: 0.5, minHeight: 24, flexWrap: "wrap", rowGap: 0.75 }}
+        >
+          {toolStatus.length > 0 && (
+            <Typography
+              sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
             >
-              <Iconify
-                icon="solar:lock-keyhole-minimalistic-linear"
-                width={14}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Typography
-                sx={{
-                  typography: "s3",
-                  fontWeight: 600,
-                  color: "text.secondary",
-                }}
+              {WORLD_STRIP_COPY.summary(
+                agentLabel(env?.testSubject),
+                toolStatus.length,
+                answered,
+                { surfaceCount, worldSurface: env?.worldSurface || null },
+              )}
+            </Typography>
+          )}
+          <Box flex={1} />
+          {!noWorld && (
+            <Tooltip arrow title={WORLD_STRIP_COPY.kindTip}>
+              <Stack
+                direction="row"
+                spacing={0.5}
+                alignItems="center"
+                sx={{ cursor: "default", flexShrink: 0 }}
               >
-                {WORLD_STRIP_COPY.kind}
-              </Typography>
-            </Stack>
-          </Tooltip>
-        )}
-        {origin && (
-          <Tooltip arrow title={WORLD_COPY.originTip(origin.repo, origin.ref)}>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={0.5}
-              sx={{ minWidth: 0, cursor: "default" }}
+                <Iconify
+                  icon="solar:lock-keyhole-minimalistic-linear"
+                  width={14}
+                  sx={{ color: "text.tertiary", flexShrink: 0 }}
+                />
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    fontWeight: 600,
+                    color: "text.secondary",
+                  }}
+                >
+                  {WORLD_STRIP_COPY.kind}
+                </Typography>
+              </Stack>
+            </Tooltip>
+          )}
+          {origin && (
+            <Tooltip
+              arrow
+              title={WORLD_COPY.originTip(origin.repo, origin.ref)}
             >
-              <Iconify
-                icon="solar:folder-with-files-linear"
-                width={14}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Typography
-                noWrap
-                sx={{
-                  typography: "s3",
-                  color: "text.tertiary",
-                  fontFamily: MONO,
-                }}
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.5}
+                sx={{ minWidth: 0, cursor: "default" }}
               >
-                {origin.label}
-              </Typography>
-            </Stack>
-          </Tooltip>
-        )}
-      </Stack>
+                <Iconify
+                  icon="solar:folder-with-files-linear"
+                  width={14}
+                  sx={{ color: "text.tertiary", flexShrink: 0 }}
+                />
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: "text.tertiary",
+                    fontFamily: MONO,
+                  }}
+                >
+                  {origin.label}
+                </Typography>
+              </Stack>
+            </Tooltip>
+          )}
+        </Stack>
+      )}
 
       {noWorld && <ConnectOnlyWorld env={env} sx={{ mb: 2 }} />}
 
@@ -249,6 +293,7 @@ export default function WorldPanel({
 
 WorldPanel.propTypes = {
   env: PropTypes.shape({
+    worldSurface: PropTypes.object,
     id: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     tools: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),

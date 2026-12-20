@@ -1,0 +1,601 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.preqin.com/",
+    "sha256": "6ac9310bffd9f92d173c4944b8eeac5c57e4618a75290cdc1f47385f5e09b335"
+  },
+  "tools": [
+    {
+      "name": "list_preqin_funds",
+      "title": "List Preqin preqin funds",
+      "description": "Retrieve a paginated list of preqin funds from Preqin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fund"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vintage": {
+            "type": "integer",
+            "description": "Fund vintage year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum preqin funds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_preqin_fund",
+      "title": "Get Preqin preqin fund",
+      "description": "Fetch full details for one Preqin preqin fund by preqin_fund_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fund/{preqin_fund_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vintage": {
+            "type": "integer",
+            "description": "Fund vintage year"
+          },
+          "preqin_fund_id": {
+            "type": "string",
+            "description": "Preqin preqin fund identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "preqin_fund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_preqin_funds",
+      "title": "Search Preqin preqin funds",
+      "description": "Search and filter Preqin preqin funds by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fund/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vintage": {
+            "type": "integer",
+            "description": "Fund vintage year"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for preqin funds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_preqin_fund_managers",
+      "title": "List Preqin preqin fund managers",
+      "description": "Retrieve a paginated list of preqin fund managers from Preqin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fundmanager"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Primary asset class"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum preqin fund managers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_preqin_fund_manager",
+      "title": "Get Preqin preqin fund manager",
+      "description": "Fetch full details for one Preqin preqin fund manager by preqin_fund_manager_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fundmanager/{preqin_fund_manager_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Primary asset class"
+          },
+          "preqin_fund_manager_id": {
+            "type": "string",
+            "description": "Preqin preqin fund manager identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "preqin_fund_manager_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_preqin_fund_managers",
+      "title": "Search Preqin preqin fund managers",
+      "description": "Search and filter Preqin preqin fund managers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fundmanager/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Primary asset class"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for preqin fund managers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_preqin_lps",
+      "title": "List Preqin preqin lps",
+      "description": "Retrieve a paginated list of preqin lps from Preqin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/investor"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "LP country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum preqin lps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_preqin_lp",
+      "title": "Get Preqin preqin lp",
+      "description": "Fetch full details for one Preqin preqin lp by preqin_lp_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/investor/{preqin_lp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "LP country"
+          },
+          "preqin_lp_id": {
+            "type": "string",
+            "description": "Preqin preqin lp identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "preqin_lp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_preqin_lps",
+      "title": "Search Preqin preqin lps",
+      "description": "Search and filter Preqin preqin lps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/investor/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "LP country"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for preqin lps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_preqin_alerts",
+      "title": "List Preqin preqin alerts",
+      "description": "Retrieve a paginated list of preqin alerts from Preqin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Filter asset class"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum preqin alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_preqin_alert",
+      "title": "Get Preqin preqin alert",
+      "description": "Fetch full details for one Preqin preqin alert by preqin_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/watchlists/{preqin_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Filter asset class"
+          },
+          "preqin_alert_id": {
+            "type": "string",
+            "description": "Preqin preqin alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "preqin_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_preqin_alert",
+      "title": "Create Preqin preqin alert",
+      "description": "Create a new preqin alert record in Preqin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Filter asset class"
+          },
+          "name": {
+            "type": "string",
+            "description": "LP/GP tracking list"
+          },
+          "firm_ids": {
+            "type": "array",
+            "description": "Preqin firm IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "name",
+          "firm_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_preqin_alert",
+      "title": "Delete Preqin preqin alert",
+      "description": "Permanently delete a preqin alert from Preqin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/watchlists/{preqin_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "Filter asset class"
+          },
+          "preqin_alert_id": {
+            "type": "string",
+            "description": "Preqin preqin alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "preqin_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_preqin_net_irr",
+      "title": "Fetch Preqin Fund Performance",
+      "description": "Retrieve net IRR, RVPI, DPI, and cashflow multiples for a fund.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/fund/{fund_id}/performance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fund_id": {
+            "type": "string",
+            "description": "Preqin fund ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "fund_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_preqin_dry_powder",
+      "title": "Fetch Preqin Dry Powder Index",
+      "description": "Query industry dry powder and fundraising totals by asset class.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/benchmarks/dry-powder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "PE/VC/PD/INF"
+          },
+          "region": {
+            "type": "string",
+            "description": "NorthAmerica/Europe/Asia"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "asset_class"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_preqin_deals_feed",
+      "title": "Fetch Preqin Private Deals Feed",
+      "description": "Retrieve recent private equity and venture capital deal records.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_class": {
+            "type": "string",
+            "description": "PE or VC"
+          },
+          "from_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.preqin.com",
+        "required": [
+          "asset_class"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

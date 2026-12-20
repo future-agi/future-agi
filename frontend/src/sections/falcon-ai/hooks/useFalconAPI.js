@@ -17,14 +17,18 @@ export async function fetchConversations({
 }
 
 export async function createConversation(title, contextPage, options = {}) {
-  const { data } = await axiosInstance.post(endpoints.falconAI.conversations, {
-    title,
-    context_page: contextPage,
-    // `hidden: true` flags an internal conversation (e.g. the Error Feed "Fix"
-    // tab's RCA runs) so it stays out of Falcon's user-facing chat-history list.
-    // `hidden` is a contracted ConversationCreateRequest field (boolean).
-    ...(options.hidden ? { hidden: true } : {}),
-  });
+  const { data } = await axiosInstance.post(
+    endpoints.falconAI.conversations,
+    {
+      title,
+      context_page: contextPage,
+      // `hidden: true` flags an internal conversation (e.g. the Error Feed "Fix"
+      // tab's RCA runs) so it stays out of Falcon's user-facing chat-history list.
+      // `hidden` is a contracted ConversationCreateRequest field (boolean).
+      ...(options.hidden ? { hidden: true } : {}),
+    },
+    { falconSubmissionId: options.submissionId },
+  );
   return data;
 }
 
@@ -62,9 +66,140 @@ export async function checkStreamStatus(conversationId) {
 
 // ---------- Connector CRUD ----------
 
-export async function fetchConnectors() {
-  const { data } = await axiosInstance.get(endpoints.falconAI.connectors);
-  return data;
+function extractOrgMcpServers(orgPayload) {
+  const root = orgPayload?.result ?? orgPayload;
+  const mcp = root?.mcp ?? root?.config?.mcp ?? null;
+  if (!mcp || typeof mcp !== "object" || mcp.enabled !== true) return null;
+  return mcp.servers && typeof mcp.servers === "object" ? mcp.servers : null;
+}
+
+export async function fetchConnectors({ includeLegacy = true } = {}) {
+  const hasConnectorCatalogEndpoint = Boolean(
+    endpoints.gateway?.connectorCatalog,
+  );
+  const hasOrgConfigEndpoint = Boolean(endpoints.gateway?.orgConfig?.active);
+  const fetchLegacy = includeLegacy && Boolean(endpoints.falconAI?.connectors);
+  const catalogUnsupported = !hasConnectorCatalogEndpoint;
+
+  if (!hasConnectorCatalogEndpoint && !hasOrgConfigEndpoint && !fetchLegacy) {
+    return {
+      status: true,
+      results: [],
+      byId: {},
+      partial: false,
+      catalogUnsupported,
+    };
+  }
+
+  const settled = await Promise.allSettled([
+    hasConnectorCatalogEndpoint
+      ? axiosInstance.get(endpoints.gateway.connectorCatalog, {
+          params: { connected: "true", limit: 200 },
+        })
+      : Promise.resolve(null),
+    fetchLegacy
+      ? axiosInstance.get(endpoints.falconAI.connectors)
+      : Promise.resolve(null),
+    hasOrgConfigEndpoint
+      ? axiosInstance.get(endpoints.gateway.orgConfig.active)
+      : Promise.resolve(null),
+  ]);
+
+  const [gatewayRes, legacyRes, orgConfigRes] = settled;
+  const gatewayFailed =
+    hasConnectorCatalogEndpoint && gatewayRes.status === "rejected";
+  const legacyFailed = fetchLegacy && legacyRes.status === "rejected";
+  const orgConfigFailed =
+    hasOrgConfigEndpoint && orgConfigRes.status === "rejected";
+
+  const gatewayRaw =
+    hasConnectorCatalogEndpoint && gatewayRes.status === "fulfilled"
+      ? gatewayRes.value?.data?.results || gatewayRes.value?.data || []
+      : [];
+  const legacyRaw =
+    fetchLegacy && legacyRes.status === "fulfilled"
+      ? legacyRes.value?.data?.results || legacyRes.value?.data || []
+      : [];
+  const customServers =
+    hasOrgConfigEndpoint && orgConfigRes.status === "fulfilled"
+      ? extractOrgMcpServers(orgConfigRes.value?.data)
+      : null;
+
+  const anySucceeded =
+    (hasConnectorCatalogEndpoint && gatewayRes.status === "fulfilled") ||
+    (fetchLegacy && legacyRes.status === "fulfilled") ||
+    (hasOrgConfigEndpoint && orgConfigRes.status === "fulfilled");
+
+  if (!anySucceeded) {
+    throw (
+      (gatewayFailed ? gatewayRes.reason : null) ||
+      (legacyFailed ? legacyRes.reason : null) ||
+      (orgConfigFailed ? orgConfigRes.reason : null)
+    );
+  }
+
+  const partial = gatewayFailed || legacyFailed || orgConfigFailed;
+
+  const merged = [];
+  const byId = {};
+  const seen = new Set();
+  for (const app of Array.isArray(gatewayRaw) ? gatewayRaw : []) {
+    if (!app) continue;
+    const primaryServer = Array.isArray(app.servers)
+      ? app.servers.find((s) => s?.connected) || app.servers[0]
+      : null;
+    const id = primaryServer?.server_id || app.id;
+    const name = app.name || id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const entry = {
+      id,
+      name,
+      is_active: app.connected !== false,
+      is_verified: Boolean(app.connected ?? primaryServer?.connected ?? true),
+      source: "gateway",
+    };
+    byId[id] = entry;
+    if (app.id && !byId[app.id]) byId[app.id] = entry;
+    if (Array.isArray(app.servers)) {
+      for (const srv of app.servers) {
+        if (srv?.server_id) {
+          seen.add(srv.server_id);
+          if (!byId[srv.server_id]) byId[srv.server_id] = entry;
+        }
+      }
+    }
+    seen.add(String(name).toLowerCase());
+    merged.push(entry);
+  }
+  if (customServers && typeof customServers === "object") {
+    for (const [serverId, cfg] of Object.entries(customServers)) {
+      if (!serverId || seen.has(serverId) || cfg?.enabled === false) continue;
+      const name = cfg?.name || cfg?.display_name || serverId;
+      seen.add(serverId);
+      seen.add(String(name).toLowerCase());
+      const entry = {
+        id: serverId,
+        name,
+        is_active: true,
+        is_verified: true,
+        source: "gateway",
+      };
+      byId[serverId] = entry;
+      merged.push(entry);
+    }
+  }
+  for (const conn of Array.isArray(legacyRaw) ? legacyRaw : []) {
+    if (!conn) continue;
+    const key = conn.id;
+    if (key && !byId[key]) byId[key] = conn;
+    const nameKey = String(conn.name || "").toLowerCase();
+    if ((key && seen.has(key)) || (nameKey && seen.has(nameKey))) continue;
+    if (key) seen.add(key);
+    if (nameKey) seen.add(nameKey);
+    merged.push(conn);
+  }
+  return { status: true, results: merged, byId, partial, catalogUnsupported };
 }
 
 export const falconAIQueryKeys = {
@@ -125,6 +260,8 @@ export async function authenticateConnector(id) {
   const { data } = await axiosInstance.post(
     endpoints.falconAI.connectorAuth?.(id) ||
       `${endpoints.falconAI.connector(id)}authenticate/`,
+    undefined,
+    { withCredentials: true },
   );
   return data;
 }

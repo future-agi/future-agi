@@ -46,6 +46,42 @@ const (
 	minSafeInt = -9007199254740992
 )
 
+// IsFileReadKey identifies the span-only, ordinal/count file evidence namespace:
+// fi.skill.files_read and the keys below it, also when the key holds them
+// after another prefix, as whole segments (x.fi.skill.files_read.path, or
+// x.fi.skill.files_read at the end). A flat store reads such a key as a path
+// into the namespace. x.fi.skill.files_reader and fi.x.skill.files_read are
+// outside it. NUL characters are removed first: the Postgres copy drops them
+// from jsonb keys, so a key split by them is stored inside the namespace.
+func IsFileReadKey(key string) bool {
+	key = strings.ReplaceAll(key, "\x00", "")
+	return key == "fi.skill.files_read" ||
+		strings.HasPrefix(key, "fi.skill.files_read.") ||
+		strings.Contains(key, ".fi.skill.files_read.") ||
+		strings.HasSuffix(key, ".fi.skill.files_read")
+}
+
+func validFileReadValue(key string, value pcommon.Value) bool {
+	switch key {
+	case "fi.skill.files_read.ordinal":
+		if value.Type() != pcommon.ValueTypeSlice || value.Slice().Len() > 32 {
+			return false
+		}
+		items := value.Slice()
+		for i := 0; i < items.Len(); i++ {
+			item := items.At(i)
+			if item.Type() != pcommon.ValueTypeInt || item.Int() < 0 || item.Int() > 999999 {
+				return false
+			}
+		}
+		return true
+	case "fi.skill.files_read.unmanaged_count", "fi.skill.files_read.dropped_count":
+		return value.Type() == pcommon.ValueTypeInt && value.Int() >= 0 && value.Int() <= math.MaxInt32
+	default:
+		return false
+	}
+}
+
 // Split routes each attribute into the right destination map. Overflow goes
 // into a JSON object that the caller serialises to a string for the
 // attributes_extra column.
@@ -60,6 +96,39 @@ func Split(
 	overflow map[string]any,
 ) {
 	attrs.Range(func(k string, v pcommon.Value) bool {
+		// This namespace is assigned by the collector, never by the sender.
+		if strings.HasPrefix(strings.ReplaceAll(k, "\x00", ""), SkillReadPrefix) {
+			return true
+		}
+		if IsFileReadKey(k) && !validFileReadValue(k, v) {
+			return true
+		}
+		// A value that can hold the namespace nested inside it is checked as
+		// the Python OTLP writers check it (file_read_holders.go). An
+		// unchanged value is stored below as any other value is.
+		if isFileReadHolder(k) {
+			if value, keep, changed := checkFileReadHolder(k, v); changed {
+				if !keep {
+					return true
+				}
+				if text, ok := value.(string); ok && !hasOverflowPrefix(k) {
+					attrsString[k] = text
+				} else {
+					overflow[k] = value
+				}
+				return true
+			}
+		} else if value, keep, changed := checkNestedFileRead(k, v); changed {
+			// Any other value loses what it holds of the namespace: the keys
+			// nested in a map or a list that name it or a container, and JSON
+			// text that names it, which is read and cleaned, or dropped when
+			// it only looks like JSON. A changed value, text included, is
+			// stored in the overflow.
+			if keep {
+				overflow[k] = value
+			}
+			return true
+		}
 		if hasOverflowPrefix(k) {
 			overflow[k] = otelValueToJSON(v)
 			return true
@@ -285,21 +354,21 @@ func ProviderIs(attrsString map[string]string, provider string) bool {
 	return false
 }
 
-// userCost applies the cost rule to one set of keys: the first total key
-// present wins; else input + output when either side is present. Each side is
-// finite (firstNumber), but their sum can still overflow to ±Inf (1e308 +
-// 1e308): a non-finite sum counts as absent too, so the caller falls through
-// to the next set of keys, then to token pricing.
+// userCost applies the cost rule to one set of keys: the first usable total
+// key wins; else input + output when either side is usable. Each side is
+// finite and nonnegative (firstCost), but their sum can still overflow to +Inf
+// (1e308 + 1e308): a non-finite sum counts as absent too, so the caller falls
+// through to the next set of keys, then to token pricing.
 func userCost(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
 	totalKeys, inputKeys, outputKeys []string,
 ) (float64, bool) {
-	if v, ok := firstNumber(attrsString, attrsNumber, totalKeys); ok {
+	if v, ok := firstCost(attrsString, attrsNumber, totalKeys); ok {
 		return v, true
 	}
-	in, okIn := firstNumber(attrsString, attrsNumber, inputKeys)
-	out, okOut := firstNumber(attrsString, attrsNumber, outputKeys)
+	in, okIn := firstCost(attrsString, attrsNumber, inputKeys)
+	out, okOut := firstCost(attrsString, attrsNumber, outputKeys)
 	if okIn || okOut {
 		if sum := in + out; isFinite(sum) {
 			return sum, true
@@ -401,6 +470,23 @@ func firstNumber(
 			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && isFinite(v) {
 				return v, true
 			}
+		}
+	}
+	return 0, false
+}
+
+// firstCost is firstNumber for a charge: a negative amount, like an
+// unparseable one, counts as absent, so the next alias is used, or the caller
+// falls through to the next set of keys, then to token pricing (as Django
+// does). An explicit 0 is a charge. Token counts keep firstNumber.
+func firstCost(
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	keys []string,
+) (float64, bool) {
+	for _, k := range keys {
+		if v, ok := firstNumber(attrsString, attrsNumber, []string{k}); ok && v >= 0 {
+			return v, true
 		}
 	}
 	return 0, false

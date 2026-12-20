@@ -1,4 +1,31 @@
-"""Revision-fenced Feed severity and fix-layer assessment; never changes memberships."""
+"""Revision-fenced Feed severity and fix-layer assessment; never changes memberships.
+
+Severity pipeline contract:
+- Inputs: up to ``MAX_MEMBERS`` (5) non-deleted, completed findings for the
+  issue (prototype occurrences first, then UUID order), bounded by
+  ``MAX_INPUT_BYTES`` (200 KB), plus linked requirements and non-companion
+  evidence snippets.
+- Severity scale (``TraceErrorGroup.priority`` / ``combined_impact``):
+  - ``critical`` -> priority ``urgent``, impact ``HIGH``: severe user-facing or
+    data-integrity failure backed by cited evidence.
+  - ``high`` -> priority ``high``, impact ``HIGH``: major functional failure
+    backed by cited evidence.
+  - ``medium`` -> priority ``medium``, impact ``MEDIUM``: moderate or partial
+    degradation backed by cited evidence.
+  - ``low`` -> priority ``low``, impact ``LOW``: minor issue backed by cited
+    evidence.
+  - ``insufficient_evidence`` -> retains existing priority/source and marks
+    ``severity_assessment_status="insufficient_evidence"``.
+- Fix-layer scale: ``prompt``, ``tools``, ``orchestration``, ``guardrails``,
+  ``data``, ``memory``, or ``insufficient_evidence`` (clears stale automatic
+  layer unless the issue is protected).
+- Retries & failure handling: ``claim_severity`` retries up to ``MAX_ATTEMPTS``
+  (3) leases of ``LEASE_SECONDS`` (180s). On terminal failure it records
+  ``job.failure_code`` and writes a human-readable ``severity_reason`` onto
+  ``TraceErrorGroup``. Failed jobs can be previewed and requeued without
+  redoing investigation or clustering via ``requeue_failed_severity`` or the
+  ``requeue_failed_severity`` management command.
+"""
 
 import json
 import secrets
@@ -6,8 +33,9 @@ import uuid
 from collections.abc import Callable
 from datetime import timedelta
 
+import structlog
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from tracer.constants.grouping_versions import SEVERITY_POLICY_VERSION
@@ -38,6 +66,18 @@ MAX_INPUT_BYTES = 200_000
 LEASE_SECONDS = 180
 MAX_ATTEMPTS = 3
 FIX_LAYERS = {"prompt", "tools", "orchestration", "guardrails", "data", "memory"}
+FAILURE_REASONS = {
+    "attempts_exhausted_or_unresolved_receipt": (
+        "Severity assessment failed after maximum retry attempts "
+        "without a settled receipt."
+    ),
+    "evidence_unavailable_or_oversized": (
+        "Severity assessment could not run because issue evidence "
+        "was empty or exceeded the size bound."
+    ),
+}
+
+logger = structlog.get_logger(__name__)
 
 
 def account_call(
@@ -215,7 +255,19 @@ def claim_severity(*, worker_id: str, limit: int) -> dict:
                 job.failure_code = "attempts_exhausted_or_unresolved_receipt"
                 TraceErrorGroup.no_workspace_objects.filter(
                     pk=job.issue.cluster_id, severity_source__in=["default", "llm"]
-                ).update(severity_assessment_status="failed")
+                ).update(
+                    severity_assessment_status="failed",
+                    severity_reason=FAILURE_REASONS[job.failure_code],
+                )
+                logger.warning(
+                    "severity_job_failed",
+                    job_id=str(job.id),
+                    issue_id=str(job.issue_id),
+                    cluster_id=str(job.issue.cluster_id),
+                    project_id=str(job.issue.scope.project_id),
+                    failure_code=job.failure_code,
+                    attempt_number=job.attempt_number,
+                )
             else:
                 try:
                     snapshot = _snapshot(job.issue, policy_version=job.policy_version)
@@ -226,7 +278,19 @@ def claim_severity(*, worker_id: str, limit: int) -> dict:
                     )
                     TraceErrorGroup.no_workspace_objects.filter(
                         pk=job.issue.cluster_id, severity_source__in=["default", "llm"]
-                    ).update(severity_assessment_status="failed")
+                    ).update(
+                        severity_assessment_status="failed",
+                        severity_reason=FAILURE_REASONS[job.failure_code],
+                    )
+                    logger.warning(
+                        "severity_job_failed",
+                        job_id=str(job.id),
+                        issue_id=str(job.issue_id),
+                        cluster_id=str(job.issue.cluster_id),
+                        project_id=str(job.issue.scope.project_id),
+                        failure_code=job.failure_code,
+                        attempt_number=job.attempt_number,
+                    )
                 else:
                     digest = canonical_snapshot_digest(snapshot)
                     if job.snapshot_digest and job.snapshot_digest != digest:
@@ -453,4 +517,138 @@ def publish_severity(
             before=alert_before,
             source_key=f"severity:{job.id}:{job.issue_revision}",
         )
+        logger.info(
+            "severity_job_completed",
+            job_id=str(job.id),
+            issue_id=str(job.issue_id),
+            cluster_id=str(job.issue.cluster_id),
+            project_id=str(job.issue.scope.project_id),
+            status=job.state,
+            severity=grade,
+        )
         return {"status": job.state}
+
+
+def severity_pass_metrics(*, project_id: uuid.UUID | None = None) -> dict:
+    """Summarize severity job states and terminal failure rate."""
+    qs = TraceGroupingSeverityJob.no_workspace_objects.all()
+    if project_id is not None:
+        qs = qs.filter(issue__scope__project_id=project_id)
+    state_counts = {
+        row["state"]: row["count"]
+        for row in qs.values("state").annotate(count=Count("id"))
+    }
+    failure_codes = {
+        row["failure_code"] or "unknown": row["count"]
+        for row in qs.filter(state="failed")
+        .values("failure_code")
+        .annotate(count=Count("id"))
+    }
+    completed = state_counts.get("completed", 0)
+    insufficient = state_counts.get("insufficient_evidence", 0)
+    failed = state_counts.get("failed", 0)
+    total_terminal = completed + insufficient + failed
+    failure_rate = round(failed / total_terminal, 4) if total_terminal else 0.0
+    return {
+        "completed": completed,
+        "insufficient_evidence": insufficient,
+        "failed": failed,
+        "pending": state_counts.get("pending", 0),
+        "running": state_counts.get("running", 0),
+        "superseded": state_counts.get("superseded", 0),
+        "total_terminal": total_terminal,
+        "failure_rate": failure_rate,
+        "failure_codes": failure_codes,
+    }
+
+
+def requeue_failed_severity(
+    *,
+    project_id: uuid.UUID,
+    apply: bool = False,
+    job_ids: list[uuid.UUID] | None = None,
+    limit: int = 50,
+) -> dict:
+    """Preview or requeue failed severity jobs without redoing investigation."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit 1-100 required")
+    if job_ids and (
+        len(job_ids) > limit or len(set(map(str, job_ids))) != len(job_ids)
+    ):
+        raise ValueError("explicit job IDs must be unique and within the limit")
+    now = timezone.now()
+    with transaction.atomic():
+        scope = TraceGroupingScope.no_workspace_objects.select_for_update().get(
+            project_id=project_id
+        )
+        query = (
+            TraceGroupingSeverityJob.no_workspace_objects.select_for_update(
+                of=("self",)
+            )
+            .select_related("issue__cluster", "issue__scope")
+            .filter(issue__scope=scope, state="failed")
+        )
+        if job_ids:
+            query = query.filter(id__in=job_ids)
+        jobs = list(query.order_by("id")[:limit])
+        if apply and job_ids and {str(j.id) for j in jobs} != set(map(str, job_ids)):
+            raise GroupingConflict(
+                "Reviewed severity job is no longer failed in this project"
+            )
+        results = []
+        requeued_count = 0
+        for job in jobs:
+            prior_failure_code = job.failure_code
+            eligible = _current(job)
+            skip_reason = None if eligible else "issue_not_current_or_manual"
+            if apply and eligible:
+                job.state = "pending"
+                job.attempt_number = 0
+                job.failure_code = ""
+                job.lease_token_digest = ""
+                job.lease_expires_at = None
+                job.snapshot = {}
+                job.snapshot_digest = ""
+                job.not_before = now
+                job.save(
+                    update_fields=[
+                        "state",
+                        "attempt_number",
+                        "failure_code",
+                        "lease_token_digest",
+                        "lease_expires_at",
+                        "snapshot",
+                        "snapshot_digest",
+                        "not_before",
+                        "updated_at",
+                    ]
+                )
+                TraceErrorGroup.no_workspace_objects.filter(
+                    pk=job.issue.cluster_id, severity_source__in=["default", "llm"]
+                ).update(severity_assessment_status="pending", severity_reason="")
+                requeued_count += 1
+                logger.info(
+                    "severity_job_requeued",
+                    job_id=str(job.id),
+                    issue_id=str(job.issue_id),
+                    cluster_id=str(job.issue.cluster_id),
+                    project_id=str(project_id),
+                )
+            results.append(
+                {
+                    "job_id": str(job.id),
+                    "issue_id": str(job.issue_id),
+                    "cluster_id": str(job.issue.cluster_id),
+                    "issue_revision": job.issue_revision,
+                    "failure_code": prior_failure_code,
+                    "eligible": eligible,
+                    "skip_reason": skip_reason,
+                }
+            )
+    return {
+        "project_id": str(project_id),
+        "applied": apply,
+        "requeued_count": requeued_count,
+        "jobs": results,
+        "metrics": severity_pass_metrics(project_id=project_id),
+    }

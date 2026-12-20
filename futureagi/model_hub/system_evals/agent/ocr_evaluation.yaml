@@ -1,5 +1,6 @@
 eval_id: 111
 name: ocr_evaluation
+display_name: "Ocr Evaluation"
 description: Evaluates the quality of the given OCR output
 criteria: "You are evaluating the accuracy of OCR-extracted JSON content against the source PDF document.\n\n## Criteria\n\
   \n1. Text accuracy: Every text value in the JSON must match the corresponding PDF text.\n   - High score: All text strings\

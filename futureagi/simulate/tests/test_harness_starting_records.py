@@ -265,3 +265,51 @@ def test_an_older_environment_without_seeded_rows_says_so(
     body = response.json()
     assert body["records"] == []
     assert body["rows_unavailable"]["code"] == "no_seed_rows"
+
+
+def test_cua_scenario_starting_records_include_rows_and_input_files(
+    user, workspace, storage, auth_client
+):
+    cua_scenario = {
+        "surface_task": {
+            "category": "file_upload",
+            "start_url": "https://portal.acme.test/upload",
+            "input_files": [
+                {
+                    "name": "invoice_q4.pdf",
+                    "target": "desktop",
+                    "content_description": "Q4 vendor invoice for approval",
+                    "bytes": 4096,
+                    "sha256": "a" * 64,
+                },
+                {
+                    "name": "pending_attachment.csv",
+                    "target": "downloads",
+                    "content_description": "Unproven CSV file",
+                },
+            ],
+        }
+    }
+    environment = _rides(
+        user, workspace, storage, "starting-cua-files", scenario=cua_scenario
+    )
+
+    by_label = _by_label(auth_client.get(_url(environment)))
+
+    assert by_label["identity.rider_id"]["kind"] == "row"
+    assert by_label["phone"]["kind"] == "row"
+
+    seeded_file = by_label["invoice_q4.pdf"]
+    assert seeded_file["kind"] == "file"
+    assert seeded_file["path"] == ["desktop", "invoice_q4.pdf"]
+    assert seeded_file["table"] == ""
+    assert seeded_file["status"] == "seeded"
+    assert seeded_file["summary"] == "Q4 vendor invoice for approval"
+    assert seeded_file["fields"] == {"bytes": 4096, "sha256": "a" * 64}
+    assert seeded_file["choices"] == []
+
+    missing_file = by_label["pending_attachment.csv"]
+    assert missing_file["kind"] == "file"
+    assert missing_file["path"] == ["downloads", "pending_attachment.csv"]
+    assert missing_file["status"] == "missing"
+    assert missing_file["fields"] == {"bytes": None, "sha256": None}

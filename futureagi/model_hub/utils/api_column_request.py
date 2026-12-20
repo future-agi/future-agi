@@ -22,8 +22,12 @@ from django.db.models import Q
 from requests.utils import requote_uri
 
 from model_hub.models.api_key import SecretModel
+from model_hub.models.choices import SourceChoices
+from tfc.utils.api_call_policy import (
+    is_always_refused_hostname,
+    private_api_call_urls_allowed,
+)
 from tfc.utils.ssrf_guard import (
-    METADATA_HOSTNAMES,
     HostNotResolved,
     IPClass,
     SsrfBlocked,
@@ -55,6 +59,9 @@ _VARIABLE = re.compile(r"\{\{.*?\}\}")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 # Vector-DB kinds whose client connects to a URL the user sets.
 VECTOR_DB_URL_SUB_TYPES = ("qdrant", "weaviate")
+VECTOR_DB_UNAVAILABLE_MESSAGE = (
+    "Qdrant and Weaviate retrieval columns are not available at the moment."
+)
 INVALID_METHOD_MESSAGE = f"The API method must be one of: {', '.join(METHODS)}."
 REQUEST_TIMEOUT_SECONDS = 30
 # How long a vendor client's host names may take to resolve, all together.
@@ -129,16 +136,21 @@ def _ip_literal(name):
     return None
 
 
-def refused_host(host):
-    """True when ``host`` names an internal address without any lookup: a
-    metadata or localhost name, or an IP literal that is not public."""
-    name = host.rstrip(".").lower()
-    if name in METADATA_HOSTNAMES or name == "localhost":
+def refused_host(host, *, allow_private=False):
+    """True when ``host`` names a refused address without any lookup: a
+    metadata or localhost name, or an IP literal that may not be called.
+    When ``allow_private`` is true, private/LAN literals (``IPClass.PRIVATE``)
+    are allowed; loopback, link-local, metadata, multicast, and unspecified
+    addresses stay refused."""
+    if is_always_refused_hostname(host):
         return True
-    if name.endswith(".localhost"):
-        return True
-    address = _ip_literal(name)
-    return address is not None and classify_ip(address) is not IPClass.PUBLIC
+    address = _ip_literal(host.rstrip(".").lower())
+    if address is None:
+        return False
+    ip_class = classify_ip(address)
+    if ip_class is IPClass.PUBLIC:
+        return False
+    return not (allow_private and ip_class is IPClass.PRIVATE)
 
 
 def _ascii_host(host):
@@ -179,11 +191,14 @@ def _plain_host(host: str) -> bool:
     return _PLAIN_HOST.fullmatch(host) is not None
 
 
-def url_address_error(url, *, strict=True):
+def url_address_error(url, *, strict=True, allow_private=False):
     """The 400 message for a URL a dataset column connects to, or None. Makes
     no DNS lookup: http or https with a host, no user name or password, and
-    not a metadata or localhost name or a non-public IP literal. A non-ASCII
+    not a metadata or localhost name or a refused IP literal. A non-ASCII
     host name is checked in the ASCII form the connection uses.
+
+    ``allow_private`` defaults to ``False`` so vector-DB clients remain public
+    only; API-call column checks pass the self-hosted private-address setting.
 
     ``strict`` is for URLs handed to a vendor client, which parses them
     itself: the URL may not hold a backslash, whitespace or a control
@@ -217,7 +232,7 @@ def url_address_error(url, *, strict=True):
         host = _ascii_host(parsed.hostname)
     except ValueError:
         return INVALID_URL_MESSAGE
-    if refused_host(host):
+    if refused_host(host, allow_private=allow_private):
         return ADDRESS_REFUSED_MESSAGE
     if strict and not _plain_host(host):
         return INVALID_URL_MESSAGE
@@ -232,10 +247,11 @@ def api_url_error(url):
     text before the first variable gets the checks of a whole URL."""
     if not isinstance(url, str):
         return INVALID_URL_MESSAGE
+    allow_private = private_api_call_urls_allowed()
     text = url.strip()
     variable = _VARIABLE.search(text)
     if variable is None:
-        return url_address_error(text, strict=False)
+        return url_address_error(text, strict=False, allow_private=allow_private)
     literal = text[: variable.start()]
     scheme, separator, rest = literal.partition("://")
     if not separator:
@@ -244,7 +260,7 @@ def api_url_error(url):
             return INVALID_URL_MESSAGE
         return None
     if any(mark in rest for mark in "/?#"):
-        return url_address_error(literal, strict=False)
+        return url_address_error(literal, strict=False, allow_private=allow_private)
     if scheme.lower() not in ("http", "https"):
         return INVALID_URL_MESSAGE
     if "@" in rest:
@@ -275,20 +291,33 @@ def api_config_error(config, dataset):
     return None
 
 
+def sanitize_operation_metadata(column):
+    """A column's metadata without its vector-DB ``api_key``, for responses.
+
+    Applies to VECTOR_DB columns, top level and the nested
+    ``vector_db_config``; other columns' metadata is returned unchanged."""
+    metadata = column.metadata
+    if column.source != SourceChoices.VECTOR_DB.value or not isinstance(metadata, dict):
+        return metadata
+    sanitized = {k: v for k, v in metadata.items() if k != "api_key"}
+    nested = sanitized.get("vector_db_config")
+    if isinstance(nested, dict) and "api_key" in nested:
+        sanitized["vector_db_config"] = {
+            k: v for k, v in nested.items() if k != "api_key"
+        }
+    return sanitized
+
+
 def vector_db_config_error(config):
     """The 400 message for a vector-DB column config, or None. Qdrant and
-    Weaviate connect to the URL the user sets, so it gets the checks of an
-    API-call URL and the stricter ones for a URL a vendor client parses
-    (``url_address_error``); Pinecone takes only a key and an index name."""
+    Weaviate columns are not available: their config gets
+    ``VECTOR_DB_UNAVAILABLE_MESSAGE`` whatever its URL, and no address is
+    looked up. Pinecone takes only a key and an index name and passes."""
     if not isinstance(config, dict):
         return None
-    sub_type = config.get("sub_type")
-    if sub_type not in VECTOR_DB_URL_SUB_TYPES:
-        return None
-    url = config.get("url")
-    if sub_type == "weaviate":
-        url = weaviate_cluster_url(url)
-    return url_address_error(url)
+    if config.get("sub_type") in VECTOR_DB_URL_SUB_TYPES:
+        return VECTOR_DB_UNAVAILABLE_MESSAGE
+    return None
 
 
 def weaviate_cluster_url(url):
@@ -431,6 +460,10 @@ def send_api_request(*, method, url, params=None, headers=None, body=None):
         raise ApiColumnError(INVALID_URL_MESSAGE) from None
     if parts.username is not None or parts.password is not None:
         raise ApiColumnError(URL_CREDENTIALS_MESSAGE)
+    allow_private = private_api_call_urls_allowed()
+    if allow_private and parts.hostname and is_always_refused_hostname(parts.hostname):
+        logger.warning("api_column_address_refused", error_type="SsrfBlocked")
+        raise ApiColumnError(ADDRESS_REFUSED_MESSAGE)
     request_headers = {
         # A value pasted with a trailing newline (a copied secret) still works.
         str(name).strip(): (value if isinstance(value, str) else str(value)).strip()
@@ -449,6 +482,16 @@ def send_api_request(*, method, url, params=None, headers=None, body=None):
     elif isinstance(body, str) and body:
         payload = body.encode("utf-8")
     try:
+        if allow_private:
+            return safe_fetch(
+                target,
+                method=method,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                headers=request_headers,
+                body=payload,
+                follow_redirects=False,
+                allow_private=True,
+            )
         return safe_fetch(
             target,
             method=method,

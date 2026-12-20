@@ -830,6 +830,67 @@ def _stub_annotation_metadata(monkeypatch, scores: list[dict]) -> None:
 
 
 @pytest.mark.integration
+def test_exact_trace_graphs_filter_by_stored_trace_name(
+    native_graph_db,
+    monkeypatch,
+) -> None:
+    client = native_graph_db
+    client.execute("ALTER TABLE spans MODIFY COLUMN trace_name REMOVE MATERIALIZED")
+    client.execute(
+        "INSERT INTO spans (project_id, trace_id, id, name, trace_name, "
+        "observation_type, latency_ms, start_time, _version) VALUES",
+        [
+            (PROJECT, _trace("unnamed"), "a", "Checkout", "", "span", 10, E, 1),
+            (PROJECT, _trace("named"), "b", "Dispatch", "Checkout", "span", 20, E, 1),
+        ],
+    )
+    _stub_annotation_metadata(
+        monkeypatch,
+        [
+            {
+                "trace_id": _trace(name),
+                "observation_span_id": None,
+                "created_at": E.replace(tzinfo=None),
+                "value": {"rating": rating},
+            }
+            for name, rating in [("unnamed", 1), ("named", 4)]
+        ],
+    )
+    filters = [
+        _window_filter(E, E + US),
+        {
+            "column_id": "trace_name",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "Checkout",
+            },
+        },
+    ]
+    analytics = NativeAnalytics(client)
+    system = exact_graph_reads.read_exact_system_graph(
+        analytics=analytics,
+        project_id=PROJECT,
+        filters=filters,
+        interval="hour",
+        metric_id="latency",
+        observe_type="trace",
+    )
+    annotation = exact_graph_reads.read_exact_annotation_graph(
+        analytics=analytics,
+        project_id=PROJECT,
+        filters=filters,
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "float"},
+        observe_type="trace",
+    )
+    assert system["query_complete"] and annotation["query_complete"]
+    assert [(p["primary_traffic"], p["value"]) for p in system["data"]] == [(1, 20)]
+    assert [(p["primary_traffic"], p["value"]) for p in annotation["data"]] == [(1, 4)]
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("owning_trace", [True, False], ids=["with-trace", "span-only"])
 @pytest.mark.parametrize(
     ("stage_filter", "window", "expected"),

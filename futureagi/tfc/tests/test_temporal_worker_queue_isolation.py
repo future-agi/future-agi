@@ -9,10 +9,12 @@ from asgiref.sync import sync_to_async
 from tfc.management.commands.start_temporal_worker import (
     _activity_thread_kwargs,
     _generic_all_queues,
+    _worker_interceptors,
     _workflow_cache_kwargs,
     disable_litellm_logging_worker,
 )
 from tfc.temporal.common.activity_thread import OwnThreadActivityInterceptor
+from tfc.temporal.common.media_tool_interceptor import MediaToolActivityInterceptor
 
 _LOGGING_WORKER = "litellm.litellm_core_utils.logging_worker"
 _PATCHED = ("start", "enqueue", "ensure_initialized_and_enqueue")
@@ -68,6 +70,26 @@ def test_a_slow_runner_activity_does_not_hold_up_the_others():
 
     # On one shared thread these four take 0.8 s.
     assert asyncio.run(run()) < 0.6
+
+
+@pytest.mark.unit
+def test_activity_pool_admission_runs_before_the_other_interceptors():
+    pool_interceptor = object()
+
+    assert _worker_interceptors("tasks_s", pool_interceptor)[0] is pool_interceptor
+    runner = _worker_interceptors("simulation_runner", pool_interceptor)
+    assert runner[0] is pool_interceptor
+    assert [type(one) for one in runner[1:]] == [
+        MediaToolActivityInterceptor,
+        OwnThreadActivityInterceptor,
+    ]
+
+
+@pytest.mark.unit
+def test_with_pools_switched_off_no_pool_interceptor_is_added():
+    assert [type(one) for one in _worker_interceptors("tasks_s", None)] == [
+        MediaToolActivityInterceptor
+    ]
 
 
 @pytest.mark.unit
@@ -159,3 +181,58 @@ def test_disabling_is_a_no_op_without_litellm_logging_worker(
 
     assert dict(vars(logging_worker.LoggingWorker)) == before
     assert not set(_PATCHED) & set(vars(logging_worker.GLOBAL_LOGGING_WORKER))
+
+
+@pytest.mark.unit
+def test_generic_all_queue_worker_excludes_split_runner_queues():
+    registered = [
+        "default",
+        "simulation_runner",
+        "simulation_runner_launch",
+        "simulation_runner_poll",
+        "trace_ingestion",
+    ]
+
+    assert _generic_all_queues(registered) == [
+        "default",
+        "simulation_runner",
+        "trace_ingestion",
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "queue_name", ["simulation_runner_launch", "simulation_runner_poll"]
+)
+def test_split_runner_queues_get_their_own_thread(queue_name):
+    interceptors = _activity_thread_kwargs(queue_name)["interceptors"]
+
+    assert [type(one) for one in interceptors] == [OwnThreadActivityInterceptor]
+
+
+@pytest.mark.unit
+def test_simulation_runner_routing_setting_validation():
+    from tfc.settings.settings import _validated_queue_setting
+
+    assert (
+        _validated_queue_setting(
+            "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+            "simulation_runner_launch",
+            {"simulation_runner", "simulation_runner_launch"},
+        )
+        == "simulation_runner_launch"
+    )
+    assert (
+        _validated_queue_setting(
+            "SIMULATION_RUNNER_POLL_TASK_QUEUE",
+            "simulation_runner_poll",
+            {"simulation_runner", "simulation_runner_poll"},
+        )
+        == "simulation_runner_poll"
+    )
+    with pytest.raises(ValueError, match="SIMULATION_RUNNER_LAUNCH_TASK_QUEUE"):
+        _validated_queue_setting(
+            "SIMULATION_RUNNER_LAUNCH_TASK_QUEUE",
+            "unknown_queue",
+            {"simulation_runner", "simulation_runner_launch"},
+        )

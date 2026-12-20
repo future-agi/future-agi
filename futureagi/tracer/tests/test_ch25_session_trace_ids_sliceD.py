@@ -190,7 +190,7 @@ class TestSessionTraceIdsSliceD:
     union, historical parity, and project-scope; restore the baseline exactly."""
 
     @pytest.fixture()
-    def manufactured(self, django_db_blocker):
+    def manufactured(self, django_db_setup, django_db_blocker):
         """STRADDLER (old curated row + remap old→new + new curated row + spans on
         BOTH the old id AND the new id, each on DISTINCT traces) and a NET-NEW
         session (deterministic-id curated row, NO PG row, + spans on KNOWN traces)

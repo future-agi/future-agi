@@ -664,8 +664,14 @@ def write_deployment_files(root: Path, *, registry: str, prefix: str, variant: s
         path.write_text(text, encoding="utf-8")
 
 
+E2E_OPERATOR_PEPPER = "e2e-operator-pepper-0123456789abcdef0123456789abcdef"
+E2E_OPERATOR_EXECUTOR_TOKEN = "e2e-operator-executor-token-0123456789abcdef0123456789abcdef"
+
+
 def env_lines(project: str, *, version: Optional[str], backend_port: int, frontend_port: int,
-              secret: str, extra: Iterable[str] = ()) -> str:
+              secret: str, extra: Iterable[str] = (),
+              pepper: Optional[str] = E2E_OPERATOR_PEPPER,
+              executor_token: Optional[str] = E2E_OPERATOR_EXECUTOR_TOKEN) -> str:
     """A .env like the one ./bin/install writes. version=None leaves
     FUTURE_AGI_VERSION out entirely; "" keeps an empty (follow :latest) key."""
 
@@ -676,6 +682,8 @@ def env_lines(project: str, *, version: Optional[str], backend_port: int, fronte
         "",
         "# --- secrets -----------------------------------------------------------",
         f"SECRET_KEY={secret}",
+        *([f"FI_API_SECRET_PEPPER={pepper}"] if pepper is not None else []),
+        *([f"CODE_EXECUTOR_API_TOKEN={executor_token}"] if executor_token is not None else []),
         f'PG_PASSWORD="e2e pg password {secret[-8:]}"',
         "EXTRA_SETTING=kept byte for byte # with a trailing comment",
         "",
@@ -966,6 +974,7 @@ class PrivateRegistry:
              "-p", f"{self.port}:5000", REGISTRY_IMAGE])
         self._wait(up=True)
         self.digests = {tag: self._copy(tag, repository) for tag in tags}
+        harness.hold_images(self.host, self.digests, repository)
         log(f"private registry {self.container} on {self.host} holds {', '.join(sorted(self.digests))}")
 
     @property
@@ -1052,6 +1061,10 @@ class Harness:
         self.assembler: Optional[ImageAssembler] = None
         self._releases: Dict[tuple, Release] = {}
         self._lock = threading.Lock()
+        # The tags hold_images() keeps for the run; it has its own lock, as
+        # track_tag() takes _lock.
+        self._held: set = set()
+        self._hold_lock = threading.Lock()
         self._started = False
         self._stopped = False
 
@@ -1448,6 +1461,33 @@ class Harness:
         (see PrivateRegistry); the caller removes it (remove())."""
 
         return PrivateRegistry(self, name, tags)
+
+    def hold_images(
+        self, registry: str, tags: Iterable[str], repository: str = REPOSITORY
+    ) -> None:
+        """Give each image of a private registry one more local tag, until stop().
+
+        Every private registry serves the run's own manifests, so the tags that
+        tests pull from theirs all name one local image. Removing a test's tag
+        (Spec.prepare, PrivateRegistry.remove) can delete that image when it was
+        its last tag, and a removal overlapping another test's pull of the same
+        image can leave that test without the image it just pulled ("No such
+        image"). With this tag held, removing a tag only untags. The registry's
+        own tag is removed again, so a test's first pull from it stays certain.
+        """
+
+        with self._hold_lock:
+            for tag in tags:
+                name = repository.replace("/", "-")
+                held = f"{self.prefix}fakeapp:held-{name}-{tag}"
+                if held in self._held:
+                    continue
+                source = self.image_ref(tag, repository, registry=registry)
+                run(["docker", "pull", "-q", source], timeout=300)
+                run(["docker", "tag", source, held])
+                self.track_tag(held)
+                run(["docker", "rmi", source])
+                self._held.add(held)
 
     def track_tag(self, reference: str) -> None:
         """Have cleanup_leftovers() remove this local image tag (one a test made with `docker tag`)."""

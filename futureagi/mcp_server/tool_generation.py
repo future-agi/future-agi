@@ -15,6 +15,7 @@ from typing import Any
 
 import yaml
 
+from mcp_server.constants import TOOL_GROUPS, validate_tool_group_consent
 from mcp_server.request_headers import ALLOWED_REQUEST_HEADERS
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -122,12 +123,17 @@ def _parameter_schema(parameter: dict[str, Any]) -> dict[str, Any]:
 def _json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Translate Swagger extensions without changing the accepted request values."""
     result = copy.deepcopy(schema)
+    if "x-oneOf" in result:
+        result["oneOf"] = result.pop("x-oneOf")
     if result.pop("x-json-value", False):
-        return {
+        json_value = {
             key: value
             for key, value in result.items()
             if key in {"description", "title", "default"}
         }
+        if result.get("x-nullable") is False:
+            json_value["not"] = {"type": "null"}
+        return json_value
     for extension, kind in (
         ("x-string-or-object", "object"),
         ("x-string-or-array", "array"),
@@ -173,9 +179,10 @@ def _response_policy(
         schema = root
         unwrap = [response["unwrap"]] if response["unwrap"] else []
         for key in unwrap + dotted.split("."):
-            properties = _dereference_root_schema(schema, contract).get(
-                "properties", {}
-            )
+            deref = _dereference_root_schema(schema, contract)
+            if deref.get("type") == "array" and isinstance(deref.get("items"), dict):
+                deref = _dereference_root_schema(deref["items"], contract)
+            properties = deref.get("properties", {})
             if key not in properties:
                 raise ToolGenerationError(
                     f"Response field to omit not found for {entry['name']}: {dotted}"
@@ -279,6 +286,7 @@ def _build_input_schema(
 ) -> tuple[dict[str, Any], dict[str, list[str]]]:
     properties: dict[str, Any] = {}
     required: list[str] = []
+    body_alternatives: list[dict[str, Any]] = []
     request_mapping: dict[str, list[str]] = {"path": [], "query": [], "body": []}
 
     def add_property(name: str, schema: dict[str, Any], is_required: bool) -> None:
@@ -318,6 +326,13 @@ def _build_input_schema(
                     continue
                 add_property(name, copy.deepcopy(field_schema), name in body_required)
                 request_mapping["body"].append(name)
+            if method != "patch":
+                body_alternatives = [
+                    _dereference_root_schema(branch, contract)
+                    for branch in body_schema.get(
+                        "oneOf", body_schema.get("x-oneOf", [])
+                    )
+                ]
         else:
             name = parameter.get("name") or "body"
             add_property(name, body_schema, parameter.get("required", False))
@@ -330,6 +345,15 @@ def _build_input_schema(
     }
     if required:
         input_schema["required"] = required
+    if body_alternatives:
+        # Closed body branches must also admit the flattened path/query
+        # fields. Their types and requiredness remain enforced at the root.
+        parameter_fields: dict[str, dict[str, Any]] = {
+            name: {} for name in request_mapping["path"] + request_mapping["query"]
+        }
+        for branch in body_alternatives:
+            branch.setdefault("properties", {}).update(parameter_fields)
+        input_schema["oneOf"] = body_alternatives
     return (
         _json_schema(_schema_with_definitions(input_schema, contract)),
         request_mapping,
@@ -433,6 +457,21 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             parameters, contract, method=method
         )
         _apply_pagination_policy(entry, input_schema, request_mapping)
+        if "required" in entry:
+            extra_required = entry["required"]
+            if not isinstance(extra_required, list) or not all(
+                isinstance(field, str) and field for field in extra_required
+            ):
+                raise ToolGenerationError(f"Invalid required fields for {name}")
+            properties = input_schema.get("properties", {})
+            existing_required = input_schema.setdefault("required", [])
+            for field in extra_required:
+                if field not in properties:
+                    raise ToolGenerationError(
+                        f"Required field {field!r} not in properties for {name}"
+                    )
+                if field not in existing_required:
+                    existing_required.append(field)
         headers: dict[str, str] = {}
         # A view that requires an Idempotency-Key header gets it as a required argument, so a
         # client's retry with the same key returns the first answer instead of repeating the work.
@@ -489,7 +528,16 @@ def generate_tool_manifest(contract_path: Path, catalog_path: Path) -> dict[str,
             if not isinstance(entry["entitlement"], str) or not entry["entitlement"]:
                 raise ToolGenerationError(f"Invalid entitlement for {name}")
             tool["entitlement"] = entry["entitlement"]
+        if "requires_api_key" in entry:
+            if not isinstance(entry["requires_api_key"], bool):
+                raise ToolGenerationError(f"Invalid requires_api_key for {name}")
+            if entry["requires_api_key"]:
+                tool["requires_api_key"] = True
         generated_tools.append(tool)
+
+    consent_errors = validate_tool_group_consent(generated_tools, TOOL_GROUPS)
+    if consent_errors:
+        raise ToolGenerationError("; ".join(consent_errors))
 
     # A fingerprint of the tool NAMES, not of the whole contract. The manifest
     # used to carry a hash of all of swagger.json, so any two pull requests

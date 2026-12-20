@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://packagecloud.io/docs/api",
+    "sha256": "d65d281281c03fac9f4550208859211f23d620f04b1137beee1a9e71bb10b949"
+  },
+  "tools": [
+    {
+      "name": "list_pcloud_repos",
+      "title": "List packagecloud pcloud repos",
+      "description": "Retrieve a paginated list of pcloud repos from packagecloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcloud repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pcloud_repo",
+      "title": "Get packagecloud pcloud repo",
+      "description": "Fetch full details for one packagecloud pcloud repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "packagecloud pcloud repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pcloud_repo",
+      "title": "Create packagecloud pcloud repo",
+      "description": "Create a new pcloud repo record in packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "privacy": {
+            "type": "integer",
+            "description": "0=public, 1=private"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "name",
+          "privacy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pcloud_repo",
+      "title": "Delete packagecloud pcloud repo",
+      "description": "Permanently delete a pcloud repo from packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "packagecloud pcloud repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pcloud_master_tokens",
+      "title": "List packagecloud pcloud master tokens",
+      "description": "Retrieve a paginated list of pcloud master tokens from packagecloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{user}/{repo}/master_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Account username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcloud master tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pcloud_master_token",
+      "title": "Create packagecloud pcloud master token",
+      "description": "Create a new pcloud master token record in packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{user}/{repo}/master_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Account username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Master token label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pcloud_master_token",
+      "title": "Delete packagecloud pcloud master token",
+      "description": "Permanently delete a pcloud master token from packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{user}/{repo}/master_tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Account username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "packagecloud pcloud master token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pcloud_read_tokens",
+      "title": "List packagecloud pcloud read tokens",
+      "description": "Retrieve a paginated list of pcloud read tokens from packagecloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{user}/{repo}/master_tokens/{token_id}/read_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "token_id": {
+            "type": "integer",
+            "description": "Master token ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcloud read tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pcloud_read_token",
+      "title": "Create packagecloud pcloud read token",
+      "description": "Create a new pcloud read token record in packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{user}/{repo}/master_tokens/{token_id}/read_tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "token_id": {
+            "type": "integer",
+            "description": "Master token ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer read token name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "token_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pcloud_read_token",
+      "title": "Delete packagecloud pcloud read token",
+      "description": "Permanently delete a pcloud read token from packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{user}/{repo}/master_tokens/{token_id}/read_tokens/{read_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "token_id": {
+            "type": "integer",
+            "description": "Master token ID"
+          },
+          "read_token_id": {
+            "type": "string",
+            "description": "packagecloud pcloud read token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "token_id",
+          "read_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pcloud_packages",
+      "title": "List packagecloud pcloud packages",
+      "description": "Retrieve a paginated list of pcloud packages from packagecloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{user}/{repo}/packages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pcloud packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pcloud_package",
+      "title": "Get packagecloud pcloud package",
+      "description": "Fetch full details for one packagecloud pcloud package by package_path.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{user}/{repo}/packages/{package_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "package_path": {
+            "type": "string",
+            "description": "packagecloud pcloud package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "package_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pcloud_package",
+      "title": "Delete packagecloud pcloud package",
+      "description": "Permanently delete a pcloud package from packagecloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{user}/{repo}/packages/{package_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "package_path": {
+            "type": "string",
+            "description": "packagecloud pcloud package identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "package_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_pcloud_package",
+      "title": "Promote packagecloud package",
+      "description": "Promote a tested DEB or RPM package into a production packagecloud repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{user}/{repo}/{distro}/{version}/{filename}/promote.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Source repo"
+          },
+          "distro": {
+            "type": "string",
+            "description": "OS distro (e.g. ubuntu)"
+          },
+          "version": {
+            "type": "string",
+            "description": "Distro release (e.g. noble)"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Package filename"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Target user/repo"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "distro",
+          "version",
+          "filename",
+          "destination"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pcloud_packages",
+      "title": "Search packagecloud repository",
+      "description": "Search packages across a repository by filename, distro, or architecture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{user}/{repo}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "q": {
+            "type": "string",
+            "description": "Package search string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pcloud_dl_stats",
+      "title": "Fetch packagecloud download counts",
+      "description": "Retrieve daily package download analytics for a package artifact.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{user}/{repo}/package/{pkg_type}/{distro}/{version}/{name}/stats/installs/series/daily.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Username"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo name"
+          },
+          "pkg_type": {
+            "type": "string",
+            "description": "deb, rpm, or python"
+          },
+          "distro": {
+            "type": "string",
+            "description": "Distro"
+          },
+          "version": {
+            "type": "string",
+            "description": "Release"
+          },
+          "name": {
+            "type": "string",
+            "description": "Package name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://packagecloud.io",
+        "required": [
+          "user",
+          "repo",
+          "pkg_type",
+          "distro",
+          "version",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

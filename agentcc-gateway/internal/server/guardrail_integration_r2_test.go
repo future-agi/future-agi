@@ -39,7 +39,7 @@ func TestGuardrailIntegrationR2NativeTokenObservations(t *testing.T) {
 		for _, key := range []string{"a", "b"} {
 			t.Run(tc.name+"/key="+key, func(t *testing.T) {
 				org := routeR2Org(routeR2Policy(tc.mode, tc.action, "pii-detection", nil))
-				org.PipelineMode, org.FailOpen = tc.pipeline, tc.failOpen
+				org.PipelineMode, org.FailOpen = tc.pipeline, boolPtr(tc.failOpen)
 				srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 				body := `{"model":"gpt-3.5-turbo-instruct","prompt":` + tc.prompt + `,"max_tokens":17,"temperature":0.2,"suffix":"clean suffix","user":"synthetic-user"}`
 				var req models.CompletionRequest
@@ -107,7 +107,7 @@ func TestGuardrailIntegrationR2ParallelRemediation(t *testing.T) {
 				if source == "org" {
 					org.Checks = map[string]*tenant.GuardrailCheck{"pii-detection": redact}
 				} else if source == "key" {
-					org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: "enforce", Priority: 1, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
+					org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: "enforce", Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
 				}
 				srv, wire, audit := routeR2Server(t, routeR2Options{org: org, staticRedact: source == "static", translated: translated})
 				body := `{"model":"gpt-5.5","prompt":"contact alice@example.com","max_tokens":17,"user":"synthetic-user"}`
@@ -255,7 +255,7 @@ func TestGuardrailIntegrationR2ConfigPushAcrossRoutes(t *testing.T) {
 					policy := routeR2Policy(tc.mode, tc.action, name, checkConfig)
 					policy.Checks[name].Enabled = tc.name != "disabled"
 					org := routeR2Org(policy)
-					org.FailOpen, org.PipelineMode = tc.failOpen, tc.pipeline
+					org.FailOpen, org.PipelineMode = boolPtr(tc.failOpen), tc.pipeline
 					integrationR2Push(t, srv, org)
 					_, before := wire.snapshot()
 					w := routeR2Send(srv, rt.path, body, tc.key)

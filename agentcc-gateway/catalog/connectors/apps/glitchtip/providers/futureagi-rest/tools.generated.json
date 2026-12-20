@@ -1,0 +1,828 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://glitchtip.com/documentation/api",
+    "sha256": "8605d8a1d4b11b1f6b2ac0db5cbc021ebcfdbf207e9cfa08a0a38d5ddb118717"
+  },
+  "tools": [
+    {
+      "name": "list_gtip_projects",
+      "title": "List GlitchTip gtip projects",
+      "description": "Retrieve a paginated list of gtip projects from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gtip projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gtip_project",
+      "title": "Get GlitchTip gtip project",
+      "description": "Fetch full details for one GlitchTip gtip project by project_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/projects/{project_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "GlitchTip gtip project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gtip_project",
+      "title": "Create GlitchTip gtip project",
+      "description": "Create a new gtip project record in GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/0/organizations/{org_slug}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "python, javascript, or go"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gtip_project",
+      "title": "Update GlitchTip gtip project",
+      "description": "Update fields on an existing GlitchTip gtip project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/0/organizations/{org_slug}/projects/{project_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "GlitchTip gtip project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "python, javascript, or go"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gtip_project",
+      "title": "Delete GlitchTip gtip project",
+      "description": "Permanently delete a gtip project from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/0/organizations/{org_slug}/projects/{project_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "GlitchTip gtip project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "project_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gtip_issues",
+      "title": "List GlitchTip gtip issues",
+      "description": "Retrieve a paginated list of gtip issues from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gtip issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gtip_issue",
+      "title": "Get GlitchTip gtip issue",
+      "description": "Fetch full details for one GlitchTip gtip issue by issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "GlitchTip gtip issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gtip_issue",
+      "title": "Update GlitchTip gtip issue",
+      "description": "Update fields on an existing GlitchTip gtip issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/0/organizations/{org_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "GlitchTip gtip issue identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "resolved, unresolved, or ignored"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gtip_issue",
+      "title": "Delete GlitchTip gtip issue",
+      "description": "Permanently delete a gtip issue from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/0/organizations/{org_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "GlitchTip gtip issue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gtip_monitors",
+      "title": "List GlitchTip gtip monitors",
+      "description": "Retrieve a paginated list of gtip monitors from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gtip monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gtip_monitor",
+      "title": "Get GlitchTip gtip monitor",
+      "description": "Fetch full details for one GlitchTip gtip monitor by monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "GlitchTip gtip monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gtip_monitor",
+      "title": "Create GlitchTip gtip monitor",
+      "description": "Create a new gtip monitor record in GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/0/organizations/{org_slug}/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Uptime monitor name"
+          },
+          "monitorType": {
+            "type": "string",
+            "description": "Ping, GET, POST, or Heartbeat"
+          },
+          "url": {
+            "type": "string",
+            "description": "Endpoint URL"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Check interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "name",
+          "monitorType",
+          "url",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gtip_monitor",
+      "title": "Update GlitchTip gtip monitor",
+      "description": "Update fields on an existing GlitchTip gtip monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/0/organizations/{org_slug}/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "GlitchTip gtip monitor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Uptime monitor name"
+          },
+          "monitorType": {
+            "type": "string",
+            "description": "Ping, GET, POST, or Heartbeat"
+          },
+          "url": {
+            "type": "string",
+            "description": "Endpoint URL"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Check interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gtip_monitor",
+      "title": "Delete GlitchTip gtip monitor",
+      "description": "Permanently delete a gtip monitor from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/0/organizations/{org_slug}/monitors/{monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "monitor_id": {
+            "type": "string",
+            "description": "GlitchTip gtip monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gtip_releases",
+      "title": "List GlitchTip gtip releases",
+      "description": "Retrieve a paginated list of gtip releases from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gtip releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gtip_release",
+      "title": "Get GlitchTip gtip release",
+      "description": "Fetch full details for one GlitchTip gtip release by version.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/releases/{version}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "GlitchTip gtip release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gtip_release",
+      "title": "Create GlitchTip gtip release",
+      "description": "Create a new gtip release record in GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/0/organizations/{org_slug}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "Release version string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gtip_release",
+      "title": "Delete GlitchTip gtip release",
+      "description": "Permanently delete a gtip release from GlitchTip.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/0/organizations/{org_slug}/releases/{version}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "version": {
+            "type": "string",
+            "description": "GlitchTip gtip release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_resolve_gtip_issues",
+      "title": "Bulk resolve GlitchTip issues",
+      "description": "Resolve or ignore multiple open GlitchTip issues in one operation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/0/organizations/{org_slug}/issues/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "ids": {
+            "type": "array",
+            "description": "Issue IDs to update",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "resolved or ignored"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "ids",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_gtip_monitor_checks",
+      "title": "Fetch GlitchTip monitor checks",
+      "description": "Retrieve recent HTTP probe response times and status codes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/0/organizations/{org_slug}/monitors/{monitor_id}/checks/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_slug": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "monitor_id": {
+            "type": "integer",
+            "description": "Monitor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.glitchtip.com",
+        "required": [
+          "org_slug",
+          "monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

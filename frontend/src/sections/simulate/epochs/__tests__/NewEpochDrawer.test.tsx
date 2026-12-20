@@ -50,7 +50,15 @@ const BOOKING = agent("agent-booking", "Booking agent", 2);
 const FRESH = agent("agent-fresh", "Fresh agent", 0);
 // Past the first page of every agent: found only by its name.
 const RETURNS = agent("agent-returns", "Returns agent", 1);
-const AGENTS = [BOOKING, FRESH, RETURNS];
+const HOSTED_ZERO: Agent = {
+  id: "agent-vapi-zero",
+  name: "Voice Receptionist",
+  modality: "voice",
+  direction: null,
+  source: "vapi",
+  environmentCount: 0,
+};
+const AGENTS = [BOOKING, FRESH, RETURNS, HOSTED_ZERO];
 const FIRST_PAGE = 2;
 
 // The agent list as the server answers one search, with or without an environment.
@@ -102,6 +110,14 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
     return Promise.resolve({ count: all.length, next, results });
   },
 }));
+const fallbackExecutions = vi.hoisted(() => ({
+  byRunTest: {} as Record<string, Array<{ id: string; status: string; run_number?: number }>>,
+}));
+vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listRunTestExecutions: (runTestId: string) =>
+    Promise.resolve({ results: fallbackExecutions.byRunTest[runTestId] ?? [] }),
+}));
 vi.mock("src/sections/agent-playground/useConnectAgentPath", () => ({
   default: () => "/dashboard/agents/connect",
 }));
@@ -152,7 +168,7 @@ const env = (
   last_run: lastRun,
 });
 
-function show() {
+function show(presetAgent?: Agent | null) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -163,7 +179,12 @@ function show() {
   );
   return render(
     <Providers>
-      <NewEpochDrawer open onClose={() => {}} backTo={BACK} />
+      <NewEpochDrawer
+        open
+        agent={presetAgent}
+        onClose={() => {}}
+        backTo={BACK}
+      />
     </Providers>,
   );
 }
@@ -194,6 +215,7 @@ const optionsAskedFor = () =>
 describe("NewEpochDrawer", () => {
   beforeEach(() => {
     resetFixRunFixtures();
+  fallbackExecutions.byRunTest = {};
     navigate.mockReset();
     axios.post.mockClear();
     axios.get.mockClear();
@@ -630,4 +652,203 @@ describe("NewEpochDrawer", () => {
     );
     expect(await screen.findByTestId("new-epoch-no-run")).toBeInTheDocument();
   });
+
+  it("hides the agent picker and auto-picks the main environment when opened with a preset agent", async () => {
+    const user = userEvent.setup();
+    show(BOOKING);
+
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Connect a new agent" }),
+    ).toBeNull();
+    expect(screen.getByTestId("new-epoch-preset-agent")).toHaveTextContent(
+      BOOKING.name,
+    );
+    expect(await screen.findByText("Choose cases")).toBeInTheDocument();
+    expect(
+      screen.getByText("Voice · Upload · runs in Booking line"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(runEpoch()).toBeEnabled());
+    await user.click(runEpoch());
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(navigate.mock.calls[0][1]).toEqual({ state: { backTo: BACK } });
+  });
+
+  it("disables Run Epoch with a clear reason for a preset hosted agent with non-pickable environments", async () => {
+    const hosted: Agent = {
+      id: "agent-vapi",
+      name: "Customer Support Line",
+      modality: "voice",
+      direction: null,
+      source: "vapi",
+      environmentCount: 1,
+    };
+    environments[hosted.id] = [
+      env(
+        "env-vapi",
+        "Support line",
+        "2026-11-10T00:00:00Z",
+        run("te-vapi", 1),
+        false,
+      ),
+    ];
+    show(hosted);
+
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(
+      await screen.findByTestId("new-epoch-not-editable"),
+    ).toHaveTextContent(
+      "Customer Support Line runs outside Future AGI, so an epoch can't change it yet.",
+    );
+    expect(runEpoch()).toBeDisabled();
+    expect(
+      screen.getByText("Epoch can't change Customer Support Line yet."),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Run Epoch immediately for a preset hosted agent with no environments", () => {
+    const hostedFresh: Agent = {
+      id: "agent-retell",
+      name: "Guest Booking Line",
+      modality: "voice",
+      direction: null,
+      source: "retell",
+      environmentCount: 0,
+    };
+    show(hostedFresh);
+
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(screen.getByTestId("new-epoch-not-editable")).toHaveTextContent(
+      "Guest Booking Line runs outside Future AGI, so an epoch can't change it yet.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(runEpoch()).toBeDisabled();
+  });
+
+  it("shows an agent outside Future AGI in the picker, disabled, with why", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole("combobox", { name: "Agent" }));
+    await user.type(screen.getByRole("combobox", { name: "Agent" }), "e");
+    const hosted = await screen.findByRole("option", {
+      name: new RegExp(HOSTED_ZERO.name),
+    });
+    expect(hosted).toHaveAttribute("aria-disabled", "true");
+    expect(hosted).toHaveTextContent(
+      "Voice · Vapi · Runs outside Future AGI, so an epoch can't change it yet",
+    );
+    // Uploaded and GitHub agents pick as before.
+    expect(
+      screen.getByRole("option", { name: new RegExp(BOOKING.name) }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("falls back to the newest finished run when last_run is still running", async () => {
+    const user = userEvent.setup();
+    environments[RETURNS.id] = [
+      {
+        id: "env-returns-1",
+        name: "Returns line",
+        status: "completed",
+        epoch_pickable: true,
+        created_at: "2026-11-01T10:00:00Z",
+        last_run: {
+          test_execution_id: "exec-running-2",
+          run_test_id: "rt-returns-1",
+          run_number: 2,
+          status: "running",
+        } as unknown as ReturnType<typeof run>,
+      },
+    ];
+    fallbackExecutions.byRunTest["rt-returns-1"] = [
+      { id: "exec-running-2", status: "running", run_number: 2 },
+      { id: "exec-finished-1", status: "completed", run_number: 1 },
+    ];
+    fixtureLaunchOptions("exec-finished-1");
+
+    show(RETURNS);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+    );
+    expect(optionsAskedFor()).toContain("exec-finished-1");
+    expect(optionsAskedFor()).not.toContain("exec-running-2");
+    await user.click(screen.getByRole("button", { name: /run epoch/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+
+  it("falls back to the newest failed run when last_run is still running", async () => {
+    const user = userEvent.setup();
+    environments[RETURNS.id] = [
+      {
+        id: "env-returns-1",
+        name: "Returns line",
+        status: "completed",
+        epoch_pickable: true,
+        created_at: "2026-11-01T10:00:00Z",
+        last_run: {
+          test_execution_id: "exec-running-3",
+          run_test_id: "rt-returns-1",
+          run_number: 3,
+          status: "running",
+        } as unknown as ReturnType<typeof run>,
+      },
+    ];
+    fallbackExecutions.byRunTest["rt-returns-1"] = [
+      { id: "exec-running-3", status: "running", run_number: 3 },
+      { id: "exec-failed-2", status: "failed", run_number: 2 },
+      { id: "exec-completed-1", status: "completed", run_number: 1 },
+    ];
+    fixtureLaunchOptions("exec-failed-2");
+
+    show(RETURNS);
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+    );
+    expect(optionsAskedFor()).toContain("exec-failed-2");
+    expect(optionsAskedFor()).not.toContain("exec-running-3");
+    expect(optionsAskedFor()).not.toContain("exec-completed-1");
+    await user.click(screen.getByRole("button", { name: /run epoch/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+  });
+
+  it.each(["failed", "cancelled"] as const)(
+    "uses last_run directly without falling back when last_run status is %s",
+    async (status) => {
+      const user = userEvent.setup();
+      environments[RETURNS.id] = [
+        {
+          id: "env-returns-1",
+          name: "Returns line",
+          status: "completed",
+          epoch_pickable: true,
+          created_at: "2026-11-01T10:00:00Z",
+          last_run: {
+            test_execution_id: `exec-${status}-2`,
+            run_test_id: "rt-returns-1",
+            run_number: 2,
+            status,
+          } as unknown as ReturnType<typeof run>,
+        },
+      ];
+      fallbackExecutions.byRunTest["rt-returns-1"] = [
+        { id: `exec-${status}-2`, status, run_number: 2 },
+        { id: "exec-older-1", status: "completed", run_number: 1 },
+      ];
+      fixtureLaunchOptions(`exec-${status}-2`);
+
+      show(RETURNS);
+
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: /run epoch/i })).toBeEnabled(),
+      );
+      expect(optionsAskedFor()).toContain(`exec-${status}-2`);
+      expect(optionsAskedFor()).not.toContain("exec-older-1");
+      await user.click(screen.getByRole("button", { name: /run epoch/i }));
+      await waitFor(() => expect(navigate).toHaveBeenCalled());
+    },
+  );
 });

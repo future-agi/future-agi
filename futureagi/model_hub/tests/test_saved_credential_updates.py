@@ -13,6 +13,7 @@
 
 import json
 import re
+import socket
 import sys
 import types
 from types import SimpleNamespace
@@ -71,6 +72,18 @@ SERVICE_ACCOUNT = {
     "token_uri": "https://oauth2.googleapis.com/token",
 }
 PROMPT = [{"role": "user", "content": "Score this."}]
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "synthetic.openai.azure.com":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 def _matches(message):
@@ -750,7 +763,11 @@ def test_eval_config_of_a_custom_model_without_a_provider_is_refused(
 def test_eval_config_never_falls_back_to_the_template_provider(monkeypatch):
     from evaluations.engine import instance
 
-    monkeypatch.setattr(instance, "_get_credentials", Mock(return_value=("k", "")))
+    monkeypatch.setattr(
+        instance,
+        "_get_credentials_and_model",
+        Mock(return_value=("k", "", "local-model")),
+    )
     provider_lookup = Mock(return_value="openai")
     monkeypatch.setattr(
         "model_hub.utils.llm_providers.get_provider_for_model", provider_lookup
@@ -782,11 +799,12 @@ def test_eval_runner_key_of_a_custom_model_without_a_provider_is_refused(
     assert getattr(runner, "_credential_provider", None) is None
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "lookup", [_engine_credentials, _runner_api_key], ids=["engine", "eval-runner"]
 )
 def test_key_lookup_that_records_no_credentials_provider_is_refused(
-    monkeypatch, lookup
+    monkeypatch, lookup, organization
 ):
     # A key comes back, but the manager never records whose it is.
     monkeypatch.setattr(
@@ -794,4 +812,4 @@ def test_key_lookup_that_records_no_credentials_provider_is_refused(
     )
 
     with pytest.raises(InvalidCustomModelKeyError, match=_matches(PROVIDER_UNKNOWN)):
-        lookup("local-model", "synthetic-org")
+        lookup("local-model", organization.id)

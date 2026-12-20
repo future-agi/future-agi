@@ -618,6 +618,52 @@ class TestProjectCreateAPI:
         assert project.name == "New Project"
         assert project.trace_type == "experiment"
 
+    def test_create_experiment_project_publishes_invalidation(
+        self, auth_client, django_capture_on_commit_callbacks, mocker
+    ):
+        """Creating an Experiment project publishes exactly one invalidation."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "Experiment Invalidation Project",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "experiment",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        project_id = get_result(response)["project_id"]
+        created = Project.objects.get(id=project_id)
+        publish.assert_called_once_with(
+            [project_id],
+            organization_id=str(created.organization_id),
+            workspace_id=str(created.workspace_id) if created.workspace_id else None,
+        )
+
+    def test_create_observe_project_publishes_no_invalidation(
+        self, auth_client, django_capture_on_commit_callbacks, mocker
+    ):
+        """Creating a non-Experiment project publishes nothing."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/tracer/project/",
+                {
+                    "name": "Observe No Invalidation Project",
+                    "model_type": "GenerativeLLM",
+                    "trace_type": "observe",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        publish.assert_not_called()
+
     def test_create_project_with_metadata(self, auth_client, workspace, organization):
         """Create project with metadata."""
         response = auth_client.post(
@@ -777,7 +823,11 @@ class TestProjectDeleteAPI:
                 format="json",
             )
         assert response.status_code == status.HTTP_200_OK
-        publish.assert_called_once_with([str(project.id)])
+        publish.assert_called_once_with(
+            [str(project.id)],
+            organization_id=str(project.organization_id),
+            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+        )
 
     def test_destroy_project_publishes_cache_invalidation(
         self, auth_client, project, django_capture_on_commit_callbacks, mocker
@@ -789,12 +839,16 @@ class TestProjectDeleteAPI:
         with django_capture_on_commit_callbacks(execute=True):
             response = auth_client.delete(f"/tracer/project/{project.id}/")
         assert response.status_code == status.HTTP_200_OK
-        publish.assert_called_once_with([str(project.id)])
+        publish.assert_called_once_with(
+            [str(project.id)],
+            organization_id=str(project.organization_id),
+            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+        )
 
     def test_delete_project_publishes_on_wire_contract(
         self, auth_client, project, django_capture_on_commit_callbacks, mocker
     ):
-        """The publish uses the literal channel + id payload the collector reads.
+        """The publish uses the literal channel + scoped JSON payload the collector reads.
 
         Patches ``redis.Redis`` (not the helper) so a typo in the channel
         constant on the Python side is caught.
@@ -813,7 +867,61 @@ class TestProjectDeleteAPI:
                 format="json",
             )
         assert response.status_code == status.HTTP_200_OK
-        pipe.publish.assert_called_once_with("fi:project:invalidate", str(project.id))
+        expected_payload = {
+            "project_ids": [str(project.id)],
+            "organization_id": str(project.organization_id),
+        }
+        if project.workspace_id:
+            expected_payload["workspace_id"] = str(project.workspace_id)
+        pipe.publish.assert_called_once()
+        channel, raw_payload = pipe.publish.call_args.args
+        assert channel == "fi:project:invalidate"
+        assert json.loads(raw_payload) == expected_payload
+        pipe.execute.assert_called_once()
+
+    def test_bulk_delete_publishes_single_batched_invalidation(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        django_capture_on_commit_callbacks,
+        mocker,
+    ):
+        """A bulk delete publishes one batched message carrying org, workspace, and all ids."""
+        projects = [
+            Project.objects.create(
+                name=f"Bulk Invalidate {idx}",
+                organization=organization,
+                workspace=workspace,
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="experiment",
+            )
+            for idx in range(3)
+        ]
+        pipe = mocker.MagicMock()
+        client = mocker.MagicMock()
+        client.pipeline.return_value = pipe
+        mocker.patch(
+            "tracer.services.project_deletion.redis.Redis.from_url",
+            return_value=client,
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.delete(
+                "/tracer/project/",
+                {
+                    "project_ids": [str(p.id) for p in projects],
+                    "project_type": "experiment",
+                },
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        pipe.publish.assert_called_once()
+        channel, raw_payload = pipe.publish.call_args.args
+        assert channel == "fi:project:invalidate"
+        decoded = json.loads(raw_payload)
+        assert decoded["organization_id"] == str(organization.id)
+        assert decoded["workspace_id"] == str(workspace.id)
+        assert set(decoded["project_ids"]) == {str(p.id) for p in projects}
         pipe.execute.assert_called_once()
 
     def test_delete_project_publish_failure_is_swallowed(
@@ -898,6 +1006,53 @@ class TestProjectDeleteAPI:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestProjectPartialUpdateCacheInvalidation:
+    """PATCH /tracer/project/{id}/ and the collector's project cache."""
+
+    def test_trace_type_change_publishes_cache_invalidation(
+        self, auth_client, project, django_capture_on_commit_callbacks, mocker
+    ):
+        """A trace_type change publishes a collector cache-invalidation."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/tracer/project/{project.id}/",
+                {"trace_type": "observe"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        project.refresh_from_db()
+        assert project.trace_type == "observe"
+        publish.assert_called_once_with(
+            [str(project.id)],
+            organization_id=str(project.organization_id),
+            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+        )
+
+    @pytest.mark.parametrize(
+        "payload",
+        [{"name": "Renamed Project"}, {"trace_type": "experiment"}],
+        ids=["other-field", "same-trace-type"],
+    )
+    def test_update_without_trace_type_change_does_not_publish(
+        self, auth_client, project, django_capture_on_commit_callbacks, mocker, payload
+    ):
+        """Only a real trace_type change invalidates the collector cache."""
+        publish = mocker.patch(
+            "tracer.services.project_deletion.publish_project_invalidation"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.patch(
+                f"/tracer/project/{project.id}/", payload, format="json"
+            )
+        assert response.status_code == status.HTTP_200_OK
+        publish.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestProjectUpdateNameAPI:
     """Tests for POST /tracer/project/update_project_name/ endpoint."""
 
@@ -959,7 +1114,7 @@ class TestProjectUpdateNameAPI:
             {"project_id": str(uuid.uuid4()), "name": "Test"},
             format="json",
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.integration
@@ -1207,6 +1362,24 @@ class TestProjectSDKCodeAPI:
         assert (
             'process.env.FI_TRACES_URL = "http://localhost:4318";' in keys["TypeScript"]
         )
+
+    def test_self_hosted_sdk_code_returns_the_urls_as_fields(
+        self, auth_client, settings
+    ):
+        """Hints built in the frontend read the same URLs as plain fields."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "https://fi.acme.test/"
+        settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test"
+
+        response = auth_client.get(
+            "/tracer/project/project_sdk_code/", {"project_type": "observe"}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["sdk_urls"] == {
+            "api_url": "https://fi.acme.test",
+            "traces_url": "https://otlp.acme.test",
+        }
 
     def test_get_sdk_code_observe(self, auth_client):
         """Get SDK code for observe project type."""

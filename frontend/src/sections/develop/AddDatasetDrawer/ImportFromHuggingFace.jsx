@@ -2,17 +2,15 @@ import { LoadingButton } from "@mui/lab";
 import {
   Alert,
   Box,
-  Dialog,
-  IconButton,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { FormSelectField } from "src/components/FormSelectField";
-import Iconify from "src/components/iconify";
 import Logo from "src/components/logo";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
@@ -151,18 +149,13 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
   }, [loadedDataset, subset]);
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth="xs"
       fullWidth
       fullScreen
     >
-      <Box sx={{ position: "absolute", top: 10, right: 10 }}>
-        <IconButton onClick={onCloseClick}>
-          <Iconify icon="solar:close-linear" />
-        </IconButton>
-      </Box>
       <Box
         sx={{
           alignItems: "center",
@@ -334,7 +327,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
           </form>
         )}
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

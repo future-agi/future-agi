@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.clari.com/",
+    "sha256": "a3f184abcca36e193522810e0184b1159a45299bfe210514a55bf356308c89d1"
+  },
+  "tools": [
+    {
+      "name": "list_forecast_entries",
+      "title": "List Clari forecast entries",
+      "description": "Retrieve a paginated list of forecast entries from Clari.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/forecast/{forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forecast_id": {
+            "type": "string",
+            "description": "Clari forecast id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forecast entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "forecast_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forecast_entry",
+      "title": "Get Clari forecast entry",
+      "description": "Fetch full details for one Clari forecast entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/forecast/{forecast_id}/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forecast_id": {
+            "type": "string",
+            "description": "Clari forecast id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Clari forecast entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "forecast_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forecast_entry",
+      "title": "Create Clari forecast entry",
+      "description": "Create a new forecast entry record in Clari.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/forecast/{forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forecast_id": {
+            "type": "string",
+            "description": "Clari forecast id parameter"
+          },
+          "time_period": {
+            "type": "string",
+            "description": "Fiscal period ID"
+          },
+          "field_id": {
+            "type": "string",
+            "description": "Forecast category ID"
+          },
+          "value": {
+            "type": "number",
+            "description": "Committed forecast amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "forecast_id",
+          "time_period",
+          "field_id",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forecast_entry",
+      "title": "Update Clari forecast entry",
+      "description": "Update fields on an existing Clari forecast entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/forecast/{forecast_id}/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forecast_id": {
+            "type": "string",
+            "description": "Clari forecast id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Clari forecast entry identifier"
+          },
+          "time_period": {
+            "type": "string",
+            "description": "Fiscal period ID"
+          },
+          "field_id": {
+            "type": "string",
+            "description": "Forecast category ID"
+          },
+          "value": {
+            "type": "number",
+            "description": "Committed forecast amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "forecast_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_revenue_hierarchies",
+      "title": "List Clari revenue hierarchies",
+      "description": "Retrieve a paginated list of revenue hierarchies from Clari.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/hierarchies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum revenue hierarchies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_revenue_hierarchy",
+      "title": "Get Clari revenue hierarchy",
+      "description": "Fetch full details for one Clari revenue hierarchy by hierarchy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/hierarchies/{hierarchy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hierarchy_id": {
+            "type": "string",
+            "description": "Clari revenue hierarchy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "hierarchy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_revenue_hierarchy",
+      "title": "Create Clari revenue hierarchy",
+      "description": "Create a new revenue hierarchy record in Clari.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/hierarchies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sales hierarchy name"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_revenue_hierarchy",
+      "title": "Update Clari revenue hierarchy",
+      "description": "Update fields on an existing Clari revenue hierarchy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/hierarchies/{hierarchy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hierarchy_id": {
+            "type": "string",
+            "description": "Clari revenue hierarchy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sales hierarchy name"
+          },
+          "fiscal_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "hierarchy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deal_inspections",
+      "title": "List Clari deal inspections",
+      "description": "Retrieve a paginated list of deal inspections from Clari.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/deals/inspections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deal inspections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deal_inspection",
+      "title": "Get Clari deal inspection",
+      "description": "Fetch full details for one Clari deal inspection by inspection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/deals/inspections/{inspection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inspection_id": {
+            "type": "string",
+            "description": "Clari deal inspection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "inspection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deal_inspection",
+      "title": "Create Clari deal inspection",
+      "description": "Create a new deal inspection record in Clari.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/deals/inspections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "crm_deal_id": {
+            "type": "string",
+            "description": "CRM deal ID"
+          },
+          "risk_score": {
+            "type": "number",
+            "description": "Deal risk score"
+          },
+          "next_step": {
+            "type": "string",
+            "description": "Agreed next step"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "crm_deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_deal_inspection",
+      "title": "Delete Clari deal inspection",
+      "description": "Permanently delete a deal inspection from Clari.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v4/deals/inspections/{inspection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inspection_id": {
+            "type": "string",
+            "description": "Clari deal inspection identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "inspection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quota_allocations",
+      "title": "List Clari quota allocations",
+      "description": "Retrieve a paginated list of quota allocations from Clari.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/quotas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quota allocations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quota_allocation",
+      "title": "Get Clari quota allocation",
+      "description": "Fetch full details for one Clari quota allocation by quota_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/quotas/{quota_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quota_id": {
+            "type": "string",
+            "description": "Clari quota allocation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "quota_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quota_allocation",
+      "title": "Create Clari quota allocation",
+      "description": "Create a new quota allocation record in Clari.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/quotas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Rep identifier"
+          },
+          "period_id": {
+            "type": "string",
+            "description": "Quarter ID"
+          },
+          "quota_amount": {
+            "type": "number",
+            "description": "Target quota"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "user_id",
+          "period_id",
+          "quota_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quota_allocation",
+      "title": "Update Clari quota allocation",
+      "description": "Update fields on an existing Clari quota allocation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v4/quotas/{quota_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quota_id": {
+            "type": "string",
+            "description": "Clari quota allocation identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Rep identifier"
+          },
+          "period_id": {
+            "type": "string",
+            "description": "Quarter ID"
+          },
+          "quota_amount": {
+            "type": "number",
+            "description": "Target quota"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "quota_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_clari_forecast",
+      "title": "Export Clari forecast snapshot",
+      "description": "Trigger a point-in-time forecast rollup export for a fiscal quarter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v4/export/forecast/{forecast_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forecast_id": {
+            "type": "string",
+            "description": "Forecast ID"
+          },
+          "time_period": {
+            "type": "string",
+            "description": "Quarter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "forecast_id",
+          "time_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clari_waterfall",
+      "title": "Get Clari pipeline waterfall",
+      "description": "Retrieve pipeline movement metrics (new, expanded, slipped, won) for a quarter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v4/analytics/waterfall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "time_period": {
+            "type": "string",
+            "description": "Fiscal period"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clari.com",
+        "required": [
+          "time_period"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

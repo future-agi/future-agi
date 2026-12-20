@@ -91,7 +91,10 @@ def test_existing_templates_refresh_scores_and_repeat_seed_is_idempotent(
             expected_definition = next(
                 d for d in candidate_definitions if d["name"] == eval_name
             )
-            assert after[eval_name].config == expected_definition["config"]
+            assert (
+                after[eval_name].config
+                == seeder._yaml_to_template_fields(expected_definition)["config"]
+            )
         assert cache.get("system_evals_version") == seeder.SYSTEM_EVALS_VERSION
         new_score = _score(after[name], "dadc", "acdcabbc")
         assert new_score == pytest.approx(0.5972222222222222)

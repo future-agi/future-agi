@@ -1,11 +1,15 @@
 from .base import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
+    SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -13,9 +17,11 @@ from .base import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
+    SandboxSnapshotInfo,
+    SandboxSummary,
 )
 from .daytona import DaytonaSandboxRuntimeProvider
-from .e2b import E2BSandboxRuntimeProvider
+from .e2b import E2BSandboxRuntimeProvider, effective_e2b_lease_ttl
 from .factory import (
     get_sandbox_provider,
     sandbox_egress_domain_limit,
@@ -24,24 +30,45 @@ from .factory import (
     sandbox_runtime_reference,
     validate_sandbox_requirements,
 )
+from .guest_files import (
+    SandboxFileTooLargeError,
+    read_event_window,
+    read_file_head,
+)
+from .orphan_reconciler import (
+    reconcile_orphaned_sandboxes,
+    renew_active_sandbox_lease,
+)
 
 __all__ = [
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
+    "SANDBOX_ISOLATION_UNAVAILABLE",
+    "SandboxCapacityError",
     "SandboxCommand",
     "SandboxCommandLogs",
+    "SandboxCommandNotSentError",
     "SandboxCommandRequest",
     "SandboxCommandStep",
     "SandboxExecResult",
     "SandboxConflictError",
     "SandboxFileNotFoundError",
+    "SandboxFileTooLargeError",
+    "SandboxIsolationUnavailable",
     "SandboxLaunchSpec",
     "SandboxPreview",
     "SandboxNotFoundError",
     "SandboxProviderConfigurationError",
     "SandboxProviderUnavailableError",
     "SandboxRuntimeProvider",
+    "SandboxSnapshotInfo",
+    "SandboxSummary",
+    "effective_e2b_lease_ttl",
+    "reconcile_orphaned_sandboxes",
+    "renew_active_sandbox_lease",
     "get_sandbox_provider",
+    "read_event_window",
+    "read_file_head",
     "sandbox_egress_domain_limit",
     "SandboxProviderError",
     "sandbox_provider_name",

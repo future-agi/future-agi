@@ -8,12 +8,12 @@ from simulate.services.harness_source_zip import unpack_source_zip
 from simulate.services.hosted_harness import HostedHarnessError
 
 
-def source_zip(entries):
+def source_zip(entries, *, filename="repo.zip"):
     body = io.BytesIO()
     with zipfile.ZipFile(body, "w", zipfile.ZIP_DEFLATED) as archive:
         for path, contents in entries:
             archive.writestr(path, contents)
-    return SimpleUploadedFile("repo.zip", body.getvalue())
+    return SimpleUploadedFile(filename, body.getvalue())
 
 
 def test_zip_matches_directory_layout_and_excludes_secrets():
@@ -62,3 +62,92 @@ def test_zip_preserves_the_top_level_python_package(package):
     )
     with unpack_source_zip(archive, 4096, 10) as (_, paths, _):
         assert paths == [f"{package}/__init__.py", f"{package}/main.py"]
+
+
+def test_zip_strips_single_common_root_when_zip_was_renamed():
+    archive = source_zip(
+        [
+            ("my-agent/main.py", b"print('hi')"),
+            ("my-agent/docker-compose.yml", b"services: {}"),
+        ],
+        filename="my-agent-v2 (1).zip",
+    )
+    with unpack_source_zip(archive, 4096, 10) as (files, paths, name):
+        assert name == "my-agent-v2 (1)"
+        assert paths == ["main.py", "docker-compose.yml"]
+        assert [file.read() for file in files] == [b"print('hi')", b"services: {}"]
+
+
+def test_zip_does_not_strip_multi_root_or_single_root_file():
+    multi_root = source_zip(
+        [("app/main.py", b"x"), ("config/settings.yaml", b"y")],
+        filename="bundle.zip",
+    )
+    with unpack_source_zip(multi_root, 4096, 10) as (_, paths, _):
+        assert paths == ["app/main.py", "config/settings.yaml"]
+
+    single_file = source_zip([("main.py", b"x")], filename="single.zip")
+    with unpack_source_zip(single_file, 4096, 10) as (_, paths, _):
+        assert paths == ["main.py"]
+
+
+def test_zip_macosx_sidecar_does_not_block_single_root_stripping():
+    archive = source_zip(
+        [
+            ("my-agent-main/main.py", b"print(1)"),
+            ("__MACOSX/my-agent-main/._main.py", b"resource-fork"),
+            (".DS_Store", b"finder"),
+        ],
+        filename="my-agent-main (1).zip",
+    )
+    with unpack_source_zip(archive, 4096, 10) as (_, paths, _):
+        assert paths == ["main.py"]
+
+
+def test_zip_keeps_nested_build_and_dist_folders_while_dropping_root_ones():
+    wrapped = source_zip(
+        [
+            ("my-agent/main.py", b"from agent.build.prompts import SYSTEM"),
+            ("my-agent/agent/build/prompts.py", b"SYSTEM = 'hi'"),
+            ("my-agent/packages/web/dist/index.js", b"console.log('ok')"),
+            ("my-agent/build/artifact.o", b"drop-root-build"),
+            ("my-agent/dist/bundle.js", b"drop-root-dist"),
+        ],
+        filename="my-agent.zip",
+    )
+    with unpack_source_zip(wrapped, 8192, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "packages/web/dist/index.js",
+        ]
+
+    unwrapped = source_zip(
+        [
+            ("main.py", b"x"),
+            ("agent/build/prompts.py", b"y"),
+            ("packages/web/dist/index.js", b"z"),
+            ("build/artifact.o", b"drop"),
+            ("dist/bundle.js", b"drop"),
+        ],
+        filename="flat.zip",
+    )
+    with unpack_source_zip(unwrapped, 8192, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "packages/web/dist/index.js",
+        ]
+
+
+def test_zip_excludes_root_build_and_dist_before_limits_and_single_root_strip():
+    oversized_root_dist = source_zip(
+        [
+            ("my-agent/main.py", b"print(1)"),
+            ("my-agent/dist/big.bundle.js", b"x" * 5000),
+            ("build/extra.bin", b"y" * 5000),
+        ],
+        filename="my-agent.zip",
+    )
+    with unpack_source_zip(oversized_root_dist, 1024, 2) as (_, paths, _):
+        assert paths == ["main.py"]

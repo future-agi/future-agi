@@ -16,17 +16,21 @@ import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 import { downloadText } from "./downloadText";
 import ShipCandidateDrawer from "./ShipCandidateDrawer";
 import {
+  candidateNumber,
   gradingNote,
   isReadyToShip,
   isShipped,
+  isStaleForShip,
   shipLabel,
   winnerOf,
 } from "./fixRunView";
 
-const shipHint = (fix, winner) =>
-  !isVerifyChange(fix) && fix.agent?.kind === "github"
-    ? `Opens a pull request with Candidate ${winner.attempt}'s change on the agent's repository`
-    : `Makes Candidate ${winner.attempt}'s version the environment's default`;
+const shipHint = (fix, winner) => {
+  const num = candidateNumber(winner, fix.candidates);
+  return !isVerifyChange(fix) && fix.agent?.kind === "github"
+    ? `Opens a pull request with Candidate ${num}'s change on the agent's repository`
+    : `Makes Candidate ${num}'s version the environment's default`;
+};
 
 // Ship: only the fix's winner, only once the fix is ready, and only after the
 // user confirms what it will do. An uploaded agent's winner becomes the
@@ -45,6 +49,7 @@ export default function ShipButton({ fix }) {
       <Button
         size="small"
         variant="contained"
+        color="primary"
         href={winner.pull_request_url}
         target="_blank"
         rel="noopener noreferrer"
@@ -103,6 +108,15 @@ export default function ShipButton({ fix }) {
     }
   };
   const note = gradingNote(fix);
+  const stale = isStaleForShip(fix);
+  const closed = Boolean(fix.closed_as);
+  const shipDisabled =
+    busy || fix.eval_grading === "pending" || stale || closed;
+  const tooltipText = closed
+    ? "Reopen this epoch before shipping"
+    : stale
+      ? "Agent moved on. Re-check the change on the current version before shipping."
+      : shipHint(fix, winner);
   return (
     <>
       <Stack direction="row" alignItems="center" spacing={1}>
@@ -114,13 +128,13 @@ export default function ShipButton({ fix }) {
             {note}
           </Typography>
         )}
-        <CustomTooltip show title={shipHint(fix, winner)} size="small" arrow>
+        <CustomTooltip show title={tooltipText} size="small" arrow>
           <Box component="span">
             <Button
               size="small"
               variant="contained"
               color="primary"
-              disabled={busy || fix.eval_grading === "pending"}
+              disabled={shipDisabled}
               startIcon={<Iconify icon="solar:upload-linear" width={16} />}
               onClick={() => setConfirming(true)}
             >

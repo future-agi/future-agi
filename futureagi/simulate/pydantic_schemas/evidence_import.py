@@ -8,8 +8,25 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-# What an import reads: Observe sessions, calls or traces, transcripts or dataset rows.
-ImportKind = Literal["session", "call", "trace", "transcript", "dataset"]
+# What an import reads: Observe sessions, calls or traces, transcripts, dataset rows,
+# Error Feed issues, or failing cases from a run.
+ImportKind = Literal[
+    "session",
+    "call",
+    "trace",
+    "transcript",
+    "dataset",
+    "error_feed",
+    "failing_case",
+]
+ReproductionStatus = Literal[
+    "pending",
+    "running",
+    "reproduced",
+    "not_reproduced",
+    "inconclusive",
+    "failed",
+]
 # How redaction found what it replaced: Presidio, or the basic patterns without it.
 RedactionMethod = Literal["presidio", "basic"]
 
@@ -89,6 +106,32 @@ class DraftNotes(BaseModel):
 
     happened: str = ""
     assumptions: list[str] = Field(default_factory=list)
+
+
+class CaseReproduction(BaseModel):
+    """Outcome of reproducing a drafted scenario on the current agent version."""
+
+    status: ReproductionStatus = "pending"
+    trials: int = Field(default=0, ge=0)
+    passed: int = Field(default=0, ge=0)
+    failed: int = Field(default=0, ge=0)
+    errored: int = Field(default=0, ge=0)
+    run_id: str | None = None
+    completed_at: str | None = None
+
+
+class ScenarioOrigin(BaseModel):
+    """Provenance badge for a scenario added through an evidence import."""
+
+    source_kind: ImportKind
+    import_id: str
+    issue_cluster_id: str | None = None
+    issue_project_id: str | None = None
+    issue_title: str | None = None
+    run_id: str | None = None
+    run_number: int | None = None
+    parent_scenario_key: str | None = None
+    source_ids: list[str] = Field(default_factory=list)
 
 
 # What redaction replaces, grouped as the review counts it.

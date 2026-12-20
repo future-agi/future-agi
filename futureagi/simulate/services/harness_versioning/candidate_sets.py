@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict, cast
+from uuid import UUID
 
 from django.utils import timezone
 
@@ -40,6 +41,12 @@ class FailedValidation(TypedDict):
     failed_actions: list[dict[str, Any]]
 
 
+class KeptAsWrittenScenario(TypedDict):
+    key: str
+    warning: str
+    warning_text: str
+
+
 class CandidateValidation(TypedDict):
     """Where the live candidate set's validation stands, as the drafts and Validate answers show it."""
 
@@ -48,6 +55,7 @@ class CandidateValidation(TypedDict):
     error: FailedValidation | None
     affected_scenarios: list[str]
     dropped_scenarios: list[str]
+    kept_as_written_scenarios: list[KeptAsWrittenScenario]
 
 
 class CandidateSet(TypedDict):
@@ -225,6 +233,7 @@ def validation_state(
         error=None,
         affected_scenarios=[],
         dropped_scenarios=[],
+        kept_as_written_scenarios=[],
     )
     if state == "ready" and bundle is not None:
         body["dropped_scenarios"] = sorted(
@@ -236,6 +245,7 @@ def validation_state(
                 for key in warning.get("keys") or []
             }
         )
+        body["kept_as_written_scenarios"] = _kept_as_written_scenarios(entry)
     if state == "failed" and bundle is not None:
         # Imported here: readiness reaches the drafts, which import this module.
         from simulate.services.harness_readiness.rules import failed_actions
@@ -253,6 +263,48 @@ def validation_state(
             environment, entry, {str(one["action"]) for one in failed}
         )
     return body
+
+
+def _kept_as_written_scenarios(entry: CandidateSet) -> list[KeptAsWrittenScenario]:
+    """Scenarios validation kept as written with a warning (e.g. judged policy conflict)."""
+    from simulate.models import HarnessSuiteValidation
+    from simulate.services.harness_scenario_lifecycle import warning_text
+
+    try:
+        suite_version_id = UUID(entry["suite_version_id"])
+        environment_version_id = UUID(entry["environment_version_id"])
+    except (TypeError, ValueError):
+        return []
+
+    row = (
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=suite_version_id,
+            environment_version_id=environment_version_id,
+        )
+        .order_by("-created_at")
+        .values_list("proofs", flat=True)
+        .first()
+    )
+    if not isinstance(row, Mapping):
+        return []
+    found: list[KeptAsWrittenScenario] = []
+    for key in sorted(row):
+        proof = row.get(key)
+        if not isinstance(proof, Mapping):
+            continue
+        if proof.get("format") == 2 and proof.get("kept_as_written") is True:
+            code = str(proof.get("blocked_reason") or "kept_as_written")
+            text = warning_text(proof.get("blocked_reason"), proof) or (
+                "Kept as written with a validation warning."
+            )
+            found.append(
+                KeptAsWrittenScenario(
+                    key=str(key),
+                    warning=code,
+                    warning_text=text,
+                )
+            )
+    return found
 
 
 def _drafts_moved(environment: HostedHarnessJob, entry: CandidateSet) -> bool:

@@ -3,7 +3,7 @@ import { test, expect } from '../../lib/skill-trace-scenario';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 import {
-  OBSERVATION_TYPE, TRACE_LIST_PATH, cohortObservationLine, hasSkillItem, isSkillCohortRequest, listObservationLine,
+  OBSERVATION_TYPE, SPAN_LIST_PATH, TRACE_LIST_PATH, cohortObservationLine, hasSkillItem, isSkillCohortRequest, listObservationLine,
   stepObservationLine, traceListFilters, type ListOutcome,
 } from '../../lib/skill-cohort-request';
 
@@ -120,6 +120,68 @@ async function list(page: Page, project:string, filters: ReturnType<typeof item>
   }
 }
 
+const isSpanList = (request: Request) => {
+  try {
+    return request.method() !== 'OPTIONS' && new URL(request.url()).pathname.endsWith(SPAN_LIST_PATH);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Log every span-list request sent from now on, as list() does for trace lists, so a failed wait
+ * says whether the browser aborted the request, the server answered an error, or no request
+ * carried the filter. Call the returned function once the wait is over: it logs what is left.
+ */
+function observeSpanLists(page: Page, filters: ReturnType<typeof item>[]) {
+  const started = Date.now();
+  const seen = new Map<Request, {method: string; items: unknown[] | null; matched: boolean; sentMs: number; status?: number}>();
+  const settle = (request: Request, outcome: ListOutcome) => {
+    const entry = seen.get(request);
+    if (!entry) return;
+    seen.delete(request);
+    observe(listObservationLine(entry.method, entry.items, entry.matched, outcome, entry.sentMs, 'spans'));
+  };
+  const onRequest = (request: Request) => {
+    if (!isSpanList(request)) return;
+    const items = filtersOf(request);
+    seen.set(request, {method: request.method(), items, matched: carries(items, filters), sentMs: Date.now() - started});
+  };
+  const onResponse = (response: Response) => {
+    try {
+      const entry = seen.get(response.request());
+      if (entry) entry.status = response.status();
+    } catch { /* logged without a status */ }
+  };
+  const onFinished = (request: Request) => {
+    const entry = seen.get(request);
+    if (!entry) return;
+    if (entry.status !== undefined) {
+      settle(request, {status: entry.status});
+      return;
+    }
+    void request.response().then((response) => settle(request, response ? {status: response.status()} : {failure: 'no_response'}),
+      () => settle(request, {failure: 'no_response'}));
+  };
+  const onFailed = (request: Request) => {
+    if (!seen.has(request)) return;
+    let failure = 'unknown';
+    try { failure = request.failure()?.errorText || 'unknown'; } catch { /* keep unknown */ }
+    settle(request, {failure});
+  };
+  page.on('request', onRequest);
+  page.on('response', onResponse);
+  page.on('requestfinished', onFinished);
+  page.on('requestfailed', onFailed);
+  return () => {
+    page.off('request', onRequest);
+    page.off('response', onResponse);
+    page.off('requestfinished', onFinished);
+    page.off('requestfailed', onFailed);
+    for (const [request, entry] of [...seen]) settle(request, entry.status !== undefined ? {status: entry.status} : null);
+  };
+}
+
 test('OBS-E2E-069: F2 correlate the skill and agent within one load', { tag:['@flow'], annotation:flowAnnotation({
   id:'OBS-E2E-069', area:'observe', userGoal:'Find traces where the chosen agent loaded the chosen skill',
   steps:['Serve one trace with independent agent scopes A and B', 'Filter first for A, then B, then a separate also-loaded group'],
@@ -168,10 +230,20 @@ test('OBS-E2E-070: reconcile scoped spans and skill-version cohorts', { tag:['@f
   timed('obs-070.spans-visible');
   const filter = [item('in_scope',s.refund.version.id)];
   const versionFilter = [item('version_id',s.refund.version.id)];
-  const path = '/tracer/observation-span/list_spans_observe/';
-  const pending = page.waitForResponse(r => r.url().includes(path) && r.request().method()!=='OPTIONS' && (r.request().postData()||r.url()).includes(s.refund.version.id));
-  await page.goto(`/dashboard/observe/${project.id}/llm-tracing?tab=traces&selectedTab=spans&observeLinkFilter=${encodeURIComponent(JSON.stringify(filter))}`);
-  const res = await pending;
+  // A named wait with its own timeout (not the page's 30 s default). The predicate never throws:
+  // one that throws ends the wait.
+  const pending = page.waitForResponse(r => {
+    try {
+      return isSpanList(r.request()) && (r.request().postData()||r.url()).includes(s.refund.version.id);
+    } catch {
+      return false;
+    }
+  }, {timeout: 60_000});
+  pending.catch(() => {});
+  const stopObservingSpanLists = observeSpanLists(page, filter);
+  const res = await page.goto(`/dashboard/observe/${project.id}/llm-tracing?tab=traces&selectedTab=spans&observeLinkFilter=${encodeURIComponent(JSON.stringify(filter))}`)
+    .then(() => pending)
+    .finally(stopObservingSpanLists);
   expect(res.status()).toBe(200);
   const rows = (await res.json()).result.table as {span_id:string;trace_id:string}[];
   expect(rows.map(row=>row.span_id).sort()).toEqual((await read()).map(row=>row.id));

@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.mirror.xyz/",
+    "sha256": "37d4cdd9d255be2b577f97ef97e01edb9ead74d6b2d8fef4d36b09abb6f657fe"
+  },
+  "tools": [
+    {
+      "name": "list_mirror_entries",
+      "title": "List Mirror.xyz mirror entries",
+      "description": "Retrieve a paginated list of mirror entries from Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mirror entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirror_entry",
+      "title": "Get Mirror.xyz mirror entry",
+      "description": "Fetch full details for one Mirror.xyz mirror entry by digest.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries/{digest}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "Mirror.xyz mirror entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mirror_entry",
+      "title": "Create Mirror.xyz mirror entry",
+      "description": "Create a new mirror entry record in Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Essay headline"
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown essay content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mirror_entry",
+      "title": "Update Mirror.xyz mirror entry",
+      "description": "Update fields on an existing Mirror.xyz mirror entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/entries/{digest}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "Mirror.xyz mirror entry identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Essay headline"
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown essay content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mirror_entry",
+      "title": "Delete Mirror.xyz mirror entry",
+      "description": "Permanently delete a mirror entry from Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/entries/{digest}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "Mirror.xyz mirror entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mirror_publications",
+      "title": "List Mirror.xyz mirror publications",
+      "description": "Retrieve a paginated list of mirror publications from Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mirror publications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirror_publication",
+      "title": "Get Mirror.xyz mirror publication",
+      "description": "Fetch full details for one Mirror.xyz mirror publication by publication_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_slug": {
+            "type": "string",
+            "description": "Mirror.xyz mirror publication identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "publication_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mirror_publication",
+      "title": "Create Mirror.xyz mirror publication",
+      "description": "Create a new mirror publication record in Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/publications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ens_label": {
+            "type": "string",
+            "description": "Publication slug"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "ens_label",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mirror_publication",
+      "title": "Update Mirror.xyz mirror publication",
+      "description": "Update fields on an existing Mirror.xyz mirror publication.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/publications/{publication_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_slug": {
+            "type": "string",
+            "description": "Mirror.xyz mirror publication identifier"
+          },
+          "ens_label": {
+            "type": "string",
+            "description": "Publication slug"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "publication_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_entry_collectibles",
+      "title": "List Mirror.xyz entry collectibles",
+      "description": "Retrieve a paginated list of entry collectibles from Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/collectibles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum entry collectibles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_entry_collectible",
+      "title": "Get Mirror.xyz entry collectible",
+      "description": "Fetch full details for one Mirror.xyz entry collectible by collectible_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/collectibles/{collectible_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collectible_id": {
+            "type": "string",
+            "description": "Mirror.xyz entry collectible identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "collectible_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_entry_collectible",
+      "title": "Create Mirror.xyz entry collectible",
+      "description": "Create a new entry collectible record in Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/collectibles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_digest": {
+            "type": "string",
+            "description": "Published entry digest"
+          },
+          "supply": {
+            "type": "integer",
+            "description": "Edition supply cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "entry_digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_entry_collectible",
+      "title": "Update Mirror.xyz entry collectible",
+      "description": "Update fields on an existing Mirror.xyz entry collectible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/collectibles/{collectible_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collectible_id": {
+            "type": "string",
+            "description": "Mirror.xyz entry collectible identifier"
+          },
+          "entry_digest": {
+            "type": "string",
+            "description": "Published entry digest"
+          },
+          "supply": {
+            "type": "integer",
+            "description": "Edition supply cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "collectible_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mirror_subscribers",
+      "title": "List Mirror.xyz mirror subscribers",
+      "description": "Retrieve a paginated list of mirror subscribers from Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mirror subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirror_subscriber",
+      "title": "Get Mirror.xyz mirror subscriber",
+      "description": "Fetch full details for one Mirror.xyz mirror subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Mirror.xyz mirror subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mirror_subscriber",
+      "title": "Create Mirror.xyz mirror subscriber",
+      "description": "Create a new mirror subscriber record in Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Reader email"
+          },
+          "publication_slug": {
+            "type": "string",
+            "description": "Publication slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "email",
+          "publication_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mirror_subscriber",
+      "title": "Delete Mirror.xyz mirror subscriber",
+      "description": "Permanently delete a mirror subscriber from Mirror.xyz.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Mirror.xyz mirror subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_mirror_entry",
+      "title": "Publish Mirror essay permanently",
+      "description": "Sign and archive a drafted Mirror essay to Arweave permanent storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entries/{digest}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "Draft digest ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "digest"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mirror_publication_feed",
+      "title": "Fetch Mirror publication feed",
+      "description": "Retrieve latest permanently published essays and collector counts for a publication.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/publications/{publication_slug}/feed"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "publication_slug": {
+            "type": "string",
+            "description": "Publication slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mirror.xyz",
+        "required": [
+          "publication_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -425,6 +425,24 @@ def test_validated_request_rejects_invalid_many_responses():
     assert response.data["details"] == {"0.name": ["This field is required."]}
 
 
+def test_error_envelope_flattens_indexed_mapping_and_preserves_list_field_errors():
+    sparse_envelope = build_error_envelope(
+        {0: {}, 1: {"name": ["This field is required."]}},
+        status_code=400,
+    )
+    assert sparse_envelope["attr"] == "1.name"
+    assert sparse_envelope["detail"] == "name: This field is required."
+    assert sparse_envelope["details"] == {"1.name": ["This field is required."]}
+
+    list_field_envelope = build_error_envelope(
+        {0: ["Not a valid integer."]},
+        status_code=400,
+    )
+    assert list_field_envelope["attr"] == "0"
+    assert list_field_envelope["detail"] == "0: Not a valid integer."
+    assert list_field_envelope["details"] == {"0": ["Not a valid integer."]}
+
+
 def test_error_envelope_preserves_display_alias_and_extra_context():
     response = build_error_envelope(
         "Too many requests",

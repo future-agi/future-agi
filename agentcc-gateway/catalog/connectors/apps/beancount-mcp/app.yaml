@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "beancount-mcp"
+version: "1.0.0"
+name: "Beancount Ledger MCP"
+description: "Local stdio MCP server querying Beancount plain-text double-entry ledgers via BQL and Fava."
+vendor:
+  name: "Beancount"
+  domains:
+    - "beancount.github.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "plain-text-accounting"
+  - "open-source"
+tags:
+  - "beancount"
+  - "bql"
+  - "double-entry"
+docsUrl: "https://beancount.github.io/docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://beancount.github.io/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -90,4 +90,22 @@ describe("addResultToast", () => {
       addResultToast({ added: 0, duplicates: 0, errors: [] }).variant,
     ).not.toBe("success");
   });
+
+
+  it("formats structured backend error objects for SDK parity", () => {
+    const t = addResultToast({
+      added: 0,
+      duplicates: 0,
+      errors: [
+        {
+          source_type: "trace",
+          source_id: "t1",
+          code: "not_found",
+          error: "Not found: trace=t1",
+        },
+      ],
+    });
+    expect(t.variant).toBe("error");
+    expect(t.message).toContain("Not found: trace=t1");
+  });
 });

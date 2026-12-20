@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "photoroom"
+version: "1.0.1"
+name: "Photoroom"
+description: "Automate studio product photography, AI shadows, background removal, and resizing in Photoroom."
+vendor:
+  name: "Photoroom"
+  domains:
+    - "photoroom.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "imaging"
+  - "ecommerce-photo"
+  - "creative"
+tags:
+  - "photoroom"
+  - "product-shots"
+  - "cutouts"
+  - "shadows"
+docsUrl: "https://docs.photoroom.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.photoroom.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

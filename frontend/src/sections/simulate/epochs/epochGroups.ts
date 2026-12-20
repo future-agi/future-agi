@@ -40,6 +40,13 @@ export function groupByEnvironment(
 export const epochsLabel = (n: number): string =>
   `${n.toLocaleString("en-US")} ${n === 1 ? "epoch" : "epochs"}`;
 
+// Agents whose editable files live in Future AGI (GitHub or archive upload).
+const EDITABLE_AGENT_SOURCES = new Set(["github", "archive"]);
+
+export const isExternalAgentSource = (
+  source: string | null | undefined,
+): boolean => Boolean(source && !EDITABLE_AGENT_SOURCES.has(source));
+
 // The agent version an epoch started from (or the checked version on Verify a
 // change), and for a GitHub agent the branch and commit it was built from.
 export const versionLabel = (fix: AgentFixRunApi): string | null => {

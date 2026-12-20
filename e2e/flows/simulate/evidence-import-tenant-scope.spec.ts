@@ -5,6 +5,7 @@ import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 import { stubDrafting } from './evidence-import-drafts.stubs';
 
@@ -21,7 +22,7 @@ const UI_READY = 60_000;
 // Bulk action, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js.
 const ACTION = 'Create environment test';
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/reviewCopy.ts and importCopy.ts.
-const CREATE = 'Create 1 draft · reproduce the failure';
+const CREATE = 'Create 1 draft';
 const READY = '1 draft ready';
 // The import routes, pinned from simulate/views/harness_environment.py
 // (`evidence-imports/` and `evidence-imports/{import_id}/`).
@@ -73,7 +74,7 @@ test(
     // Seeding (four identities, two traces, three environments) + SPAN_VISIBLE 15 s + four
     // UI_READY browser steps (sessions grid, hand-off, import, drafting) + headroom.
     test.setTimeout(360_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const owners: Record<Side, ScopeActor> = { a: scopeActors.ownerA, b: scopeActors.ownerB };
     const sibling = scopeActors.withWorkspace(owners.a, scopeActors.emptyWorkspace.id);
     const names = {

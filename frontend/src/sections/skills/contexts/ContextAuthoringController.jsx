@@ -12,14 +12,20 @@ import ContentSkeleton from 'src/components/content-skeleton';
 import CapabilityNotice from '../components/CapabilityNotice';
 import ErrorState from 'src/components/error-state';
 import ContextLibraryView from './ContextLibraryView';
+import { readSavedFilters, savedFiltersKey } from './contextFilters';
 import ContextDraftSwitch from './ContextDraftSwitch';
 import ContextTestsPanel from './ContextTestsPanel';
 import SkillEditorSession from '../editor/SkillEditorSession';
 import { useAuthoringOperation, AuthoringError } from '../editor/HotfixHeadReview';
 
 function Library({ scopeKey, state }) {
-  const [filters, setFilters] = useState({ page: 1, pageSize: 25, sort: 'updated', order: 'desc' });
-  const query = useContexts(filters);
+  // Search, Filter panel rows, sort and paging stay in this React state, not in the URL; the view changes them only through onFilterChange.
+  // `tag` and `label` are lists, sent as repeated keys (useContexts), and a context matches any of a list's values.
+  // The library starts from the tag and label lists saved from its chips row for this scope, as Tracing does, checked
+  // as panel rows are; the search, sort and paging always start fresh. Read once, so the first request already carries them.
+  const [filters, setFilters] = useState(() => ({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: [], label: [], ...readSavedFilters(savedFiltersKey(scopeKey)) }));
+  // The rows on screen stay while the next search, filter, sort or page loads.
+  const query = useContexts(filters, { keepPrevious: true });
   const create = useCreateContext();
   const navigate = useNavigate();
   const proposedLinks = useLocation().state?.proposedLinks;
@@ -33,10 +39,13 @@ function Editor({ scopeKey, contextId }) {
   const detail = useContextDetail(contextId);
   const draft = useContextDraft(contextId);
   const skills = useContextSkillInventory();
-  const [savedRevision, setSavedRevision] = useState(null);
+  const [savedIdentity, setSavedIdentity] = useState(null);
   const [readOnlyPath, setReadOnlyPath] = useState(null);
-  const inventory = useContextDraftInventory(contextId, savedRevision);
-  const readOnlyFile = useContextDraftFile(contextId, savedRevision, readOnlyPath, inventory.data);
+  const revision = savedIdentity?.revision ?? null;
+  const digest = savedIdentity?.digest ?? null;
+  const inventory = useContextDraftInventory(contextId, revision, digest);
+  const compiled = digest && !inventory.isError && inventory.data?.revision === revision && inventory.data.digest === digest ? inventory.data : null;
+  const readOnlyFile = useContextDraftFile(contextId, revision, readOnlyPath, compiled);
   const selectReadOnlyFile = useCallback((path) => setReadOnlyPath(path), []);
   const previewDependencies = usePreviewContextDependencies(contextId);
   const applyDependencies = useApplyContextDependencies(contextId);
@@ -78,11 +87,11 @@ function Editor({ scopeKey, contextId }) {
   if (initial) return <Stack spacing={1.5} sx={{ minHeight: 0, flex: 1 }}>
     {skills.isLoading && <Alert severity="info">Loading all authorized published skills for linking…</Alert>}
     {skills.isError && <ErrorState title="Available skills could not be loaded" onRetry={skills.refetch} />}
-    {inventory.isLoading && <Alert severity="info">Loading linked and generated files for the saved revision…</Alert>}
-    {inventory.isError && <ErrorState title="Saved context files unavailable" onRetry={inventory.refetch} />}
+    {digest && inventory.isLoading && <Alert severity="info">Loading linked and generated files for the saved revision…</Alert>}
+    {digest && inventory.isError && <ErrorState title="Saved context files unavailable" onRetry={inventory.refetch} />}
     <SkillEditorSession kind="agent_context" scopeKey={scopeKey} skill={{ ...detail.data.context, permissions: detail.data.releaseState.permissions }} initialDraft={initial} refetchDraft={draft.refetch}
-    onDraftRevisionChange={setSavedRevision}
-    readOnlyFiles={inventory.isError ? [] : inventory.data?.files || []}
+    onDraftRevisionChange={setSavedIdentity}
+    readOnlyFiles={compiled?.files || []}
     readOnlyFileQuery={{ ...readOnlyFile, scopeKey }} onSelectReadOnlyFile={selectReadOnlyFile}
     onReview={contextReviewReady() ? () => navigate(paths.dashboard.skills.contextReview(contextId)) : undefined}
     contextControls={{

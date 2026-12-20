@@ -7,8 +7,11 @@ written.  Resending the same ids to the same project stays an idempotent upsert.
 """
 
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.db import IntegrityError
+from django.utils import timezone
 
 from integrations.transformers.langfuse_transformer import LangfuseTransformer
 from model_hub.models.ai_model import AIModel
@@ -295,12 +298,150 @@ def test_fully_refused_trace_leaves_no_empty_trace(observe_project, foreign_proj
         },
     )
 
-    assert result == (False, 0, 0)
+    assert result == (None, 0, 0)
     assert not Trace.all_objects.filter(
         project=observe_project, external_id="same-trace"
     ).exists()
     assert _span_row("root-same-trace") == before_root
     assert _span_row("shared-obs") == before_obs
+
+
+def test_soft_deleted_span_id_of_other_project_is_not_rewritten(
+    observe_project, foreign_project
+):
+    # A soft-deleted row still holds the primary key, so its id stays taken.
+    _upsert(
+        foreign_project,
+        {
+            "id": "foreign-trace",
+            "observations": [_obs("deleted-obs", name="foreign", text="foreign")],
+        },
+    )
+    ObservationSpan.all_objects.filter(pk="deleted-obs").update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    before = _span_row("deleted-obs")
+    assert before["deleted"] is True
+    _assert_owned_by(before, foreign_project, "foreign-trace")
+
+    result = _upsert(
+        observe_project,
+        {
+            "id": "own-trace",
+            "observations": [
+                _obs("deleted-obs", name="own", text="own"),
+                _obs("own-obs", name="own", text="own"),
+            ],
+        },
+    )
+
+    assert result == (True, 1, 0)
+    after = _span_row("deleted-obs")
+    assert after == before
+    assert after["deleted"] is True
+    assert not ObservationSpan.all_objects.filter(
+        pk="deleted-obs", project=observe_project
+    ).exists()
+    assert _project_span_ids(observe_project, "own-trace") == {
+        "own-obs",
+        "root-own-trace",
+    }
+
+
+def test_span_id_taken_after_check_rolls_back_trace(
+    observe_project, foreign_project, monkeypatch
+):
+    # Another project stores the id between the ownership check and the
+    # write: the project-scoped upsert tries an insert, the primary key
+    # rejects it and the whole trace rolls back.
+    _upsert(
+        foreign_project,
+        {
+            "id": "foreign-trace",
+            "observations": [_obs("raced-obs", name="foreign", text="foreign")],
+        },
+    )
+    before = _span_row("raced-obs")
+    monkeypatch.setattr(
+        "tracer.utils.langfuse_upsert._span_ids_in_other_projects",
+        lambda span_ids, project_id: set(),
+    )
+
+    with pytest.raises(IntegrityError):
+        _upsert(
+            observe_project,
+            {
+                "id": "raced-trace",
+                "observations": [
+                    _obs("own-obs", name="own", text="own"),
+                    _obs("raced-obs", name="own", text="own"),
+                ],
+            },
+        )
+
+    assert _span_row("raced-obs") == before
+    _assert_owned_by(before, foreign_project, "foreign-trace")
+    assert not Trace.all_objects.filter(
+        project=observe_project, external_id="raced-trace"
+    ).exists()
+    assert not ObservationSpan.all_objects.filter(
+        pk__in=["own-obs", "root-raced-trace"]
+    ).exists()
+
+
+def test_other_traces_of_request_are_stored_when_a_trace_rolls_back(
+    observe_project, foreign_project, user, workspace, monkeypatch
+):
+    from tracer.views.langfuse_ingestion import _process_traces
+
+    _upsert(
+        foreign_project,
+        {
+            "id": "foreign-trace",
+            "observations": [_obs("raced-obs", name="foreign", text="foreign")],
+        },
+    )
+    before = _span_row("raced-obs")
+    monkeypatch.setattr(
+        "tracer.utils.langfuse_upsert._span_ids_in_other_projects",
+        lambda span_ids, project_id: set(),
+    )
+
+    def body(obs_id, trace_id):
+        return {**_obs(obs_id, name=obs_id, text="own"), "traceId": trace_id}
+
+    # The trace that fails comes first, so the next one is written after the
+    # rollback.
+    _process_traces(
+        trace_bodies={
+            "raced-trace": {"id": "raced-trace", "name": "raced"},
+            "clean-trace": {"id": "clean-trace", "name": "clean"},
+        },
+        observation_bodies={
+            "raced-trace": [
+                body("raced-own-obs", "raced-trace"),
+                body("raced-obs", "raced-trace"),
+            ],
+            "clean-trace": [body("clean-obs", "clean-trace")],
+        },
+        score_bodies={},
+        org=observe_project.organization,
+        workspace=workspace,
+        workspace_id=str(workspace.id),
+        user=user,
+    )
+
+    assert _span_row("raced-obs") == before
+    assert not Trace.all_objects.filter(
+        project=observe_project, external_id="raced-trace"
+    ).exists()
+    assert not ObservationSpan.all_objects.filter(
+        pk__in=["raced-own-obs", "root-raced-trace"]
+    ).exists()
+    assert _project_span_ids(observe_project, "clean-trace") == {
+        "clean-obs",
+        "root-clean-trace",
+    }
 
 
 def test_score_id_of_other_project_eval_log_is_not_rewritten(
@@ -407,6 +548,80 @@ def test_rows_of_other_project_in_same_organization_are_not_rewritten(
         eval_id="shared-score", trace__project_id=observe_project.id
     )
     assert own.observation_span_id == "own-span"
+
+
+@pytest.fixture
+def scored_trace_with_earlier_duplicate(observe_project):
+    _upsert(
+        observe_project,
+        {
+            "id": "replayed",
+            "observations": [_obs("rated", name="answer", text="first")],
+            "scores": [
+                {
+                    "id": "rating",
+                    "name": "quality",
+                    "value": 0.2,
+                    "observationId": "rated",
+                }
+            ],
+        },
+    )
+    original = EvalLogger.no_workspace_objects.get(eval_id="rating")
+    # Force the next batch to select a different physical row for this trace.
+    earlier = Trace.no_workspace_objects.create(
+        project=observe_project, external_id="replayed"
+    )
+    Trace.no_workspace_objects.filter(pk=earlier.pk).update(
+        created_at=original.trace.created_at - timedelta(seconds=1)
+    )
+    return original
+
+
+@pytest.mark.parametrize("resend_observation_id", [True, False])
+def test_score_replay_keeps_original_trace_and_span_on_duplicate_traces(
+    observe_project, scored_trace_with_earlier_duplicate, resend_observation_id
+):
+    original = scored_trace_with_earlier_duplicate
+    replay = {"id": "rating", "name": "quality", "value": 0.9}
+    if resend_observation_id:
+        replay["observationId"] = "rated"
+    result = _upsert(observe_project, {"id": "replayed", "scores": [replay]})
+
+    assert result == (False, 0, 1)
+    updated = EvalLogger.no_workspace_objects.get(eval_id="rating")
+    assert updated.pk == original.pk
+    assert updated.trace_id == original.trace_id
+    assert updated.observation_span_id == "rated"
+    assert updated.output_float == 0.9
+
+
+def test_new_score_uses_its_spans_trace_among_duplicates(
+    observe_project, scored_trace_with_earlier_duplicate
+):
+    score = {"id": "new", "name": "quality", "value": 1, "observationId": "rated"}
+    _upsert(observe_project, {"id": "replayed", "scores": [score]})
+
+    log = EvalLogger.no_workspace_objects.get(eval_id="new")
+    assert log.trace_id == scored_trace_with_earlier_duplicate.trace_id
+    assert log.observation_span_id == "rated"
+
+
+def test_score_id_is_independent_across_trace_ids_in_one_project(observe_project):
+    for external_id, value in (("first", 0.2), ("second", 0.8), ("first", 0.5)):
+        _upsert(
+            observe_project,
+            {
+                "id": external_id,
+                "scores": [{"id": "rating", "name": "quality", "value": value}],
+            },
+        )
+
+    logs = EvalLogger.no_workspace_objects.filter(eval_id="rating")
+    assert sorted(logs.values_list("trace__external_id", "output_float")) == [
+        ("first", 0.5),
+        ("second", 0.8),
+    ]
 
 
 def test_same_project_resend_updates_in_place(observe_project):

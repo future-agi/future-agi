@@ -572,7 +572,277 @@ def test_scenario_is_the_authored_scenario(voice_call, scenario):
     assert evidence.content["description"] == "A caller asks for a refund of 150."
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("row_id", [None, "invalid", str(uuid.UUID(int=1))])
+def test_an_unresolved_grouped_call_does_not_use_the_suite_source(voice_call, row_id):
+    from simulate.services.alk_simulate_ingestion import GROUPED_SCENARIOS_ORIGIN
+
+    voice_call.scenario.metadata = {"origin": GROUPED_SCENARIOS_ORIGIN}
+    voice_call.call_metadata = {"row_id": row_id}
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+
+    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("situation", ["", "   ", None])
+def test_a_blank_saved_situation_does_not_use_a_later_cell_edit(
+    voice_call, organization, workspace, situation
+):
+    from model_hub.models.develop_dataset import Cell
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": situation}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    voice_call.call_metadata = {"row_data": {"situation": situation}}
+    updated = Cell.objects.filter(row=row, column__name="situation").update(
+        value="Added after the run."
+    )
+    assert updated == 1
+
+    for states_only in (True, False):
+        evidence = _one(voice_call, Kind.SCENARIO, states_only=states_only)
+        assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+def test_metadata_row_id_reads_only_the_calls_scenario_dataset(
+    voice_call, organization, workspace
+):
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization,
+        "Refunds",
+        [{"situation": f"Use {FAKE_KEY} for a refund."}],
+        workspace=workspace,
+    )
+    voice_call.call_metadata = {"row_id": str(row.id)}
+    assert _one(voice_call, Kind.SCENARIO).cause == Cause.NO_RECORD
+
+    voice_call.scenario.dataset = dataset
+    evidence = _one(voice_call, Kind.SCENARIO)
+
+    assert evidence.content == "Use [REDACTED] for a refund."
+    assert evidence.marks == (reader.SECRETS_MASKED,)
+    assert evidence.digest == canonical_digest(evidence.content)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("deleted", ["cell", "row", "column", "dataset"])
+def test_a_deleted_situation_cell_row_column_or_dataset_is_not_read(
+    voice_call, organization, workspace, deleted
+):
+    from model_hub.models.develop_dataset import Cell, Column, Row
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": "A refund."}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    cell = Cell.objects.get(row=row, column__name="situation")
+    assert _one(voice_call, Kind.SCENARIO).content == "A refund."
+
+    model, pk = {
+        "cell": (Cell, cell.id),
+        "row": (Row, row.id),
+        "column": (Column, cell.column_id),
+        "dataset": (Dataset, dataset.id),
+    }[deleted]
+    assert model.no_workspace_objects.filter(id=pk).update(deleted=True) == 1
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+def test_a_row_with_more_than_one_situation_cell_is_not_read(
+    voice_call, organization, workspace
+):
+    from model_hub.models.develop_dataset import Cell
+    from simulate.services.alk_simulate_ingestion import _build_persona_scenario_dataset
+
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": "A refund."}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    cell = Cell.objects.get(row=row, column__name="situation")
+    assert _one(voice_call, Kind.SCENARIO).content == "A refund."
+
+    Cell.objects.create(
+        dataset=dataset, column=cell.column, row=row, value="An exchange."
+    )
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+    assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("payload", "sdk_caller", "expected"),
+    [
+        (
+            {"persona": "Bob"},
+            False,
+            (State.NOT_CAPTURED, Cause.NO_RECORD, None, None),
+        ),
+        (
+            {"allow_positional_mapping": True},
+            True,
+            (State.NOT_CAPTURED, Cause.NO_RECORD, None, None),
+        ),
+        (
+            {"persona": "Bob", "scenario": "Bob wants an exchange."},
+            False,
+            (State.PRESENT, None, "call_row_situation", "Bob wants an exchange."),
+        ),
+    ],
+)
+def test_a_call_whose_template_row_was_replaced_reads_only_its_own_situation(
+    voice_call, organization, workspace, payload, sdk_caller, expected
+):
+    from simulate.services.alk_simulate_ingestion import (
+        _build_persona_scenario_dataset,
+        _reconcile_template_row_attribution,
+    )
+
+    template_case = "The caller wants a refund for a duplicate charge."
+    dataset, (row,) = _build_persona_scenario_dataset(
+        organization, "Refunds", [{"situation": template_case}], workspace=workspace
+    )
+    voice_call.scenario.dataset = dataset
+    voice_call.row_id = row.id
+    voice_call.call_metadata = {
+        "row_data": {"persona": "Ana", "situation": template_case}
+    }
+    _reconcile_template_row_attribution(voice_call, payload, sdk_caller=sdk_caller)
+    assert "template_row_data_replaced" in voice_call.call_metadata
+
+    evidence = _one(voice_call, Kind.SCENARIO)
+
+    answer = (evidence.state, evidence.cause, evidence.source, evidence.content)
+    assert answer == expected
+
+
 # --- tool calls: one source for each kind of run ------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("as_json", [False, True])
+def test_vapi_tool_evidence_prefers_masked_artifact_arguments_over_display_names(
+    voice_call, as_json
+):
+    _turn(voice_call, "tool_calls", "lookup_order", 600)
+    arguments = {"order_id": 42, "api_key": FAKE_ARG}
+    invocation = {
+        "id": "c1",
+        "function": {
+            "name": "lookup_order",
+            "arguments": json.dumps(arguments) if as_json else arguments,
+        },
+        "metadata": "not tool evidence",
+    }
+    result = {
+        "role": "tool_call_result",
+        "toolCallId": "c1",
+        "name": "lookup_order",
+        "result": {"amount": 150},
+        "time": 900,
+    }
+    voice_call.provider_call_data["vapi"]["artifact"] = {
+        "messages": [
+            {"role": "user", "message": "Find my order."},
+            {"role": "tool_calls", "toolCalls": [invocation], "secondsFromStart": 0.6},
+            result,
+        ]
+    }
+
+    evidence = _one(voice_call, Kind.TOOL_CALLS)
+
+    assert evidence.state == State.PRESENT
+    assert evidence.source == "vapi_artifact_messages"
+    calls, returned = evidence.content
+    assert calls["secondsFromStart"] == 0.6
+    (tool,) = calls["toolCalls"]
+    assert tool["id"] == returned["toolCallId"] == "c1"
+    assert tool["function"]["name"] == "lookup_order"
+    kept = tool["function"]["arguments"]
+    if as_json:
+        assert '"order_id": 42' in kept
+    else:
+        assert kept["order_id"] == 42
+    assert returned == result
+    assert "metadata" not in tool
+    assert FAKE_ARG not in json.dumps(evidence.content)
+    assert evidence.marks == (reader.SECRETS_MASKED,)
+    assert evidence.digest == canonical_digest(evidence.content)
+
+
+@pytest.mark.django_db
+def test_vapi_artifact_keeps_call_order_without_transcript_rows(voice_call):
+    second = {"id": "c2", "function": {"name": "refund", "arguments": {}}}
+    calls = {"role": "tool_calls", "toolCalls": [LOOKUP, second], "time": 600}
+    voice_call.provider_call_data["vapi"]["artifact"] = {"messages": [calls]}
+
+    assert _one(voice_call, Kind.TOOL_CALLS).content == [calls]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("call_times", "result_times", "call_first"),
+    [
+        ({"time": 2000}, {"time": 3000}, True),
+        ({"time": 2000, "secondsFromStart": 2.5}, {"secondsFromStart": 3}, True),
+        (
+            {"time": 2000, "secondsFromStart": 2},
+            {"time": 2000, "secondsFromStart": 3},
+            False,
+        ),
+        ({"secondsFromStart": 2}, {"time": 3000}, False),
+        ({"time": False}, {"time": 3000}, False),
+    ],
+)
+def test_vapi_artifact_orders_tool_messages_by_a_shared_clock(
+    voice_call, call_times, result_times, call_first
+):
+    calls = {"role": "tool_calls", "toolCalls": [LOOKUP], **call_times}
+    result = {
+        "role": "tool_call_result",
+        "toolCallId": LOOKUP["id"],
+        "result": {"amount": 150},
+        **result_times,
+    }
+    voice_call.provider_call_data["vapi"]["artifact"] = {
+        "messages": [result, {"role": "user", "message": "Find my order."}, calls]
+    }
+
+    expected = [calls, result] if call_first else [result, calls]
+    assert _one(voice_call, Kind.TOOL_CALLS).content == expected
+
+
+@pytest.mark.django_db
+def test_vapi_unusable_artifact_falls_back_to_tool_rows(voice_call):
+    voice_call.provider_call_data["vapi"]["artifact"] = {
+        "messages": [
+            None,
+            {"role": "tool_calls", "toolCalls": [None, {"function": {}}]},
+            {"role": "tool_call_result"},
+        ]
+    }
+    _turn(voice_call, "tool_calls", "lookup_order", 600)
+
+    evidence = _one(voice_call, Kind.TOOL_CALLS)
+
+    assert evidence.source == "call_transcript_tool_rows"
+    assert evidence.content == [
+        {"role": "tool_calls", "content": "lookup_order", "at_ms": 600}
+    ]
 
 
 @pytest.mark.django_db
@@ -1156,6 +1426,47 @@ def test_agent_traces_are_the_agents_own_spans_for_the_call(voice_call):
     assert evidence.content[0]["trace_id"] == "t1"
 
 
+@pytest.mark.django_db
+def test_agent_traces_evidence_keeps_default_job_scoped_read_without_late_root_fallback(
+    voice_call,
+):
+    from simulate.services import run_traces_v3
+
+    now = timezone.now().replace(microsecond=0)
+    calls = []
+
+    class _FakeCH:
+        def execute_read(self, query, params=None, timeout_ms=None, settings=None):
+            calls.append(params)
+            if params and "trace_ids" in params:
+                return [("t-rootless", "late_root", now, "OK", 100)], [], 1.0
+            return [("t-rootless", False, "", now, "", 0, str(voice_call.id))], [], 1.0
+
+    source = run_traces_v3.RunTracesSource(
+        job=SimpleNamespace(id=uuid.uuid4(), created_at=now, terminal_at=now),
+        project_id=str(uuid.uuid4()),
+    )
+    with (
+        patch.object(reader, "run_traces_source", return_value=source),
+        patch.object(run_traces_v3, "get_clickhouse_client", return_value=_FakeCH()),
+    ):
+        evidence = _one(voice_call, Kind.AGENT_TRACES)
+
+    assert len(calls) == 1
+    assert evidence.state == State.PRESENT
+    assert evidence.content == [
+        {
+            "trace_id": "t-rootless",
+            "name": None,
+            "start_time": None,
+            "status": None,
+            "latency_ms": None,
+            "call_execution_id": str(voice_call.id),
+        }
+    ]
+    assert evidence.digest == canonical_digest(evidence.content)
+
+
 # --- every kind, every time ---------------------------------------------------
 
 
@@ -1232,6 +1543,38 @@ def test_a_hosted_trial_is_read_from_the_calls_own_job(
         configured_prompt="The typed prompt.",
     )
     assert reader.hosted_trial(_call(execution, scenario)) is None
+
+
+@pytest.mark.django_db
+def test_trial_less_calls_share_one_registration_lookup(
+    organization, workspace, execution, scenario
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    job = _job(organization, workspace)
+    registered = HostedHarnessScenario.no_workspace_objects.create(
+        job=job, scenario_key="registered", name="Registered"
+    )
+    calls = [_call(execution, scenario) for _ in range(6)]
+    registered.call_execution = calls[1]
+    registered.save()
+    shared = {}
+
+    with CaptureQueriesContext(connection) as queries:
+        trials = [reader.hosted_trial(call, shared=shared) for call in calls]
+
+    assert [trial and trial.scenario_key for trial in trials] == [
+        None,
+        "registered",
+        None,
+        None,
+        None,
+        None,
+    ]
+    # One trial-row lookup per call, then one registration query and one attempts
+    # count for the run; a lookup per call would make it 12 or more.
+    assert len(queries) <= len(calls) + 2, [q["sql"] for q in queries]
 
 
 class _Stored:

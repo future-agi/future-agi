@@ -4,7 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   useTheme,
 } from "@mui/material";
 import Section from "src/components/section";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useLocation, useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
@@ -169,7 +169,7 @@ export default function IntegrationCard({ connection }) {
       </Section>
 
       {isActionOnly && (
-        <Dialog
+        <ClosableDialog
           open={disconnectOpen}
           onClose={() => setDisconnectOpen(false)}
           maxWidth={false}
@@ -214,7 +214,7 @@ export default function IntegrationCard({ connection }) {
               {deleting ? "Disconnecting…" : "Disconnect"}
             </Button>
           </DialogActions>
-        </Dialog>
+        </ClosableDialog>
       )}
     </>
   );

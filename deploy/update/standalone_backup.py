@@ -337,7 +337,7 @@ def _ready(container, service):
     if not state.get('Running') or state.get('Paused') or state.get('Restarting') or state.get('Dead'):
         return False
     health = state.get('Health', {}).get('Status')
-    return health == 'healthy' if service in ('app', 'postgres', 'clickhouse') or health else True
+    return health == 'healthy' if service in ('app', 'postgres', 'clickhouse', 'code-executor') or health else True
 
 
 def _volume(raw):
@@ -348,17 +348,19 @@ def _observe(installation, context, daemon, project, profiles, images, *, runnin
     _need(installation.mode == 'standalone' and not installation.production)
     _need(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,62}', project))
     _need(set(profiles) <= {'ml', 'sandbox'} and len(set(profiles)) == len(profiles))
-    services = {'app', 'postgres', 'clickhouse'}
-    services.update({'serving'} if 'ml' in profiles else set())
-    services.update({'code-executor'} if 'sandbox' in profiles else set())
-    _need(set(images) == services and all(_IMAGE.fullmatch(v) for v in images.values()))
     endpoint = _json(installation, context, 'context', 'inspect', context)[0]
     _need(endpoint.get('Name') == context
           and endpoint.get('Endpoints', {}).get('docker', {}).get('Host', '').startswith('unix:///'),
           'remote_backup_daemon_unsupported')
     _need(_json(installation, context, 'info', '--format', '{{json .ID}}') == daemon, 'daemon_changed')
     model = installation.config(refresh=True)
-    _need(model.get('name') == project and set(model['services']) == services)
+    _need(model.get('name') == project and isinstance(model.get('services'), dict))
+    services = {'app', 'postgres', 'clickhouse'}
+    services.update({'serving'} if 'ml' in profiles else set())
+    if 'sandbox' in profiles or (not profiles and 'code-executor' in model['services']):
+        services.add('code-executor')
+    _need(set(model['services']) == services)
+    _need(set(images) == services and all(_IMAGE.fullmatch(v) for v in images.values()))
     installed = _json(installation, context, 'image', 'inspect', *sorted(set(images.values())))
     _need(len(installed) == len(set(images.values()))
           and {i['Id'] for i in installed} == set(images.values()) and all(i.get('Os') == 'linux' for i in installed))
@@ -391,7 +393,18 @@ def _observe(installation, context, daemon, project, profiles, images, *, runnin
               and labels.get('com.docker.compose.project.config_files') == root + '/docker-compose.yml')
         _need(container['Image'] == images[service], 'original_image_changed')
         desired = model['services'][service]
-        _need(not desired.get('volumes_from') and not desired.get('devices') and not desired.get('tmpfs'))
+        _need(not desired.get('volumes_from') and not desired.get('devices'))
+        expected_tmpfs = ['/sandbox/scripts', '/tmp'] if service == 'code-executor' and not profiles else []
+        desired_tmpfs = desired.get('tmpfs') or []
+        if isinstance(desired_tmpfs, str):
+            desired_tmpfs = [desired_tmpfs]
+        _need(isinstance(desired_tmpfs, list) and all(isinstance(t, str) for t in desired_tmpfs)
+              and sorted(t.split(':', 1)[0] for t in desired_tmpfs) == expected_tmpfs)
+        actual_tmpfs = container.get('HostConfig', {}).get('Tmpfs')
+        if actual_tmpfs is None:
+            actual_tmpfs = {}
+        _need(isinstance(actual_tmpfs, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in actual_tmpfs.items())
+              and sorted(actual_tmpfs) == expected_tmpfs, 'runtime_configuration_changed')
         defaults = image_config[images[service]]
         for runtime_key, model_key in (('Cmd', 'command'), ('Entrypoint', 'entrypoint')):
             selected = desired.get(model_key)
@@ -460,9 +473,20 @@ def _automatic_layout():
     _need(value.get('schema_version') == 1 and value.get('runtime_activation_contract') == 'standalone-compose-direct-v1'
           and value.get('automatic_profiles') == [] and value.get('compose_file') == 'docker-compose.yml',
           'unsupported_installation')
-    active = {s: entry for s, entry in value['services'].items() if not entry.get('profiles')}
-    _need(set(active) == {owner for owner, _ in VOLUMES.values()}
-          and set(value['volumes']) == set(value['backup_coverage']) == set(VOLUMES), 'unsupported_installation')
+    unsupported = value.get('automatic_unsupported')
+    _need(isinstance(unsupported, dict) and isinstance(unsupported.get('services'), dict)
+          and isinstance(unsupported.get('volumes'), dict), 'unsupported_installation')
+    # Services and volumes the layout names as not covered yet: the observer refuses an
+    # install that runs such a service, and their volumes take no backup coverage.
+    active = {s: entry for s, entry in value['services'].items()
+              if not entry.get('profiles') and s not in unsupported['services']}
+    storage = value.get('service_storage', {})
+    ephemeral = {s: entry for s, entry in active.items() if storage.get(s, {}).get('ephemeral') is True}
+    durable = {s: entry for s, entry in active.items() if s not in ephemeral}
+    _need(set(durable) == {owner for owner, _ in VOLUMES.values()}
+          and set(ephemeral) <= {'code-executor'}
+          and set(value['volumes']) - set(unsupported['volumes']) == set(value['backup_coverage']) == set(VOLUMES)
+          and not set(unsupported['volumes']) & set(VOLUMES), 'unsupported_installation')
     covered = []
     for key, (owner, target) in VOLUMES.items():
         coverage = value['backup_coverage'][key]
@@ -473,7 +497,11 @@ def _automatic_layout():
     _need(sorted(covered) == sorted(DOMAINS), 'unsupported_installation')
     for service, entry in active.items():
         binds = {m['target']: m['source'].removeprefix('./') for m in entry['mounts'] if m['type'] == 'bind'}
-        _need(binds == BINDS[service] and entry['restart'] in ('unless-stopped', 'no'), 'unsupported_installation')
+        _need(binds == BINDS.get(service, {}) and entry['restart'] in ('unless-stopped', 'no'),
+              'unsupported_installation')
+        if service in ephemeral:
+            _need(entry['mounts'] == [] and entry.get('tmpfs') == ['/sandbox/scripts', '/tmp']
+                  and storage[service].get('volumes') == [], 'unsupported_installation')
     return _hash(raw)
 
 
@@ -960,7 +988,9 @@ class StandaloneBackup:
                 containers={s: _identity(c) for s, c in containers.items()},
                 start_times={s: c['State']['StartedAt'] for s, c in containers.items()},
                 restart_counts={s: c['RestartCount'] for s, c in containers.items()}, stopped_container_ids=[])
-            for service in ('app', 'postgres', 'clickhouse'):
+            for service in ('app', 'code-executor', 'postgres', 'clickhouse'):
+                if service not in containers:
+                    continue
                 identity = _identity(containers[service])
                 observed = _json(self.installation, self.b['context'], 'inspect', identity['Id'])[0]
                 _need(_identity(observed) == identity and observed['RestartCount'] == counts[identity['Id']]
@@ -1083,7 +1113,9 @@ class StandaloneBackup:
             _need(all(c['State']['Running'] or c['Id'] in doc.get('stopped_container_ids', [])
                       for c in containers.values()), 'restore_child_ambiguous')
             ledger.checkpoint('abort_quiescence')
-            for service in ('postgres', 'clickhouse', 'app'):
+            for service in ('postgres', 'clickhouse', 'code-executor', 'app'):
+                if service not in doc['containers']:
+                    continue
                 cid = doc['containers'][service]['Id']
                 container = _json(self.installation, self.b['context'], 'inspect', cid)[0]
                 _need(_identity(container) == doc['containers'][service])

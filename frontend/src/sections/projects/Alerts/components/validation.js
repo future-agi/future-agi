@@ -28,7 +28,7 @@ export const AlertConfigValidationSchema = z
     threshold_type: z.enum(
       ["static", "percentage_change", "anomaly_detection"],
       {
-        required_error: "Select an alert type",
+        error: "Select an alert type",
       },
     ),
     auto_threshold_time_window: z.union([z.string(), z.number()]).optional(),
@@ -43,8 +43,10 @@ export const AlertConfigValidationSchema = z
           : Number(val),
       z
         .number({
-          message: "Critical value is required",
-          invalid_type_error: "Critical value must be a number",
+          error: (iss) =>
+            iss.input === undefined
+              ? "Critical value is required"
+              : "Critical value must be a number",
         })
         .optional(),
     ),
@@ -55,15 +57,17 @@ export const AlertConfigValidationSchema = z
           : Number(val),
       z
         .number({
-          required_error: "Warning value is required",
-          invalid_type_error: "Warning value must be a number",
+          error: (iss) =>
+            iss.input === undefined
+              ? "Warning value is required"
+              : "Warning value must be a number",
         })
         .optional(),
     ),
     notification: z
       .object({
         method: z.enum(["email", "slack", "webhook"], {
-          required_error: "Select notification method",
+          error: "Select notification method",
         }),
         emails: z
           .array(z.string().email("Invalid email address"))

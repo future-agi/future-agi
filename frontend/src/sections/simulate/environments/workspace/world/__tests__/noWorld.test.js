@@ -29,6 +29,23 @@ describe("hasNoWorld", () => {
     expect(hasNoWorld({ ...env, buildStatus: "failed" })).toBe(false);
   });
 
+  it("is false when the world lives in the contract: its schema or a tool the world answers", () => {
+    const env = { detailReady: true, buildStatus: "ready", worldTables: [] };
+    expect(hasNoWorld({ ...env, dataSchema: { threads: {} } })).toBe(false);
+    expect(
+      hasNoWorld({
+        ...env,
+        toolStatus: [{ tool: "github_pr", status: "simulated" }],
+      }),
+    ).toBe(false);
+    expect(
+      hasNoWorld({
+        ...env,
+        toolStatus: [{ tool: "send", status: "in_process" }],
+      }),
+    ).toBe(true);
+  });
+
   it("is false for a ready environment with a seeded table", () => {
     expect(
       hasNoWorld({

@@ -20,13 +20,32 @@ const amendScenariosPath = (id) =>
 
 export const listHarnessJobs = async () => (await axios.get(jobsPath())).data;
 
-// `crypto.randomUUID` is not available in every browser/webview context.  This
-// key is only used to make a create request idempotent; failing to construct it
-// must never prevent the request from leaving the browser.
+// `crypto.randomUUID` is not available in every browser/webview context (browsers
+// offer it only in secure contexts, so not on a self-hosted install served over
+// plain HTTP). Without it a version 4 UUID is made from `crypto.getRandomValues`,
+// which every context has. This key makes a create request idempotent and names a
+// fit's progress; failing to construct it must never prevent the request from
+// leaving the browser.
 export const harnessIdempotencyKey = () => {
-  const randomUUID = globalThis.crypto?.randomUUID;
+  const cryptoApi = globalThis.crypto;
+  const randomUUID = cryptoApi?.randomUUID;
   if (typeof randomUUID === "function") {
-    return randomUUID.call(globalThis.crypto);
+    return randomUUID.call(cryptoApi);
+  }
+  if (typeof cryptoApi?.getRandomValues === "function") {
+    const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"));
+    return [
+      hex.slice(0, 4),
+      hex.slice(4, 6),
+      hex.slice(6, 8),
+      hex.slice(8, 10),
+      hex.slice(10, 16),
+    ]
+      .map((part) => part.join(""))
+      .join("-");
   }
   return `harness-${Date.now().toString(36)}-${Math.random()
     .toString(36)
@@ -65,7 +84,9 @@ export const getHarnessJob = async (id, { eventsAfter } = {}) =>
   (
     await axios.get(
       jobPath(id),
-      eventsAfter ? { params: { events_after: eventsAfter } } : {},
+      eventsAfter !== undefined
+        ? { params: { events_after: eventsAfter } }
+        : {},
     )
   ).data;
 // The contract marks this endpoint runtimeRequestValidation: true against

@@ -10,9 +10,10 @@ Entry points converge on the same state:
                    that arrived before they got here.
 
     OAuth callback The customer chose "Continue with Google" instead of the
-                   form. The onboarding token rides the OAuth state parameter
-                   there and back, and the callback calls process_signup with
-                   the identity Google returned.
+                   form. The onboarding token is kept on the server with the
+                   sign-in's OAuth state (saml2_auth.oauth_state), and the
+                   callback calls process_signup with the identity Google
+                   returned.
 
 Pub/Sub can deliver ENTITLEMENT_CREATION_REQUESTED before or after sign-up
 completes, so whichever runs second performs the entitlement approval.
@@ -37,10 +38,10 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.services.gcp_procurement import gcp_procurement
 from accounts.utils import (
-    generate_password,
     is_disposable_email_domain,
     process_post_registration,
 )
+from tfc.constants.email import normalize_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -56,8 +57,6 @@ ONBOARDING_CACHE_PREFIX = "gcp_onboard"
 # token only names an organization with no members, which process_signup
 # re-checks, so the longer window costs nothing.
 ONBOARDING_TTL_SECONDS = 60 * 60
-
-OAUTH_STATE_PREFIX = "gcp_onboarding:"
 
 try:
     from ee.usage.models.usage import BillingMethodChoices, OrganizationSubscription
@@ -120,6 +119,31 @@ def token_audiences() -> list[str]:
     return [c for c in candidates if not (c in seen or seen.add(c))]
 
 
+class MarketplaceTokenError(ValueError):
+    """Marketplace token verification failure with a fixed non-secret cause code."""
+
+    def __init__(self, message: str, *, cause: str):
+        super().__init__(message)
+        self.cause = cause
+
+
+def _classify_verify_token_cause(exc: Exception) -> str:
+    """Map google-auth/PyJWT verification errors to a fixed non-secret cause code."""
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    if any(k in name for k in ("transport", "request", "connection", "timeout")):
+        return "cert_fetch"
+    if "audience" in text or "aud" in text:
+        return "audience"
+    if "expired" in text or "too early" in text or "clock" in text:
+        return "clock"
+    if "signature" in text:
+        return "signature"
+    if any(k in text for k in ("segment", "malformed", "decode", "padding", "header")):
+        return "malformed"
+    return type(exc).__name__
+
+
 def verify_marketplace_token(token: str) -> tuple[str, str, str]:
     """Verify the x-gcp-marketplace-token JWT and return its identifiers.
 
@@ -143,9 +167,10 @@ def verify_marketplace_token(token: str) -> tuple[str, str, str]:
 
     accepted = token_audiences()
     if not accepted:
-        raise ValueError(
+        raise MarketplaceTokenError(
             "No accepted audience: set GCP_MARKETPLACE_TOKEN_AUDIENCES, or "
-            "BASE_URL and APP_URL so it can be derived."
+            "BASE_URL and APP_URL so it can be derived.",
+            cause="no_audience",
         )
 
     # The list goes to the library, not a check here: audience=None is skipped
@@ -158,20 +183,25 @@ def verify_marketplace_token(token: str) -> tuple[str, str, str]:
             audience=accepted,
             certs_url=GCP_ISSUER,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause
         # aud is the likeliest misconfiguration and the library only says the
         # token is bad. Name what arrived, so one failure gives the answer.
-        raise ValueError(
-            f"{exc} (token aud={_unverified_audience(token)!r}, accepted={accepted})"
+        raise MarketplaceTokenError(
+            f"{exc} (token aud={_unverified_audience(token)!r}, accepted={accepted})",
+            cause=_classify_verify_token_cause(exc),
         ) from exc
 
     # verify_token checks signature, exp and aud. Issuer is not among them.
     if payload.get("iss") != GCP_ISSUER:
-        raise ValueError("Unexpected issuer on marketplace token")
+        raise MarketplaceTokenError(
+            "Unexpected issuer on marketplace token", cause="issuer"
+        )
 
     account_id = payload.get("sub")
     if not account_id:
-        raise ValueError("Marketplace token carries no subject")
+        raise MarketplaceTokenError(
+            "Marketplace token carries no subject", cause="subject"
+        )
 
     user_identity = (payload.get("google") or {}).get("user_identity") or ""
 
@@ -296,25 +326,29 @@ def discard_onboarding_token(token: str) -> None:
     cache.delete(f"{ONBOARDING_CACHE_PREFIX}:{token}")
 
 
-def encode_oauth_state(onboarding_token: str) -> str:
-    """Wrap an onboarding token for the OAuth state parameter.
+def onboarding_open(token: str) -> bool:
+    """Whether a sign-up with this onboarding token can still finish.
 
-    "Continue with Google" leaves our origin, so a query param on the register
-    page does not survive the round trip. state is the only field Google hands
-    back untouched.
+    False once the token has expired or been used, or once the organization
+    has a member: process_signup then refuses every new user, and the
+    Marketplace link sends the customer to the login page instead.
     """
-    return f"{OAUTH_STATE_PREFIX}{onboarding_token}"
-
-
-def read_oauth_state(state: str | None) -> str | None:
-    """Return the onboarding token an OAuth state carries, or None.
-
-    The prefix is what distinguishes a marketplace sign-up from every other
-    OAuth login, which sends no state at all.
-    """
-    if not state or not state.startswith(OAUTH_STATE_PREFIX):
-        return None
-    return state[len(OAUTH_STATE_PREFIX) :] or None
+    try:
+        session = read_onboarding_token(token)
+    except ValueError:
+        return False
+    gcp_account = (
+        GCPMarketplaceAccount.objects.filter(
+            procurement_account_id=session["procurement_account_id"]
+        )
+        .select_related("organization")
+        .first()
+    )
+    return bool(
+        gcp_account
+        and gcp_account.organization
+        and not gcp_account.organization.members.exists()
+    )
 
 
 def _approve_signup(gcp_account: GCPMarketplaceAccount) -> None:
@@ -363,11 +397,12 @@ def reconcile_unapproved_accounts() -> dict:
                 "gcp_marketplace_signup_approval_recovered",
                 account_id=gcp_account.procurement_account_id,
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
             counts["failed"] += 1
-            logger.exception(
+            logger.warning(
                 "gcp_marketplace_signup_approval_retry_failed",
                 account_id=gcp_account.procurement_account_id,
+                error_type=type(exc).__name__,
             )
     return counts
 
@@ -438,10 +473,11 @@ def _sync_pending_entitlements_from_google(gcp_account: GCPMarketplaceAccount) -
                 continue
             if sync_entitlement(gcp_procurement.bare_id(remote.get("name", ""))):
                 synced += 1
-    except Exception:
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
+        logger.warning(
             "gcp_marketplace_entitlement_listing_failed",
             account_id=gcp_account.procurement_account_id,
+            error_type=type(exc).__name__,
         )
         return synced
 
@@ -480,10 +516,11 @@ def approve_pending_entitlements(gcp_account: GCPMarketplaceAccount) -> int:
                 continue
             gcp_procurement.approve_entitlement(entitlement.entitlement_id)
             approved += 1
-        except Exception:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - verifier raises many types; classified by cause  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning(
                 "gcp_marketplace_pending_entitlement_approve_failed",
                 entitlement_id=entitlement.entitlement_id,
+                error_type=type(exc).__name__,
             )
 
     return approved
@@ -501,7 +538,7 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
     # check below misses case variants and two users differ only in casing.
     email = (email or "").strip().lower()
 
-    if is_disposable_email_domain(email.split("@")[-1]):
+    if is_disposable_email_domain(normalize_email_domain(email.rsplit("@", 1)[-1])):
         raise ValueError("Disposable email addresses are not accepted")
 
     gcp_account = GCPMarketplaceAccount.objects.filter(
@@ -525,14 +562,17 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
         raise ValueError("An account with this email already exists")
 
     with transaction.atomic():
-        generated_password = generate_password()
+        # No usable password until the owner sets one through the link in
+        # the welcome email.
         user = User.objects.create_user(
             email=email,
             name=full_name,
-            password=generated_password,
+            password=None,
             organization=gcp_account.organization,
             organization_role=OrganizationRoles.OWNER,
         )
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
         organization = gcp_account.organization
         # Without this row get_org_membership returns None and RBAC denies the
         # owner everything. The FK on User alone is not enough.
@@ -549,7 +589,7 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
         organization.display_name = full_name or organization.display_name
         organization.save(update_fields=["name", "display_name"])
 
-    process_post_registration(user.id, generated_password)
+    process_post_registration(user.id)
     _finish_signup(gcp_account, onboarding_token)
 
     return user

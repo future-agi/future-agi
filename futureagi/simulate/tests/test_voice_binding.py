@@ -130,6 +130,167 @@ def test_edit_preserves_omission_and_honors_clear(auth_client, agent, version, m
     assert resolve(agent) == Refused(Reason.TARGET)
 
 
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_a_destination_edit_that_forks_moves_the_agent_in_the_list(
+    auth_client, agent, version, method
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    fresh(auth_client, agent)
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+    values = {"provider": "vapi", "assistant_id": "assistant-b", "api_key": "k-two"}
+    if method == "put":
+        response = edit(auth_client, agent, source_version_id=str(version.pk), **values)
+    else:
+        response = auth_client.patch(
+            f"/simulate/api/agent-definition-operations/{agent.pk}/",
+            values,
+            format="json",
+        )
+    assert response.status_code == 200
+    assert AgentDefinition.no_workspace_objects.get(pk=agent.pk).updated_at > long_ago
+
+
+def test_a_livekit_destination_edit_without_a_provider_moves_the_agent_in_the_list(
+    auth_client,
+):
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from django.utils import timezone
+
+    from simulate.tests.test_harness_agent_versions import _preflight
+
+    response = auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": "Bridge list agent",
+            "agent_type": "voice",
+            "commit_message": "Initial version",
+            "provider": "livekit_bridge",
+            "description": "Greet callers.",
+            "livekit_agent_name": "dispatch",
+            "livekit_url": "wss://room.example",
+            "livekit_api_key": "initial-example-key",
+            "livekit_api_secret": "initial-example-secret",
+        },
+        format="json",
+    )
+    assert response.status_code == 201
+    agent = AgentDefinition.objects.get(pk=response.json()["agent"]["id"])
+    with patch(NUDGE):
+        assert _preflight(agent.latest_version).status == "passed"
+    first = agent.active_version.pk
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+
+    # No provider in the request: only the destination changes, so the edit
+    # forks a new version without saving the agent row itself.
+    response = edit(
+        auth_client,
+        agent,
+        livekit_agent_name="dispatch",
+        livekit_url="wss://second.example",
+        livekit_api_key="next-example-key",
+        livekit_api_secret="next-example-secret",
+    )
+    assert response.status_code == 200
+    agent.refresh_from_db()
+    assert agent.active_version.pk != first
+    assert agent.updated_at > long_ago
+
+
+def _bridge_agent(auth_client):
+    from unittest.mock import patch
+
+    from simulate.tests.test_harness_agent_versions import _preflight
+
+    response = auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": "Bridge in-place agent",
+            "agent_type": "voice",
+            "commit_message": "Initial version",
+            "provider": "livekit_bridge",
+            "description": "Greet callers.",
+            "livekit_agent_name": "dispatch",
+            "livekit_url": "wss://room.example",
+            "livekit_api_key": "initial-example-key",
+            "livekit_api_secret": "initial-example-secret",
+        },
+        format="json",
+    )
+    assert response.status_code == 201
+    agent = AgentDefinition.objects.get(pk=response.json()["agent"]["id"])
+    with patch(NUDGE):
+        assert _preflight(agent.latest_version).status == "passed"
+    return agent
+
+
+def _a_long_time_ago(agent):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    long_ago = timezone.now() - timedelta(days=30)
+    AgentDefinition.no_workspace_objects.filter(pk=agent.pk).update(updated_at=long_ago)
+    return long_ago
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"livekit_max_concurrency": 9},
+        {"livekit_config_json": {"room": "lobby"}},
+        {"livekit_api_key": "rotated-example-key"},
+    ],
+)
+def test_a_partial_in_place_livekit_edit_moves_the_agent_in_the_list(
+    auth_client, values
+):
+    agent = _bridge_agent(auth_client)
+    first = agent.active_version.pk
+    long_ago = _a_long_time_ago(agent)
+
+    # The destination is unchanged, so the edit rewrites the version's provider
+    # row in place and no field of the agent row itself changes.
+    response = edit(auth_client, agent, **values)
+    assert response.status_code == 200
+    agent.refresh_from_db()
+    assert agent.active_version.pk == first
+    assert agent.updated_at > long_ago
+
+
+@pytest.mark.parametrize(
+    "values", [{"vapi_public_key": "public-example-key"}, {"vapi_public_key": None}]
+)
+def test_a_partial_in_place_vapi_public_key_edit_moves_the_agent_in_the_list(
+    auth_client, agent, version, values
+):
+    fresh(auth_client, agent)
+    long_ago = _a_long_time_ago(agent)
+
+    response = edit(auth_client, agent, **values)
+    assert response.status_code == 200
+    agent.refresh_from_db()
+    assert agent.active_version == version
+    assert agent.updated_at > long_ago
+
+
+def test_an_edit_that_writes_nothing_leaves_the_agent_where_it_was(
+    auth_client, agent, version
+):
+    fresh(auth_client, agent)
+    long_ago = _a_long_time_ago(agent)
+
+    response = edit(auth_client, agent)
+    assert response.status_code == 200
+    assert AgentDefinition.no_workspace_objects.get(pk=agent.pk).updated_at == long_ago
+
+
 @pytest.mark.parametrize(
     ("method", "provider", "target"),
     [("put", "bland", "assistant-a"), ("patch", "vapi", "assistant-b")],
@@ -370,6 +531,7 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
             "agent_type": "voice",
             "commit_message": "Initial version",
             "provider": "livekit_bridge",
+            "description": "Greet callers.",
             "livekit_agent_name": "dispatch",
             "livekit_url": "wss://room.example",
             "livekit_api_key": "initial-example-key",
@@ -397,7 +559,7 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
     # and made production.
     changed = auth_client.post(
         f"/simulate/agent-definitions/{agent.pk}/versions/change/",
-        {"kind": "manual", "prompt": "Greet callers."},
+        {"kind": "manual", "prompt": "Greet callers by name."},
         format="json",
     )
     assert changed.status_code == 202, changed.content
@@ -576,11 +738,14 @@ def test_proven_unowned_row_and_unreadable_owned_row(agent, version):
     )
     result = resolve(agent, expected_provider="retell")
     assert isinstance(result, Bound) and result.source == "legacy"
-    ProviderCredentials.objects.create(
+    unreadable = ProviderCredentials.objects.create(
         agent_version=version,
         provider_type="retell",
-        api_key="enc::unreadable",
+        api_key="",
         assistant_id="retell-a",
+    )
+    ProviderCredentials.no_workspace_objects.filter(pk=unreadable.pk).update(
+        api_key="enc::unreadable"
     )
     assert resolve(agent, expected_provider="retell") == Refused(Reason.UNREADABLE)
 
@@ -1029,7 +1194,271 @@ def test_reentry_off_still_forks_a_destination_change(
     assert_marker(version, "vapi", "assistant-a")
 
 
+def test_reentry_off_refuses_a_changed_assistant_when_only_the_row_names_one(
+    auth_client, agent, version, settings
+):
+    # Neither the definition nor the snapshot names an assistant; only the stored
+    # row does. Pointing the save at another assistant must not keep that key.
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="old-assistant",
+        api_key="existing-customer-key",
+    )
+
+    moved = edit(auth_client, agent, provider="vapi", assistant_id="new-assistant")
+    assert moved.status_code == 400, moved.content
+    assert agent.versions.count() == 1
+    stored = ProviderCredentials.objects.get(agent_version=version)
+    assert stored.pk == row.pk
+    assert stored.assistant_id == "old-assistant"
+    assert stored.get_api_key() == "existing-customer-key"
+
+
+def test_reentry_off_keeps_a_same_assistant_save_when_only_the_row_names_one(
+    auth_client, agent, version, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="old-assistant",
+        api_key="existing-customer-key",
+    )
+
+    saved = edit(auth_client, agent, provider="vapi", assistant_id="old-assistant")
+    assert saved.status_code == 200, saved.content
+    stored = ProviderCredentials.objects.get(agent_version=version)
+    assert stored.get_api_key() == "existing-customer-key"
+
+
+def test_reentry_off_refuses_a_changed_assistant_when_only_a_retell_row_names_one(
+    auth_client, agent, version, settings
+):
+    # A Retell agent whose key was saved before versions: only that row names
+    # the assistant. A save naming another assistant must not keep the key.
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    AgentDefinition.objects.filter(pk=agent.pk).update(provider="retell")
+    agent.refresh_from_db()
+    version.configuration_snapshot["provider"] = "retell"
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_definition=agent,
+        provider_type="retell",
+        assistant_id="old-agent",
+        api_key="existing-customer-key",
+    )
+
+    moved = edit(auth_client, agent, provider="retell", assistant_id="new-agent")
+
+    assert moved.status_code == 400, moved.content
+    assert moved.json()["code"] == "credentials_need_reentry"
+    assert agent.versions.count() == 1
+    row.refresh_from_db()
+    assert (row.agent_version_id, row.assistant_id) == (None, "old-agent")
+    assert row.get_api_key() == "existing-customer-key"
+    version.refresh_from_db()
+    assert not version.configuration_snapshot.get("assistant_id")
+
+
+@pytest.mark.parametrize("credentials", ["omitted", "masked"])
+def test_reentry_off_version_copy_refuses_a_new_assistant_when_only_the_row_names_one(
+    auth_client, agent, version, settings, credentials
+):
+    # The same rule for a new version: a copy that names another assistant needs
+    # the key typed again, whether it resends the mask or omits the key.
+    from agentcc.services.credential_manager import mask_key
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    version.configuration_snapshot["provider"] = "vapi"
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="old-assistant",
+        api_key="existing-customer-key",
+    )
+    values = {"commit_message": "New assistant", "assistant_id": "new-assistant"}
+    if credentials == "masked":
+        values["api_key"] = mask_key("existing-customer-key")
+
+    response = create_version(auth_client, agent, **values)
+
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "credentials_need_reentry"
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == version.pk
+    stored = ProviderCredentials.objects.get(agent_version__agent_definition=agent)
+    assert stored.pk == row.pk
+    assert stored.assistant_id == "old-assistant"
+    assert stored.get_api_key() == "existing-customer-key"
+
+
+@pytest.mark.parametrize(
+    ("provider", "stored_as"),
+    [("vapi", "vapi"), ("bland", "vapi"), ("retell", "retell")],
+)
+def test_reentry_off_keeps_a_key_only_where_its_row_and_snapshot_agree(
+    auth_client, agent, version, settings, provider, stored_as
+):
+    # The snapshot and the stored row name different assistants. Neither one
+    # alone shows where the key belongs, so a save naming either needs it again.
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    AgentDefinition.objects.filter(pk=agent.pk).update(
+        provider=provider, assistant_id="snapshot-assistant"
+    )
+    agent.refresh_from_db()
+    version.configuration_snapshot.update(
+        provider=provider, assistant_id="snapshot-assistant"
+    )
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type=stored_as,
+        assistant_id="row-assistant",
+        api_key="existing-customer-key",
+    )
+
+    for target in ("snapshot-assistant", "row-assistant"):
+        saved = edit(auth_client, agent, provider=provider, assistant_id=target)
+        assert saved.status_code == 400, (target, saved.content)
+        assert saved.json()["code"] == "credentials_need_reentry"
+        assert agent.versions.count() == 1
+        stored = ProviderCredentials.objects.get(agent_version=version)
+        assert stored.pk == row.pk
+        assert stored.assistant_id == "row-assistant"
+        assert stored.get_api_key() == "existing-customer-key"
+        version.refresh_from_db()
+        assert version.configuration_snapshot["assistant_id"] == "snapshot-assistant"
+
+
+@pytest.mark.parametrize("provider", ["vapi", "bland"])
+@pytest.mark.parametrize("blank", ["", None])
+def test_reentry_off_keeps_a_stored_key_with_its_assistant_after_a_blank_save(
+    auth_client, agent, version, settings, provider, blank
+):
+    # Clearing the assistant counts as a destination change, so the stored key
+    # stays with its assistant.
+    from agentcc.services.credential_manager import mask_key
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    AgentDefinition.objects.filter(pk=agent.pk).update(
+        provider=provider, assistant_id="assistant-a"
+    )
+    agent.refresh_from_db()
+    version.configuration_snapshot.update(provider=provider, assistant_id="assistant-a")
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="assistant-a",
+        api_key="existing-customer-key",
+    )
+
+    cleared = edit(auth_client, agent, assistant_id=blank)
+    renamed = edit(
+        auth_client,
+        agent,
+        assistant_id="assistant-b",
+        api_key=mask_key("existing-customer-key"),
+    )
+
+    for response in (cleared, renamed):
+        assert response.status_code == 400, response.content
+        assert response.json()["code"] == "credentials_need_reentry"
+    assert agent.versions.count() == 1
+    stored = ProviderCredentials.objects.get(agent_version=version)
+    assert stored.pk == row.pk
+    assert stored.assistant_id == "assistant-a"
+    assert stored.get_api_key() == "existing-customer-key"
+    version.refresh_from_db()
+    assert version.configuration_snapshot["assistant_id"] == "assistant-a"
+    agent.refresh_from_db()
+    assert agent.assistant_id == "assistant-a"
+
+
+@pytest.mark.parametrize("blank", ["", None])
+def test_reentry_off_version_copy_keeps_a_stored_key_with_its_assistant(
+    auth_client, agent, version, settings, blank
+):
+    # The same rule for a new version: a copy that clears the assistant and
+    # resends the mask needs the key typed again.
+    from agentcc.services.credential_manager import mask_key
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    AgentDefinition.objects.filter(pk=agent.pk).update(
+        provider="vapi", assistant_id="assistant-a"
+    )
+    agent.refresh_from_db()
+    version.configuration_snapshot.update(provider="vapi", assistant_id="assistant-a")
+    version.save(update_fields=["configuration_snapshot"])
+    row = ProviderCredentials.objects.create(
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="assistant-a",
+        api_key="existing-customer-key",
+    )
+
+    response = create_version(
+        auth_client,
+        agent,
+        commit_message="Cleared assistant",
+        assistant_id=blank,
+        api_key=mask_key("existing-customer-key"),
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "credentials_need_reentry"
+    assert agent.versions.count() == 1
+    assert agent.active_version.pk == version.pk
+    stored = ProviderCredentials.objects.get(agent_version__agent_definition=agent)
+    assert stored.pk == row.pk
+    assert stored.assistant_id == "assistant-a"
+    assert stored.get_api_key() == "existing-customer-key"
+    version.refresh_from_db()
+    assert version.configuration_snapshot["assistant_id"] == "assistant-a"
+    agent.refresh_from_db()
+    assert agent.assistant_id == "assistant-a"
+
+
 OPERATIONS = "/simulate/api/agent-definition-operations/{}/"
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+def test_unchanged_assistant_edit_leaves_older_version_credentials_in_place(
+    auth_client, agent, version, settings, method
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = ProviderCredentials.objects.create(
+        agent_definition=agent,
+        agent_version=version,
+        provider_type="vapi",
+        assistant_id="older-assistant",
+        api_key="older-example-key",
+    )
+    original_revision = row.updated_at
+    agent.assistant_id = "current-assistant"
+    agent.save(update_fields=["assistant_id"])
+    current = agent.create_version("Current settings", "Next version", status="active")
+    url = (
+        f"/simulate/agent-definitions/{agent.pk}/edit/"
+        if method == "put"
+        else OPERATIONS.format(agent.pk)
+    )
+    response = getattr(auth_client, method)(
+        url, {"assistant_id": agent.assistant_id}, format="json"
+    )
+
+    assert response.status_code == 200
+    assert agent.active_version == current
+    current.refresh_from_db()
+    assert current.configuration_snapshot["assistant_id"] == "current-assistant"
+    assert not ProviderCredentials.objects.filter(agent_version=current).exists()
+    row.refresh_from_db()
+    assert (row.agent_definition_id, row.agent_version_id) == (agent.pk, version.pk)
+    assert row.assistant_id == "older-assistant"
+    assert row.updated_at == original_revision
 
 
 @pytest.mark.parametrize("enforced", [True, False])
@@ -1242,9 +1671,9 @@ def test_reentry_off_livekit_save_keeps_server_and_dispatch_name(
     response = getattr(auth_client, method)(url, values, format="json")
 
     assert response.status_code == 200, response.content
+    assert_livekit_row(row, "rotated-example-key")
     assert agent.versions.count() == 1
     assert ProviderCredentials.objects.filter(agent_version=version).count() == 1
-    assert_livekit_row(row, "rotated-example-key")
     version.refresh_from_db()
     assert MARKER not in version.configuration_snapshot
 

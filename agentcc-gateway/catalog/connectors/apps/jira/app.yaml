@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "jira"
+version: "1.0.0"
+name: "Jira"
+description: "Search JQL issues, create and transition Jira tickets, manage sprints, and post comments via."
+vendor:
+  name: "Jira"
+  domains:
+    - "atlassian.net"
+    - "atlassian.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "issue-tracking"
+  - "project-management"
+tags:
+  - "engineering"
+  - "issue-tracking"
+  - "project-management"
+docsUrl: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

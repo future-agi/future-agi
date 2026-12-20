@@ -3,7 +3,9 @@
 import copy
 import hashlib
 import json
+import os
 import runpy
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -759,3 +761,147 @@ class ContractTests(unittest.TestCase):
             (root / 'new_resource.py').touch()
             with self.assertRaisesRegex(ValueError, 'new_resource.py'):
                 checker['check_changes'](root)
+
+
+class BuildSkillPairTests(unittest.TestCase):
+    def test_traceai_packs_sequentially_in_dependency_order_and_exports_pnpm(self):
+        script_src = (HERE / 'build-skill-pair.sh').read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            product, sdk, traceai = base / 'product', base / 'sdk', base / 'traceai'
+            dist = base / 'dist'
+            fake_bin = base / 'bin'
+            fake_bin.mkdir()
+            state_dir = base / 'state'
+            state_dir.mkdir()
+            github_output = base / 'github_output'
+            github_output.write_text('')
+
+            product_sha = commit(product, {
+                'e2e/stack/build-skill-pair.sh': script_src,
+                'e2e/stack/check-skill-contract.py': b'print("{}")\n',
+                'e2e/stack/verify-skill-packages.py': b'import sys\nassert "--require-sums" in sys.argv\n',
+            })
+            (product / 'e2e/stack/build-skill-pair.sh').chmod(0o755)
+            sdk_sha = commit(sdk, {
+                'python/pyproject.toml': b'[project]\nname = "futureagi"\n',
+                'typescript/futureagi/pnpm-lock.yaml': b"lockfileVersion: '9.0'\n",
+            })
+            trace_sha = commit(traceai, {
+                'python/pyproject.toml': b'[project]\nname = "fi-instrumentation-otel"\n',
+                'typescript/pnpm-lock.yaml': b"lockfileVersion: '9.0'\n",
+                'typescript/packages/fi-semantic-conventions/package.json': b'{"name":"@traceai/fi-semantic-conventions"}\n',
+                'typescript/packages/fi-core/package.json': b'{"name":"@traceai/fi-core"}\n',
+            })
+
+            def write_exe(path: Path, body: str) -> None:
+                path.write_text(body)
+                path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+            write_exe(fake_bin / 'uv', """#!/usr/bin/env bash
+set -euo pipefail
+out=""
+src=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out-dir) out="$2"; shift 2 ;;
+    --python) shift 2 ;;
+    build|--wheel) shift ;;
+    *) src="$1"; shift ;;
+  esac
+done
+if [[ "$src" == */sdk/python ]]; then
+  printf 'sdk-wheel' > "$out/futureagi-0.8.1-py3-none-any.whl"
+else
+  printf 'trace-wheel' > "$out/fi_instrumentation_otel-1.5.2-py3-none-any.whl"
+fi
+""")
+
+            write_exe(fake_bin / 'npm', f"""#!/usr/bin/env bash
+set -euo pipefail
+cmd="${{1:-}}"
+shift || true
+if [[ "$cmd" == "install" ]]; then
+  prefix=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --prefix) prefix="$2"; shift 2 ;;
+      --cache) shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  mkdir -p "$prefix/node_modules/.bin"
+  cat > "$prefix/node_modules/.bin/pnpm" <<'PNPM_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state_dir="{state_dir}"
+dir=""
+out=""
+action=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dir) dir="$2"; shift 2 ;;
+    --pack-destination) out="$2"; shift 2 ;;
+    pack) action="pack"; shift ;;
+    *) shift ;;
+  esac
+done
+if [[ "$action" == "pack" ]]; then
+  case "$dir" in
+    packages/fi-semantic-conventions)
+      : > "$state_dir/semconv.packing"
+      sleep 0.2
+      rm -f "$state_dir/semconv.packing"
+      : > "$state_dir/semconv.packed"
+      printf 'semconv' > "$out/traceai-fi-semantic-conventions-1.3.0.tgz"
+      ;;
+    packages/fi-core)
+      if [[ -e "$state_dir/semconv.packing" || ! -e "$state_dir/semconv.packed" ]]; then
+        echo "TS2307 simulated race: fi-core packed before fi-semantic-conventions finished" >&2
+        exit 1
+      fi
+      printf 'core' > "$out/traceai-fi-core-1.4.2.tgz"
+      ;;
+  esac
+fi
+PNPM_EOF
+  chmod +x "$prefix/node_modules/.bin/pnpm"
+elif [[ "$cmd" == "pack" ]]; then
+  pnpm_path="$(command -v pnpm || true)"
+  [[ "$pnpm_path" == */node_modules/.bin/pnpm ]] || {{
+    echo "pinned pnpm not first on PATH during npm pack: $pnpm_path" >&2
+    exit 1
+  }}
+  out=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --pack-destination) out="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  printf 'sdk-ts' > "$out/future-agi-sdk-0.3.1.tgz"
+fi
+""")
+
+            env = {
+                **os.environ,
+                'PATH': f'{fake_bin}:{os.environ["PATH"]}',
+                'GITHUB_SHA': product_sha,
+                'GITHUB_OUTPUT': str(github_output),
+                'SKILL_REFS': json.dumps({
+                    'sdk': {'branch': 'dev', 'commit': sdk_sha},
+                    'traceai': {'branch': 'dev', 'commit': trace_sha},
+                }),
+            }
+            result = subprocess.run(
+                [str(product / 'e2e/stack/build-skill-pair.sh'), str(sdk), str(traceai), str(dist)],
+                cwd=product,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+            pair = json.loads((dist / 'pair.json').read_text())
+            self.assertEqual(set(pair['artifacts']), {'sdk_python', 'traceai_python', 'sdk_ts', 'traceai_ts', 'semconv_ts'})
+            self.assertIn('pair_sha256=', github_output.read_text())

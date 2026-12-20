@@ -57,14 +57,14 @@ class TestPostRegistrationFlow:
 
         from accounts.utils import process_post_registration
 
-        process_post_registration("user-123", "password123", organization_id="org-123")
+        process_post_registration("user-123", organization_id="org-123")
         mock_intent.assert_called_once_with(
             organization_id="org-123", defaults={"user_id": "user-123"}
         )
 
         mock_start_activity.assert_called_once_with(
             "run_post_registration_activity",
-            args=("user-123", "password123"),
+            args=("user-123", None),
             kwargs={"organization_id": "org-123"},
             queue="default",
             task_id="post-registration-org-123",
@@ -231,7 +231,21 @@ class TestDatabaseConnectionHandling:
             executor.shutdown(wait=True)
 
 
+@pytest.fixture
+def open_db_connection(db):
+    """Ensure pytest-django's shared test DB connection stays open."""
+    from django.db import connection
+
+    connection.ensure_connection()
+    yield connection
+    assert not connection.closed_in_transaction
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
+        assert cursor.fetchone() == (1,)
+
+
 @pytest.mark.django_db
+@pytest.mark.usefixtures("open_db_connection")
 class TestActivityErrorHandling:
     """Integration tests for error handling in activities."""
 
@@ -245,7 +259,7 @@ class TestActivityErrorHandling:
         mock_run.side_effect = Exception("Email service error")
 
         with pytest.raises(Exception, match="Email service error"):
-            run_post_registration_activity("user-123", "pass123")
+            run_post_registration_activity._original_func("user-123")
 
     @patch("model_hub.views.utils.hugginface.process_huggingface_dataset")
     def test_huggingface_activity_handles_errors(self, mock_process):
@@ -257,7 +271,7 @@ class TestActivityErrorHandling:
         mock_process.side_effect = ValueError("Invalid dataset")
 
         with pytest.raises(ValueError, match="Invalid dataset"):
-            process_huggingface_dataset_activity(
+            process_huggingface_dataset_activity._original_func(
                 "ds-123", "bad/dataset", None, "train", "org-456", 0, [], {}
             )
 

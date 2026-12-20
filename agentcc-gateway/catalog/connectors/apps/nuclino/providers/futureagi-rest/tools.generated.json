@@ -1,0 +1,570 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.nuclino.com",
+    "sha256": "27d9061373162394632803e8c0edd1c3a0d5050a4c42464e4b6f6be9d307c869"
+  },
+  "tools": [
+    {
+      "name": "list_nuclino_items",
+      "title": "List Nuclino nuclino items",
+      "description": "Retrieve a paginated list of nuclino items from Nuclino.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuclino items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuclino_item",
+      "title": "Get Nuclino nuclino item",
+      "description": "Fetch full details for one Nuclino nuclino item by nuclino_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/items/{nuclino_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nuclino_item_id": {
+            "type": "string",
+            "description": "Nuclino nuclino item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "nuclino_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nuclino_item",
+      "title": "Create Nuclino nuclino item",
+      "description": "Create a new nuclino item record in Nuclino.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "workspace_id",
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nuclino_item",
+      "title": "Update Nuclino nuclino item",
+      "description": "Update fields on an existing Nuclino nuclino item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/items/{nuclino_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nuclino_item_id": {
+            "type": "string",
+            "description": "Nuclino nuclino item identifier"
+          },
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "nuclino_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nuclino_item",
+      "title": "Delete Nuclino nuclino item",
+      "description": "Permanently delete a nuclino item from Nuclino.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/items/{nuclino_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nuclino_item_id": {
+            "type": "string",
+            "description": "Nuclino nuclino item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "nuclino_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nuclino_workspaces",
+      "title": "List Nuclino nuclino workspaces",
+      "description": "Retrieve a paginated list of nuclino workspaces from Nuclino.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuclino workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuclino_workspace",
+      "title": "Get Nuclino nuclino workspace",
+      "description": "Fetch full details for one Nuclino nuclino workspace by nuclino_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/workspaces/{nuclino_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nuclino_workspace_id": {
+            "type": "string",
+            "description": "Nuclino nuclino workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "nuclino_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nuclino_workspaces",
+      "title": "Search Nuclino nuclino workspaces",
+      "description": "Search and filter Nuclino nuclino workspaces by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/workspaces/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nuclino workspaces"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nuclino_files",
+      "title": "List Nuclino nuclino files",
+      "description": "Retrieve a paginated list of nuclino files from Nuclino.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuclino files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuclino_file",
+      "title": "Get Nuclino nuclino file",
+      "description": "Fetch full details for one Nuclino nuclino file by nuclino_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/files/{nuclino_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nuclino_file_id": {
+            "type": "string",
+            "description": "Nuclino nuclino file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "nuclino_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nuclino_file",
+      "title": "Create Nuclino nuclino file",
+      "description": "Create a new nuclino file record in Nuclino.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Parent item UUID"
+          },
+          "filename": {
+            "type": "string",
+            "description": "File name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "item_id",
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nuclino_teams",
+      "title": "List Nuclino nuclino teams",
+      "description": "Retrieve a paginated list of nuclino teams from Nuclino.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuclino teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuclino_team",
+      "title": "Get Nuclino nuclino team",
+      "description": "Fetch full details for one Nuclino nuclino team by nuclino_team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/teams/{nuclino_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nuclino_team_id": {
+            "type": "string",
+            "description": "Nuclino nuclino team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "nuclino_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nuclino_teams",
+      "title": "Search Nuclino nuclino teams",
+      "description": "Search and filter Nuclino nuclino teams by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/teams/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nuclino teams"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nuclino_items",
+      "title": "Search Nuclino workspace items",
+      "description": "Perform instant full-text search across Nuclino items and collections.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          },
+          "search": {
+            "type": "string",
+            "description": "Search query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "workspace_id",
+          "search"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_item_fields",
+      "title": "Update Nuclino item fields",
+      "description": "Set structured custom field values on a Nuclino wiki item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v0/items/{item_id}/fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Item UUID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Field key-value map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuclino.com",
+        "required": [
+          "item_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

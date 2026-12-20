@@ -3,6 +3,7 @@ a client cannot send the design or build state the platform writes, and a job re
 only the stored archives written for it."""
 
 import copy
+import hashlib
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -60,7 +61,21 @@ from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
-READ = {**copy.deepcopy(CONTRACT), "reading_inputs": {"commit": "a" * 40}}
+# A version-1 record, as the sandbox's reading writes it beside the contract.
+READ = {
+    **copy.deepcopy(CONTRACT),
+    "reading_inputs": {
+        "version": 1,
+        "source": {
+            "kind": "github",
+            "repository": "acme/agent",
+            "commit_sha": "a" * 40,
+        },
+        "subfolder": "",
+        "evals_sha256": hashlib.sha256(b"[]").hexdigest(),
+        "generic_harness_v1": True,
+    },
+}
 AUTHORING = "simulate.services.agent_reading_sandbox.require_harness_authoring"
 CLOSE_CONNECTIONS = "simulate.tasks.harness_agent_versions.close_old_connections"
 ACTIVITY_INFO = "tfc.logging.temporal.context.try_activity_info"

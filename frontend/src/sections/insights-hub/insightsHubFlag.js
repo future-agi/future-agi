@@ -6,8 +6,11 @@ import { organizationFlagsPending } from "src/utils/PostHog/organizationFlags";
 // the project tab bar's link-out. Same pattern as skills/runtime/skillTracesFlag.js.
 //
 // The flag is OFF unless one of these turns it on:
-//   1. the build sets VITE_INSIGHTS_HUB=on (or true/1). Self-hosted installs
-//      and the E2E stack use this, because PostHog is not initialised there;
+//   1. the container environment (window.__FUTURE_AGI_CONFIG__.VITE_INSIGHTS_HUB,
+//      written by frontend/docker-entrypoint.sh) or build sets
+//      VITE_INSIGHTS_HUB=on (or true/1). A non-empty runtime value overrides
+//      the build setting. Self-hosted installs and the E2E stack use this,
+//      because PostHog is not initialised there;
 //   2. the PostHog feature flag `insightsHub` is on. On the hosted app it can
 //      be turned on for one organization at a time through the `organization`
 //      group that utils/PostHog/posthog.js sets at sign-in.
@@ -30,10 +33,18 @@ const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
 const listeners = new Set();
 
-function buildSetting() {
+function configuredSetting() {
   try {
-    const value = import.meta.env.VITE_INSIGHTS_HUB;
-    return ON_VALUES.has(String(value ?? "").trim().toLowerCase());
+    const runtime =
+      typeof window !== "undefined" ? window.__FUTURE_AGI_CONFIG__ : undefined;
+    const runtimeValue = String(runtime?.VITE_INSIGHTS_HUB ?? "").trim();
+    const value =
+      runtimeValue !== "" ? runtimeValue : import.meta.env.VITE_INSIGHTS_HUB;
+    return ON_VALUES.has(
+      String(value ?? "")
+        .trim()
+        .toLowerCase(),
+    );
   } catch {
     return false;
   }
@@ -58,7 +69,7 @@ function hasOrganizationGroup() {
 /** Synchronous read, for helpers that are not hooks. */
 export function isInsightsHubEnabled() {
   if (override !== null) return override;
-  if (buildSetting()) return true;
+  if (configuredSetting()) return true;
   try {
     return Boolean(
       posthogLoaded() && posthog.isFeatureEnabled(INSIGHTS_HUB_FLAG),
@@ -70,7 +81,7 @@ export function isInsightsHubEnabled() {
 
 // Off is final unless PostHog is running and may still turn the flag on.
 function answerIsFinal() {
-  return override !== null || buildSetting() || !posthogLoaded();
+  return override !== null || configuredSetting() || !posthogLoaded();
 }
 
 /** Test and preview seam. `null` restores the real setting. */
@@ -128,7 +139,9 @@ export function useInsightsHubFlag() {
     let unsubscribe;
     try {
       subscribing = true;
-      unsubscribe = posthogLoaded() ? posthog.onFeatureFlags(onFlags) : undefined;
+      unsubscribe = posthogLoaded()
+        ? posthog.onFeatureFlags(onFlags)
+        : undefined;
     } catch {
       unsubscribe = undefined;
     } finally {

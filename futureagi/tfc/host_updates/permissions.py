@@ -14,8 +14,8 @@ from accounts.authentication import APIKeyAuthentication, decode_token
 from accounts.models import User
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.waitlist.gate import enforce_waitlist_gate
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.middleware.workspace_context import set_workspace_context
 from tfc.utils.install_setup import current_setup
@@ -67,11 +67,14 @@ class HostUpdateAuthentication(APIKeyAuthentication):
             GET=request.GET if scope is not None else {},
             auth_scope=scope,
         )
-        request.organization = self._resolve_organization(selection, user)
+        organization = self._resolve_organization(selection, user)
+        # Do not publish analytics attribution scope until active organization
+        # membership is verified in CanReadHostUpdateStatus.
+        request.organization = organization
+        # This override skips the parent's hook; the real request carries the route.
+        enforce_waitlist_gate(request, organization)
         request.workspace = None
-        set_workspace_context(
-            workspace=None, organization=request.organization, user=user
-        )
+        set_workspace_context(workspace=None, organization=organization, user=user)
 
 
 class CanReadHostUpdateStatus(BasePermission):
@@ -134,9 +137,14 @@ class CanReadHostUpdateStatus(BasePermission):
         ).first()
         if membership is None:
             return False
-        if membership.level is not None:
-            return membership.level in (Level.ADMIN, Level.OWNER)
-        return membership.role in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
+        # Read as every organization-scope check reads it, so a legacy
+        # ("workspace_admin", 8) row is not Admin here either.
+        if membership.level_or_legacy not in (Level.ADMIN, Level.OWNER):
+            return False
+        APIKeyAuthentication._bind_request_scope(
+            request, organization=organization, workspace=None
+        )
+        return True
 
 
 def supported_installation():

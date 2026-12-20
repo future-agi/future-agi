@@ -602,14 +602,32 @@ class RunnerStateStore:
             self._write(directory, "state.json", new)
             return new
 
-    def record_check_success(self, policy: AutomationPolicy, now: datetime, target: TargetIdentity) -> RunnerState:
+    def record_check_success(
+        self,
+        policy: AutomationPolicy,
+        now: datetime,
+        target: TargetIdentity,
+        *,
+        scheduled_from: Optional[datetime] = None,
+    ) -> RunnerState:
         """Only a caller-verified check advances freshness; never clear failure latches."""
         with self._lock("state.lock") as directory:
             old = self.read_state()
-            _require(old.last_attempt_at is not None and old.last_attempt_at <= utc(now))
-            new = replace(old, generation=_increment(old.generation), last_successful_check_at=utc(now),
-                          next_check_at=successful_check_deadline(policy, now, self.selection_hash),
-                          retry_count=0, retry_not_before=None, cached_candidate_identity=target)
+            now_utc = utc(now)
+            _require(old.last_attempt_at is not None and old.last_attempt_at <= now_utc)
+            anchor = now_utc if scheduled_from is None else utc(scheduled_from)
+            _require(anchor <= now_utc)
+            new = replace(
+                old,
+                generation=_increment(old.generation),
+                last_successful_check_at=now_utc,
+                next_check_at=successful_check_deadline(
+                    policy, anchor, self.selection_hash
+                ),
+                retry_count=0,
+                retry_not_before=None,
+                cached_candidate_identity=target,
+            )
             self._write(directory, "state.json", new)
             return new
 

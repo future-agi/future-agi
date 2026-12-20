@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   Alert,
   Box,
-  ButtonBase,
   Checkbox,
   FormControlLabel,
   FormHelperText,
@@ -26,21 +25,19 @@ import {
   useDraftAllPending,
 } from "src/api/simulate-environments/evidenceImports";
 import { MONO_FONT } from "../workspace/contract/contract.constants";
-import { focusRing } from "../buildDrawer/drawerStyles";
 import { EVIDENCE_COPY, errorText } from "./evidence.constants";
 import PanelFooter from "./PanelFooter";
 import {
-  GOALS,
   MAX_IMPORT_CASES,
   SETTINGS_COPY,
   STARTING_DATA,
   batchCount,
   draftCount,
 } from "./importCopy";
-import type { GoalOption } from "./importCopy";
 import type {
   DatasetPicks,
-  DraftGoal,
+  ErrorFeedPicks,
+  FailingCasePicks,
   ObserveKind,
   ObservePicks,
   SourcePanelEnv,
@@ -50,6 +47,7 @@ import type {
 
 type DraftSettingsProps = {
   env: SourcePanelEnv;
+  allowProductionScenarios?: boolean;
   onCreated: (importId: string) => void;
   // To the pick step, in the drawer, with the picks kept.
   onBack: () => void;
@@ -57,11 +55,16 @@ type DraftSettingsProps = {
   footer: HTMLElement | null;
 } & (
   | { kind: ObserveKind; picks: ObservePicks }
+  | { kind: "error_feed"; picks: ErrorFeedPicks }
+  | { kind: "failing_case"; picks: FailingCasePicks }
   | { kind: "dataset"; picks: DatasetPicks }
   | { kind: "transcript"; picks: TranscriptPicks }
 );
 
 const SHOWN_IDS = 6;
+const VARIATION_COUNTS = [1, 2, 3, 4, 5] as const;
+const ERROR_FEED_REPRODUCE_TRIALS = 3;
+const FAILING_CASE_REPRODUCE_TRIALS = 1;
 const SUITE_CHARS = simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax;
 const MAX_TAGS = simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsMax;
 const TAG_CHARS = simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax;
@@ -72,14 +75,29 @@ const splitTags = (text: string) =>
     .map((tag) => tag.trim())
     .filter(Boolean);
 
+const shortId = (id: string) => (id.length > 16 ? id.slice(0, 8) : id);
+
 // Draft settings: the step every Add scenarios panel ends in. It says what was
-// picked, what to draft and where the drafts go, and what drafting costs,
-// before anything is created. Its environment is the drawer's: never asked.
+// picked, where the drafts go, and what drafting (plus any reproduce check)
+// costs before anything is created. Its environment is the drawer's: never asked.
 export default function DraftSettings(props: DraftSettingsProps) {
-  const { env, kind, picks, onCreated, footer } = props;
+  const {
+    env,
+    kind,
+    picks,
+    onCreated,
+    footer,
+    allowProductionScenarios = true,
+  } = props;
   const isDataset = props.kind === "dataset";
-  const [goal, setGoal] = useState<DraftGoal>("reproduce");
+  const isErrorFeed = props.kind === "error_feed";
+  const isFailingCase = props.kind === "failing_case";
+  const supportsReproduce = isErrorFeed || isFailingCase;
+
   const [startingData, setStartingData] = useState<StartingData>("synthetic");
+  const [editingStarting, setEditingStarting] = useState(false);
+  const [variationsPerCase, setVariationsPerCase] = useState<number>(3);
+  const [reproduce, setReproduce] = useState<boolean>(supportsReproduce);
   const [suite, setSuite] = useState("");
   const [tags, setTags] = useState("");
   // Dataset rows: the person says they come from production, per import.
@@ -89,10 +107,16 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const create = useCreateEvidenceImport();
   const draft = useDraftAllPending(env.id);
 
-  // A dataset row is a request, not a recording: one scenario each, no goal.
-  const goalOption = isDataset ? null : GOALS.find((one) => one.id === goal)!;
-  const drafts = draftCount(picks.count, isDataset ? null : goal);
+  const effectiveVariations = isFailingCase ? variationsPerCase : 1;
+  const drafts = draftCount(picks.count, null, effectiveVariations);
   const batches = batchCount(drafts);
+  const trialsPerDraft = isErrorFeed
+    ? ERROR_FEED_REPRODUCE_TRIALS
+    : isFailingCase
+      ? FAILING_CASE_REPRODUCE_TRIALS
+      : 0;
+  const totalReproduceTrials = reproduce ? drafts * trialsPerDraft : 0;
+
   const tagList = splitTags(tags);
   const tagsInvalid =
     tagList.length > MAX_TAGS || tagList.some((tag) => tag.length > TAG_CHARS);
@@ -124,19 +148,34 @@ export default function DraftSettings(props: DraftSettingsProps) {
         ids: props.picks.rowIds,
         selectedAllRows: props.picks.selectedAllRows,
         roles: props.picks.roles,
-        production,
+        production: allowProductionScenarios ? production : false,
       };
     else if (props.kind === "transcript")
       body = {
         ...settings,
-        goal,
+        goal: "reproduce",
         transcripts: props.picks.transcripts,
-        production: props.picks.production,
+        production: allowProductionScenarios ? props.picks.production : false,
+      };
+    else if (props.kind === "error_feed")
+      body = {
+        ...settings,
+        projectId: props.picks.projectId,
+        picks: props.picks.picks,
+        reproduce,
+      };
+    else if (props.kind === "failing_case")
+      body = {
+        ...settings,
+        runId: props.picks.runId,
+        scenarioKeys: props.picks.scenarioKeys,
+        variationsPerCase,
+        reproduce,
       };
     else
       body = {
         ...settings,
-        goal,
+        goal: "reproduce",
         projectId: props.picks.projectId,
         ids: props.picks.selection ? undefined : props.picks.ids,
         selection: props.picks.selection,
@@ -152,6 +191,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
   };
 
   const busy = create.isPending || draft.isPending;
+  const locked = busy || Boolean(createdId);
   // A failed start keeps the import; the server's reason goes under that line.
   const failure = draft.isError
     ? [
@@ -166,31 +206,105 @@ export default function DraftSettings(props: DraftSettingsProps) {
     <Stack sx={{ minHeight: 0 }}>
       <Stack spacing={2} sx={{ px: 2, py: 2 }}>
         {/* Once created, a new selection would be a second import: Retry only. */}
-        <Selection {...props} locked={busy || Boolean(createdId)} />
-        {goalOption ? (
-          <GoalCards value={goal} onChange={setGoal} disabled={busy} />
+        <Selection
+          {...props}
+          variationsPerCase={effectiveVariations}
+          locked={locked}
+        />
+
+        {isFailingCase ? (
+          <Box>
+            <Heading>{SETTINGS_COPY.variationsHeading}</Heading>
+            <TextField
+              select
+              size="small"
+              label={SETTINGS_COPY.variationsHeading}
+              value={variationsPerCase}
+              disabled={locked}
+              onChange={(event) =>
+                setVariationsPerCase(Number(event.target.value))
+              }
+              helperText={SETTINGS_COPY.variationsHelp}
+              sx={{ minWidth: 220 }}
+            >
+              {VARIATION_COUNTS.map((n) => (
+                <MenuItem key={n} value={n}>
+                  {`${n} ${n === 1 ? "variation" : "variations"} per case`}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Box>
         ) : null}
-        <Box>
-          <Heading>{SETTINGS_COPY.startingHeading}</Heading>
-          <TextField
-            select
-            size="small"
-            fullWidth
-            label={SETTINGS_COPY.startingLabel}
-            value={startingData}
-            disabled={busy}
-            onChange={(event) =>
-              setStartingData(event.target.value as StartingData)
-            }
-            helperText={STARTING_DATA[startingData].detail}
-          >
-            {(Object.keys(STARTING_DATA) as StartingData[]).map((key) => (
-              <MenuItem key={key} value={key}>
-                {STARTING_DATA[key].label}
-              </MenuItem>
-            ))}
-          </TextField>
-        </Box>
+
+        {supportsReproduce ? (
+          <Box>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={reproduce}
+                  disabled={locked}
+                  onChange={(event) => setReproduce(event.target.checked)}
+                />
+              }
+              label={SETTINGS_COPY.reproduceLabel}
+            />
+            <FormHelperText sx={{ mt: 0 }}>
+              {reproduce
+                ? SETTINGS_COPY.reproduceHelp(
+                    trialsPerDraft,
+                    totalReproduceTrials,
+                  )
+                : SETTINGS_COPY.reproduceSkipped}
+            </FormHelperText>
+          </Box>
+        ) : null}
+
+        {/* B2: Starting data collapses to one line unless the user opens it. */}
+        {!isFailingCase ? (
+          <Box>
+            <Stack direction="row" alignItems="baseline" spacing={1}>
+              <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                {SETTINGS_COPY.startingSummary(
+                  STARTING_DATA[startingData].label,
+                )}
+              </Typography>
+              <Link
+                component="button"
+                type="button"
+                variant="body2"
+                disabled={locked}
+                onClick={() => setEditingStarting((open) => !open)}
+              >
+                {editingStarting
+                  ? SETTINGS_COPY.startingDone
+                  : SETTINGS_COPY.startingChange}
+              </Link>
+            </Stack>
+            {editingStarting ? (
+              <TextField
+                select
+                size="small"
+                fullWidth
+                label={SETTINGS_COPY.startingLabel}
+                value={startingData}
+                disabled={locked}
+                onChange={(event) =>
+                  setStartingData(event.target.value as StartingData)
+                }
+                helperText={STARTING_DATA[startingData].detail}
+                sx={{ mt: 1 }}
+              >
+                {(Object.keys(STARTING_DATA) as StartingData[]).map((key) => (
+                  <MenuItem key={key} value={key}>
+                    {STARTING_DATA[key].label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            ) : null}
+          </Box>
+        ) : null}
+
         <Box>
           <Heading>{SETTINGS_COPY.whereHeading}</Heading>
           <Typography sx={{ typography: "s1", color: "text.secondary", mb: 1 }}>
@@ -203,7 +317,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
               placeholder={SETTINGS_COPY.suitePlaceholder}
               helperText={SETTINGS_COPY.suiteHelp}
               value={suite}
-              disabled={busy}
+              disabled={locked}
               inputProps={{ maxLength: SUITE_CHARS }}
               onChange={(event) => setSuite(event.target.value)}
               sx={{ flex: 1 }}
@@ -215,7 +329,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
               helperText={SETTINGS_COPY.tagsHelp}
               error={tagsInvalid}
               value={tags}
-              disabled={busy}
+              disabled={locked}
               onChange={(event) => setTags(event.target.value)}
               sx={{ flex: 1 }}
             />
@@ -226,15 +340,17 @@ export default function DraftSettings(props: DraftSettingsProps) {
             <FormControlLabel
               control={
                 <Checkbox
-                  checked={production}
-                  disabled={busy || Boolean(createdId)}
+                  checked={allowProductionScenarios ? production : false}
+                  disabled={locked || !allowProductionScenarios}
                   onChange={(event) => setProduction(event.target.checked)}
                 />
               }
               label={EVIDENCE_COPY.production}
             />
             <FormHelperText sx={{ mt: 0 }}>
-              {EVIDENCE_COPY.productionHelp}
+              {allowProductionScenarios
+                ? EVIDENCE_COPY.productionHelp
+                : SETTINGS_COPY.productionDisabledHelp}
             </FormHelperText>
           </Box>
         ) : null}
@@ -273,9 +389,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
           onClick={submit}
           startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
         >
-          {createdId
-            ? SETTINGS_COPY.retry
-            : SETTINGS_COPY.create(drafts, goalOption)}
+          {createdId ? SETTINGS_COPY.retry : SETTINGS_COPY.create(drafts)}
         </LoadingButton>
       </PanelFooter>
     </Stack>
@@ -293,14 +407,32 @@ function Heading({ children }: { children: string }) {
 }
 
 // What was picked, with a way back to the picks.
-function Selection(props: DraftSettingsProps & { locked: boolean }) {
-  const { kind, picks, onBack, locked } = props;
+function Selection(
+  props: DraftSettingsProps & { locked: boolean; variationsPerCase: number },
+) {
+  const { kind, picks, onBack, locked, variationsPerCase } = props;
   let ids: string[] = [];
   let scope: string | null = null;
-  // A dataset row's id means nothing to a person: its count and dataset say it.
-  if (props.kind === "transcript") ids = props.picks.names;
-  else if (props.kind !== "dataset") {
-    ids = props.picks.ids ?? [];
+  let label: string | undefined;
+  if (props.kind === "dataset") {
+    label = props.picks.datasetName;
+  } else if (props.kind === "transcript") {
+    ids = props.picks.names;
+  } else if (props.kind === "error_feed") {
+    ids = props.picks.issueIds;
+    scope = SETTINGS_COPY.errorFeedScope(
+      props.picks.projectName,
+      props.picks.issueIds.length,
+    );
+  } else if (props.kind === "failing_case") {
+    label = `Run #${props.picks.runNumber}`;
+    ids = props.picks.scenarioNames;
+    scope = SETTINGS_COPY.failingScope(
+      props.picks.runNumber,
+      variationsPerCase,
+    );
+  } else {
+    ids = (props.picks.ids ?? []).map(shortId);
     scope = SETTINGS_COPY.observeScope({
       projectName: props.picks.projectName,
       kind,
@@ -323,11 +455,7 @@ function Selection(props: DraftSettingsProps & { locked: boolean }) {
         <Typography
           sx={{ typography: "s1", fontWeight: "fontWeightSemiBold", flex: 1 }}
         >
-          {SETTINGS_COPY.selection(
-            kind,
-            picks.count,
-            props.kind === "dataset" ? props.picks.datasetName : undefined,
-          )}
+          {SETTINGS_COPY.selection(kind, picks.count, label)}
         </Typography>
         <Link
           component="button"
@@ -343,10 +471,10 @@ function Selection(props: DraftSettingsProps & { locked: boolean }) {
         <Typography
           sx={{
             typography: "s3",
-            fontFamily: MONO_FONT,
+            fontFamily: props.kind === "failing_case" ? undefined : MONO_FONT,
             color: "text.secondary",
             mt: 0.25,
-            wordBreak: "break-all",
+            wordBreak: "break-word",
           }}
         >
           {ids.slice(0, SHOWN_IDS).join(", ")}
@@ -358,68 +486,6 @@ function Selection(props: DraftSettingsProps & { locked: boolean }) {
           {scope}
         </Typography>
       ) : null}
-    </Box>
-  );
-}
-
-function GoalCards({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: DraftGoal;
-  onChange: (goal: DraftGoal) => void;
-  disabled: boolean;
-}) {
-  return (
-    <Box>
-      <Heading>{SETTINGS_COPY.goalHeading}</Heading>
-      <Stack
-        spacing={0.75}
-        role="radiogroup"
-        aria-label={SETTINGS_COPY.goalHeading}
-      >
-        {GOALS.map((goal: GoalOption) => {
-          const off = Boolean(goal.later) || disabled;
-          const checked = value === goal.id;
-          return (
-            <ButtonBase
-              key={goal.id}
-              role="radio"
-              aria-checked={checked}
-              aria-disabled={off}
-              aria-label={goal.label}
-              disabled={off}
-              onClick={() => onChange(goal.id as DraftGoal)}
-              sx={{
-                display: "block",
-                textAlign: "left",
-                border: "1px solid",
-                borderColor: checked ? "text.primary" : "divider",
-                borderRadius: 1,
-                px: 1.5,
-                py: 1,
-                opacity: goal.later ? 0.5 : 1,
-                "&.Mui-focusVisible": focusRing,
-              }}
-            >
-              <Typography
-                sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}
-              >
-                {goal.label}
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {SETTINGS_COPY.keepsMakes(goal)}
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                {goal.later
-                  ? SETTINGS_COPY.comesLater
-                  : SETTINGS_COPY.needs(goal)}
-              </Typography>
-            </ButtonBase>
-          );
-        })}
-      </Stack>
     </Box>
   );
 }

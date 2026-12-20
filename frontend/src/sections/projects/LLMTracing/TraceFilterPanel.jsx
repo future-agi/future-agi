@@ -5,6 +5,7 @@
  *   - Basic tab: dashboard-style property picker + checkbox value picker
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   Checkbox,
   Radio,
@@ -69,6 +70,7 @@ import {
   getPickerOptionValue,
   getPickerValueIdentity,
   normalizePickerValues,
+  readsRemoteFilterValues,
   usesFreeTextValue,
 } from "./filterValuePickerUtils";
 import { ID_ONLY_FIELDS } from "./idFields";
@@ -78,7 +80,13 @@ import {
   getQueryReadMessage,
 } from "src/utils/queryReadState";
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
-import { OBSERVE_SKILL_COPY, SKILL_COL_TYPE } from "./skillFilters";
+import {
+  OBSERVE_SKILL_COPY,
+  SKILL_COL_TYPE,
+  isSkillFileValue,
+  isUuid,
+  skillPickerBounds,
+} from "./skillFilters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { useRuntimeFilterValues } from "src/api/skills/runtime";
 import {
@@ -146,10 +154,23 @@ const filterValueAdapterMetricName = (source, propertyId, metricType) => {
   );
 };
 
-const filterValueTransportSource = (source, metricType) =>
-  source === "sessions" && metricType === "custom_attribute"
-    ? "traces"
-    : source;
+// eslint-disable-next-line react-refresh/only-export-components
+export const filterValueTransportSource = (source, metricType, registryId) => {
+  if (
+    (source === "sessions" || source === "users") &&
+    typeof registryId === "string" &&
+    registryId.startsWith("system_attribute:traces:")
+  ) {
+    return "traces";
+  }
+  if (
+    (source === "sessions" || source === "users") &&
+    metricType === "custom_attribute"
+  ) {
+    return "traces";
+  }
+  return source;
+};
 
 const defaultPropertyNamespace = (tab, source) => {
   if (tab === "voiceCalls") return "voice_calls";
@@ -205,6 +226,8 @@ const BASE_TRACE_FILTER_FIELDS = [
   },
   { value: "service_name", label: "Service Name", type: "string" },
   { value: "provider", label: "Provider", type: "string" },
+  { value: "environment", label: "Environment", type: "string" },
+  { value: "release", label: "Release", type: "string" },
   { value: "tag", label: "Tag", type: "string" },
 ];
 
@@ -331,6 +354,13 @@ export const getSkillFilterFields = (tab) => {
       ]),
     }),
     skillField("skill.digest", { operators: ["in"] }),
+    // The files one skill's published versions hold, as the server lists
+    // them; the picker asks for a Skill row first.
+    skillField("skill.file", {
+      operators: ["in"],
+      runtimeValues: "skill.file",
+      allowCustomValue: false,
+    }),
     ...(tab === "spans"
       ? [
           skillField("skill.in_scope", {
@@ -371,6 +401,20 @@ export const skillValueOptions = (data, field) => {
           label: entry.skillName ? `${entry.skillName} ${label}` : label,
         };
       }
+      if (field === "skill.file") {
+        // The value is "<version id>:<ordinal>"; the published path is only
+        // ever its label.
+        if (!isSkillFileValue(entry.value)) return null;
+        const path = entry.label ?? entry.value;
+        return {
+          value: entry.value,
+          label: OBSERVE_SKILL_COPY.fileOption(
+            entry.skillName,
+            entry.version,
+            path,
+          ),
+        };
+      }
       const value = entry.value ?? null;
       if (value === null || value === undefined) return null;
       return { value, label: entry.label ?? String(value) };
@@ -378,26 +422,79 @@ export const skillValueOptions = (data, field) => {
     .filter(Boolean);
 };
 
+// ISO `{from, to}` bounds, as observeRange returns them.
+const isoInstant = PropTypes.string.isRequired;
+const isoRangeShape = PropTypes.shape({ from: isoInstant, to: isoInstant });
+
 /**
  * Renders nothing; reads endpoint 5 for one Skills field while its picker is
  * open, and reports picker options to `onChange`. Mounted only for `SKILL`
  * fields, so no other picker depends on the Skills API.
+ *
+ * `range` is the `{from, to}` of the list being filtered. With it, values
+ * come from that range, cut to what the read accepts (skillPickerBounds), so
+ * a past range lists what was loaded then; the cut is worked out once, when
+ * the picker opens. Without it (panels outside Observe) the read keeps its
+ * default window. File read lists one skill's files, so it reads nothing
+ * until `skillId` is set.
  */
-function SkillValueOptionsProbe({ projectId, field, search, onChange }) {
+function SkillValueOptionsProbe({
+  projectId,
+  field,
+  search,
+  skillId,
+  range,
+  onChange,
+}) {
+  const filesOfOneSkill = field === "skill.file";
+  const rangeStart = range?.from;
+  const rangeEnd = range?.to;
+  // undefined: no range was given. null: none of the range has happened yet.
+  const bounds = useMemo(() => {
+    if (!rangeStart || !rangeEnd) return undefined;
+    return skillPickerBounds({ from: rangeStart, to: rangeEnd });
+  }, [rangeStart, rangeEnd]);
+  const rangeNotStarted = bounds === null;
   const query = useRuntimeFilterValues({
     projectId,
     field,
     q: search || undefined,
+    ...(bounds ? { from: bounds.from, to: bounds.to } : {}),
+    ...(filesOfOneSkill ? { skillId: skillId || undefined } : {}),
+    enabled: !rangeNotStarted && (!filesOfOneSkill || Boolean(skillId)),
   });
   const failed = query.isError;
   const pending = query.isPending && query.fetchStatus !== "idle";
+  const rangeClipped = Boolean(bounds?.clipped);
   const options = useMemo(
     () => (query.data ? skillValueOptions(query.data, field) : []),
     [query.data, field],
   );
+  // Retry in the picker re-reads this query. The callback handed up never
+  // changes, so the report below is not sent again on every render.
+  const latestRefetch = useRef(query.refetch);
   useEffect(() => {
-    onChange({ options, loading: pending, error: failed });
-  }, [options, pending, failed, onChange]);
+    latestRefetch.current = query.refetch;
+  }, [query.refetch]);
+  const retry = useCallback(() => latestRefetch.current?.(), []);
+  useEffect(() => {
+    onChange({
+      options,
+      loading: pending,
+      error: failed,
+      rangeClipped,
+      rangeNotStarted,
+      retry,
+    });
+  }, [
+    options,
+    pending,
+    failed,
+    rangeClipped,
+    rangeNotStarted,
+    retry,
+    onChange,
+  ]);
   useEffect(() => () => onChange(null), [onChange]);
   return null;
 }
@@ -406,7 +503,25 @@ SkillValueOptionsProbe.propTypes = {
   projectId: PropTypes.string,
   field: PropTypes.string.isRequired,
   search: PropTypes.string,
+  skillId: PropTypes.string,
+  range: isoRangeShape,
   onChange: PropTypes.func.isRequired,
+};
+
+/**
+ * The skill the panel's Skill rows select, when they select exactly one, or
+ * null. File read lists the published files of that one skill.
+ */
+export const selectedSkillId = (rows = []) => {
+  const chosen = new Set();
+  for (const row of rows || []) {
+    const includes = row?.operator === "in" || row?.operator === "equals";
+    if (row?.field === "skill.id" && includes) {
+      const values = Array.isArray(row.value) ? row.value : [row.value];
+      values.filter(isUuid).forEach((id) => chosen.add(id));
+    }
+  }
+  return chosen.size === 1 ? [...chosen][0] : null;
 };
 
 // Map a static trace field to a picker property. In spans view the root
@@ -467,6 +582,7 @@ export function mergeTraceFilterProperties({
   dynamicProperties = [],
   filterFields = [],
   skillTraces = false,
+  excludeFieldIds = [],
 }) {
   const effectivePropertyNamespace =
     propertyNamespace || defaultPropertyNamespace(tab, source);
@@ -547,6 +663,17 @@ export function mergeTraceFilterProperties({
         { suppliedRegistryId: field.registryId || field.property_id },
       );
     });
+  // A caller can leave out some of the panel's own static or Skills fields
+  // by id. Only those fields are dropped here; catalog properties are left
+  // as they are.
+  if (excludeFieldIds?.length) {
+    const excluded = new Set(excludeFieldIds);
+    return [
+      ...staticProps.filter((property) => !excluded.has(property.id)),
+      ...dynamicExtras,
+      ...fieldExtras,
+    ];
+  }
   return [...staticProps, ...dynamicExtras, ...fieldExtras];
 }
 
@@ -1279,6 +1406,349 @@ export function findTraceFilterProperty(properties, filter) {
   return matches[0];
 }
 
+// ---------------------------------------------------------------------------
+// Ask AI from the panel's own fields (`aiGrounding="schema"`)
+// ---------------------------------------------------------------------------
+// A screen whose fields are not trace properties asks the endpoint's one-step
+// build_filters mode with its own field list: no project and no value reads.
+// The server takes at most 256 choices and 256 choice labels for a field,
+// each label at most 512 characters (AIFilterSchemaFieldSerializer), and
+// matches an answer to a choice by its string form, so choices go as plain
+// values with their labels beside them.
+const AI_SCHEMA_CHOICE_LIMIT = 256;
+const AI_SCHEMA_LABEL_MAX_LENGTH = 512;
+
+// Types a row keeps as they are; any other is normalised, as a row picked in
+// the property list is (FilterRow).
+const PANEL_ROW_TYPES = new Set(["categorical", "thumbs", "text", "annotator"]);
+const rowTypeForProperty = (property) =>
+  PANEL_ROW_TYPES.has(property.type)
+    ? property.type
+    : normalizeFieldType(property.type, property.attributeTypes);
+
+const isAiSchemaScalar = (value) =>
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value));
+
+// The operators a row of the property offers: its type's, narrowed by its own
+// list and by the screen's operatorFilter.
+const schemaAiOperatorsFor = (property, operatorFilter) => {
+  const ops = getOperatorsForFilter(
+    {
+      field: property.id,
+      fieldType: rowTypeForProperty(property),
+      fieldCategory: property.category,
+      apiColType: property.apiColType,
+    },
+    property,
+  );
+  return operatorFilter ? ops.filter(operatorFilter) : ops;
+};
+
+// The property's choices as scalar values, at most AI_SCHEMA_CHOICE_LIMIT,
+// each with the label it is shown by when that reads differently. None for a
+// field that also takes typed values: the server would drop any value that
+// is not among them (the Tag field's choices are only the loaded tags).
+const schemaAiChoices = (property) => {
+  if (property.allowCustomValue === true || !Array.isArray(property.choices))
+    return null;
+  const choices = [];
+  const labels = {};
+  const seen = new Set();
+  for (const choice of property.choices) {
+    if (choices.length >= AI_SCHEMA_CHOICE_LIMIT) break;
+    const option =
+      choice !== null && typeof choice === "object" ? choice : null;
+    const value = option ? option.value : choice;
+    const key = String(value);
+    if (isAiSchemaScalar(value) && !seen.has(key)) {
+      seen.add(key);
+      choices.push(value);
+      const label = [option?.label, property.choiceLabels?.[key]].find(
+        (text) =>
+          typeof text === "string" &&
+          text.trim() !== "" &&
+          text !== key &&
+          text.length <= AI_SCHEMA_LABEL_MAX_LENGTH,
+      );
+      if (label) labels[key] = label;
+    }
+  }
+  if (!choices.length) return null;
+  return {
+    choices,
+    ...(Object.keys(labels).length ? { choice_labels: labels } : {}),
+  };
+};
+
+// The properties Ask AI may answer with, each with its schema entry. Left
+// out: raw attributes (as in smart grounding), a property whose text is kept
+// out of session replay (its value can quote private text), one that offers
+// no operator, and a fixed list with no choices loaded, whose value the
+// server could not check.
+const schemaAiEntries = (properties = [], operatorFilter) =>
+  properties.flatMap((property) => {
+    if (
+      !property?.id ||
+      property.category === "attribute" ||
+      property.blockReplay
+    )
+      return [];
+    const operators = schemaAiOperatorsFor(property, operatorFilter).map(
+      (op) => op.value,
+    );
+    if (!operators.length) return [];
+    const choices = schemaAiChoices(property);
+    if (property.allowCustomValue === false && !choices) return [];
+    return [
+      {
+        property,
+        field: {
+          field: property.id,
+          ...(property.registryId ? { property_id: property.registryId } : {}),
+          label: property.name,
+          category: property.category,
+          type:
+            normalizeFieldType(rowTypeForProperty(property)) === "number"
+              ? "number"
+              : "string",
+          operators,
+          ...(choices || {}),
+        },
+      },
+    ];
+  });
+
+/** The `schema` Ask AI sends with `aiGrounding="schema"`. */
+export const buildSchemaAiFilterSchema = (properties, operatorFilter) =>
+  schemaAiEntries(properties, operatorFilter).map((entry) => entry.field);
+
+const AI_EQUALS_OPERATORS = new Set(["is", "equals", "equal_to", "in"]);
+const AI_NOT_EQUALS_OPERATORS = new Set([
+  "is_not",
+  "not_equals",
+  "not_equal_to",
+  "not_in",
+]);
+
+// The operator among `allowed` that means what the answer's operator means.
+// The server says is / is_not (equal_to / not_equal_to for numbers); a row
+// says equals / not_equals for one value and in / not_in for a list. Null
+// when the property allows nothing that means it, so "not tagged X" is left
+// out rather than read as "tagged X".
+const panelOperatorForAi = (operator, allowed) => {
+  if (allowed.includes(operator)) return operator;
+  const same = AI_EQUALS_OPERATORS.has(operator)
+    ? ["equals", "in"]
+    : AI_NOT_EQUALS_OPERATORS.has(operator)
+      ? ["not_equals", "not_in"]
+      : [];
+  return same.find((op) => allowed.includes(op)) || null;
+};
+
+const isNumberText = (value) =>
+  String(value).trim() !== "" && isCompleteNumericValue(value);
+
+// A pick-several property that also takes typed values (a shared-panel
+// `enum` with `multiple` and allowCustomValue: true; see fieldSchema) keeps
+// its value list even with no choices loaded, whose "+ Specify" takes each
+// typed value, where a text box would take one. Tracing's own properties
+// never set `multiValue`, so their string rows keep the text box.
+const listsTypedValues = (property) =>
+  Boolean(property?.multiValue && property.allowCustomValue === true);
+
+// The answer's value as the property's row holds it, as `{ value, kept }`:
+// nothing for a no-value operator, two bounds for a range, text for a typed
+// box and for a number, date or boolean, and a list for a value picker (one
+// item when the row takes one value). A row that holds one value keeps the
+// answer's first; `kept` is that value when the answer had more. Null when
+// the answer has no value the row can hold.
+const schemaAiRowValue = (value, { property, rowType, opDef, source }) => {
+  if (NO_VALUE_OPS.has(opDef.value)) return { value: "" };
+  const values = (Array.isArray(value) ? value : [value]).filter(
+    isAiSchemaScalar,
+  );
+  const type = normalizeFieldType(rowType);
+  if (type === "number" && !values.every(isNumberText)) return null;
+  if (opDef.range)
+    return values.length === 2 ? { value: values.map(String) } : null;
+  if (!values.length) return null;
+  // A fixed list takes only its own values for an exact match.
+  if (
+    property.allowCustomValue === false &&
+    (AI_EQUALS_OPERATORS.has(opDef.value) ||
+      AI_NOT_EQUALS_OPERATORS.has(opDef.value))
+  ) {
+    const choices = new Set(
+      (schemaAiChoices(property)?.choices || []).map(String),
+    );
+    if (!values.every((item) => choices.has(String(item)))) return null;
+  }
+  const keepFirst = (rowValue) => ({
+    value: rowValue,
+    ...(values.length > 1 ? { kept: values[0] } : {}),
+  });
+  // As FilterRow: a typed box only for a property with no fixed choices that
+  // does not list typed values (listsTypedValues), whose row keeps the list.
+  const hasFixedChoices =
+    property.category !== "annotation" &&
+    Array.isArray(property.choices) &&
+    property.choices.length > 0;
+  if (
+    ["number", "date", "boolean"].includes(type) ||
+    (!hasFixedChoices &&
+      !listsTypedValues(property) &&
+      usesFreeTextValue(rowType, source))
+  )
+    return keepFirst(String(values[0]));
+  return property.singleValue || SINGLE_VALUE_OPS.has(opDef.value)
+    ? keepFirst([values[0]])
+    : { value: values };
+};
+
+// How the panel names a value of the property: its choice's label, else the
+// value itself.
+const schemaAiValueName = (property, value) => {
+  const key = String(value);
+  const option = (property.choices || []).find(
+    (choice) =>
+      choice !== null &&
+      typeof choice === "object" &&
+      String(choice.value) === key,
+  );
+  return (
+    [option?.label, property.choiceLabels?.[key]].find(
+      (text) => typeof text === "string" && text.trim() !== "",
+    ) || key
+  );
+};
+
+// One answer as a row of its property, `{ property, dropped }` when the
+// property cannot take it, or null when it names no property Ask AI was given.
+// A row cut to one value of several also carries the value it `kept`.
+const schemaAiRow = (answer, { properties, operatorFilter, source }) => {
+  const property = findTraceFilterProperty(properties, {
+    registryId: answer?.property_id,
+    field: answer?.field,
+  });
+  if (!property) return null;
+  const rowType = rowTypeForProperty(property);
+  const opDefs = schemaAiOperatorsFor(property, operatorFilter);
+  const operator = panelOperatorForAi(
+    answer.operator,
+    opDefs.map((op) => op.value),
+  );
+  if (!operator) return { property, dropped: "operator" };
+  const opDef = opDefs.find((op) => op.value === operator);
+  const rowValue = schemaAiRowValue(answer.value, {
+    property,
+    rowType,
+    opDef,
+    source,
+  });
+  if (rowValue === null) return { property, dropped: "value" };
+  return {
+    property,
+    row: {
+      field: property.id,
+      registryId: property.registryId,
+      fieldCategory: resolveFieldCategory(undefined, property),
+      fieldType: rowType,
+      apiColType: property.apiColType,
+      operator,
+      value: rowValue.value,
+    },
+    ...("kept" in rowValue ? { kept: rowValue.kept } : {}),
+  };
+};
+
+const AI_LEFT_OUT_WORDS = {
+  group: "it can't be combined with a filter already set",
+  operator: "it can't be filtered that way",
+  value: "it can't be filtered that way",
+};
+
+/**
+ * The rows after an Ask AI answer read with the panel's own fields. Each
+ * answer becomes a row of its property when the property takes its operator
+ * and value. A rowGroup holds one row: an answer's row takes the place of the
+ * row already in its group, and a later answer for the same group is left
+ * out. `rows` is null when no answer made a row; `dropped` lists the answers
+ * left out as { name, reason }, and an added row that keeps only the first of
+ * the answer's values as { name, reason: "single", kept } (that value's name).
+ */
+export function mergeSchemaAiAnswer({
+  answer,
+  rows = [],
+  properties = [],
+  schemaProperties = [],
+  operatorFilter,
+  source,
+}) {
+  const held = new Map();
+  const added = [];
+  const dropped = [];
+  (Array.isArray(answer) ? answer : []).forEach((item) => {
+    const result = schemaAiRow(item, {
+      properties: schemaProperties,
+      operatorFilter,
+      source,
+    });
+    if (!result) return;
+    const name = result.property.name || result.property.id;
+    if (!result.row) {
+      dropped.push({ name, reason: result.dropped });
+      return;
+    }
+    const group = result.property.rowGroup || null;
+    if (group) {
+      if (held.has(group)) {
+        dropped.push({ name, reason: "group" });
+        return;
+      }
+      held.set(group, result.row);
+    }
+    added.push({ row: result.row, group });
+    // The rest of the answer's values were left out; the panel says so.
+    if ("kept" in result)
+      dropped.push({
+        name,
+        reason: "single",
+        kept: schemaAiValueName(result.property, result.kept),
+      });
+  });
+  if (!added.length) return { rows: null, dropped };
+  const placed = new Set();
+  const merged = [];
+  rows.forEach((row) => {
+    const property = findTraceFilterProperty(properties, row);
+    const group = (property ? property.rowGroup : row.rowGroup) || null;
+    if (!group || !held.has(group)) {
+      merged.push(row);
+    } else if (!placed.has(group)) {
+      merged.push(held.get(group));
+      placed.add(group);
+    }
+  });
+  added.forEach(({ row, group }) => {
+    if (!group || !placed.has(group)) merged.push(row);
+  });
+  return { rows: merged, dropped };
+}
+
+// The words under the Ask AI box for the answers left out, one sentence each.
+export const schemaAiLeftOutNotice = (dropped = []) =>
+  [
+    ...new Set(
+      dropped.map(({ name, reason, kept }) =>
+        reason === "single"
+          ? `${name}: only ${kept} was added; filter one value at a time.`
+          : `${name} was not added: ${AI_LEFT_OUT_WORDS[reason]}.`,
+      ),
+    ),
+  ].join(" ");
+
 const queryPropertyIdentity = (property) =>
   `__field_identity__${
     property.registryId ||
@@ -1864,6 +2334,15 @@ export function mergeRetainedAttributeProperties(
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
 }
 
+const NON_ATTRIBUTE_CATALOG_CATEGORIES = new Set([
+  "system_metric",
+  "systemMetric",
+  "eval_metric",
+  "evalMetric",
+  "annotation_metric",
+  "annotationMetric",
+]);
+
 export function shouldUseLegacyAttributeSearchFallback({
   unifiedCatalogActive,
   open,
@@ -1872,19 +2351,23 @@ export function shouldUseLegacyAttributeSearchFallback({
   search,
   searchSettled,
   catalog,
+  category = "all",
 }) {
   // The current property catalog is authoritative when it returns a matching
   // definition. During rollout, however, the observed-key projection can be
   // healthy enough to return HTTP 200 while still missing a key that the
   // bounded legacy reader can discover from the live trace data. Restrict the
-  // compatibility read to a settled, terminal, empty search so ordinary
-  // browsing remains on the catalog and a genuine catalog error keeps its
-  // existing retry behavior.
+  // compatibility read to a settled, terminal catalog result with no
+  // attribute definitions, so ordinary browsing remains on the catalog and a
+  // genuine catalog error keeps its existing retry behavior. Matches in other
+  // categories do not suppress the read, and only All and Attributes, which
+  // list attributes, can start it.
   return Boolean(
     unifiedCatalogActive &&
       open &&
       hasScope &&
       (source === "traces" || source === "spans") &&
+      (category === "all" || category === "attribute") &&
       String(search || "").trim() &&
       searchSettled &&
       catalog?.isSuccess &&
@@ -1892,8 +2375,30 @@ export function shouldUseLegacyAttributeSearchFallback({
       !catalog?.isError &&
       !catalog?.cursorChainStopped &&
       !catalog?.hasNextPage &&
-      (catalog?.metrics || []).length === 0,
+      (catalog?.metrics || []).every((metric) =>
+        NON_ATTRIBUTE_CATALOG_CATEGORIES.has(metric?.category),
+      ),
   );
+}
+
+// Count the attributes recovered by the bounded legacy read. A terminal read
+// is counted from its loaded rows; a partial read can only use the server
+// total when that total covers the loaded rows and no local predicate has
+// removed some of them.
+function getLegacyAttributeFallbackCount({
+  attributes,
+  totalCount,
+  hasNextPage,
+  locallyFiltered = false,
+}) {
+  const loadedCount = new Set(
+    (attributes || [])
+      .filter((property) => property.category === "attribute")
+      .map((property) => property.id),
+  ).size;
+  if (!hasNextPage) return loadedCount;
+  if (locallyFiltered || !Number.isSafeInteger(totalCount)) return null;
+  return totalCount >= loadedCount ? totalCount : null;
 }
 
 export function shouldUseRetainedAttributePages({
@@ -1970,7 +2475,28 @@ export function PropertyPickerPaginationControl({
   );
 }
 
-function PropertyPicker({
+// Enter/Space on a focusable non-button control clicks it, as on a native
+// button, so keyboard and pointer share one handler. Keys from nested
+// controls (e.g. a deletable chip) are left to those controls.
+const clickOnActivationKey = (event) => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  event.currentTarget.click();
+};
+
+// A category sidebar entry's name: its label, then its property count once
+// the count is known ("Evals, 3 properties"), or the count's state while it
+// loads or when it is unavailable (`count` is null then).
+const categoryEntryName = (label, count, loading = false) => {
+  if (Number.isSafeInteger(count))
+    return `${label}, ${count} ${count === 1 ? "property" : "properties"}`;
+  if (count === null)
+    return `${label}, property count ${loading ? "loading" : "unavailable"}`;
+  return label;
+};
+
+export function PropertyPicker({
   anchorEl,
   open,
   onClose,
@@ -1995,6 +2521,10 @@ function PropertyPicker({
   catalogCategoryCountsExact = false,
   catalogQueryProvenance = null,
   propertyFilter,
+  // Optional `{ label, fromSearch }`: a property the user names by typing it
+  // into the search, for keys no list can hold. `fromSearch` turns the typed
+  // text into a property, or null when the text names none.
+  customProperty,
 }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -2139,7 +2669,13 @@ function PropertyPicker({
       : catalogProperties;
   }, [isSimulator, propertyFilter, searchedCatalog.metrics, source]);
   // Users and Sessions also read the trace catalog, but an empty result on
-  // those pickers must not trigger a legacy trace-attribute request.
+  // those pickers must not trigger a legacy trace-attribute request. The read
+  // starts when the search has no attribute definitions, even if other
+  // categories match, and only while All or Attributes is selected. Each view
+  // decides from the request it pages: Attributes from its scoped page, so
+  // unpaged non-attribute matches cannot hold the read back; All from the
+  // search-wide pages once exhausted, since a first-page count would start
+  // the read before the user has paged through the other matches.
   const legacyAttributeSearchFallbackRequested =
     (pickerSource === "traces" || pickerSource === "spans") &&
     shouldUseLegacyAttributeSearchFallback({
@@ -2149,7 +2685,8 @@ function PropertyPicker({
       source,
       search: debouncedCatalogSearch,
       searchSettled: catalogSearchSettled,
-      catalog: searchedCatalog,
+      catalog: category === "attribute" ? searchedCatalog : allSearchCatalog,
+      category,
     });
   const allSearchCatalogHasExactCounts = Boolean(
     allSearchCatalog.categoryCountsExact &&
@@ -2340,9 +2877,19 @@ function PropertyPicker({
       ),
     [exactAttributeProperties, legacyAttributeFallback.data],
   );
+  // With the unified catalog on, the retained hook is idle, so a pending
+  // fallback read must itself keep the attribute lists in a loading state.
+  const legacyAttributeFallbackPending = Boolean(
+    unifiedCatalogActive &&
+      legacyAttributeFallbackActive &&
+      !legacyAttributeFallbackOwnsInventory &&
+      (legacyAttributeFallback.isLoading || legacyAttributeFallback.isFetching),
+  );
   const effectiveAttributeLoading = legacyAttributeFallbackOwnsInventory
     ? legacyAttributeFallback.isLoading
-    : exactAttributeLoading;
+    : exactAttributeLoading ||
+      (legacyAttributeFallbackPending &&
+        ["all", "attribute"].includes(category));
   const effectiveAttributeReadState = legacyAttributeFallbackOwnsInventory
     ? legacyAttributeFallback.queryReadState
     : exactAttributeReadState;
@@ -2455,7 +3002,46 @@ function PropertyPicker({
     ],
   );
 
+  // The recovered rows belong to the search, not to the selected category.
+  // Once the read has run for this settled search, keep counting its cached
+  // result while System, Evals or Annotations is selected (the query is
+  // disabled there but still returns that result), so the totals do not
+  // drop back to the catalog's attribute count on category navigation.
+  const searchWideCatalogHasNoAttributes = Boolean(
+    (pickerSource === "traces" || pickerSource === "spans") &&
+      (source === "traces" || source === "spans") &&
+      debouncedCatalogSearch &&
+      catalogSearchSettled &&
+      allSearchCatalogHasExactCounts &&
+      allSearchCatalog.categoryCounts?.custom_attribute === 0,
+  );
+  const legacyAttributeFallbackCount =
+    unifiedCatalogActive &&
+    legacyAttributeFallback.isSuccess &&
+    (legacyAttributeFallbackOwnsInventory || searchWideCatalogHasNoAttributes)
+      ? getLegacyAttributeFallbackCount({
+          attributes: legacyAttributeFallback.data,
+          totalCount: legacyAttributeFallback.totalCount,
+          hasNextPage: legacyAttributeFallback.hasNextPage,
+          locallyFiltered: Boolean(propertyFilter),
+        })
+      : undefined;
   const counts = useMemo(() => {
+    // Catalog counts cannot include attributes that only the legacy read
+    // found, so count those rows in Attributes and in All.
+    const withLegacyAttributes = (c) => {
+      if (legacyAttributeFallbackCount === undefined) return c;
+      const catalogAttributeCount = c.attribute;
+      c.attribute = legacyAttributeFallbackCount;
+      c.all = [
+        c.all,
+        catalogAttributeCount,
+        legacyAttributeFallbackCount,
+      ].every(Number.isSafeInteger)
+        ? c.all - catalogAttributeCount + legacyAttributeFallbackCount
+        : null;
+      return c;
+    };
     // Dataset columns are a complete local inventory. Catalog totals (when
     // supplied) do not describe this picker's client-side text search.
     if (source === "dataset" && !unifiedCatalogActive && search.trim()) {
@@ -2513,18 +3099,18 @@ function PropertyPicker({
           ? c.system + c.eval + c.annotation + c.attribute
           : null;
       }
-      return c;
+      return withLegacyAttributes(c);
     }
     if (unifiedCatalogActive) {
       // A current-catalog page is only a window into the inventory, even
       // when its cursor is exhausted. Missing optional counts stay unknown.
-      return {
+      return withLegacyAttributes({
         all: null,
         system: null,
         eval: null,
         annotation: null,
         attribute: null,
-      };
+      });
     }
     const exactLookupOwnsAttributeInventory =
       (legacyAttributeFallbackOwnsInventory || enableExactAttributeLookup) &&
@@ -2552,6 +3138,7 @@ function PropertyPicker({
     effectiveCatalogCategoryCountsExact,
     enableExactAttributeLookup,
     effectiveAttributeTotalCount,
+    legacyAttributeFallbackCount,
     legacyAttributeFallbackOwnsInventory,
     propertiesWithExactAttribute,
     source,
@@ -2668,6 +3255,17 @@ function PropertyPicker({
       search,
     ],
   );
+  // The caller's typed property, offered like Tracing's exact attribute: only
+  // for a search that names one and that no listed property already is.
+  const typedProperty = useMemo(() => {
+    if (!customProperty || manualAttributeProperty || !trimmedSearch)
+      return null;
+    const property = customProperty.fromSearch(trimmedSearch);
+    if (!property) return null;
+    return properties.some((listed) => listed.id === property.id)
+      ? null
+      : property;
+  }, [customProperty, manualAttributeProperty, trimmedSearch, properties]);
 
   const paperWidth = hasCategorySidebar ? 480 : 320;
   const loadNextAttributePage = useSingleFlightPageRequest({
@@ -2778,6 +3376,9 @@ function PropertyPicker({
           elevation={8}
           sx={{
             width: paperWidth,
+            // A phone narrower than the picker gets it at the screen's width,
+            // with the property list giving way to the sidebar.
+            maxWidth: "calc(100vw - 24px)",
             maxHeight: 380,
             display: "flex",
             flexDirection: "column",
@@ -2895,7 +3496,18 @@ function PropertyPicker({
                 {categories.map((cat) => (
                   <Box
                     key={cat.key}
+                    // A button for the keyboard and screen readers too,
+                    // pressed while its category is the one listed.
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={category === cat.key}
+                    aria-label={categoryEntryName(
+                      cat.label,
+                      counts[cat.key],
+                      isCategoryCountLoading(cat.key),
+                    )}
                     onClick={() => setCategory(cat.key)}
+                    onKeyDown={clickOnActivationKey}
                     sx={{
                       display: "flex",
                       alignItems: "center",
@@ -2972,10 +3584,11 @@ function PropertyPicker({
               ref={propertyOptionsListRef}
               data-filter-property-options-list
               onScroll={handlePropertyScroll}
-              sx={{ flex: 1, overflow: "auto", maxHeight: 280 }}
+              sx={{ flex: 1, minWidth: 0, overflow: "auto", maxHeight: 280 }}
             >
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
+                !typedProperty &&
                 !canLoadNextAttributePage &&
                 !effectiveAttributeLoading &&
                 !unifiedCatalogSearchLoading && (
@@ -3057,12 +3670,17 @@ function PropertyPicker({
                   data-filter-property-option={prop.id}
                   data-filter-property-category={prop.category}
                   data-filter-property-label={prop.name}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
+                    // The Popper unmounts this row; keep focus on its trigger.
+                    anchorEl?.focus?.();
                     onSelect(prop);
                     onClose();
                     setSearch("");
                     setCategory("all");
                   }}
+                  onKeyDown={clickOnActivationKey}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3144,6 +3762,51 @@ function PropertyPicker({
                   />
                 </Box>
               )}
+              {typedProperty && (
+                <Box
+                  data-filter-property-option={typedProperty.id}
+                  data-filter-property-typed
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    // The Popper unmounts this row; keep focus on its trigger.
+                    anchorEl?.focus?.();
+                    onSelect(typedProperty);
+                    onClose();
+                    setSearch("");
+                    setCategory("all");
+                  }}
+                  onKeyDown={clickOnActivationKey}
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    px: 1.5,
+                    py: 0.75,
+                    cursor: "pointer",
+                    borderTop: filtered.length > 0 ? "1px solid" : "none",
+                    borderColor: "divider",
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
+                  <Iconify
+                    icon="solar:add-circle-linear"
+                    width={16}
+                    sx={{ color: "primary.main", flexShrink: 0 }}
+                  />
+                  <Typography noWrap sx={{ fontSize: 12, flex: 1 }}>
+                    {customProperty.label}: <strong>{trimmedSearch}</strong>
+                  </Typography>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={
+                      typedProperty.type === "string" ? "text" : typedProperty.type
+                    }
+                    sx={{ flexShrink: 0 }}
+                  />
+                </Box>
+              )}
               {hasAttributePageError && !isFetchingNextAttributePage && (
                 <Typography
                   role="status"
@@ -3206,6 +3869,31 @@ const SESSION_FREE_TEXT_FIELDS = new Set(["first_message", "last_message"]);
 const FREE_TEXT_NO_OPTIONS_TEXT =
   "No retained values found — type to search, or add an exact value";
 
+// A search that matches no listed value, on a field with no "Specify" row.
+const NO_MATCH_TEXT = "No values match this search.";
+
+// Copy for the closed Skills lists (allowCustomValue: false). They hold
+// recorded values only, so nothing here offers an exact value. The per-field
+// texts are keyed by the runtime values field.
+const SKILL_LIST_EMPTY_TEXT = Object.freeze({
+  "skill.name": "No skills were loaded in this time range.",
+  "skill.version_id": "No versions were loaded in this time range.",
+  "skill.file": "This skill read no files in this time range.",
+});
+const SKILL_LIST_NO_MATCH_TEXT = Object.freeze({
+  "skill.name": "No skills match this search.",
+  "skill.version_id": "No versions match this search.",
+  "skill.file": "No files match this search.",
+});
+const SKILL_PICKER_COPY = Object.freeze({
+  empty: SKILL_LIST_EMPTY_TEXT,
+  emptyFallback: "Nothing to list in this time range.",
+  noMatch: SKILL_LIST_NO_MATCH_TEXT,
+  notStarted: "Nothing in this time range has happened yet.",
+  unavailable: "This list couldn't be loaded. Please retry.",
+  triggerUnavailable: "Couldn't load values",
+});
+
 // Retain one extra code unit so the picker can report a clear limit error
 // instead of silently truncating oversized pasted values. The stored state and
 // every outbound search remain bounded even for an arbitrarily large paste.
@@ -3248,6 +3936,10 @@ function ValuePicker({
   source = "traces",
   property,
   singleSelect = false,
+  // Skills pickers only: the one skill whose files File read lists, and the
+  // `{from, to}` range their values are read for.
+  fileSkillId = null,
+  skillValueRange,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -3257,6 +3949,13 @@ function ValuePicker({
     propertyCategory === "annotation" &&
     ["categorical", "string"].includes(property?.type);
 
+  // A property that answers its own value search (the screen reads the
+  // options from its own API): the settled search text goes to
+  // `onValueSearch`, and the answer comes back as `choices`, shown as
+  // returned, with `valuesLoading` while it is on its way. When the screen's
+  // read fails (`valuesFailed`) the list shows the same read message as any
+  // other, with Retry through `onValuesRetry`.
+  const searchesOwnValues = typeof property?.onValueSearch === "function";
   // If the property declares its own static choices (e.g. the Project filter
   // on the cross-project user-detail page), use them directly. Skips both
   // the dashboard lookup and the session fallback — useful when the field is
@@ -3264,8 +3963,13 @@ function ValuePicker({
   // client-side.
   const hasStaticChoices =
     propertyCategory !== "annotation" &&
-    Array.isArray(property?.choices) &&
-    property.choices.length > 0;
+    (searchesOwnValues ||
+      (Array.isArray(property?.choices) && property.choices.length > 0));
+  // Words for an empty value list, when the property gives its own. A
+  // property's `choiceLabels` ({ value: label }) name a selected value its
+  // options leave out, such as one a search did not return.
+  const noValuesText =
+    typeof property?.noValuesText === "string" ? property.noValuesText : "";
   // Skills fields (SKILL-TRACES §7.1) read their values from the runtime
   // filter-values read (endpoint 5), never the dashboard catalog.
   const runtimeValuesField =
@@ -3295,10 +3999,21 @@ function ValuePicker({
   const backendValueSearch = debouncedValueSearchTooLong
     ? ""
     : debouncedValueSearch;
+  const onValueSearch = searchesOwnValues ? property.onValueSearch : null;
+  useEffect(() => {
+    onValueSearch?.(backendValueSearch);
+  }, [onValueSearch, backendValueSearch]);
+  // Once this value list is gone (another property, or the panel closed),
+  // nothing is searching any more.
+  useEffect(() => () => onValueSearch?.(""), [onValueSearch]);
 
   const isSessionFreeTextField =
     !hasStaticChoices && SESSION_FREE_TEXT_FIELDS.has(propertyId);
-  const filterValueSource = filterValueTransportSource(source, metricType);
+  const filterValueSource = filterValueTransportSource(
+    source,
+    metricType,
+    property?.registryId,
+  );
   const filterValueMetricName = filterValueAdapterMetricName(
     filterValueSource,
     propertyId,
@@ -3368,6 +4083,7 @@ function ValuePicker({
           : undefined
         : undefined,
     enabled:
+      readsRemoteFilterValues(source) &&
       !hasStaticChoices &&
       !isSkillField &&
       !isSessionFreeTextField &&
@@ -3395,7 +4111,7 @@ function ValuePicker({
   // Source: static choices or the cursor-backed dashboard API. Message fields
   // intentionally publish no suggestions and accept an exact typed value.
   const rawOptions = hasStaticChoices
-    ? property.choices
+    ? property.choices || []
     : isSkillField
       ? skillValues?.options || []
       : isSessionFreeTextField
@@ -3422,7 +4138,7 @@ function ValuePicker({
   const isLoading = customSearchValueTooLong
     ? false
     : hasStaticChoices
-      ? false
+      ? searchesOwnValues && Boolean(property.valuesLoading)
       : isSkillField
         ? Boolean(skillValues?.loading)
         : isSessionFreeTextField
@@ -3431,7 +4147,10 @@ function ValuePicker({
   const readState = customSearchValueTooLong
     ? "complete"
     : hasStaticChoices
-      ? "complete"
+      ? // The screen's own read of the values failed (`valuesFailed`).
+        searchesOwnValues && property.valuesFailed
+        ? "error"
+        : "complete"
       : isSkillField
         ? skillValues?.error
           ? "error"
@@ -3441,12 +4160,40 @@ function ValuePicker({
           : dashError
             ? "error"
             : dashboardReadState;
-  const readMessage = getFilterValueReadMessage(readState);
-  const refetchOptions = retryDashboardOptions || refetchDashboardOptions;
+  const readFailed = readState === "error" || readState === "degraded";
+  // A closed Skills list (Skill, Version, Ran after loading, File read) takes
+  // no exact value, so none of its copy may offer one. Likewise a property
+  // whose values are fixed (`fixedValues`, from a schema field with
+  // allowCustomValue: false) takes no typed value, so its read message asks
+  // for none. Every other property keeps the message as it was.
+  const closedSkillList = isSkillField && property?.allowCustomValue === false;
+  const readMessage =
+    closedSkillList && readFailed
+      ? SKILL_PICKER_COPY.unavailable
+      : getFilterValueReadMessage(readState, {
+          fixedValues: property?.fixedValues === true,
+        });
+  // Retry re-reads where the values came from: a property that searches its
+  // own values retries through the screen (`onValuesRetry`), and offers Retry
+  // only when the screen gives one; Skills fields re-run the runtime read; the
+  // rest re-read the dashboard catalog.
+  const refetchOptions = searchesOwnValues
+    ? property.onValuesRetry
+    : isSkillField
+      ? skillValues?.retry
+      : retryDashboardOptions || refetchDashboardOptions;
+  const canRetryOptions =
+    !searchesOwnValues || typeof refetchOptions === "function";
 
   const filtered = useMemo(() => {
     if (customSearchValueTooLong) return [];
-    if (!search || isSessionFreeTextField || isIdOnlyField) return options;
+    if (
+      !search ||
+      isSessionFreeTextField ||
+      isIdOnlyField ||
+      searchesOwnValues
+    )
+      return options;
     const q = search.toLowerCase();
     return options.filter((o) =>
       getPickerOptionSearchText(o).toLowerCase().includes(q),
@@ -3456,6 +4203,7 @@ function ValuePicker({
     search,
     isSessionFreeTextField,
     isIdOnlyField,
+    searchesOwnValues,
     customSearchValueTooLong,
   ]);
 
@@ -3528,10 +4276,13 @@ function ValuePicker({
     ],
   );
 
+  // Values that only differ in case are the same value, unless the property
+  // says its values are case-sensitive (the server matches them exactly).
   const searchMatchesExistingOption = options.some((option) =>
-    getPickerOptionExactMatches(option).some(
-      (matchValue) =>
-        matchValue.toLowerCase() === customSearchValue.toLowerCase(),
+    getPickerOptionExactMatches(option).some((matchValue) =>
+      property?.caseSensitive
+        ? matchValue === customSearchValue
+        : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
   const showCustomValueRow = Boolean(
@@ -3541,6 +4292,83 @@ function ValuePicker({
       !searchMatchesExistingOption,
   );
 
+  // What the closed trigger says while nothing is chosen. A closed Skills
+  // list has no options at rest (it reads them only while open), so it
+  // never falls back to asking for an exact value. With no options, a
+  // property's own words for an empty list (`noValuesText`) come first.
+  let triggerPlaceholder;
+  if (isLoading) {
+    triggerPlaceholder = "Loading...";
+  } else if (closedSkillList && readFailed) {
+    triggerPlaceholder = SKILL_PICKER_COPY.triggerUnavailable;
+  } else if (options.length === 0 && !closedSkillList) {
+    triggerPlaceholder =
+      noValuesText ||
+      (readFailed
+        ? "Enter an exact value or retry"
+        : "Search or enter an exact value");
+  } else {
+    triggerPlaceholder = singleSelect
+      ? "Select a value..."
+      : "Select values...";
+  }
+
+  // Why the list is empty. A missing skill (File read) and a range that has
+  // not started come first, whatever was typed into the search.
+  let emptyListText;
+  if (runtimeValuesField === "skill.file" && !fileSkillId) {
+    emptyListText = OBSERVE_SKILL_COPY.chooseSkillForFiles;
+  } else if (isSkillField && skillValues?.rangeNotStarted) {
+    emptyListText = SKILL_PICKER_COPY.notStarted;
+  } else if (noValuesText && (searchesOwnValues || !search)) {
+    // The property's own words. A property that searches its own values
+    // sets them while its answer is empty, whatever was searched.
+    emptyListText = noValuesText;
+  } else if (closedSkillList) {
+    emptyListText = search
+      ? SKILL_PICKER_COPY.noMatch[runtimeValuesField] || NO_MATCH_TEXT
+      : SKILL_PICKER_COPY.empty[runtimeValuesField] ||
+        SKILL_PICKER_COPY.emptyFallback;
+  } else if (search) {
+    emptyListText = hasMoreDashboardValues
+      ? "No matching values found yet. Continue searching."
+      : NO_MATCH_TEXT;
+  } else {
+    emptyListText = hasMoreDashboardValues
+      ? "No values found yet. Continue searching or enter an exact value."
+      : FREE_TEXT_NO_OPTIONS_TEXT;
+  }
+
+  const closePicker = useCallback(
+    ({ restoreFocus = false } = {}) => {
+      const triggerEl = anchorEl;
+      setAnchorEl(null);
+      setSearch("");
+      if (restoreFocus) {
+        triggerEl?.focus?.();
+      }
+    },
+    [anchorEl],
+  );
+
+  // ValuePicker renders in a Popper portal instead of a nested Modal/Popover.
+  // Capture Escape at the document level while open so Escape always closes
+  // only the value picker (and restores focus inside the filter panel) even if
+  // focus moved outside the Popper paper, rather than dismissing the outer
+  // TraceFilterPanel Popover.
+  useEffect(() => {
+    if (!anchorEl) return undefined;
+    const doc = anchorEl.ownerDocument || document;
+    const handleEscape = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker({ restoreFocus: true });
+    };
+    doc.addEventListener("keydown", handleEscape, true);
+    return () => doc.removeEventListener("keydown", handleEscape, true);
+  }, [anchorEl, closePicker]);
+
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -3548,17 +4376,25 @@ function ValuePicker({
           projectId={projectId}
           field={runtimeValuesField}
           search={backendValueSearch}
+          skillId={fileSkillId || undefined}
+          range={skillValueRange}
           onChange={setSkillValues}
         />
       )}
       <Box
         data-filter-value-trigger={property?.id || ""}
-        onClick={(e) => setAnchorEl(e.currentTarget)}
+        role="button"
+        tabIndex={0}
+        aria-expanded={Boolean(anchorEl)}
+        onClick={(e) =>
+          anchorEl ? closePicker() : setAnchorEl(e.currentTarget)
+        }
+        onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
           alignItems: "center",
           gap: 0.5,
-          flexWrap: "wrap",
+          flexWrap: "nowrap",
           minHeight: 28,
           minWidth: 0,
           flex: "1 1 180px",
@@ -3574,15 +4410,7 @@ function ValuePicker({
       >
         {selectedValues.length === 0 ? (
           <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
-            {isLoading
-              ? "Loading..."
-              : options.length === 0
-                ? readState === "error" || readState === "degraded"
-                  ? "Enter an exact value or retry"
-                  : "Search or enter an exact value"
-                : singleSelect
-                  ? "Select a value..."
-                  : "Select values..."}
+            {triggerPlaceholder}
           </Typography>
         ) : singleSelect ? (
           // Plain text instead of a chip — chips read as "removable token
@@ -3599,7 +4427,9 @@ function ValuePicker({
               );
             });
             const displayLabel =
-              (typeof match === "string" ? match : match?.label) ?? String(v);
+              (typeof match === "string" ? match : match?.label) ??
+              property?.choiceLabels?.[v] ??
+              String(v);
             return (
               <OverflowText
                 key={pickerValueKey(v, selectedValueTypes[0])}
@@ -3625,7 +4455,9 @@ function ValuePicker({
               );
             });
             const displayLabel =
-              (typeof match === "string" ? match : match?.label) ?? String(v);
+              (typeof match === "string" ? match : match?.label) ??
+              property?.choiceLabels?.[v] ??
+              String(v);
             const secondaryLabel = getPickerOptionSecondaryLabel(match);
             const chipLabel =
               metricType === "custom_attribute" && selectedType
@@ -3659,8 +4491,9 @@ function ValuePicker({
                   }}
                   deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
                   sx={{
-                    maxWidth: 70,
+                    minWidth: 0,
                     "& .MuiChip-label": { px: 0.5 },
+                    "& .MuiChip-deleteIcon": { flexShrink: 0 },
                   }}
                 />
               </OverflowTooltip>
@@ -3668,7 +4501,9 @@ function ValuePicker({
           })
         )}
         {!singleSelect && selectedValues.length > 3 && (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography
+            sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
+          >
             +{selectedValues.length - 3}
           </Typography>
         )}
@@ -3683,21 +4518,33 @@ function ValuePicker({
         />
       </Box>
 
-      <Popover
+      <Popper
         open={Boolean(anchorEl)}
         anchorEl={anchorEl}
-        onClose={() => {
-          setAnchorEl(null);
-          setSearch("");
-        }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        slotProps={{
-          paper: {
-            sx: { width: { xs: 280, sm: 320 }, borderRadius: "8px", mt: 0.5 },
-          },
-        }}
+        placement="bottom-start"
+        sx={{ zIndex: 1400 }}
       >
+        <ClickAwayListener
+          onClickAway={(event) => {
+            if (anchorEl && anchorEl.contains(event.target)) return;
+            closePicker();
+          }}
+        >
+          <Paper
+            elevation={8}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                closePicker({ restoreFocus: true });
+              }
+            }}
+            sx={{
+              width: { xs: 280, sm: 320 },
+              mt: 0.5,
+              overflow: "hidden",
+            }}
+          >
         <Box sx={{ p: 1 }}>
           <TextField
             size="small"
@@ -3735,6 +4582,17 @@ function ValuePicker({
               ? "Select a single value"
               : "Select one or more values (multi-select)"}
           </Typography>
+          {isSkillField && skillValues?.rangeClipped && (
+            // The read covers the last 30 days of a longer range; say so.
+            <Typography
+              variant="s3"
+              color="text.secondary"
+              data-filter-value-range-note
+              sx={{ display: "block", mt: 0.5, px: 0.25 }}
+            >
+              {OBSERVE_SKILL_COPY.pickerRangeClipped}
+            </Typography>
+          )}
         </Box>
         <Divider />
         <Box
@@ -3790,7 +4648,8 @@ function ValuePicker({
               >
                 {readMessage}
               </Typography>
-              {(readState === "error" || readState === "degraded") && (
+              {(readState === "error" || readState === "degraded") &&
+                canRetryOptions && (
                 <Button
                   size="small"
                   disabled={isRetryingDashboardOptions}
@@ -3807,8 +4666,14 @@ function ValuePicker({
           {!isLoading &&
             !isFetchingNextDashboardPage &&
             !readMessage &&
-            !search &&
-            filtered.length === 0 && (
+            !showCustomValueRow &&
+            // A property that searches its own values also says when a
+            // search found none. Its screen sets `noValuesText` while its
+            // answer is empty, so the words show even above a value it still
+            // lists (the selected one).
+            (searchesOwnValues
+              ? Boolean(noValuesText) || filtered.length === 0
+              : !customSearchValueTooLong && filtered.length === 0) && (
               <Typography
                 sx={{
                   p: 1.5,
@@ -3817,9 +4682,7 @@ function ValuePicker({
                   color: "text.disabled",
                 }}
               >
-                {hasMoreDashboardValues
-                  ? "No values found yet. Continue searching or enter an exact value."
-                  : FREE_TEXT_NO_OPTIONS_TEXT}
+                {emptyListText}
               </Typography>
             )}
           {/* Custom-value row is rendered below in the showCustomValueRow
@@ -3838,10 +4701,17 @@ function ValuePicker({
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
+                {...replayBlockProps()}
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
+                tabIndex={0}
+                // A pointer press keeps focus where it was (the search
+                // field), so Escape still reaches the popover after the
+                // list re-renders; Tab still reaches the row.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => toggleValue(opt)}
+                onKeyDown={clickOnActivationKey}
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -3895,7 +4765,12 @@ function ValuePicker({
             <>
               {filtered.length > 0 && <Divider />}
               <Box
+                {...replayBlockProps()}
                 data-filter-value-option={customSearchValue}
+                // Match regular options: keep focus in the search input on
+                // pointer press so picking a custom value does not drop focus
+                // out of the picker before Escape is pressed.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   // singleSelect: replace the selection. Otherwise: append
                   // (but skip if the value is already selected).
@@ -4002,7 +4877,9 @@ function ValuePicker({
             </Box>
           </>
         )}
-      </Popover>
+          </Paper>
+        </ClickAwayListener>
+      </Popper>
     </>
   );
 }
@@ -4010,6 +4887,11 @@ function ValuePicker({
 // ---------------------------------------------------------------------------
 // FilterRow — property picker + operator + value picker
 // ---------------------------------------------------------------------------
+// No row groups held by other rows.
+const NO_ROW_GROUPS = [];
+// No row carries a row group of its own.
+const NO_ROW_GROUPS_BY_FIELD = {};
+
 function FilterRow({
   filter,
   index,
@@ -4039,9 +4921,40 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
+  customProperty,
+  takenRowGroups = NO_ROW_GROUPS,
+  skillScopeId = null,
+  skillValueRange,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
+  const isSkillRow =
+    (selectedProp?.apiColType ?? filter.apiColType) === SKILL_COL_TYPE;
+  // Properties that share a `rowGroup` go on one row at a time: while another
+  // row holds one of them, this row's picker leaves the whole group out, the
+  // typed property included.
+  const pickerProperties = useMemo(
+    () =>
+      takenRowGroups.length
+        ? properties.filter(
+            (property) =>
+              !property.rowGroup || !takenRowGroups.includes(property.rowGroup),
+          )
+        : properties,
+    [properties, takenRowGroups],
+  );
+  const rowCustomProperty = useMemo(() => {
+    if (!customProperty || !takenRowGroups.length) return customProperty;
+    return {
+      ...customProperty,
+      fromSearch: (text) => {
+        const property = customProperty.fromSearch(text);
+        return property?.rowGroup && takenRowGroups.includes(property.rowGroup)
+          ? null
+          : property;
+      },
+    };
+  }, [customProperty, takenRowGroups]);
   const normalizedType = normalizeFieldType(filter.fieldType);
   const isNumber = normalizedType === "number";
   const isDate = normalizedType === "date";
@@ -4157,6 +5070,8 @@ function FilterRow({
         operator: defaultOp,
         value: defaultValue,
         valueTypes: [],
+        // A typed property is not in the list, so its row keeps its group.
+        ...(prop.rowGroup ? { rowGroup: prop.rowGroup } : {}),
       });
     },
     [index, filter, onChange, defaultOperatorForType, operatorFilter],
@@ -4459,7 +5374,9 @@ function FilterRow({
 
     // Dataset columns provide their own suggestions; do not bypass that picker.
     // A field with fixed choices (a pick-several enum on the shared panel)
-    // lists them in the picker instead of asking for typed text.
+    // lists them in the picker instead of asking for typed text, and so does
+    // a pick-several field that takes typed values, even with no choices yet
+    // (listsTypedValues): one text box would hold one value of its list.
     const hasFixedChoices =
       selectedProp?.category !== "annotation" &&
       Array.isArray(selectedProp?.choices) &&
@@ -4467,6 +5384,7 @@ function FilterRow({
     if (
       !ValuePickerOverride &&
       !hasFixedChoices &&
+      !listsTypedValues(selectedProp) &&
       usesFreeTextValue(filter.fieldType, source)
     ) {
       return (
@@ -4479,13 +5397,28 @@ function FilterRow({
           inputProps={{
             style: { fontSize: 12, height: 12, padding: "6px 8px" },
           }}
+          // A property whose value must stay out of session replay (both
+          // recorders) marks its box, and only its box.
+          {...(selectedProp?.blockReplay ? replayBlockProps() : {})}
         />
       );
     }
 
     const PickerComponent = ValuePickerOverride || ValuePicker;
+    // Skills pickers read values for the filtered list's range, and File
+    // read also needs the one skill the panel selects. Other pickers get
+    // neither prop.
+    const skillPickerProps = isSkillRow
+      ? {
+          skillValueRange,
+          ...(filter.field === "skill.file"
+            ? { fileSkillId: skillScopeId }
+            : {}),
+        }
+      : {};
     return (
       <PickerComponent
+        {...skillPickerProps}
         propertyId={filter.field}
         propertyCategory={filter.fieldCategory}
         fieldType={normalizedType}
@@ -4535,6 +5468,7 @@ function FilterRow({
         minWidth: 0,
         flexWrap: "wrap",
         mb: rowHasInvalidNumeric || rowHasInvalidMap ? 1.5 : 0,
+        "& .MuiInputBase-sizeSmall": { minHeight: 28 },
       }}
     >
       <Button
@@ -4563,7 +5497,8 @@ function FilterRow({
         anchorEl={pickerAnchor}
         open={Boolean(pickerAnchor)}
         onClose={() => setPickerAnchor(null)}
-        properties={properties}
+        properties={pickerProperties}
+        customProperty={rowCustomProperty}
         categories={categories}
         onSelect={handlePropertySelect}
         projectId={projectId}
@@ -4629,6 +5564,7 @@ function FilterRow({
 
       <IconButton
         size="small"
+        aria-label="Remove filter"
         onClick={() => onRemove(index)}
         sx={{ p: 0.25, flexShrink: 0, ml: "auto" }}
       >
@@ -4672,6 +5608,11 @@ const TraceFilterPanel = ({
   panelWidth,
   placement = "bottom-start",
   aiPlaceholder,
+  // Where Ask AI grounds its answer. "smart" (Tracing) has the server read
+  // the project's values; "schema" sends the panel's own properties, with
+  // their choices, to the one-step build_filters mode, for a screen whose
+  // fields are not trace properties.
+  aiGrounding = "smart",
   defaultRow: defaultRowOverride,
   isSimulator = false,
   freeSoloValues = false,
@@ -4679,6 +5620,15 @@ const TraceFilterPanel = ({
   // on. Panels whose filters are not sent to the list APIs (the trace
   // drawer's client-side span filter) pass false.
   skillFields = true,
+  // The `{from, to}` range of the list this panel filters, when the page has
+  // one (Observe). The Skills pickers read their values for that range.
+  skillPickerWindow: skillValueRange,
+  // Ids of the panel's own static or Skills fields to leave out. Unlike
+  // propertyFilter it never touches catalog properties, so the picker keeps
+  // the catalog's exact category counts. Pass an array that keeps its
+  // identity between renders. It is not applied when the caller passes its
+  // own properties list.
+  excludeFieldIds,
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
@@ -4689,6 +5639,8 @@ const TraceFilterPanel = ({
   loadNextCatalogPage: externalLoadNextCatalogPage,
   catalogCategoryCounts: externalCatalogCategoryCounts = null,
   catalogCategoryCountsExact: externalCatalogCategoryCountsExact = false,
+  // Optional `{ label, fromSearch }`; see PropertyPicker. Off unless passed.
+  customProperty,
 }) => {
   const { observeId: routeObserveId } = useParams();
   const skillTracesFlag = useSkillTracesEnabled();
@@ -4767,6 +5719,7 @@ const TraceFilterPanel = ({
       dynamicProperties,
       filterFields,
       skillTraces,
+      excludeFieldIds,
     });
     return propertyFilter ? merged.filter(propertyFilter) : merged;
   }, [
@@ -4779,6 +5732,7 @@ const TraceFilterPanel = ({
     tab,
     isSpansView,
     skillTraces,
+    excludeFieldIds,
   ]);
   const propsLoading = skipDynamicProperties ? false : dynamicPropsLoading;
   const hasSkillProperties = useMemo(
@@ -4793,6 +5747,8 @@ const TraceFilterPanel = ({
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
+  // With schema grounding: the answers the last AI query left out, in words.
+  const [aiNotice, setAiNotice] = useState("");
   // AI filter schema: exclude `attribute` category — those are typically
   // 100s–1000s of free-form keys that aren't referenced by name in natural
   // language and only slow step-1 field selection down without helping.
@@ -4818,12 +5774,54 @@ const TraceFilterPanel = ({
         }),
     [properties],
   );
+  // Schema grounding: the properties Ask AI may answer with and the schema
+  // built from them (buildSchemaAiFilterSchema). Null for smart grounding.
+  const schemaAi = useMemo(() => {
+    if (aiGrounding !== "schema") return null;
+    const entries = schemaAiEntries(properties, operatorFilter);
+    return {
+      schema: entries.map((entry) => entry.field),
+      properties: entries.map((entry) => entry.property),
+    };
+  }, [aiGrounding, properties, operatorFilter]);
   const {
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
-  } = useAIFilter(aiFilterSchema);
+  } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
+  // The caller's typed property gets the same registry identity as a listed
+  // property with its id, so the row matches that property once it is listed.
+  const typedPropertySource = useMemo(() => {
+    if (typeof customProperty?.fromSearch !== "function") return undefined;
+    return {
+      label: customProperty.label,
+      fromSearch: (text) => {
+        const property = attachPropertyRegistryIdentity(
+          customProperty.fromSearch(text),
+          source,
+          effectivePropertyNamespace,
+        );
+        if (!property) return null;
+        return !propertyFilter || propertyFilter(property) ? property : null;
+      },
+    };
+  }, [customProperty, source, effectivePropertyNamespace, propertyFilter]);
+  // The row group each row holds, from its listed property, or from the row
+  // itself for a typed property the list does not have yet.
+  const rowGroups = useMemo(
+    () =>
+      rows.map((row) => {
+        if (!row?.field) return null;
+        const property = findTraceFilterProperty(properties, row);
+        return (property ? property.rowGroup : row.rowGroup) || null;
+      }),
+    [rows, properties],
+  );
+  const takenRowGroupsFor = (idx) => {
+    const taken = rowGroups.filter((group, i) => group && i !== idx);
+    return taken.length ? taken : NO_ROW_GROUPS;
+  };
   const [queryFieldSearch, setQueryFieldSearch] = useState("");
   const [pinnedQueryAttributeProperties, setPinnedQueryAttributeProperties] =
     useState([]);
@@ -4901,6 +5899,19 @@ const TraceFilterPanel = ({
       (exactAttributeSource === "traces" || exactAttributeSource === "spans") &&
       ((queryPropertyCatalog.legacyFallbackRequired &&
         queryCatalogSearchSettled) ||
+        // Same settled compatibility read as the property picker with All
+        // selected; Users and Sessions keep their trace attributes on the
+        // catalog.
+        ((source === "traces" || source === "spans") &&
+          shouldUseLegacyAttributeSearchFallback({
+            unifiedCatalogActive: unifiedPropertyCatalogActive,
+            open,
+            hasScope: Boolean(observeId || allowWorkspaceScope),
+            source: exactAttributeSource,
+            search: debouncedQueryCatalogSearch,
+            searchSettled: queryCatalogSearchSettled,
+            catalog: queryPropertyCatalog,
+          })) ||
         (!unifiedPropertyCatalogActive &&
           (allowWorkspaceScope || Boolean(debouncedQueryCatalogSearch)))),
   );
@@ -5063,12 +6074,43 @@ const TraceFilterPanel = ({
         apiColType: p.apiColType,
         attributeTypes: p.attributeTypes,
         attributeTypesExact: p.attributeTypesExact,
+        // Opt-ins (see FilterRow): one token per row group, the names a
+        // token shows for values that are ids, and a typed value that
+        // differs from an option only in case kept as typed.
+        ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
+        ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
+        ...(p.caseSensitive ? { caseSensitive: true } : {}),
+        // A pick-several schema field: a token for it on "in" joins the
+        // list of the "in" token it already has, rather than being refused
+        // by its row group.
+        ...(p.multiValue ? { multiValue: true } : {}),
+        // Fixed values (a schema field with allowCustomValue: false; never
+        // the allowCustomValue above, false for most Tracing fields): the
+        // value is an option, never typed text, and the screen's own read
+        // of the options shows under the input.
+        ...(p.fixedValues
+          ? {
+              fixedValues: true,
+              valuesLoading: Boolean(p.valuesLoading),
+              valuesFailed: Boolean(p.valuesFailed),
+              ...(typeof p.onValuesRetry === "function"
+                ? { onValuesRetry: p.onValuesRetry }
+                : {}),
+              ...(p.noValuesText ? { noValuesText: p.noValuesText } : {}),
+            }
+          : {}),
       };
     });
   }, [queryPropertyEntries]);
   const queryFieldMap = useMemo(
     () => Object.fromEntries(queryFilterFields.map((f) => [f.value, f])),
     [queryFilterFields],
+  );
+  // A property whose text box is kept out of session replay (see FilterRow)
+  // keeps the whole Query input out too: a token can hold that text.
+  const queryBlocksReplay = useMemo(
+    () => properties.some((property) => property.blockReplay),
+    [properties],
   );
   const queryPropertyById = useMemo(
     () => Object.fromEntries(queryPropertyEntries),
@@ -5093,6 +6135,14 @@ const TraceFilterPanel = ({
     queryLegacyAttributeFallbackActive &&
       (queryPropertyCatalog.legacyFallbackRequired ||
         queryLegacyAttributeFallbackOwnsInventory),
+  );
+  // After a settled empty catalog search the field list waits on the
+  // fallback read, so report it as loading instead of "No options".
+  const queryLegacyAttributeFallbackPending = Boolean(
+    queryLegacyAttributeFallbackActive &&
+      !queryLegacyAttributeFallbackOwnsInventory &&
+      (queryLegacyAttributeFallback.isLoading ||
+        queryLegacyAttributeFallback.isFetching),
   );
   const queryHasNextFieldPage = queryLegacyAttributeFallbackControlsPagination
     ? Boolean(queryLegacyAttributeFallback.hasNextPage)
@@ -5195,6 +6245,7 @@ const TraceFilterPanel = ({
   const queryValueSource = filterValueTransportSource(
     source === "dataset" ? "dataset_column" : source,
     queryMetricType,
+    queryFieldProp?.registryId,
   );
   const queryValueMetricName = filterValueAdapterMetricName(
     queryValueSource,
@@ -5211,7 +6262,8 @@ const TraceFilterPanel = ({
     source: queryValueSource,
   });
   const shouldFetchQueryValues = Boolean(
-    open &&
+    readsRemoteFilterValues(source) &&
+      open &&
       activeTab === "query" &&
       activeQueryField &&
       !isQuerySessionFreeTextField &&
@@ -5303,9 +6355,15 @@ const TraceFilterPanel = ({
       ? "error"
       : queryValuesReadState,
   );
+  // Names the Query token that added no row because its row group was held.
+  const [queryNotice, setQueryNotice] = useState("");
+  // Bumped when a Query token adds no row, so the input drops that token
+  // even when the rows it gets back read the same as before.
+  const [queryTokensReset, setQueryTokensReset] = useState(0);
 
   useEffect(() => {
     if (open) {
+      setQueryNotice("");
       if (currentFilters?.length) {
         // Enrich rows with fieldCategory and fieldType from properties lookup
         const enriched = currentFilters.map((f) => {
@@ -5366,14 +6424,38 @@ const TraceFilterPanel = ({
 
   const queryInputRef = useRef(null);
 
+  // The row group of a row whose property the Query fields do not list (a
+  // typed property): the row keeps the group itself, and so does its token.
+  const rowGroupByQueryField = useMemo(() => {
+    const groups = {};
+    rows.forEach((row) => {
+      if (row?.field && row.rowGroup)
+        groups[queryIdentityForFilter(row)] = row.rowGroup;
+    });
+    return Object.keys(groups).length ? groups : NO_ROW_GROUPS_BY_FIELD;
+  }, [rows, queryIdentityForFilter]);
+
   // Pure converter: query-input tokens → FilterRow shape. Extracted so the
   // query-apply path can run it directly against tokens that were just
   // flushed from QueryInput, without waiting for the setRows state cycle.
-  const queryTokensToRows = useCallback(
-    (tokens) =>
-      tokens.map((t) => {
+  // A token whose row group an earlier token holds adds no row (the first is
+  // kept); `dropped` names those tokens. Without row groups every token is a
+  // row, as before.
+  const convertQueryTokens = useCallback(
+    (tokens) => {
+      const heldGroups = new Set();
+      const dropped = [];
+      const converted = tokens.flatMap((t) => {
         const queryFieldDef = queryFieldMap[t.field];
         const prop = queryPropertyById[t.field];
+        const rowGroup = prop?.rowGroup || rowGroupByQueryField[t.field];
+        if (rowGroup) {
+          if (heldGroups.has(rowGroup)) {
+            dropped.push(queryFieldDef?.label || prop?.name || t.field);
+            return [];
+          }
+          heldGroups.add(rowGroup);
+        }
         const fieldType =
           queryFieldDef?.panelType ||
           prop?.type ||
@@ -5385,34 +6467,59 @@ const TraceFilterPanel = ({
             : Array.isArray(t.value)
               ? t.value
               : [t.value];
-        return {
-          field: prop?.id || t.field,
-          registryId:
-            prop?.registryId ||
-            prop?.property_id ||
-            queryFieldDef?.registryId ||
-            queryFieldDef?.property_id,
-          fieldName: prop?.name || queryFieldDef?.label,
-          fieldCategory: resolveFieldCategory(undefined, prop || queryFieldDef),
-          fieldType,
-          attributeTypes: prop?.attributeTypes || queryFieldDef?.attributeTypes,
-          attributeTypesExact:
-            prop?.attributeTypesExact ?? queryFieldDef?.attributeTypesExact,
-          apiColType: prop?.apiColType || queryFieldDef?.apiColType,
-          operator: QUERY_TO_BASIC_OP[t.operator] || t.operator,
-          valueTypes: t.valueTypes,
-          value,
-        };
-      }),
-    [queryFieldMap, queryPropertyById],
+        return [
+          {
+            field: prop?.id || t.field,
+            registryId:
+              prop?.registryId ||
+              prop?.property_id ||
+              queryFieldDef?.registryId ||
+              queryFieldDef?.property_id,
+            fieldName: prop?.name || queryFieldDef?.label,
+            fieldCategory: resolveFieldCategory(
+              undefined,
+              prop || queryFieldDef,
+            ),
+            fieldType,
+            attributeTypes:
+              prop?.attributeTypes || queryFieldDef?.attributeTypes,
+            attributeTypesExact:
+              prop?.attributeTypesExact ?? queryFieldDef?.attributeTypesExact,
+            apiColType: prop?.apiColType || queryFieldDef?.apiColType,
+            operator: QUERY_TO_BASIC_OP[t.operator] || t.operator,
+            valueTypes: t.valueTypes,
+            value,
+            // The Basic tab reads the group from the row when its property
+            // is not listed, as for a row it made itself.
+            ...(rowGroup ? { rowGroup } : {}),
+          },
+        ];
+      });
+      return { rows: converted, dropped };
+    },
+    [queryFieldMap, queryPropertyById, rowGroupByQueryField],
+  );
+  const queryTokensToRows = useCallback(
+    (tokens) => convertQueryTokens(tokens).rows,
+    [convertQueryTokens],
   );
 
   const handleQueryTokensChange = useCallback(
     (tokens) => {
-      const converted = queryTokensToRows(tokens);
+      const { rows: converted, dropped } = convertQueryTokens(tokens);
+      // The token that added no row is named under the input, where the tab
+      // shows its other messages. The reset bump makes the input take its
+      // tokens from the converted rows, so the dropped token leaves it even
+      // when those rows read the same as before.
+      setQueryNotice(
+        dropped.length
+          ? `${dropped[0]} was not added: it can't be combined with a filter already set.`
+          : "",
+      );
+      if (dropped.length) setQueryTokensReset((count) => count + 1);
       setRows(converted.length ? converted : [{ ...effectiveDefaultRow }]);
     },
-    [effectiveDefaultRow, queryTokensToRows],
+    [effectiveDefaultRow, convertQueryTokens],
   );
 
   const queryGetOperators = useCallback(
@@ -5451,10 +6558,13 @@ const TraceFilterPanel = ({
     onApplyRef.current(next);
   }, []);
 
+  // A row changed or removed by hand ends the last Ask AI answer's notice,
+  // which describes rows as that answer left them.
   const handleChange = useCallback(
     (idx, updated, { commit = false } = {}) => {
       const nextRows = rows.map((r, i) => (i === idx ? updated : r));
       setRows(nextRows);
+      setAiNotice("");
       if (!commit) return;
       if (autoApplyTimerRef.current) {
         clearTimeout(autoApplyTimerRef.current);
@@ -5467,12 +6577,17 @@ const TraceFilterPanel = ({
 
   const handleRemove = useCallback(
     (idx) => {
-      setRows((prev) => {
-        const next = prev.filter((_, i) => i !== idx);
-        return next.length ? next : [{ ...effectiveDefaultRow }];
-      });
+      const next = rows.filter((_, i) => i !== idx);
+      const nextRows = next.length ? next : [{ ...effectiveDefaultRow }];
+      setRows(nextRows);
+      setAiNotice("");
+      if (autoApplyTimerRef.current) {
+        clearTimeout(autoApplyTimerRef.current);
+        autoApplyTimerRef.current = null;
+      }
+      applyIfChanged(nextRows);
     },
-    [effectiveDefaultRow],
+    [applyIfChanged, effectiveDefaultRow, rows],
   );
 
   useEffect(() => {
@@ -5523,14 +6638,49 @@ const TraceFilterPanel = ({
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
     setAiEmpty(false);
+    setAiNotice("");
     let aiFilters;
     try {
-      aiFilters = await aiParseQuery(aiQuery, {
-        smart: true,
-        projectId: observeId,
+      if (schemaAi) {
+        // The hook's one-step build_filters request: the query and the
+        // schema, no project and no smart options.
+        aiFilters = await aiParseQuery(aiQuery);
+      } else {
+        aiFilters = await aiParseQuery(aiQuery, {
+          smart: true,
+          projectId: observeId,
+          source,
+        });
+      }
+    } catch {
+      return;
+    }
+    if (schemaAi) {
+      const { rows: answerRows, dropped } = mergeSchemaAiAnswer({
+        answer: aiFilters,
+        rows: computeValidFilters(rows) || [],
+        properties,
+        schemaProperties: schemaAi.properties,
+        operatorFilter,
         source,
       });
-    } catch {
+      if (!answerRows) {
+        setAiEmpty(true);
+        return;
+      }
+      const validFilters = computeValidFilters(answerRows);
+      setRows(answerRows);
+      lastAppliedRef.current = serializeFilterSet(validFilters);
+      onApply(validFilters);
+      setAiQuery("");
+      // An answer left out is named under the box, so the panel stays open
+      // with the rows that were added.
+      if (dropped.length) {
+        setAiNotice(schemaAiLeftOutNotice(dropped));
+        return;
+      }
+      bypassNextCloseFlushRef.current = true;
+      onClose();
       return;
     }
     if (aiFilters.length > 0) {
@@ -5573,13 +6723,23 @@ const TraceFilterPanel = ({
   }, [
     aiQuery,
     aiParseQuery,
+    schemaAi,
     observeId,
     source,
     properties,
+    operatorFilter,
     rows,
     onApply,
     onClose,
   ]);
+
+  // The left-out answers belong to the last query; closing the panel ends it.
+  useEffect(() => {
+    if (!open) setAiNotice("");
+  }, [open]);
+
+  // File read lists the files of the one skill the Skill rows select.
+  const fileReadSkillId = selectedSkillId(rows);
 
   return (
     <Popover
@@ -5624,8 +6784,14 @@ const TraceFilterPanel = ({
               onChange={(e) => {
                 setAiQuery(e.target.value);
                 setAiEmpty(false);
+                setAiNotice("");
               }}
+              // A name of its own: the placeholder changes while it parses.
+              inputProps={{ "aria-label": "Ask AI" }}
               disabled={aiLoading}
+              // A sentence can quote the text of a property kept out of
+              // session replay, so the box is kept out too.
+              {...(queryBlocksReplay ? replayBlockProps() : {})}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleAiFilter();
               }}
@@ -5635,7 +6801,7 @@ const TraceFilterPanel = ({
                     <Iconify
                       icon={
                         aiLoading
-                          ? "mdi:loading"
+                          ? "solar:refresh-linear"
                           : "solar:stars-minimalistic-linear"
                       }
                       width={16}
@@ -5659,6 +6825,7 @@ const TraceFilterPanel = ({
                     <InputAdornment position="end">
                       <IconButton
                         size="small"
+                        aria-label="Apply AI filter"
                         onClick={handleAiFilter}
                         sx={{ p: 0.25 }}
                       >
@@ -5679,11 +6846,22 @@ const TraceFilterPanel = ({
             )}
             {aiEmpty && !aiError && !aiLoading && (
               <Typography
+                role="status"
                 variant="caption"
                 sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
               >
                 Could not derive filters from that query. Try rephrasing or add
                 a filter manually below.
+              </Typography>
+            )}
+            {aiNotice && !aiError && !aiLoading && (
+              <Typography
+                role="status"
+                variant="s1"
+                color="text.secondary"
+                sx={{ px: 0.5 }}
+              >
+                {aiNotice}
               </Typography>
             )}
           </>
@@ -5693,7 +6871,13 @@ const TraceFilterPanel = ({
         {showQueryTab && (
           <Tabs
             value={activeTab}
-            onChange={(_, v) => setActiveTab(v)}
+            onChange={(_, v) => {
+              setActiveTab(v);
+              // The notices are about the last Query edit and the last Ask
+              // AI answer; another tab ends them.
+              setQueryNotice("");
+              setAiNotice("");
+            }}
             sx={{ boxShadow: "none",
               borderBottom: "1px solid",
               borderColor: "divider",
@@ -5729,6 +6913,8 @@ const TraceFilterPanel = ({
                   index={idx}
                   properties={properties}
                   projectId={observeId}
+                  skillScopeId={fileReadSkillId}
+                  skillValueRange={skillValueRange}
                   allowWorkspaceScope={allowWorkspaceScope}
                   onChange={handleChange}
                   onRemove={handleRemove}
@@ -5799,6 +6985,8 @@ const TraceFilterPanel = ({
                       : exactAttributeSource
                   }
                   propertyFilter={propertyFilter}
+                  customProperty={typedPropertySource}
+                  takenRowGroups={takenRowGroupsFor(idx)}
                 />
               ))}
             </Stack>
@@ -5842,6 +7030,11 @@ const TraceFilterPanel = ({
               filterFields={queryFilterFields}
               fieldMap={queryFieldMap}
               getOperators={queryGetOperators}
+              blockReplay={queryBlocksReplay}
+              // The group a row of an unlisted (typed) property holds, so
+              // the field list leaves that group out too.
+              heldRowGroups={rowGroupByQueryField}
+              resetKey={queryTokensReset}
               onApply={handleQueryTokensChange}
               initialTokens={rows
                 .filter((r) => {
@@ -5881,10 +7074,11 @@ const TraceFilterPanel = ({
                     )
                   : unifiedPropertyCatalogActive
                     ? Boolean(
-                        trimmedQueryFieldSearch &&
+                        (trimmedQueryFieldSearch &&
                           (!queryCatalogSearchSettled ||
                             (queryPropertyCatalog.isLoading &&
-                              !queryPropertyCatalog.isFetchingNextPage)),
+                              !queryPropertyCatalog.isFetchingNextPage))) ||
+                          queryLegacyAttributeFallbackPending,
                       )
                     : queryAttributeLookupEnabled &&
                       ((queryAttributeLoading &&
@@ -5940,6 +7134,14 @@ const TraceFilterPanel = ({
                 {queryValuesMessage}
               </Typography>
             )}
+            {queryNotice && (
+              <Typography
+                role="status"
+                sx={{ fontSize: 12, color: "warning.main", mt: 0.75, px: 0.5 }}
+              >
+                {queryNotice}
+              </Typography>
+            )}
             <Stack
               direction="row"
               justifyContent="flex-end"
@@ -5990,10 +7192,13 @@ TraceFilterPanel.propTypes = {
   panelWidth: PropTypes.number,
   placement: PropTypes.oneOf(["bottom-start", "bottom-end"]),
   aiPlaceholder: PropTypes.string,
+  aiGrounding: PropTypes.oneOf(["smart", "schema"]),
   defaultRow: PropTypes.object,
   isSimulator: PropTypes.bool,
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
   skillFields: PropTypes.bool,
+  skillPickerWindow: isoRangeShape,
+  excludeFieldIds: PropTypes.arrayOf(PropTypes.string),
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,
@@ -6007,6 +7212,10 @@ TraceFilterPanel.propTypes = {
   loadNextCatalogPage: PropTypes.func,
   catalogCategoryCounts: PropTypes.object,
   catalogCategoryCountsExact: PropTypes.bool,
+  customProperty: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    fromSearch: PropTypes.func.isRequired,
+  }),
 };
 
 export default React.memo(TraceFilterPanel);

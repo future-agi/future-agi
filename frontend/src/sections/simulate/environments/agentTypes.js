@@ -10,10 +10,14 @@ export const ENTRY_AGENT_TYPES = [
   },
   { id: AGENT_TYPES.CHAT, label: "Chat", icon: "solar:chat-round-linear" },
   {
+    id: "browser",
+    label: "Browser",
+    icon: "solar:global-linear",
+  },
+  {
     id: "computer",
     label: "Computer use",
     icon: "solar:monitor-linear",
-    comingSoon: true,
   },
   {
     id: "code",
@@ -41,6 +45,11 @@ export const MODALITY = {
     id: AGENT_TYPES.CHAT,
     label: "Chat",
     icon: "solar:chat-round-line-linear",
+  },
+  browser: {
+    id: "browser",
+    label: "Browser",
+    icon: "solar:global-linear",
   },
   computer: {
     id: "computer",

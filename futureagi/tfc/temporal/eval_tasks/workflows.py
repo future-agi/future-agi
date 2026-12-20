@@ -17,6 +17,7 @@ the Temporal sandbox; all DB work and logging live in the activities.
 """
 
 import asyncio
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from temporalio import workflow
@@ -184,6 +185,58 @@ _HISTORICAL_FINALIZE_WAIT_PATCH = "historical-eval-finalize-wait-v1"
 # a live workflow, left it alone. An idle poll that still finds undrained work
 # now reaps again before its next claim.
 _CONTINUOUS_IDLE_REAP_PATCH = "continuous-eval-idle-reap-v1"
+# A continuous run reaped only at its start and after an idle poll, both at
+# the blind floor unless the start was confirmed. A busy task never polls
+# idle, so entries stranded RUNNING mid-run (a claim whose worker was lost
+# after it committed, a fail activity that exhausted its retries) waited for
+# a continue-as-new and then ninety more minutes. The run now also reaps every
+# ``_PERIODIC_REAP_INTERVAL`` of workflow time, before a claim and so after the
+# previous batch has returned: nothing it dispatched is in flight, which is
+# what ``no_dispatch_in_flight`` tells the reaper. That holds only for rows
+# this run stamped, so the reap also sends the run's start
+# (``own_claims_since``): older rows, which a previous execution may have left
+# with an activity still queued, keep the floor. Rows still younger than
+# ``ReapInput.older_than_seconds`` are left alone, and a late write from a
+# timed-out thread is refused by the claim-epoch fence.
+#
+# Never revert this branch. Once an execution has recorded the marker and the
+# extra reap it gates, code without the branch schedules a claim where its
+# history holds the reap: a non-determinism error on every replay, which
+# stalls the task again. Roll forward instead; to switch the periodic reap off
+# for new runs, add a second patch id (``... and not workflow.patched(<off id>)``)
+# rather than deleting this one.
+#
+# An execution already open when this ships keeps the old behaviour until it
+# continues as new: ``workflow.patched`` returns False while replaying a
+# history without the marker and memoizes that answer for the run.
+_CONTINUOUS_PERIODIC_REAP_PATCH = "continuous-eval-periodic-reap-v1"
+_PERIODIC_REAP_INTERVAL = timedelta(seconds=ReapInput.older_than_seconds)
+
+
+def _periodic_reap_due(now: datetime, last_reap: datetime) -> bool:
+    return now - last_reap >= _PERIODIC_REAP_INTERVAL
+
+
+def _reap_step(
+    *,
+    reaped: bool,
+    now: datetime,
+    last_reap: datetime,
+    periodic_patched: Callable[[], bool],
+) -> tuple[bool, bool, datetime]:
+    """Decide the reap before a claim in the database-backoff loop.
+
+    Returns ``(do_reap, periodic, last_reap)``: whether to reap, whether that
+    reap is the periodic one (``no_dispatch_in_flight``), and the interval
+    start to keep once the reap has returned. ``periodic_patched`` is called
+    only when the interval is due, so the marker is recorded with the reap it
+    gates. Only the periodic reap restarts the interval: the floor reap an idle
+    poll asks for on every poll must not keep pushing it back.
+    """
+    periodic = _periodic_reap_due(now, last_reap) and periodic_patched()
+    return (not reaped or periodic), periodic, (now if periodic else last_reap)
+
+
 _CONTINUOUS_DATABASE_BACKOFF_PATCH = "continuous-eval-database-backoff-v1"
 _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # A historical claim whose reply was lost after its SQL was submitted
@@ -209,6 +262,29 @@ _CONTINUOUS_DATABASE_ADOPTION_PATCH = "continuous-eval-live-database-backoff-v1"
 # the same reason as ``_MAX_IDLE_FINALIZE_WAITS``.
 _HISTORICAL_CLAIM_OUTCOME_UNKNOWN_PATCH = "historical-eval-claim-outcome-unknown-v1"
 _MAX_CLAIM_OUTCOME_UNKNOWN_WAITS = 12
+# Row selection that could not read span content for now (replica lag, the
+# read kill switch, a failed items query or schema probe) ends the reconcile
+# activity with this retryable type (``activities.SELECTION_DEFERRED_TYPE``)
+# once its own retries are spent. A continuous task defers it to its next poll
+# like exhausted read pressure, behind its own marker
+# (``_CONTINUOUS_SELECTION_DEFERRAL_PATCH``): a history that recorded the
+# read-budget marker before this type existed failed the task on it, and
+# replays that way. A historical task waits and selects again, for as long as
+# the task stays active, instead of failing: the first wait is
+# ``_SELECTION_DEFER_INITIAL_SECONDS``, each later one twice the last, up to
+# ``_SELECTION_DEFER_MAX_SECONDS``. Histories without the marker keep failing.
+#
+# A selection that can never be read exactly pauses the task with its reason
+# and returns an ``inactive_status`` from an unchecked reconcile, which no
+# reconcile did before. Each workflow then stops without claiming, behind its
+# own marker, so a history recorded by a worker that went on to claim replays
+# unchanged. The historical marker covers both the wait and the stop.
+_SELECTION_DEFERRED_TYPE = "EvalTaskSelectionDeferred"
+_HISTORICAL_UNREADABLE_SELECTION_PATCH = "historical-eval-unreadable-selection-v1"
+_CONTINUOUS_SELECTION_DEFERRAL_PATCH = "continuous-eval-selection-deferral-v1"
+_CONTINUOUS_SELECTION_PAUSE_PATCH = "continuous-eval-unreadable-selection-pause-v1"
+_SELECTION_DEFER_INITIAL_SECONDS = 30
+_SELECTION_DEFER_MAX_SECONDS = 300
 # Explicit bound even when no batch can finish and the server has not suggested
 # CAN yet. All deferred paths, including pause cleanup, pass this checkpoint.
 _MAX_CONTINUOUS_POLLS = 100
@@ -327,14 +403,28 @@ async def _reconcile(task_id: str, *, first_closed: bool = False) -> dict:
 
 
 def _is_retryable_reconcile_budget_error(exc: Exception) -> bool:
-    """Return whether an exhausted reconcile was transient CH read pressure."""
+    """Return whether an exhausted reconcile was transient: CH read pressure,
+    or a row selection deferred because span content is not readable yet."""
 
     if not isinstance(exc, ActivityError):
         return False
     cause = exc.cause
     return bool(
         isinstance(cause, ApplicationError)
-        and cause.type == "EvalTaskReadBudgetExceeded"
+        and cause.type in ("EvalTaskReadBudgetExceeded", _SELECTION_DEFERRED_TYPE)
+        and not cause.non_retryable
+    )
+
+
+def _is_selection_deferred_error(exc: BaseException) -> bool:
+    """Return whether an exhausted reconcile was a deferred row selection."""
+
+    if not isinstance(exc, ActivityError):
+        return False
+    cause = exc.cause
+    return bool(
+        isinstance(cause, ApplicationError)
+        and cause.type == _SELECTION_DEFERRED_TYPE
         and not cause.non_retryable
     )
 
@@ -344,24 +434,44 @@ async def _reconcile_continuous(task_id: str) -> bool:
 
     The activity already used the bounded five-attempt reconcile policy.  A
     continuous task has a durable cursor and another poll boundary, so killing
-    it after momentary ClickHouse pressure loses future work. Returning False
-    parks before any claim/drain, then retries from the unchanged cursor. Every
-    other exception propagates: ``_run_with_database_backoff`` still defers an
-    exhausted ``EvalTaskDatabaseUnavailable``, and anything else reaches the
-    workflow's terminal fail path.
+    it after momentary ClickHouse pressure, or while span content is not
+    readable yet, loses future work. Returning False parks before any
+    claim/drain, then retries from the unchanged cursor. Every other exception
+    propagates: ``_run_with_database_backoff`` still defers an exhausted
+    ``EvalTaskDatabaseUnavailable``, and anything else reaches the workflow's
+    terminal fail path.
+
+    A deferred row selection consults its own marker, never the read-budget
+    one: a history that recorded the read-budget marker and later failed the
+    task on a deferred selection (an older workflow worker) replays that
+    failure unchanged.
+
+    A reconcile that paused the task (its row selection can never be read
+    exactly) returns an ``inactive_status`` and proves no row set, so it also
+    returns False: nothing is claimed, and the next state check ends the run.
+    The marker is consulted only on such a result, which no continuous
+    reconcile returned before, so recorded histories replay unchanged.
     """
 
     try:
-        await _reconcile(task_id)
+        reconciled = await _reconcile(task_id)
     except Exception as exc:
-        if not _is_retryable_reconcile_budget_error(exc):
+        if _is_selection_deferred_error(exc):
+            marker = _CONTINUOUS_SELECTION_DEFERRAL_PATCH
+        elif _is_retryable_reconcile_budget_error(exc):
+            marker = _CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH
+        else:
             raise
         # Old histories that already observed the terminal activity failure
         # must retain the pre-fix fail-task command sequence during replay.
         # New/open executions record this marker at the first divergent failure
         # and may safely enter the durable defer/retry loop.
-        if not workflow.patched(_CONTINUOUS_RECONCILE_BUDGET_DEFERRAL_PATCH):
+        if not workflow.patched(marker):
             raise
+        return False
+    if reconciled.get("inactive_status") is not None and workflow.patched(
+        _CONTINUOUS_SELECTION_PAUSE_PATCH
+    ):
         return False
     return True
 
@@ -371,6 +481,8 @@ async def _reap(
     *,
     workflow_confirmed_stopped: bool = False,
     first_closed: bool = False,
+    no_dispatch_in_flight: bool = False,
+    own_claims_since: str | None = None,
 ) -> dict:
     """Reclaim entries a previous execution abandoned in ``running``.
 
@@ -389,7 +501,10 @@ async def _reap(
         )
         if first_closed
         else ReapInput(
-            task_id=task_id, workflow_confirmed_stopped=workflow_confirmed_stopped
+            task_id=task_id,
+            workflow_confirmed_stopped=workflow_confirmed_stopped,
+            no_dispatch_in_flight=no_dispatch_in_flight,
+            own_claims_since=own_claims_since,
         )
     )
     reaped: dict = await workflow.execute_activity(
@@ -611,6 +726,58 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
         self._phase = PHASE_DONE
         return EvalTaskWorkflowOutput(input.task_id, WF_STATUS_PAUSED, input.processed)
 
+    async def _reconcile_selected(
+        self, input: EvalTaskWorkflowInput, *, first_closed: bool
+    ) -> dict:
+        """Reconcile, waiting out a deferred row selection instead of failing.
+
+        A selection deferred because span content is not readable yet (lag,
+        the read kill switch) is tried again with the same input after a wait
+        that starts at ``_SELECTION_DEFER_INITIAL_SECONDS`` and doubles up to
+        ``_SELECTION_DEFER_MAX_SECONDS``, for as long as the task stays
+        active: the task state is read after each wait, and a task that
+        stopped meanwhile is returned as ``{"inactive_status": status}``. A
+        pause signal ends a wait early. Each wait adds one timer, one state
+        read and one reconcile to the history; when the server suggests it,
+        the run continues as new and selects again from its first step. The
+        marker is consulted only on that failure, so a history that never saw
+        one replays unchanged.
+        """
+        wait_seconds = _SELECTION_DEFER_INITIAL_SECONDS
+        while True:
+            try:
+                return await _reconcile(input.task_id, first_closed=first_closed)
+            except ActivityError as exc:
+                if not _is_selection_deferred_error(exc) or not workflow.patched(
+                    _HISTORICAL_UNREADABLE_SELECTION_PATCH
+                ):
+                    raise
+            self._phase = PHASE_SLEEPING
+            await self._sleep_or_recheck(wait_seconds)
+            wait_seconds = min(wait_seconds * 2, _SELECTION_DEFER_MAX_SECONDS)
+            self._phase = PHASE_MATERIALIZING
+            state = await _task_state(input.task_id)
+            if not state["active"]:
+                return {"inactive_status": state["status"]}
+            if workflow.info().is_continue_as_new_suggested():
+                # Not reconciled yet, so the next run starts from its first
+                # step: marking a running row running changes nothing, it
+                # selects again, and its reap applies the blind floor (the
+                # describe taken before this execution started is not
+                # carried).
+                workflow.continue_as_new(
+                    EvalTaskWorkflowInput(
+                        task_id=input.task_id,
+                        task_queue=input.task_queue,
+                        batch_size=input.batch_size,
+                        max_concurrent=input.max_concurrent,
+                        heartbeat_s=input.heartbeat_s,
+                        processed=input.processed,
+                        continue_as_new_after_batches=input.continue_as_new_after_batches,
+                        lost_entry_ids=_carried_lost(self._lost),
+                    )
+                )
+
     async def _run(self, input: EvalTaskWorkflowInput) -> EvalTaskWorkflowOutput:
         self._lost.update(input.lost_entry_ids or ())
         self._phase = PHASE_MATERIALIZING
@@ -636,8 +803,15 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                     self._phase = PHASE_SLEEPING
                     await workflow.sleep(remaining)
                     self._phase = PHASE_MATERIALIZING
-            result = await _reconcile(input.task_id, first_closed=first_closed)
-            if first_closed and result.get("inactive_status") is not None:
+            result = await self._reconcile_selected(input, first_closed=first_closed)
+            # A checked first pass that found the task inactive, a selection
+            # that paused the task, or a task that stopped while its selection
+            # waited. Workflows without the marker only ever stopped on the
+            # first, so the others stop behind it (see
+            # ``_HISTORICAL_UNREADABLE_SELECTION_PATCH``).
+            if result.get("inactive_status") is not None and (
+                first_closed or workflow.patched(_HISTORICAL_UNREADABLE_SELECTION_PATCH)
+            ):
                 return self._stopped(input, result["inactive_status"])
             # Reclaim entries left RUNNING by a crashed prior execution. Only
             # on a genuine first start: a continue-as-new hop takes the
@@ -814,6 +988,10 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
         self._paused = self._paused or state.pause_requested
         labelled = marked_running = reconciled = reaped = False
         polls = 0
+        # When this run started, and when it last reaped periodically. Rows
+        # stamped before the start are not this run's own claims, so even its
+        # periodic reap leaves them to the floor.
+        run_started = last_reap = workflow.now()
         while True:
             wait = False
             try:
@@ -843,12 +1021,27 @@ class ContinuousEvalTaskWorkflow(_ObservableEvalWorkflow):
                     if not reconciled:
                         wait = True
                     else:
-                        if not reaped:
+                        do_reap, periodic, next_last_reap = _reap_step(
+                            reaped=reaped,
+                            now=workflow.now(),
+                            last_reap=last_reap,
+                            periodic_patched=lambda: workflow.patched(
+                                _CONTINUOUS_PERIODIC_REAP_PATCH
+                            ),
+                        )
+                        if do_reap:
                             await _reap(
                                 state.task_id,
                                 workflow_confirmed_stopped=state.workflow_confirmed_stopped,
+                                no_dispatch_in_flight=periodic,
+                                own_claims_since=(
+                                    run_started.isoformat() if periodic else None
+                                ),
                             )
                             reaped = True
+                            # Moved only once the reap has returned, so a reap
+                            # that hit a database outage is tried again.
+                            last_reap = next_last_reap
                         batch = await _claim(state.task_id, state.batch_size)
                         entry_ids = batch["entry_ids"]
                         if entry_ids:

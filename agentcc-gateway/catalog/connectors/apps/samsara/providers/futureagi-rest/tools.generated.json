@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.samsara.com/reference/overview",
+    "sha256": "656b32b0ddbc537ebe7725264db49bb4407fd8100488bb3a5a3889bc8db2ee87"
+  },
+  "tools": [
+    {
+      "name": "list_fleet_vehicles",
+      "title": "List Samsara fleet vehicles",
+      "description": "Retrieve a paginated list of fleet vehicles from Samsara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_vehicle",
+      "title": "Get Samsara fleet vehicle",
+      "description": "Fetch full details for one Samsara fleet vehicle by vehicle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Samsara fleet vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleet_vehicle",
+      "title": "Update Samsara fleet vehicle",
+      "description": "Update fields on an existing Samsara fleet vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fleet/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Samsara fleet vehicle identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fleet tractor or van unit name"
+          },
+          "vin": {
+            "type": "string",
+            "description": "17-character vehicle VIN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fleet_drivers",
+      "title": "List Samsara fleet drivers",
+      "description": "Retrieve a paginated list of fleet drivers from Samsara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_driver",
+      "title": "Get Samsara fleet driver",
+      "description": "Fetch full details for one Samsara fleet driver by driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Samsara fleet driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fleet_driver",
+      "title": "Create Samsara fleet driver",
+      "description": "Create a new fleet driver record in Samsara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fleet/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Commercial driver full name"
+          },
+          "username": {
+            "type": "string",
+            "description": "Driver ELD mobile username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "name",
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleet_driver",
+      "title": "Update Samsara fleet driver",
+      "description": "Update fields on an existing Samsara fleet driver.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fleet/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Samsara fleet driver identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Commercial driver full name"
+          },
+          "username": {
+            "type": "string",
+            "description": "Driver ELD mobile username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fleet_driver",
+      "title": "Delete Samsara fleet driver",
+      "description": "Permanently delete a fleet driver from Samsara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fleet/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Samsara fleet driver identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dispatch_routes",
+      "title": "List Samsara dispatch routes",
+      "description": "Retrieve a paginated list of dispatch routes from Samsara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dispatch routes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dispatch_route",
+      "title": "Get Samsara dispatch route",
+      "description": "Fetch full details for one Samsara dispatch route by route_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "Samsara dispatch route identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dispatch_route",
+      "title": "Create Samsara dispatch route",
+      "description": "Create a new dispatch route record in Samsara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fleet/routes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Daily delivery route name"
+          },
+          "stops": {
+            "type": "array",
+            "description": "Ordered address stop list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "name",
+          "stops"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dispatch_route",
+      "title": "Update Samsara dispatch route",
+      "description": "Update fields on an existing Samsara dispatch route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fleet/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "Samsara dispatch route identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Daily delivery route name"
+          },
+          "stops": {
+            "type": "array",
+            "description": "Ordered address stop list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dispatch_route",
+      "title": "Delete Samsara dispatch route",
+      "description": "Permanently delete a dispatch route from Samsara.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fleet/routes/{route_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "description": "Samsara dispatch route identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "route_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dvir_defects",
+      "title": "List Samsara dvir defects",
+      "description": "Retrieve a paginated list of dvir defects from Samsara.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/defects/history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dvir defects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dvir_defect",
+      "title": "Get Samsara dvir defect",
+      "description": "Fetch full details for one Samsara dvir defect by defect_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/defects/history/{defect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "defect_id": {
+            "type": "string",
+            "description": "Samsara dvir defect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "defect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dvir_defect",
+      "title": "Update Samsara dvir defect",
+      "description": "Update fields on an existing Samsara dvir defect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fleet/defects/history/{defect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "defect_id": {
+            "type": "string",
+            "description": "Samsara dvir defect identifier"
+          },
+          "is_resolved": {
+            "type": "boolean",
+            "description": "Maintenance defect resolved flag"
+          },
+          "mechanic_notes": {
+            "type": "string",
+            "description": "Repair sign-off notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "defect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vehicle_stats",
+      "title": "Fetch Samsara live GPS & engine",
+      "description": "Pull real-time GPS coordinates, odometer, fuel level, and OBD faults.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/vehicles/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "types": {
+            "type": "string",
+            "description": "Comma-separated stats e.g. gps,fuelPercents,faultCodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_eld_hos_clocks",
+      "title": "Check Samsara driver HOS clocks",
+      "description": "Retrieve remaining FMCSA driving, shift, and cycle hours for drivers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/hos/clocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driverIds": {
+            "type": "string",
+            "description": "Optional comma-separated driver IDs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_safety_dashcam_events",
+      "title": "List Samsara safety dashcam events",
+      "description": "Fetch harsh braking, tailgating, and distracted driving video events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fleet/safety-events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "startTime": {
+            "type": "string",
+            "description": "RFC3339 start time"
+          },
+          "endTime": {
+            "type": "string",
+            "description": "RFC3339 end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.samsara.com",
+        "required": [
+          "startTime",
+          "endTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -8,6 +8,26 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 
+const uploadDocument = vi.hoisted(() => vi.fn());
+const nextKey = vi.hoisted(() => vi.fn());
+vi.mock("src/api/simulate-environments/designDocuments", () => ({
+  useUploadDesignDocument: () => uploadDocument,
+}));
+vi.mock("../../workspace/sources/KnowledgeBasePicker", () => ({
+  default: ({ onPick }) => (
+    <button
+      onClick={() =>
+        onPick({
+          kb: { id: "kb-1", name: "Policies" },
+          files: [{ id: "file-1" }],
+        })
+      }
+    >
+      Pick policies
+    </button>
+  ),
+}));
+
 const navigate = vi.fn();
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
@@ -42,7 +62,7 @@ vi.mock("src/api/harness/releases", () => ({
 }));
 
 vi.mock("src/api/harness/harness", () => ({
-  harnessIdempotencyKey: () => "idem-copy",
+  harnessIdempotencyKey: () => nextKey(),
 }));
 
 const { createHarnessCustomization } = await import("src/api/harness/releases");
@@ -94,6 +114,9 @@ const change = () =>
   screen.getByRole("textbox", { name: "What should change" });
 
 beforeEach(() => {
+  nextKey.mockReset().mockReturnValue("idem-copy");
+  uploadDocument.mockReset();
+  uploadDocument.mockResolvedValue({ id: "doc-1" });
   navigate.mockReset();
   createHarnessCustomization.mockReset();
   createHarnessCustomization.mockResolvedValue({ job: { job_id: "copy-job" } });
@@ -111,12 +134,20 @@ describe("Customize a private copy", () => {
     expect(screen.queryByRole("radio", { name: "ShopMate" })).toBeNull();
     expect(build()).toBeDisabled();
     expect(
-      screen.getByText("Say what should change in the copy."),
+      screen.getByText("Describe a change or attach your policies."),
     ).toBeInTheDocument();
     fireEvent.change(change(), { target: { value: "   " } });
     expect(build()).toBeDisabled();
     fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
     expect(build()).toBeEnabled();
+  });
+
+  it("keeps the typed change when you leave the tab and come back", () => {
+    render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(screen.getByRole("tab", { name: "World" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Customize" }));
+    expect(change()).toHaveValue("Add a loyalty tier");
   });
 
   it("starts the copy with the change and opens its design", async () => {
@@ -140,6 +171,34 @@ describe("Customize a private copy", () => {
     });
   });
 
+  it("reuses a failed request key until the change is edited", async () => {
+    nextKey.mockReturnValueOnce("first").mockReturnValueOnce("second");
+    createHarnessCustomization.mockRejectedValue({
+      message: "Temporarily unavailable",
+    });
+    render();
+    fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
+    fireEvent.click(build());
+    await waitFor(() => expect(build()).toBeEnabled());
+    fireEvent.click(build());
+    await waitFor(() =>
+      expect(createHarnessCustomization).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() => expect(build()).toBeEnabled());
+    fireEvent.change(change(), {
+      target: { value: "Change the refund limit" },
+    });
+    fireEvent.click(build());
+    await waitFor(() =>
+      expect(createHarnessCustomization).toHaveBeenCalledTimes(3),
+    );
+    expect(
+      createHarnessCustomization.mock.calls.map(
+        ([body]) => body.idempotency_key,
+      ),
+    ).toEqual(["first", "first", "second"]);
+  });
+
   it("says why a copy wasn't started and keeps the change", async () => {
     createHarnessCustomization.mockRejectedValue({
       error: "customization_unsupported",
@@ -157,6 +216,84 @@ describe("Customize a private copy", () => {
     expect(change()).toHaveValue("Add a loyalty tier");
     expect(navigate).not.toHaveBeenCalled();
     expect(build()).toBeEnabled();
+  });
+
+  it("uploads a policy and permits sources without typed changes", async () => {
+    render();
+    fireEvent.change(screen.getByTestId("build-files"), {
+      target: {
+        files: [
+          new File(["policy"], "refunds.pdf", { type: "application/pdf" }),
+        ],
+      },
+    });
+    await waitFor(() => expect(build()).toBeEnabled());
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Use refunds.pdf as policy" }),
+    );
+    fireEvent.click(build());
+    await waitFor(() =>
+      expect(createHarnessCustomization).toHaveBeenCalledWith(
+        expect.objectContaining({
+          change: "",
+          source_selection: {
+            document_ids: ["doc-1"],
+            document_purposes: { "doc-1": "policy" },
+            knowledge_base: [],
+          },
+        }),
+      ),
+    );
+  });
+
+  it("sends knowledge-base selections together with typed changes", async () => {
+    render();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select Knowledge Base" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pick policies" }));
+    fireEvent.change(change(), {
+      target: { value: "Keep the existing fraud rules" },
+    });
+    fireEvent.click(build());
+    await waitFor(() =>
+      expect(createHarnessCustomization).toHaveBeenCalledWith(
+        expect.objectContaining({
+          change: "Keep the existing fraud rules",
+          source_selection: {
+            document_ids: [],
+            document_purposes: {},
+            knowledge_base: [
+              { kind: "knowledge_base", kb_id: "kb-1", file_ids: ["file-1"] },
+            ],
+          },
+        }),
+      ),
+    );
+  });
+
+  it("does not start with an unfinished or failed upload", async () => {
+    let refuse;
+    uploadDocument.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    render();
+    fireEvent.change(change(), { target: { value: "Update refunds" } });
+    fireEvent.change(screen.getByTestId("build-files"), {
+      target: {
+        files: [
+          new File(["policy"], "refunds.pdf", { type: "application/pdf" }),
+        ],
+      },
+    });
+    expect(build()).toBeDisabled();
+    refuse({ code: "upload_failed" });
+    await screen.findByRole("button", { name: /Retry/i });
+    expect(build()).toBeDisabled();
+    expect(createHarnessCustomization).not.toHaveBeenCalled();
   });
 
   it("a viewer can't build a copy", () => {
