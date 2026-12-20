@@ -3033,25 +3033,38 @@ class CHSpanReader:
             )
             settings = _FINAL_SKIP_INDEX_SETTINGS
         unique_ids = list(dict.fromkeys(span_ids))
+        reads_heavy = include_heavy and (
+            read is None or any(col in _HEAVY_COLUMNS for col in read)
+        )
+        should_chunk = dedup_via_limit_by or reads_heavy
         batch_size = (
             _LIST_BY_IDS_HEAVY_BATCH_SIZE
-            if include_heavy
+            if reads_heavy
             else _LIST_BY_IDS_LIGHT_BATCH_SIZE
         )
-        rows = []
-        for start in range(0, len(unique_ids), batch_size):
-            batch_params = {
-                **params,
-                "ids": tuple(unique_ids[start : start + batch_size]),
-            }
-            rows.extend(
-                self._client.query(
-                    sql, parameters=batch_params, settings=settings
-                ).result_rows
-            )
+        if should_chunk and len(unique_ids) > batch_size:
+            rows = []
+            for start in range(0, len(unique_ids), batch_size):
+                batch_params = {
+                    **params,
+                    "ids": tuple(unique_ids[start : start + batch_size]),
+                }
+                rows.extend(
+                    self._client.query(
+                        sql, parameters=batch_params, settings=settings
+                    ).result_rows
+                )
+            chunked = True
+        else:
+            rows = self._client.query(
+                sql,
+                parameters={**params, "ids": tuple(unique_ids)},
+                settings=settings,
+            ).result_rows
+            chunked = False
         if effective_columns is not None and columns is not None:
             dicts = [_row_to_dict(effective_columns, r) for r in rows]
-            if len(unique_ids) > batch_size and "id" in effective_columns:
+            if chunked and "id" in effective_columns:
                 dicts.sort(key=lambda d: str(d.get("id") or ""))
             if needs_hydration and dicts:
                 self._hydrate_dict_rows(
@@ -3071,7 +3084,7 @@ class CHSpanReader:
                 for d in dicts
             ]
         spans = [_row_to_chspan(r) for r in rows]
-        if len(unique_ids) > batch_size:
+        if chunked:
             spans.sort(key=lambda s: s.id)
         return self._hydrate_chspans(
             spans,
