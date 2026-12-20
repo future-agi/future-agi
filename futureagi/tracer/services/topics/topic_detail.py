@@ -3096,9 +3096,7 @@ def topic_units(
     store = _store()
     config = TopicConfig.objects.filter(project=project).first()
     members = (
-        [str(topic.id), *_split_parts(topic)]
-        if _splitting(topic)
-        else [str(topic.id)]
+        [str(topic.id), *_split_parts(topic)] if _splitting(topic) else [str(topic.id)]
     )
     rows = store.assignments(
         project,
