@@ -1369,9 +1369,7 @@ class TestSandboxLogsEndpoints:
             assert body["scope"] == "epoch"
             assert body["available"] is True
             assert body["sandbox_id"] == "sbx-epoch-9"
-            ep_start = next(
-                s for s in body["steps"] if s["id"] == "start-sandbox"
-            )
+            ep_start = next(s for s in body["steps"] if s["id"] == "start-sandbox")
             assert "sbx-epoch-9" not in ep_start["summary"]
             assert ep_start["summary"] == "Sandbox started (attempt 1)"
             cand_step = next(s for s in body["steps"] if s["id"] == "try-candidate-1")
