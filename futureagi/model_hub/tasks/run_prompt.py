@@ -602,7 +602,7 @@ def recover_stuck_run_prompts():
             .values_list("id", flat=True)[:RECOVERY_MAX_SCAN]
         )
 
-        recovered = []
+        recovered: list[str] = []
         stuck_cells_updated = 0
         for prompt_id in candidate_prompts:
             if len(recovered) >= RECOVERY_BATCH_SIZE:
@@ -640,7 +640,7 @@ def recover_stuck_run_prompts():
                         )
                         run_prompt_tracker.mark_completed(prompt_id)
                         run_prompt_tracker.clear_cancel_flag(prompt_id)
-                        recovered.append(prompt_id)
+                        recovered.append(str(prompt_id))
             except (LockContendedError, PromptSupersededError):
                 continue
             except Exception:

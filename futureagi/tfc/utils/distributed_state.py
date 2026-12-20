@@ -377,12 +377,13 @@ class DistributedEvaluationTracker(DistributedStateManager):
 
     def _delete_if_token(self, key: str, run_token: str) -> bool:
         """Owner-only delete: WATCH/MULTI so a successor's freshly published entry is never removed."""
-        if not self._redis_available:
+        client = self._redis_client
+        if not self._redis_available or client is None:
             return False
         full_key = self._get_key(key)
 
         def _release(pipe: redis.client.Pipeline) -> bool:
-            raw = pipe.get(full_key)
+            raw: Any = pipe.get(full_key)
             if raw is None:
                 return False
             info = RunningTaskInfo.from_dict(json.loads(raw))
@@ -397,16 +398,15 @@ class DistributedEvaluationTracker(DistributedStateManager):
             pipe.delete(full_key)
             return True
 
-        return bool(
-            self._redis_client.transaction(_release, full_key, value_from_callable=True)
-        )
+        return bool(client.transaction(_release, full_key, value_from_callable=True))
 
     def is_reachable(self) -> bool:
         """True if Redis answers right now (is_available() is only the boot-time flag)."""
-        if not self._redis_available:
+        client = self._redis_client
+        if not self._redis_available or client is None:
             return False
         try:
-            return bool(self._redis_client.ping())
+            return bool(client.ping())
         except Exception:  # noqa: BLE001 - Redis health probe; any failure means unreachable
             return False
 
@@ -414,13 +414,14 @@ class DistributedEvaluationTracker(DistributedStateManager):
         self, eval_id: int, ttl: int | None = None, run_token: str | None = None
     ) -> bool:
         """Owner-only lease renewal: re-sets the entry with a fresh TTL and stamps metadata["renewed_at"]."""
-        if not self._redis_available:
+        client = self._redis_client
+        if not self._redis_available or client is None:
             return False
         full_key = self._get_key(str(eval_id))
         ttl = ttl or self.default_ttl
 
         def _renew(pipe: redis.client.Pipeline) -> bool:
-            raw = pipe.get(full_key)
+            raw: Any = pipe.get(full_key)
             if raw is None:
                 return False
             info = RunningTaskInfo.from_dict(json.loads(raw))
@@ -437,11 +438,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
 
         try:
             # WATCH aborts the write if the entry changed (e.g. mark_completed deleted it) between GET and SET.
-            return bool(
-                self._redis_client.transaction(
-                    _renew, full_key, value_from_callable=True
-                )
-            )
+            return bool(client.transaction(_renew, full_key, value_from_callable=True))
         except Exception as e:  # noqa: BLE001 - Redis call; a failed renewal reports False and the owner fences
             logger.warning("Failed to refresh running entry %s: %s", eval_id, e)
             return False
@@ -519,7 +516,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
 
         try:
             # Set cancel flag
-            cancel_info = {
+            cancel_info: dict[str, Any] = {
                 "eval_id": str(eval_id),
                 "requested_at": datetime.utcnow().isoformat(),
                 "requested_by": self._instance_id,
@@ -546,7 +543,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
             return False
 
     def get_cancel_request(
-        self, eval_id: int, run_token: str | None = None, *, strict: bool = False
+        self, eval_id: int | str, run_token: str | None = None, *, strict: bool = False
     ) -> dict | None:
         """Read a cancellation only when it applies to this run."""
         info = self.get(f"cancel:{eval_id}", strict=strict)
@@ -557,7 +554,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
             return None
         return info
 
-    def should_cancel(self, eval_id: int, run_token: str | None = None) -> bool:
+    def should_cancel(self, eval_id: int | str, run_token: str | None = None) -> bool:
         """Whether an untargeted cancellation or one for this run exists."""
         return self.get_cancel_request(eval_id, run_token) is not None
 

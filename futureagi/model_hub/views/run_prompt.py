@@ -1865,9 +1865,8 @@ class RunPrompts:
                 dataset_id=self.run_prompt_model.dataset.id, deleted=False
             )
             if row_ids is not None:
-                rows = rows.filter(
-                    id__in=self.run_prompt_model.queued_row_ids or row_ids
-                )
+                queued_row_ids = getattr(self.run_prompt_model, "queued_row_ids", None)
+                rows = rows.filter(id__in=queued_row_ids or row_ids)
             rows = rows.order_by("order")
 
             # Execute with a maximum of 5 threads
@@ -2017,7 +2016,13 @@ class RunPrompts:
     def _write_guard(self):
         if self._ownership_guard is None:
             return nullcontext()
-        return self._ownership_guard(self.run_prompt_model.updated_at)
+        return self._ownership_guard(self._loaded_model().updated_at)
+
+    def _loaded_model(self):
+        """The prompt this run loaded; guarded writes never run before it loads."""
+        if self.run_prompt_model is None:
+            raise ValueError("Run prompt is not loaded")
+        return self.run_prompt_model
 
     def _cell_was_processed(self, row, column):
         cell = Cell.objects.filter(
@@ -2027,7 +2032,7 @@ class RunPrompts:
             deleted=False,
             status__in=[CellStatus.PASS.value, CellStatus.ERROR.value],
             value__isnull=False,
-            updated_at__gte=self.run_prompt_model.updated_at,
+            updated_at__gte=self._loaded_model().updated_at,
         ).first()
         return cell is not None
 
@@ -3680,12 +3685,13 @@ def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
         revisions = queue_prompt_rows(run_prompt_ids, row_ids, **legacy_request)
     for run_prompt_id in run_prompt_ids:
         revision = revisions.get(str(run_prompt_id))
+        revision_at = parse_datetime(revision) if revision else None
         if (
-            not revision
+            revision_at is None
             or not RunPrompter.objects.filter(
                 id=run_prompt_id,
                 status=StatusType.RUNNING.value,
-                updated_at=parse_datetime(revision),
+                updated_at=revision_at,
             ).exists()
         ):
             continue

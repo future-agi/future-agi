@@ -8,7 +8,7 @@ including when the old worker resumes after a long process pause.
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef
@@ -30,7 +30,9 @@ class PromptSupersededError(Exception):
 
 
 @contextmanager
-def lock_prompt(prompt_id: str, *, nowait: bool = False) -> Iterator[RunPrompter]:
+def lock_prompt(
+    prompt_id: str | UUID, *, nowait: bool = False
+) -> Iterator[RunPrompter]:
     """Lock the prompt before claiming, recovering or writing its results."""
     with transaction.atomic():
         prompt = (
