@@ -1,5 +1,6 @@
+import SideDrawer from "src/components/side-drawer";
 import React from "react";
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import HeadingAndSubHeading from "src/components/HeadingAndSubheading/HeadingAndSubheading";
@@ -141,7 +142,6 @@ export const EachSystemEvalsViewChild = ({ evaluation, onClose }) => {
               minWidth: "100px",
               maxWidth: "100px",
               marginLeft: "auto",
-              fontSize: "12px",
               whiteSpace: "nowrap",
               borderColor: "text.disabled",
             }}
@@ -154,15 +154,9 @@ export const EachSystemEvalsViewChild = ({ evaluation, onClose }) => {
             View Docs
           </Button>
         )}
-        <IconButton
-          onClick={onClose}
-          sx={{
-            width: "30px",
-            height: "30px",
-          }}
-        >
+        <IconButton onClick={onClose} size="small">
           <Iconify
-            icon="line-md:close"
+            icon="solar:close-linear"
             sx={{
               width: 20,
               height: 20,
@@ -265,20 +259,16 @@ EachCustomEvalsViewChild.propTypes = {
 const EachEvalsView = ({ evaluation, onClose, open }) => {
   const isUserBuild = evaluation?.eval_template_tags?.includes("USER_BUILT");
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
-          width: "600px",
           position: "fixed",
           zIndex: 10,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -293,7 +283,7 @@ const EachEvalsView = ({ evaluation, onClose, open }) => {
       <ShowComponent condition={Boolean(isUserBuild)}>
         <EachCustomEvalsViewChild evaluation={evaluation} onClose={onClose} />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

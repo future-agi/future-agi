@@ -3,6 +3,7 @@ import { Component as ReactComponent } from "react";
 import { Box, Stack, Typography, Button } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { clearChunkReloadAttempt } from "src/utils/lazyWithRetry";
 import { WORKSPACE_COPY } from "./workspace.constants";
 
 /**
@@ -37,15 +38,22 @@ export default class WorkspaceErrorBoundary extends ReactComponent {
     return (
       <Box sx={{ height: "100%", minHeight: 420, display: "grid", placeItems: "center", p: 3 }}>
         <Stack spacing={1.5} alignItems="center" sx={{ maxWidth: 480, textAlign: "center" }}>
-          <Iconify icon="solar:danger-triangle-linear" width={28} sx={{ color: "error.main" }} />
-          <Typography sx={{ typography: "s1", fontWeight: "fontWeightBold" }}>
+          <Iconify icon="solar:danger-triangle-linear" width={28} sx={{ color: "status.danger.fg" }} />
+          <Typography sx={{ typography: "s1_2", fontWeight: 600 }}>
             {WORKSPACE_COPY.crashed.title}
           </Typography>
-          <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+          <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
             {WORKSPACE_COPY.crashed.body}
           </Typography>
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" size="small" onClick={() => window.location.reload()}>
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() => {
+                clearChunkReloadAttempt();
+                window.location.reload();
+              }}
+            >
               {WORKSPACE_COPY.crashed.reload}
             </Button>
             <Button

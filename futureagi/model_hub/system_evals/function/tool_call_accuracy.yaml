@@ -1,5 +1,6 @@
 eval_id: 154
 name: tool_call_accuracy
+display_name: "Tool Call Accuracy"
 description: Evaluates accuracy of agent tool/function calls by comparing actual vs expected calls. Checks function names and
   arguments, supporting both OpenAI and generic tool call formats. Scores full matches (name+args) at 1.0 and name-only matches
   at 0.5.

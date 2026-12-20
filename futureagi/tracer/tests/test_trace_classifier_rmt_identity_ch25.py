@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from conftest import _open_ch_test_native_client
 from tracer.services.clickhouse.exact_graph_reads import (
     _session_aggregate_source_sql,
 )
@@ -16,31 +17,12 @@ from tracer.services.clickhouse.v2.query_builders.trace_list import (
 
 
 def _local_ch25_client():
-    """Return an explicitly local native client or skip the live proof."""
+    """A native client on the test sidecar from the root conftest guard, or skip."""
 
-    host = os.environ.get("CH25_HOST", "127.0.0.1")
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        pytest.skip("RMT identity proof is restricted to local ClickHouse")
-    try:
-        from clickhouse_driver import Client
-
-        client = Client(
-            host=host,
-            port=int(
-                os.environ.get("CH25_NATIVE_PORT")
-                or os.environ.get("CH25_TCP_PORT")
-                or "19000"
-            ),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database="default",
-            connect_timeout=int(os.environ.get("CH25_CONNECT_TIMEOUT", "2")),
-            send_receive_timeout=int(os.environ.get("CH25_READ_TIMEOUT", "10")),
-        )
-        client.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"local ClickHouse is unavailable for RMT proof: {exc!r}")
-    return client
+    pytest.importorskip("clickhouse_driver")
+    return _open_ch_test_native_client(
+        send_receive_timeout=int(os.environ.get("CH25_READ_TIMEOUT", "10")),
+    )
 
 
 def _time_filter(start: datetime, end: datetime) -> dict:
@@ -252,6 +234,9 @@ def test_ch25_trace_contribution_collapses_complete_boundary_hour() -> None:
                 start_time DateTime64(6, 'UTC'),
                 trace_id String,
                 id String,
+                name String DEFAULT '',
+                parent_span_id String DEFAULT '',
+                attrs_string Map(LowCardinality(String), String) DEFAULT map(),
                 latency_ms Int64,
                 total_tokens Int64,
                 cost Float64,
@@ -310,7 +295,12 @@ def test_ch25_trace_contribution_collapses_complete_boundary_hour() -> None:
             ),
         ]
         for row in rows:
-            admin.execute("INSERT INTO spans VALUES", [row])
+            admin.execute(
+                "INSERT INTO spans (project_id, observation_type, service_name, "
+                "start_time, trace_id, id, latency_ms, total_tokens, cost, "
+                "prompt_tokens, completion_tokens, status, is_deleted, _version) VALUES",
+                [row],
+            )
         assert admin.execute("SELECT count() FROM spans") == [(2,)]
 
         builder = TimeSeriesQueryBuilder(
@@ -422,7 +412,9 @@ def test_ch25_exact_session_uses_sibling_membership_and_full_hydration() -> None
                 cost Float64,
                 status String,
                 is_deleted UInt8,
-                _version UInt64
+                _version UInt64,
+                -- The session usage pass reduces by span name, as the list does.
+                name String DEFAULT ''
             )
             ENGINE = ReplacingMergeTree(_version, is_deleted)
             PARTITION BY toDate(start_time)
@@ -603,7 +595,14 @@ def test_ch25_exact_session_uses_sibling_membership_and_full_hydration() -> None
                 2,
             ),
         ]
-        admin.execute("INSERT INTO spans VALUES", rows)
+        admin.execute(
+            "INSERT INTO spans (project_id, observation_type, service_name, "
+            "start_time, trace_id, id, parent_span_id, trace_session_id, "
+            "end_time, input, attrs_string, attributes_extra, latency_ms, "
+            "total_tokens, prompt_tokens, completion_tokens, cost, status, "
+            "is_deleted, _version) VALUES",
+            rows,
+        )
 
         source, params = _session_aggregate_source_sql(
             project_id=project_id,
@@ -612,6 +611,7 @@ def test_ch25_exact_session_uses_sibling_membership_and_full_hydration() -> None
             end_date=end,
             include_trace_ids=False,
             anchor_by_session_start=True,
+            member_usage=True,
         )
         params.update({"start_date": start, "end_date": end})
         query = f"""

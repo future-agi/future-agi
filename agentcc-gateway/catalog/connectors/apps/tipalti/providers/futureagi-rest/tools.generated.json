@@ -1,0 +1,797 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.tipalti.com/reference/rest-api-overview",
+    "sha256": "cc49f4f664d66fa3d8f0b958a34ea373d6a20e0ad3b8de3ec6cec7e56058c7dd"
+  },
+  "tools": [
+    {
+      "name": "list_tipalti_payees",
+      "title": "List Tipalti tipalti payees",
+      "description": "Retrieve a paginated list of tipalti payees from Tipalti.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/payees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/BLOCKED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tipalti payees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tipalti_payee",
+      "title": "Get Tipalti tipalti payee",
+      "description": "Fetch full details for one Tipalti tipalti payee by tipalti_payee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/payees/{tipalti_payee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/BLOCKED"
+          },
+          "tipalti_payee_id": {
+            "type": "string",
+            "description": "Tipalti tipalti payee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tipalti_payees",
+      "title": "Search Tipalti tipalti payees",
+      "description": "Search and filter Tipalti tipalti payees by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/payees/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/BLOCKED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tipalti payees"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tipalti_payee",
+      "title": "Create Tipalti tipalti payee",
+      "description": "Create a new tipalti payee record in Tipalti.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/payees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/BLOCKED"
+          },
+          "ref_code": {
+            "type": "string",
+            "description": "External vendor key"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Payee legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Onboarding email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "ref_code",
+          "company_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tipalti_payee",
+      "title": "Update Tipalti tipalti payee",
+      "description": "Update fields on an existing Tipalti tipalti payee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/payees/{tipalti_payee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED/BLOCKED"
+          },
+          "tipalti_payee_id": {
+            "type": "string",
+            "description": "Tipalti tipalti payee identifier"
+          },
+          "ref_code": {
+            "type": "string",
+            "description": "External vendor key"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Payee legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Onboarding email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tipalti_bills",
+      "title": "List Tipalti tipalti bills",
+      "description": "Retrieve a paginated list of tipalti bills from Tipalti.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING_AP_REVIEW/APPROVED/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tipalti bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tipalti_bill",
+      "title": "Get Tipalti tipalti bill",
+      "description": "Fetch full details for one Tipalti tipalti bill by tipalti_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/bills/{tipalti_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING_AP_REVIEW/APPROVED/PAID"
+          },
+          "tipalti_bill_id": {
+            "type": "string",
+            "description": "Tipalti tipalti bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tipalti_bill",
+      "title": "Create Tipalti tipalti bill",
+      "description": "Create a new tipalti bill record in Tipalti.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING_AP_REVIEW/APPROVED/PAID"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "Tipalti payee ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice code"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Coded GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "payee_id",
+          "invoice_number",
+          "invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tipalti_bill",
+      "title": "Update Tipalti tipalti bill",
+      "description": "Update fields on an existing Tipalti tipalti bill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/bills/{tipalti_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING_AP_REVIEW/APPROVED/PAID"
+          },
+          "tipalti_bill_id": {
+            "type": "string",
+            "description": "Tipalti tipalti bill identifier"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "Tipalti payee ID"
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "Supplier invoice code"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Coded GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tipalti_pay_batches",
+      "title": "List Tipalti tipalti pay batches",
+      "description": "Retrieve a paginated list of tipalti pay batches from Tipalti.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/payment-batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SUBMITTED/COMPLETED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tipalti pay batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tipalti_pay_batch",
+      "title": "Get Tipalti tipalti pay batch",
+      "description": "Fetch full details for one Tipalti tipalti pay batch by tipalti_pay_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/payment-batches/{tipalti_pay_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SUBMITTED/COMPLETED"
+          },
+          "tipalti_pay_batch_id": {
+            "type": "string",
+            "description": "Tipalti tipalti pay batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_pay_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tipalti_pay_batch",
+      "title": "Create Tipalti tipalti pay batch",
+      "description": "Create a new tipalti pay batch record in Tipalti.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/payment-batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SUBMITTED/COMPLETED"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Payer entity UUID"
+          },
+          "payment_instructions": {
+            "type": "array",
+            "description": "Batch disbursements",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "entity_id",
+          "payment_instructions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tipalti_pay_batch",
+      "title": "Update Tipalti tipalti pay batch",
+      "description": "Update fields on an existing Tipalti tipalti pay batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/payment-batches/{tipalti_pay_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/SUBMITTED/COMPLETED"
+          },
+          "tipalti_pay_batch_id": {
+            "type": "string",
+            "description": "Tipalti tipalti pay batch identifier"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Payer entity UUID"
+          },
+          "payment_instructions": {
+            "type": "array",
+            "description": "Batch disbursements",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_pay_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tipalti_pos",
+      "title": "List Tipalti tipalti pos",
+      "description": "Retrieve a paginated list of tipalti pos from Tipalti.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tipalti pos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tipalti_po",
+      "title": "Get Tipalti tipalti po",
+      "description": "Fetch full details for one Tipalti tipalti po by tipalti_po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/purchase-orders/{tipalti_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "tipalti_po_id": {
+            "type": "string",
+            "description": "Tipalti tipalti po identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tipalti_po",
+      "title": "Create Tipalti tipalti po",
+      "description": "Create a new tipalti po record in Tipalti.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/purchase-orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "Supplier payee ID"
+          },
+          "po_number": {
+            "type": "string",
+            "description": "PO identifier"
+          },
+          "lines": {
+            "type": "array",
+            "description": "PO line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "payee_id",
+          "po_number",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tipalti_po",
+      "title": "Update Tipalti tipalti po",
+      "description": "Update fields on an existing Tipalti tipalti po.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/purchase-orders/{tipalti_po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "tipalti_po_id": {
+            "type": "string",
+            "description": "Tipalti tipalti po identifier"
+          },
+          "payee_id": {
+            "type": "string",
+            "description": "Supplier payee ID"
+          },
+          "po_number": {
+            "type": "string",
+            "description": "PO identifier"
+          },
+          "lines": {
+            "type": "array",
+            "description": "PO line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "tipalti_po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_tipalti_bill",
+      "title": "Cancel Tipalti AP Bill",
+      "description": "Cancel an unpaid Tipalti supplier bill prior to batch submission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/bills/{bill_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_id": {
+            "type": "string",
+            "description": "Tipalti bill UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_tipalti_payee_tax",
+      "title": "Check Tipalti Payee Tax Status",
+      "description": "Retrieve W-8/W-9/TIN compliance and payable readiness for a payee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/payees/{payee_id}/tax-status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payee_id": {
+            "type": "string",
+            "description": "Tipalti payee ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-p.tipalti.com",
+        "required": [
+          "payee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

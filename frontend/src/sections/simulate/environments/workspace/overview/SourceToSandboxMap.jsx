@@ -1,15 +1,21 @@
 import PropTypes from "prop-types";
-import { alpha } from "@mui/material/styles";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
+import CustomTooltip from "src/components/tooltip";
 import { Box, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import OriginChip from "../../components/OriginChip";
-import { ENV_SHAPE } from "./overview.constants";
+import { ENV_SHAPE, startingCollections } from "./overview.constants";
+import { isConnectOnly } from "../world/world.constants";
 import {
   MAP_COPY,
   toolMapRows,
   ruleMapRows,
   storeMapRows,
   storeRowsFromStores,
+  backedToolRows,
+  backedRuleRows,
 } from "./sourceToSandbox.constants";
 
 const MONO = "ui-monospace, Menlo, monospace";
@@ -21,7 +27,7 @@ const MONO = "ui-monospace, Menlo, monospace";
 // are minmax(0, 1fr), so a long value ellipsis-clips inside its cell rather than
 // pushing the chip or the arrow.
 const MAP_GRID = "minmax(0, 1fr) min-content 44px minmax(0, 1fr)";
-const MAP_PX = 3;
+const MAP_PX = 1.5;
 
 // A two-column ledger: what was read from source, and what it became in the
 // sandbox. Read-only — the read/write classification is a verb-heuristic guess,
@@ -29,34 +35,194 @@ const MAP_PX = 3;
 // a Contract override: a resolved tool shows the overridden target and a "you
 // confirmed" mark. This is the artifact someone returns to weeks later to see
 // which decisions a human made and which the reader made itself.
-export default function SourceToSandboxMap({ env, envState, stores }) {
-  const toolRows = toolMapRows(env, envState);
-  const ruleRows = ruleMapRows(env);
+function MapSummary({ groups, mappedMeans }) {
+  return (
+    <Box
+      sx={{
+        mb: 3,
+        borderRadius: "8px",
+        overflow: "hidden",
+        border: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+      }}
+    >
+      <Box
+        sx={{
+          px: 2,
+          py: 1.25,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Typography sx={{ typography: "s2", fontWeight: 500 }}>
+          {MAP_COPY.title}
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.25 }}>
+          {MAP_COPY.backedSubtitle}
+        </Typography>
+      </Box>
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: {
+            xs: "repeat(2, minmax(0, 1fr))",
+            md: `repeat(${groups.length}, minmax(0, 1fr))`,
+          },
+        }}
+      >
+        {groups.map((group, index) => (
+          <CustomTooltip
+            key={group.label}
+            show
+            arrow
+            size="small"
+            title={
+              <Stack spacing={0.5}>
+                <Typography sx={{ typography: "s2" }}>{mappedMeans}</Typography>
+                <Typography sx={{ typography: "s2" }}>{group.hint}</Typography>
+              </Stack>
+            }
+          >
+            <Box
+              tabIndex={0}
+              sx={{
+                px: 2,
+                py: 1,
+                minWidth: 0,
+                borderLeft: index ? "1px solid" : "none",
+                borderLeftColor: "divider",
+              }}
+            >
+              <OverflowTooltip title={group.label}>
+                <Typography noWrap sx={{ typography: "s2", fontWeight: 500 }}>
+                  {group.label}
+                </Typography>
+              </OverflowTooltip>
+              <OverflowTooltip title={group.right}>
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "text.tertiary" }}
+                >
+                  {group.right}
+                </Typography>
+              </OverflowTooltip>
+            </Box>
+          </CustomTooltip>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+MapSummary.propTypes = {
+  groups: PropTypes.arrayOf(
+    PropTypes.shape({
+      label: PropTypes.string,
+      hint: PropTypes.string,
+      right: PropTypes.string,
+    }),
+  ).isRequired,
+  mappedMeans: PropTypes.string.isRequired,
+};
+
+export default function SourceToSandboxMap({
+  env,
+  envState,
+  stores,
+  backed = false,
+}) {
+  const toolRows = backed ? backedToolRows(env) : toolMapRows(env, envState);
+  const ruleRows = backed ? backedRuleRows(env) : ruleMapRows(env);
   // A backed env passes its real §6 world.stores (may be empty); otherwise fall
   // back to the client/fixture seed tables. Actors were removed — they were a
   // hardcoded 4-row stub, not backed by world.personas.
-  const storeRows = stores !== undefined ? storeRowsFromStores(stores) : storeMapRows(env);
+  const storeRows =
+    stores !== undefined ? storeRowsFromStores(stores) : storeMapRows(env);
+
+  if (backed) {
+    const statusCount = (status) =>
+      (Array.isArray(env?.toolStatus) ? env.toolStatus : []).filter(
+        (row) => row.status === status,
+      ).length;
+    const connectOnly = isConnectOnly(env);
+    const storeCount = connectOnly
+      ? 0
+      : storeRows.length || startingCollections(env?.baseEnvironment).length;
+    const groups = [
+      {
+        count: toolRows.length,
+        label: MAP_COPY.groups.tools.label,
+        hint: MAP_COPY.toolsHint({
+          simulated: statusCount("simulated"),
+          inProcess: statusCount("in_process"),
+          unsupported: statusCount("unsupported"),
+          unknown: statusCount("unknown"),
+        }),
+        right: MAP_COPY.toolsRight(toolRows.length),
+      },
+      {
+        count: ruleRows.length,
+        label: MAP_COPY.groups.rules.label,
+        hint: MAP_COPY.rulesHint(ruleRows.length),
+        right: MAP_COPY.rulesRight(ruleRows.length),
+      },
+      {
+        count: storeCount,
+        label: MAP_COPY.groups.stores.label,
+        hint: MAP_COPY.storesHint(storeCount),
+        right: MAP_COPY.storesRight(storeCount),
+      },
+    ].filter((group) => group.count > 0);
+    if (!groups.length) return null;
+    return (
+      <MapSummary
+        groups={groups}
+        mappedMeans={
+          connectOnly ? MAP_COPY.mappedMeansConnectOnly : MAP_COPY.mappedMeans
+        }
+      />
+    );
+  }
 
   return (
     <Box
       sx={{
-        mb: 3, borderRadius: 2, overflow: "hidden",
-        border: "1px solid", borderColor: "divider", bgcolor: "background.paper",
+        mb: 3,
+        borderRadius: "8px",
+        overflow: "hidden",
+        border: "1px solid",
+        borderColor: "divider",
       }}
     >
-      <Box sx={{ px: MAP_PX, py: 2, borderBottom: "1px solid", borderColor: "divider" }}>
-        <Typography sx={{ typography: "s1", fontWeight: "fontWeightBold" }}>{MAP_COPY.title}</Typography>
-        <Typography sx={{ typography: "s2", color: "text.subtitle", mt: 0.25, maxWidth: 720 }}>
+      <Box
+        sx={{
+          px: MAP_PX,
+          py: 1,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+        }}
+      >
+        <Typography sx={{ typography: "m3", fontWeight: "fontWeightMedium" }}>
+          {MAP_COPY.title}
+        </Typography>
+        <Typography
+          sx={{ typography: "s3", color: "text.subtitle", maxWidth: 720 }}
+        >
           {MAP_COPY.subtitle}
         </Typography>
       </Box>
 
       <Box
         sx={{
-          display: "grid", gridTemplateColumns: MAP_GRID, columnGap: 2,
-          alignItems: "center", px: MAP_PX, py: 1.25,
-          borderBottom: "1px solid", borderColor: "divider",
-          bgcolor: (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.03 : 0.02),
+          display: "grid",
+          gridTemplateColumns: MAP_GRID,
+          columnGap: 2,
+          alignItems: "center",
+          px: MAP_PX,
+          height: 32,
+          borderBottom: "1px solid",
+          borderColor: "divider",
         }}
       >
         <ColHead>{MAP_COPY.readHead}</ColHead>
@@ -65,86 +231,87 @@ export default function SourceToSandboxMap({ env, envState, stores }) {
         <ColHead>{MAP_COPY.sandboxHead}</ColHead>
       </Box>
 
-      <MapGroup
-        label={MAP_COPY.groups.tools.label}
-        hint={MAP_COPY.groups.tools.hint}
-        right={MAP_COPY.toolsRight(toolRows.length)}
-        first
-      >
-        {toolRows.map((r, i) => (
-          <MapRow
-            key={r.key}
-            index={i}
-            name={r.name}
-            origin={r.origin}
-            target={r.target}
-            mono
-            trailing={r.confirmed ? <ConfirmedChip /> : null}
-          />
-        ))}
-      </MapGroup>
+      {toolRows.length > 0 && (
+        <MapGroup
+          label={MAP_COPY.groups.tools.label}
+          hint={MAP_COPY.groups.tools.hint}
+          right={MAP_COPY.toolsRight(toolRows.length)}
+          first
+        >
+          {toolRows.map((r) => (
+            <MapRow
+              key={r.key}
+              name={r.name}
+              origin={r.origin}
+              target={r.target}
+              mono
+              trailing={r.confirmed ? <ConfirmedChip /> : null}
+            />
+          ))}
+        </MapGroup>
+      )}
 
-      <MapGroup
-        label={MAP_COPY.groups.rules.label}
-        hint={MAP_COPY.groups.rules.hint}
-        right={MAP_COPY.rulesRight(ruleRows.length)}
-      >
-        {ruleRows.map((r, i) => (
-          <MapRow key={r.key} index={i} name={r.name} origin={r.origin} target={r.target} mono />
-        ))}
-      </MapGroup>
+      {ruleRows.length > 0 && (
+        <MapGroup
+          label={MAP_COPY.groups.rules.label}
+          hint={MAP_COPY.groups.rules.hint}
+          right={MAP_COPY.rulesRight(ruleRows.length)}
+          first={!toolRows.length}
+        >
+          {ruleRows.map((r) => (
+            <MapRow
+              key={r.key}
+              name={r.name}
+              origin={r.origin}
+              target={r.target}
+            />
+          ))}
+        </MapGroup>
+      )}
 
-      <MapGroup
-        label={MAP_COPY.groups.stores.label}
-        hint={MAP_COPY.groups.stores.hint}
-        right={MAP_COPY.storesRight(storeRows.length)}
-      >
-        {storeRows.length === 0 ? (
-          <EmptyRow>{MAP_COPY.storesEmpty}</EmptyRow>
-        ) : (
-          storeRows.map((r, i) => (
-            <MapRow key={r.key} index={i} name={r.name} origin={r.origin} target={r.target} mono />
-          ))
-        )}
-      </MapGroup>
+      {storeRows.length > 0 && (
+        <MapGroup
+          label={MAP_COPY.groups.stores.label}
+          hint={MAP_COPY.groups.stores.hint}
+          right={MAP_COPY.storesRight(storeRows.length)}
+          first={!toolRows.length && !ruleRows.length}
+        >
+          {storeRows.map((r) => (
+            <MapRow
+              key={r.key}
+              name={r.name}
+              origin={r.origin}
+              target={r.target}
+              mono
+            />
+          ))}
+        </MapGroup>
+      )}
     </Box>
   );
 }
 SourceToSandboxMap.propTypes = {
+  backed: PropTypes.bool,
   env: ENV_SHAPE.isRequired,
-  envState: PropTypes.shape({ toolResolutions: PropTypes.objectOf(PropTypes.string) }),
+  envState: PropTypes.shape({
+    toolResolutions: PropTypes.objectOf(PropTypes.string),
+  }),
   // Real §6 world.stores for a backed env (may be []); undefined = use the
   // client/fixture seed tables.
   stores: PropTypes.array,
 };
 
-// A muted full-width row for a group the backend returned empty.
-function EmptyRow({ children }) {
-  return (
-    <Box sx={{ px: MAP_PX, py: 1.25 }}>
-      <Typography sx={{ typography: "s3", color: "text.subtitle", fontStyle: "italic" }}>
-        {children}
-      </Typography>
-    </Box>
-  );
-}
-EmptyRow.propTypes = { children: PropTypes.node };
-
 // A small "you confirmed" pill for a tool row whose read/write effect was
 // overridden by a human on the Contract tab — the map reflects that decision.
 function ConfirmedChip() {
   return (
-    <Box
-      component="span"
-      sx={{
-        px: 0.625, py: 0.125, borderRadius: 0.75, flexShrink: 0,
-        typography: "s3", fontWeight: "fontWeightSemiBold",
-        color: "success.dark",
-        bgcolor: (t) => alpha(t.palette.success.main, t.palette.mode === "dark" ? 0.16 : 0.1),
-      }}
-    >
-      {MAP_COPY.confirmed}
-    </Box>
+    <StatusBadge
+      status="confirmed"
+      role="success"
+      label={MAP_COPY.confirmed}
+      size="sm"
+      dot={false}
+    />
   );
 }
 
@@ -152,8 +319,9 @@ function ColHead({ children }) {
   return (
     <Typography
       sx={{
-        typography: "s3", fontWeight: "fontWeightBold",
-        textTransform: "uppercase", letterSpacing: 0.6, color: "text.subtitle",
+        typography: "s3",
+        fontWeight: "fontWeightMedium",
+        color: "text.subtitle",
       }}
     >
       {children}
@@ -167,54 +335,98 @@ function MapGroup({ label, hint, right, toAnswer, children, first }) {
     <Box>
       <Box
         sx={{
-          display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", columnGap: 2,
-          alignItems: "baseline", px: MAP_PX, pt: first ? 2 : 2.25, pb: 1,
-          borderTop: first ? "none" : "1px solid", borderColor: "divider",
+          display: "grid",
+          gridTemplateColumns: "minmax(0, 1fr) auto",
+          columnGap: 2,
+          alignItems: "baseline",
+          px: MAP_PX,
+          pt: first ? 1.5 : 2,
+          pb: 1,
+          borderTop: first ? "none" : "1px solid",
+          borderColor: "divider",
         }}
       >
-        <Stack direction="row" alignItems="baseline" spacing={1} sx={{ minWidth: 0 }}>
-          <Typography sx={{ typography: "s2", fontWeight: "fontWeightBold" }}>{label}</Typography>
-          <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>{hint}</Typography>
+        <Stack
+          direction="row"
+          alignItems="baseline"
+          spacing={1}
+          sx={{ minWidth: 0 }}
+        >
+          <Typography sx={{ typography: "m3", fontWeight: "fontWeightMedium" }}>
+            {label}
+          </Typography>
+          <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
+            {hint}
+          </Typography>
         </Stack>
-        <Typography sx={{ typography: "s3", fontWeight: "fontWeightBold", color: toAnswer ? "primary.main" : "text.subtitle" }}>
+        <Typography
+          sx={{
+            typography: "s3",
+            fontWeight: "fontWeightMedium",
+            color: toAnswer ? "status.warning.fg" : "text.subtitle",
+          }}
+        >
           {right}
         </Typography>
       </Box>
-      <Box sx={{ pb: 1 }}>{children}</Box>
+      <Box>{children}</Box>
     </Box>
   );
 }
 MapGroup.propTypes = {
-  label: PropTypes.string, hint: PropTypes.string, right: PropTypes.string,
-  toAnswer: PropTypes.number, children: PropTypes.node, first: PropTypes.bool,
+  label: PropTypes.string,
+  hint: PropTypes.string,
+  right: PropTypes.string,
+  toAnswer: PropTypes.number,
+  children: PropTypes.node,
+  first: PropTypes.bool,
 };
 
-function MapRow({ index, name, origin, target, mono, highlight, derived, trailing, below }) {
-  const rowBg = (t) => {
-    if (highlight) return alpha(t.palette.primary.main, t.palette.mode === "dark" ? 0.06 : 0.03);
-    if (index % 2 === 1) return alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.025 : 0.015);
-    return "transparent";
-  };
+function MapRow({
+  name,
+  origin,
+  target,
+  mono,
+  highlight,
+  derived,
+  trailing,
+  below,
+}) {
   return (
-    <Box sx={{ position: "relative", bgcolor: rowBg }}>
+    <Box
+      sx={{
+        position: "relative",
+        bgcolor: highlight ? "action.hover" : "transparent",
+        borderTop: "1px solid",
+        borderColor: "divider",
+      }}
+    >
       <Box
         sx={{
-          display: "grid", gridTemplateColumns: MAP_GRID, columnGap: 2.5,
-          alignItems: "center", minHeight: highlight ? 44 : 40, pl: MAP_PX, pr: MAP_PX,
+          display: "grid",
+          gridTemplateColumns: MAP_GRID,
+          columnGap: 2,
+          alignItems: "center",
+          minHeight: highlight ? ROW_HEIGHT.twoLine : ROW_HEIGHT.default,
+          pl: MAP_PX,
+          pr: MAP_PX,
         }}
       >
         {name ? (
           <Typography
             noWrap
             sx={{
-              typography: "s2", fontWeight: "fontWeightSemiBold",
+              typography: "s1",
+              fontWeight: mono ? "fontWeightRegular" : "fontWeightMedium",
               fontFamily: mono ? MONO : undefined,
               color: derived ? "text.subtitle" : "text.primary",
             }}
           >
             {name}
           </Typography>
-        ) : <Box />}
+        ) : (
+          <Box />
+        )}
 
         <Box sx={{ justifySelf: "end", display: "flex" }}>
           {origin && <OriginChip origin={origin} showPath={false} />}
@@ -223,10 +435,18 @@ function MapRow({ index, name, origin, target, mono, highlight, derived, trailin
         <Iconify
           icon="solar:arrow-right-linear"
           width={14}
-          sx={{ color: derived ? "text.disabled" : "text.subtitle", justifySelf: "center" }}
+          sx={{
+            color: derived ? "text.disabled" : "text.subtitle",
+            justifySelf: "center",
+          }}
         />
 
-        <Stack direction="row" alignItems="center" spacing={0.75} sx={{ minWidth: 0 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={0.75}
+          sx={{ minWidth: 0 }}
+        >
           {/* String targets get the row's own text styling; a node target (the
               "Needs your answer" marker) styles itself, so it renders as-is
               rather than nested inside a <p>. */}
@@ -234,7 +454,7 @@ function MapRow({ index, name, origin, target, mono, highlight, derived, trailin
             <Typography
               noWrap
               sx={{
-                typography: "s2",
+                typography: "s1",
                 color: derived ? "text.subtitle" : "text.primary",
                 fontStyle: derived ? "italic" : "normal",
                 minWidth: 0,
@@ -248,12 +468,19 @@ function MapRow({ index, name, origin, target, mono, highlight, derived, trailin
         </Stack>
       </Box>
 
-      {below && <Box sx={{ pl: MAP_PX, pr: MAP_PX, pb: 2, pt: 0.25 }}>{below}</Box>}
+      {below && (
+        <Box sx={{ pl: MAP_PX, pr: MAP_PX, pb: 1.5, pt: 0.25 }}>{below}</Box>
+      )}
     </Box>
   );
 }
 MapRow.propTypes = {
-  index: PropTypes.number, name: PropTypes.node, origin: PropTypes.string,
-  target: PropTypes.node, mono: PropTypes.bool, highlight: PropTypes.bool,
-  derived: PropTypes.bool, trailing: PropTypes.node, below: PropTypes.node,
+  name: PropTypes.node,
+  origin: PropTypes.string,
+  target: PropTypes.node,
+  mono: PropTypes.bool,
+  highlight: PropTypes.bool,
+  derived: PropTypes.bool,
+  trailing: PropTypes.node,
+  below: PropTypes.node,
 };

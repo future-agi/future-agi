@@ -1,0 +1,40 @@
+schema: "connector-manifest/v1#provider"
+app: "tavily"
+id: "managed"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.tavily.com/mcp/"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "managed_vendor"
+  managedBy: "futureagi"
+  billingModel: "managed_mcp_credits"
+  requiresUserKey: false
+  help: "Instant 1-click Tavily connection managed by Future AGI. No API key required \u2014 usage is billed to your Managed MCP credits."
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "futureagi_managed"
+  billingModel: "managed_mcp_credits"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://docs.tavily.com/documentation/mcp"
+    fetchedAt: "2026-10-21"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

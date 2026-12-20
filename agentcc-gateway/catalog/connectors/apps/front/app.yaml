@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: front
+version: 1.0.0
+name: Front
+description: "Search and manage shared inbox conversations, messages and contacts in Front."
+vendor:
+  name: Front
+  domains: [frontapp.com]
+eeCategory: communication
+group: other
+categories: [communication, support]
+tags: [inbox, email, customer-support]
+docsUrl: https://dev.frontapp.com/docs/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: description
+    url: https://dev.frontapp.com/docs/mcp-server
+    fetchedAt: 2026-11-19

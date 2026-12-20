@@ -209,6 +209,20 @@ function precomputeSubgraphLayouts(apiNodes) {
   return subgraphLayouts;
 }
 
+// Each row represents an execution level, so every node sits on the first row
+// after its deepest recorded parent rather than sinking toward the end sentinel.
+const rankAtEarliestLevel = (g) => {
+  Dagre.graphlib.alg.topsort(g).forEach((v) => {
+    g.node(v).rank = g
+      .inEdges(v)
+      .reduce(
+        (rank, edge) =>
+          Math.max(rank, g.node(edge.v).rank + g.edge(edge).minlen),
+        0,
+      );
+  });
+};
+
 /**
  * Run Dagre layout on the main graph and return the graph instance
  * along with the combined edge list (start + inter-node + end).
@@ -242,10 +256,14 @@ function layoutMainGraph(executionData, subgraphLayouts) {
   }));
 
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "TB", ranksep: MAIN_RANK_SEP, nodesep: MAIN_NODE_SEP });
+  g.setGraph({
+    rankdir: "TB",
+    ranksep: MAIN_RANK_SEP,
+    nodesep: MAIN_NODE_SEP,
+    ranker: rankAtEarliestLevel,
+  });
 
   g.setNode(START_ID, { width: START_END_WIDTH, height: START_END_HEIGHT });
-  g.setNode(END_ID, { width: START_END_WIDTH, height: START_END_HEIGHT });
 
   for (const node of executionData.nodes) {
     const layout = subgraphLayouts.get(node.id);
@@ -256,8 +274,11 @@ function layoutMainGraph(executionData, subgraphLayouts) {
     }
   }
 
-  const allMainEdges = [...startEdges, ...rfEdges, ...endEdges];
-  for (const edge of allMainEdges) {
+  // Lay out the recorded graph without leaf->End edges so shorter parallel
+  // branches stay on the same row as their sibling branches instead of being
+  // pulled down next to End.
+  const layoutEdges = [...startEdges, ...rfEdges];
+  for (const edge of layoutEdges) {
     if (edge.source && edge.target) {
       g.setEdge(edge.source, edge.target);
     }
@@ -265,6 +286,20 @@ function layoutMainGraph(executionData, subgraphLayouts) {
 
   Dagre.layout(g);
 
+  // Place End one rank past the deepest laid-out node, centered horizontally.
+  const laidOutIds = [START_ID, ...executionData.nodes.map((n) => n.id)];
+  const boxes = laidOutIds.map((id) => g.node(id));
+  const maxBottom = Math.max(...boxes.map((b) => b.y + b.height / 2));
+  const minLeft = Math.min(...boxes.map((b) => b.x - b.width / 2));
+  const maxRight = Math.max(...boxes.map((b) => b.x + b.width / 2));
+  g.setNode(END_ID, {
+    width: START_END_WIDTH,
+    height: START_END_HEIGHT,
+    x: (minLeft + maxRight) / 2,
+    y: maxBottom + MAIN_RANK_SEP + START_END_HEIGHT / 2,
+  });
+
+  const allMainEdges = [...startEdges, ...rfEdges, ...endEdges];
   return { g, allMainEdges };
 }
 

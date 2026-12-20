@@ -3,6 +3,8 @@ package anthropicfmt
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // An Anthropic stream carries its counts at the two ends — input in
@@ -41,6 +43,18 @@ func (s *StreamUsageScanner) Write(chunk []byte) {
 	}
 }
 
+// Observe consumes the joined data payload of one SSE event.
+func (s *StreamUsageScanner) Observe(data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	frame := make([]byte, 0, len(data)+8)
+	frame = append(frame, "data: "...)
+	frame = append(frame, data...)
+	frame = append(frame, '\n', '\n')
+	s.Write(frame)
+}
+
 // Usage returns the counts seen. input_tokens comes from the first usage object
 // and output_tokens from the last: Anthropic states input once, then revises
 // output as the message grows.
@@ -52,6 +66,20 @@ func (s *StreamUsageScanner) Usage() (inputTokens, outputTokens int, ok bool) {
 		outputTokens, ok = out, true
 	}
 	return inputTokens, outputTokens, ok
+}
+
+// Finished reports whether the stream reached message_delta, which carries the
+// final output_tokens. Before it, output_tokens is message_start's placeholder.
+func (s *StreamUsageScanner) Finished() bool {
+	for _, data := range sseDataLines(s.tail) {
+		var ev struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &ev) == nil && ev.Type == "message_delta" {
+			return true
+		}
+	}
+	return false
 }
 
 // Model returns the model from message_start, if still in the retained head.
@@ -70,16 +98,18 @@ func (s *StreamUsageScanner) Model() string {
 }
 
 // usage is nested one level deeper on message_start than on message_delta.
+type usageFields struct {
+	InputTokens              *int                  `json:"input_tokens"`
+	OutputTokens             *int                  `json:"output_tokens"`
+	CacheReadInputTokens     *int                  `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int                  `json:"cache_creation_input_tokens"`
+	CacheCreation            *models.CacheCreation `json:"cache_creation"`
+}
+
 type usageEvent struct {
-	Usage struct {
-		InputTokens  *int `json:"input_tokens"`
-		OutputTokens *int `json:"output_tokens"`
-	} `json:"usage"`
+	Usage   usageFields `json:"usage"`
 	Message struct {
-		Usage struct {
-			InputTokens  *int `json:"input_tokens"`
-			OutputTokens *int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage usageFields `json:"usage"`
 	} `json:"message"`
 }
 
@@ -107,19 +137,55 @@ func usageField(data []byte, field string) (int, bool) {
 	if err := json.Unmarshal(data, &ev); err != nil {
 		return 0, false
 	}
-	for _, candidate := range [][2]*int{
-		{ev.Usage.InputTokens, ev.Usage.OutputTokens},
-		{ev.Message.Usage.InputTokens, ev.Message.Usage.OutputTokens},
-	} {
-		v := candidate[0]
-		if field == "output_tokens" {
-			v = candidate[1]
+	for _, candidate := range []usageFields{ev.Usage, ev.Message.Usage} {
+		var v *int
+		switch field {
+		case "input_tokens":
+			v = candidate.InputTokens
+		case "output_tokens":
+			v = candidate.OutputTokens
+		case "cache_read_input_tokens":
+			v = candidate.CacheReadInputTokens
+		case "cache_creation_input_tokens":
+			v = candidate.CacheCreationInputTokens
 		}
 		if v != nil {
 			return *v, true
 		}
 	}
 	return 0, false
+}
+
+func firstCacheCreation(buf []byte) *models.CacheCreation {
+	for _, data := range sseDataLines(buf) {
+		if split := cacheCreationField(data); split != nil {
+			return split
+		}
+	}
+	return nil
+}
+
+func lastCacheCreation(buf []byte) *models.CacheCreation {
+	lines := sseDataLines(buf)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if split := cacheCreationField(lines[i]); split != nil {
+			return split
+		}
+	}
+	return nil
+}
+
+func cacheCreationField(data []byte) *models.CacheCreation {
+	var ev usageEvent
+	if err := json.Unmarshal(data, &ev); err != nil {
+		return nil
+	}
+	for _, candidate := range []usageFields{ev.Usage, ev.Message.Usage} {
+		if candidate.CacheCreation != nil {
+			return candidate.CacheCreation
+		}
+	}
+	return nil
 }
 
 // A retained window starts mid-stream, so a partial line at either edge is

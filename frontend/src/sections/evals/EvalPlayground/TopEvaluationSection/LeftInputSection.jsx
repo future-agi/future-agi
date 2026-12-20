@@ -26,6 +26,7 @@ import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { useExecuteCompositeEval } from "../../hooks/useCompositeEval";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { evalRunErrorMessage } from "src/sections/evals/utils/evalExecution";
 import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 
 const defaultValues = {
@@ -449,7 +450,7 @@ const LeftInputSection = ({
     onError: (error) => {
       if (!handleCreditError(error)) {
         enqueueSnackbar(
-          getSafeActionErrorMessage(error, "Failed to run evaluation"),
+          evalRunErrorMessage(error, "Failed to run evaluation"),
           { variant: "error" },
         );
       }
@@ -593,7 +594,7 @@ const LeftInputSection = ({
           py={theme.spacing(2)}
           px={theme.spacing(1.5)}
           border={`1px solid`}
-          borderColor={"black.50"}
+          borderColor={"divider"}
           borderRadius={theme.spacing(0.5)}
           flexDirection={"column"}
           gap={theme.spacing(1.5)}

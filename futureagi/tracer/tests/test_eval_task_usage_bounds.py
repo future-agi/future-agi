@@ -126,6 +126,78 @@ class TestEvalTaskUsageQuerySerializer:
         assert not overlong.is_valid()
         assert "non_field_errors" in overlong.errors
 
+    @pytest.mark.parametrize(
+        "start_date,end_date",
+        [
+            # Leap-year full year, picked in UTC: exactly 366 days.
+            ("2028-01-01T00:00:00Z", "2029-01-01T00:00:00Z"),
+            # 366 local days in Los Angeles. The start is on daylight time and
+            # the end on standard time, so the span is 366 days and one hour.
+            ("2027-11-06T00:00:00-07:00", "2028-11-06T00:00:00-08:00"),
+            # Antarctica/Troll: 366 local days shortened by a two-hour spring forward.
+            ("2022-03-27T00:00:00+00:00", "2023-03-28T00:00:00+02:00"),
+            # Antarctica/Troll: 366 local days extended by a two-hour fall back.
+            ("2022-10-29T00:00:00+02:00", "2023-10-30T00:00:00+00:00"),
+        ],
+    )
+    def test_accepts_a_366_day_half_open_pick(self, start_date, end_date):
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
+    @pytest.mark.parametrize(
+        "end_date",
+        [
+            "2029-01-01T02:00:00.000001Z",  # Just beyond the two-hour allowance.
+            "2029-01-01T03:00:00Z",  # 366 days and three hours.
+            "2029-01-02T00:00:00Z",  # 367 full days.
+        ],
+    )
+    def test_rejects_a_pick_beyond_the_dst_allowance(self, end_date):
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": "2028-01-01T00:00:00Z",
+                "end_date": end_date,
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "non_field_errors" in serializer.errors
+
+    def test_accepts_366_local_dates_with_offsets_over_two_hours_apart(self):
+        # 2027-01-01 through 2028-01-01, each bound in its own offset. The end
+        # is three hours behind the start, so 366 days and three hours elapse.
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": "2027-01-01T00:00:00+11:00",
+                "end_date": "2028-01-02T00:00:00+08:00",
+            }
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
+    def test_rejects_367_local_dates_within_366_elapsed_days(self):
+        # 2027-01-01 through 2028-01-02, each bound in its own offset. The end
+        # is a day ahead of the start, so exactly 366 days elapse.
+        serializer = EvalTaskUsageQuerySerializer(
+            data={
+                "eval_task_id": str(uuid4()),
+                "start_date": "2027-01-01T00:00:00-11:00",
+                "end_date": "2028-01-03T00:00:00+13:00",
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert "non_field_errors" in serializer.errors
+
     def test_legacy_limit_alias_and_independent_aggregation_bounds(self):
         legacy = EvalTaskUsageQuerySerializer(
             data={"eval_task_id": str(uuid4()), "limit": 75}
@@ -297,6 +369,50 @@ def test_usage_chart_zero_fill_is_finite_and_preserves_aggregates():
     assert chart[0]["calls"] == 0
     assert chart[1]["calls"] == 3
     assert chart[1]["avg_score"] == 0.75
+
+
+def test_usage_chart_fits_the_longest_accepted_range():
+    # A 366-day, two-hour range starting late in the day touches 368 UTC dates.
+    start = datetime(2027, 1, 1, 23, 30, tzinfo=UTC)
+    end = start + timedelta(days=366, hours=2)
+    serializer = EvalTaskUsageQuerySerializer(
+        data={
+            "eval_task_id": str(uuid4()),
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+    chart = _build_usage_chart([], start, end, timedelta(days=1))
+
+    assert len(chart) == 368
+    assert chart[0]["timestamp"] == datetime(2027, 1, 1, tzinfo=UTC).isoformat()
+    assert chart[-1]["timestamp"] == datetime(2028, 1, 3, tzinfo=UTC).isoformat()
+
+
+def test_usage_chart_fits_366_local_dates_at_the_widest_offsets():
+    # 2027-01-01 through 2028-01-01, starting at +14:00 and ending at -12:00:
+    # 367 days and two hours elapse, touching 368 UTC dates.
+    serializer = EvalTaskUsageQuerySerializer(
+        data={
+            "eval_task_id": str(uuid4()),
+            "start_date": "2027-01-01T00:00:00+14:00",
+            "end_date": "2028-01-02T00:00:00-12:00",
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+    chart = _build_usage_chart(
+        [],
+        serializer.validated_data["start_date"],
+        serializer.validated_data["end_date"],
+        timedelta(days=1),
+    )
+
+    assert len(chart) == 368
+    assert chart[0]["timestamp"] == datetime(2026, 12, 31, tzinfo=UTC).isoformat()
+    assert chart[-1]["timestamp"] == datetime(2028, 1, 2, tzinfo=UTC).isoformat()
 
 
 def test_usage_aggregations_consume_only_the_supplied_finite_rows():

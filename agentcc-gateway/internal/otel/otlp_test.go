@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -808,4 +809,110 @@ func TestOTLPExporterDropsSingleOversizedSpan(t *testing.T) {
 		t.Errorf("Dropped() = %d, want 1", e.Dropped())
 	}
 	_ = e.Shutdown()
+}
+
+func TestOTLPExporterFlushIntervalOption(t *testing.T) {
+	c := newCollector(t, nil)
+	e, err := NewOTLPExporter(OTLPOptions{
+		Endpoint:      c.URL,
+		ServiceName:   "svc",
+		FlushInterval: 25 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewOTLPExporter: %v", err)
+	}
+	defer func() { _ = e.Shutdown() }()
+	if e.flushInterval != 25*time.Millisecond {
+		t.Fatalf("flushInterval = %v, want 25ms", e.flushInterval)
+	}
+	if err := e.Export([]*Span{{TraceID: "0123456789abcdef0123456789abcdef", SpanID: "0123456789abcdef", Name: "fast-flush"}}); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if c.requestCount() >= 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected ticker flush within 500ms, got %d requests", c.requestCount())
+}
+
+func TestOTLPExporterShutdownDrainsMultipleBatches(t *testing.T) {
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var td tracepb.TracesData
+		if err := proto.Unmarshal(body, &td); err == nil {
+			for _, rs := range td.ResourceSpans {
+				for _, ss := range rs.ScopeSpans {
+					received.Add(int64(len(ss.Spans)))
+				}
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	e, err := NewOTLPExporter(OTLPOptions{
+		Endpoint:      srv.URL,
+		ServiceName:   "svc",
+		FlushInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantSpans = 1200 // > 2 * otlpBatchSize (512)
+	e.mu.Lock()
+	for i := 0; i < wantSpans; i++ {
+		sp := testSpan()
+		e.buffer = append(e.buffer, sp)
+		e.bufferBytes += spanSize(sp)
+	}
+	e.mu.Unlock()
+
+	if err := e.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if got := received.Load(); got != wantSpans {
+		t.Fatalf("received %d spans on shutdown, want %d (dropped=%d)", got, wantSpans, e.Dropped())
+	}
+	if e.Dropped() != 0 {
+		t.Fatalf("Dropped() = %d, want 0", e.Dropped())
+	}
+}
+
+func TestOTLPExporterImmediateFlushSkipsDuringRetryAfterWindow(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	e, err := NewOTLPExporter(OTLPOptions{
+		Endpoint:      srv.URL,
+		ServiceName:   "svc",
+		FlushInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Shutdown() }()
+
+	if err := e.Export([]*Span{testSpan()}); err != nil {
+		t.Fatal(err)
+	}
+	e.flush()
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", calls.Load())
+	}
+	e.flush()
+	if calls.Load() != 1 {
+		t.Fatalf("exporter did not honour Retry-After backoff: calls = %d, want 1", calls.Load())
+	}
 }

@@ -2,17 +2,15 @@ import { LoadingButton } from "@mui/lab";
 import {
   Alert,
   Box,
-  Dialog,
-  IconButton,
   TextField,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { FormSelectField } from "src/components/FormSelectField";
-import Iconify from "src/components/iconify";
 import Logo from "src/components/logo";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
@@ -151,18 +149,13 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
   }, [loadedDataset, subset]);
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth="xs"
       fullWidth
       fullScreen
     >
-      <Box sx={{ position: "absolute", top: 10, right: 10 }}>
-        <IconButton onClick={onCloseClick}>
-          <Iconify icon="mdi:close" />
-        </IconButton>
-      </Box>
       <Box
         sx={{
           alignItems: "center",
@@ -186,10 +179,10 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
             height={51}
             sx={{ width: "51px", height: "51px", marginBottom: 1.5 }}
           />
-          <Typography fontWeight={700} fontSize="20px">
+          <Typography fontWeight={600} fontSize="20px">
             Experiment with Hugging Face 🤗
           </Typography>
-          <Typography fontSize="14px">
+          <Typography fontSize="12px">
             Grab a HuggingFace dataset, and start experimenting in Future AGI
           </Typography>
         </Box>
@@ -216,6 +209,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
             size="small"
             loading={isLoadingDataset}
             sx={{
+              // eslint-disable-next-line no-restricted-syntax -- ds: layout (fill row)
               height: "100%",
               backgroundColor: "action.hover",
               color: "text.primary",
@@ -229,10 +223,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
           </LoadingButton>
         </form>
         {isError && (
-          <Alert
-            sx={{ paddingY: 0, width: "70%", marginTop: 2 }}
-            severity="error"
-          >
+          <Alert sx={{ width: "70%", marginTop: 2 }} severity="error">
             {getRequestErrorMessage(loadDatasetError, "No dataset found", {
               retryAction: "loading this Hugging Face dataset",
             })}
@@ -247,8 +238,8 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
           >
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
               <Typography
-                fontWeight={700}
-                fontSize="14px"
+                fontWeight={600}
+                fontSize="12px"
                 color="text.secondary"
               >
                 Dataset Details
@@ -336,7 +327,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
           </form>
         )}
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

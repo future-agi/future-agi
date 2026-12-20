@@ -55,9 +55,9 @@ def _filters(*specs):
 def filter_projects(db, organization, workspace):
     """Three observe projects with distinct names + tags (Postgres only).
 
-      Checkout Service  tags=[prod, critical]
-      Search Service    tags=[production]
-      Billing API       tags=[beta]
+    Checkout Service  tags=[prod, critical]
+    Search Service    tags=[production]
+    Billing API       tags=[beta]
     """
     specs = [
         ("Checkout Service", ["prod", "critical"]),
@@ -273,6 +273,26 @@ class TestProjectListAlertCount:
         table = (resp.json().get("result") or resp.json())["table"]
         issues = {row["name"]: row["issues"] for row in table}
         assert issues["Checkout Service"] == 0
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestProjectListSource:
+    """Each row says where its project came from, so a project picker can
+    mark a voice (simulator) project."""
+
+    def test_rows_carry_the_project_source(self, auth_client, filter_projects):
+        checkout = filter_projects[0]
+        checkout.source = "simulator"
+        checkout.save(update_fields=["source"])
+
+        resp = auth_client.get(LIST_URL, {"project_type": "observe", "page_size": 25})
+        assert resp.status_code == status.HTTP_200_OK
+        table = (resp.json().get("result") or resp.json())["table"]
+        sources = {row["name"]: row["source"] for row in table}
+        assert sources["Checkout Service"] == "simulator"
+        assert sources["Search Service"] == "prototype"
+        assert sources["Billing API"] == "prototype"
 
 
 @pytest.mark.integration

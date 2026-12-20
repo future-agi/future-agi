@@ -1,5 +1,6 @@
 eval_id: 133
 name: customer_agent_task_completion
+display_name: "Customer Agent Task Completion"
 description: "Checks whether the user's primary objective and stated conditions were fulfilled in the conversation."
 criteria: |-
   Evaluate whether the user's primary objective was completed, using the supplied conversation.
@@ -30,6 +31,9 @@ criteria: |-
 eval_tags:
 - Agents
 - Conversation
+- Voice
+- Chatbot behaviors
+offered_in_environments: true
 visible_ui: true
 permissions:
   allow_edit: false

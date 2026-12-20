@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://woodpecker.co/help/api-v2-overview/",
+    "sha256": "4a8f4d06b68f7f6464cf4d83588a00ce78eacddf3a9ce7f43ed2964b2816daec"
+  },
+  "tools": [
+    {
+      "name": "list_cold_campaigns",
+      "title": "List Woodpecker cold campaigns",
+      "description": "Retrieve a paginated list of cold campaigns from Woodpecker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cold campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cold_campaign",
+      "title": "Get Woodpecker cold campaign",
+      "description": "Fetch full details for one Woodpecker cold campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Woodpecker cold campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cold_campaign",
+      "title": "Create Woodpecker cold campaign",
+      "description": "Create a new cold campaign record in Woodpecker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "from_email": {
+            "type": "string",
+            "description": "Sender mailbox"
+          },
+          "daily_limit": {
+            "type": "integer",
+            "description": "Daily send cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "name",
+          "from_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cold_campaign",
+      "title": "Update Woodpecker cold campaign",
+      "description": "Update fields on an existing Woodpecker cold campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Woodpecker cold campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name"
+          },
+          "from_email": {
+            "type": "string",
+            "description": "Sender mailbox"
+          },
+          "daily_limit": {
+            "type": "integer",
+            "description": "Daily send cap"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cold_campaign",
+      "title": "Delete Woodpecker cold campaign",
+      "description": "Permanently delete a cold campaign from Woodpecker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Woodpecker cold campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_woodpecker_prospects",
+      "title": "List Woodpecker woodpecker prospects",
+      "description": "Retrieve a paginated list of woodpecker prospects from Woodpecker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum woodpecker prospects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_woodpecker_prospect",
+      "title": "Get Woodpecker woodpecker prospect",
+      "description": "Fetch full details for one Woodpecker woodpecker prospect by prospect_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Woodpecker woodpecker prospect identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_woodpecker_prospect",
+      "title": "Create Woodpecker woodpecker prospect",
+      "description": "Create a new woodpecker prospect record in Woodpecker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v2/prospects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_woodpecker_prospect",
+      "title": "Update Woodpecker woodpecker prospect",
+      "description": "Update fields on an existing Woodpecker woodpecker prospect.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v2/prospects/{prospect_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prospect_id": {
+            "type": "string",
+            "description": "Woodpecker woodpecker prospect identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Prospect email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "prospect_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sender_mailboxes",
+      "title": "List Woodpecker sender mailboxes",
+      "description": "Retrieve a paginated list of sender mailboxes from Woodpecker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/mailboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sender mailboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sender_mailbox",
+      "title": "Get Woodpecker sender mailbox",
+      "description": "Fetch full details for one Woodpecker sender mailbox by mailbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/mailboxes/{mailbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "description": "Woodpecker sender mailbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "mailbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sender_mailbox",
+      "title": "Create Woodpecker sender mailbox",
+      "description": "Create a new sender mailbox record in Woodpecker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v2/mailboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Mailbox address"
+          },
+          "warmup_enabled": {
+            "type": "boolean",
+            "description": "Warmup toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sender_mailbox",
+      "title": "Update Woodpecker sender mailbox",
+      "description": "Update fields on an existing Woodpecker sender mailbox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v2/mailboxes/{mailbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "description": "Woodpecker sender mailbox identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Mailbox address"
+          },
+          "warmup_enabled": {
+            "type": "boolean",
+            "description": "Warmup toggle"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "mailbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_optout_domains",
+      "title": "List Woodpecker optout domains",
+      "description": "Retrieve a paginated list of optout domains from Woodpecker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/blacklist/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum optout domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_optout_domain",
+      "title": "Get Woodpecker optout domain",
+      "description": "Fetch full details for one Woodpecker optout domain by domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/blacklist/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Woodpecker optout domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_optout_domain",
+      "title": "Create Woodpecker optout domain",
+      "description": "Create a new optout domain record in Woodpecker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v2/blacklist/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Blocked domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_optout_domain",
+      "title": "Delete Woodpecker optout domain",
+      "description": "Permanently delete a optout domain from Woodpecker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v2/blacklist/domains/{domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "description": "Woodpecker optout domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_woodpecker_campaign",
+      "title": "Start or pause Woodpecker campaign",
+      "description": "Change running state of a Woodpecker cold outreach campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v2/campaigns/{campaign_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "RUNNING or PAUSED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "campaign_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_woodpecker_stats",
+      "title": "Get Woodpecker campaign stats",
+      "description": "Retrieve opens, replies, bounces, and opt-outs for a cold campaign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v2/campaigns/{campaign_id}/stats"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.woodpecker.co",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,13 +1,7 @@
 import React, { useState } from "react";
-import {
-  Box,
-  Chip,
-  Drawer,
-  IconButton,
-  Tooltip,
-  TextField,
-} from "@mui/material";
+import { Box, Chip, IconButton, Tooltip, TextField } from "@mui/material";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { useParams } from "react-router";
 import PropTypes from "prop-types";
 import { useMutation } from "@tanstack/react-query";
@@ -19,8 +13,8 @@ import PromtLeftSidebar from "../../PromtSidebar/PromtLeftSidebar";
 import logger from "src/utils/logger";
 
 const ICON_BUTTONS = [
-  { icon: "gridicons:add-outline", action: "add", tooltip: "New Prompt" },
-  { icon: "ic:baseline-list", action: "list", tooltip: "Your Prompts" },
+  { icon: "solar:add-linear", action: "add", tooltip: "New Prompt" },
+  { icon: "solar:list-linear", action: "list", tooltip: "Your Prompts" },
 ];
 
 const LeftMenu = ({
@@ -113,11 +107,7 @@ const LeftMenu = ({
     >
       {ICON_BUTTONS.map(({ icon, action, tooltip }) => (
         <Tooltip key={icon} title={tooltip} placement="bottom" arrow>
-          <IconButton
-            size="small"
-            onClick={() => handleAction(action)}
-            sx={{ borderRadius: 0.75 }}
-          >
+          <IconButton size="small" onClick={() => handleAction(action)}>
             <Iconify
               sx={{ cursor: "pointer" }}
               height={24}
@@ -170,17 +160,17 @@ const LeftMenu = ({
         ) : null}
       </Box>
 
-      <Drawer
+      <SideDrawer
         anchor={drawerAnchor}
+        size="sm"
         open={open}
         onClose={() => setOpen(false)}
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "550px",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "10px",
+            borderRadius: "8px",
             backgroundColor: "background.paper",
           },
         }}
@@ -228,7 +218,7 @@ const LeftMenu = ({
             />
           ) : null}
         </Box>
-      </Drawer>
+      </SideDrawer>
     </Box>
   );
 };

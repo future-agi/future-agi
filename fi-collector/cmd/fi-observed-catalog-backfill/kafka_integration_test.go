@@ -142,6 +142,27 @@ func TestKafkaMultipleConsumersAndWorkspaceScale(t *testing.T) {
 			}
 		}
 	}
+	// Both members must hold partitions before any record exists, so the
+	// first member cannot drain the whole workload before the second joins.
+	awaitStableGroup := func(members int) {
+		t.Helper()
+		for {
+			request := kmsg.NewPtrDescribeGroupsRequest()
+			request.Groups = []string{cfg.Group}
+			response, err := request.RequestWith(ctx, client)
+			if err == nil && len(response.Groups) == 1 &&
+				response.Groups[0].State == "Stable" &&
+				len(response.Groups[0].Members) == members {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("consumer group did not reach %d stable members", members)
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	awaitStableGroup(2)
 	publish(0, 270)
 	awaitScopes(270)
 	if workers[0].calls.Load() == 0 || workers[1].calls.Load() == 0 {

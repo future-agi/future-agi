@@ -1,0 +1,538 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.clever.com/reference",
+    "sha256": "6456fc24e6c027ae1918ab92e282dded2b4f05eee7287f5118381cca5de3606f"
+  },
+  "tools": [
+    {
+      "name": "list_school_districts",
+      "title": "List Clever school districts",
+      "description": "Retrieve a paginated list of school districts from Clever.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/districts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum school districts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_school_district",
+      "title": "Get Clever school district",
+      "description": "Fetch full details for one Clever school district by district_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/districts/{district_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "district_id": {
+            "type": "string",
+            "description": "Clever school district identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "district_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_k12_schools",
+      "title": "List Clever k12 schools",
+      "description": "Retrieve a paginated list of k12 schools from Clever.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/schools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum k12 schools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_k12_school",
+      "title": "Get Clever k12 school",
+      "description": "Fetch full details for one Clever k12 school by school_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/schools/{school_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "school_id": {
+            "type": "string",
+            "description": "Clever k12 school identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "school_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_k12_schools",
+      "title": "Search Clever k12 schools",
+      "description": "Search and filter Clever k12 schools by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/schools/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for k12 schools"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_class_sections",
+      "title": "List Clever class sections",
+      "description": "Retrieve a paginated list of class sections from Clever.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/sections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum class sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_class_section",
+      "title": "Get Clever class section",
+      "description": "Fetch full details for one Clever class section by section_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/sections/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "description": "Clever class section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_class_sections",
+      "title": "Search Clever class sections",
+      "description": "Search and filter Clever class sections by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/sections/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for class sections"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roster_users",
+      "title": "List Clever roster users",
+      "description": "Retrieve a paginated list of roster users from Clever.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum roster users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_roster_user",
+      "title": "Get Clever roster user",
+      "description": "Fetch full details for one Clever roster user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Clever roster user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_roster_users",
+      "title": "Search Clever roster users",
+      "description": "Search and filter Clever roster users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for roster users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_roster_events",
+      "title": "Poll Clever incremental roster events",
+      "description": "Fetch chronological SIS created, updated, and deleted roster delta events.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "starting_after": {
+            "type": "string",
+            "description": "Last processed event cursor ID"
+          },
+          "record_type": {
+            "type": "string",
+            "description": "users, sections, or schools"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_section_students",
+      "title": "List students in Clever section",
+      "description": "Retrieve all currently enrolled K-12 student records in a class period.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/sections/{section_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "description": "Clever section ID"
+          },
+          "role": {
+            "type": "string",
+            "description": "student"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "section_id",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_school_terms",
+      "title": "List Clever academic terms",
+      "description": "Retrieve grading terms and semester start/end dates for a district.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max terms",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_student_contacts",
+      "title": "Fetch Clever student guardians",
+      "description": "Retrieve emergency and parent contact records for a K-12 student.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/users/{user_id}/mycontacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Clever student user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_district_sync_status",
+      "title": "Inspect Clever district SIS sync",
+      "description": "Check last successful SIS roster sync timestamp and pause state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.0/districts/{district_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "district_id": {
+            "type": "string",
+            "description": "Clever district ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clever.com",
+        "required": [
+          "district_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Stack } from "@mui/material";
 import CompactTabs from "./CompactTabs";
@@ -12,10 +12,12 @@ import {
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import CallAnalyticsView from "./CallAnalyticsView";
+import { apiMetricsOf, simulateAnalyticsProps } from "./formatters";
 import { isLiveKitProvider } from "src/sections/agents/constants";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { buildVoiceCallScoreSource } from "src/components/voiceAnnotationSources";
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
+import EvalRollupBreakdown from "src/components/traceDetail/EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
 import VoiceLogsView from "./VoiceLogsView";
 import LoadingStateComponent from "src/components/CallLogsDetailDrawer/LoadingStateComponent";
@@ -24,11 +26,14 @@ import {
   extractLatencies,
 } from "src/components/CallLogsDetailDrawer/utils";
 import { getSpanAttributes } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import AttributesTable from "./AttributesTable";
 import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
 import ScenarioView from "./ScenarioView";
 import { isEmptyPersona } from "./persona.utils";
+import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
   ANALYTICS: "analytics",
@@ -54,8 +59,20 @@ const VoiceRightPanel = ({
   hiddenActionIds = [],
   hideAnnotationTab,
   showFixWithFalcon = true,
+  initialEvalFocus = false,
 }) => {
   const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
+  const evalFocusSeededRef = useRef(false);
+  useEffect(() => {
+    if (!initialEvalFocus) {
+      evalFocusSeededRef.current = false;
+      return;
+    }
+    if (!evalFocusSeededRef.current) {
+      evalFocusSeededRef.current = true;
+      setCurrentTab(TABS.EVALUATIONS);
+    }
+  }, [initialEvalFocus]);
   const isSimulate = data?.module === "simulate";
   // Prefer the conversation root span (where voice-call attributes/raw_log
   // live). `trace.observation_spans.all()` is returned without a guaranteed
@@ -71,6 +88,30 @@ const VoiceRightPanel = ({
       spans[0]
     );
   }, [data?.observation_span]);
+  // Sides of the call the backend could only serve as a stored preview. Only
+  // the root span's marker counts (child markers are not aggregated); the
+  // call-level marker is read too for older payloads. Informational only.
+  const unavailableSides = useMemo(
+    () => [
+      ...new Set([
+        ...knownUnavailableSides(observationSpan?.content_unavailable),
+        ...knownUnavailableSides(data?.content_unavailable),
+      ]),
+    ],
+    [observationSpan, data?.content_unavailable],
+  );
+  // Voice detail can receive the trace-detail tree directly or its legacy
+  // flattened root span. Prefer the additive rollup whenever either shape
+  // supplies it; scalar eval outputs remain the compatibility fallback.
+  const evalRollup = useMemo(() => {
+    if (data?.eval_rollup) return data.eval_rollup;
+    const tree = data?.observation_spans || data?.observation_span;
+    if (!Array.isArray(tree)) return null;
+    const root = tree.find(
+      (entry) => entry?.eval_rollup && !entry?.observation_span?.parent_span_id,
+    );
+    return root?.eval_rollup || null;
+  }, [data?.eval_rollup, data?.observation_span, data?.observation_spans]);
   const canCompare = isSimulate && !!onCompareBaseline && !!data?.session_id;
 
   const { isCallInProgress, message: loadingMessage } =
@@ -111,36 +152,36 @@ const VoiceRightPanel = ({
       {
         label: "Call Analytics",
         value: TABS.ANALYTICS,
-        icon: "mdi:chart-line",
+        icon: "solar:graph-up-linear",
       },
       {
         label: "Evals",
         value: TABS.EVALUATIONS,
-        icon: "mdi:checkbox-marked-circle-outline",
+        icon: "solar:check-circle-linear",
       },
       {
         label: "Messages",
         value: TABS.MESSAGES,
-        icon: "mdi:message-text-outline",
+        icon: "solar:chat-round-line-linear",
       },
     ];
     if (hasLogs) {
       t.push({
         label: "Logs",
         value: TABS.LOGS,
-        icon: "mdi:format-list-bulleted",
+        icon: "solar:list-linear",
       });
     }
     t.push({
       label: "Attributes",
       value: TABS.ATTRIBUTES,
-      icon: "mdi:code-json",
+      icon: "solar:code-linear",
     });
     if (!hideAnnotationTab) {
       t.push({
         label: "Annotations",
         value: TABS.ANNOTATIONS,
-        icon: "mdi:pencil-outline",
+        icon: "solar:pen-linear",
       });
     }
 
@@ -148,36 +189,14 @@ const VoiceRightPanel = ({
       t.push({
         label: "Scenario",
         value: TABS.SCENARIO,
-        icon: "mdi:script-text-outline",
+        icon: "solar:document-text-linear",
       });
     }
     return t;
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
 
   const analyticsProps = useMemo(() => {
-    // API-provided per-call metrics (prefer over client-computed values)
-    const apiMetrics = {
-      turnCount: data?.turn_count,
-      talkRatio: data?.talk_ratio,
-      agentTalkPercentage: data?.agent_talk_percentage,
-      avgAgentLatencyMs: data?.avg_agent_latency_ms ?? data?.avg_agent_latency,
-      userWpm: data?.user_wpm,
-      botWpm: data?.bot_wpm,
-      userInterruptionCount: data?.user_interruption_count,
-      aiInterruptionCount: data?.ai_interruption_count,
-      avgStopTimeAfterInterruptionMs: data?.avg_stop_time_after_interruption,
-    };
-
-    if (isSimulate) {
-      return {
-        transcript: data?.transcript,
-        latencies: data?.customer_latency_metrics?.system_metrics,
-        analysisSummary: data?.call_summary,
-        costBreakdown: data?.customer_cost_breakdown,
-        isLiveKit: isLiveKitProvider(data?.provider),
-        apiMetrics,
-      };
-    }
+    if (isSimulate) return simulateAnalyticsProps(data);
     const rawLog = getSpanAttributes(observationSpan)?.rawLog;
     // Prefer the customer-agent metrics the backend now surfaces
     // (voice_call_detail looks them up from the matching CallExecution).
@@ -195,7 +214,7 @@ const VoiceRightPanel = ({
       costBreakdown:
         customerCost || extractCostBreakdown(rawLog?.costBreakdown),
       isLiveKit: isLiveKitProvider(data?.provider),
-      apiMetrics,
+      apiMetrics: apiMetricsOf(data),
     };
   }, [isSimulate, data, observationSpan]);
 
@@ -213,6 +232,11 @@ const VoiceRightPanel = ({
   //  - arrays of { name, score, reason, ... }
   // The shared EvalsTabView uses a canonical 0-100 score and eval_name
   // field so the trace drawer's traffic-light bucketing kicks in.
+  const passedById = useMemo(
+    () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
+    [isSimulate, data],
+  );
+
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
     // A sub-goal check is the scenario's, not an eval; simulate tags it.
@@ -252,6 +276,12 @@ const VoiceRightPanel = ({
         const result = normalizeEvalResult(rawValue, e?.type || e?.output_type);
         if (result?.kind === "choices" && Array.isArray(result.items)) {
           scoreItems = result.items;
+          if (typeof result.score === "number") {
+            score =
+              result.score <= 1
+                ? Math.round(result.score * 100)
+                : Math.round(result.score);
+          }
         } else if (
           result?.kind === "score" &&
           typeof result.score === "number"
@@ -269,9 +299,11 @@ const VoiceRightPanel = ({
         score,
         score_label: scoreLabel,
         score_items: scoreItems,
+        passed: passedById[String(e?.id ?? id)],
         explanation: e?.reason || e?.explanation || e?.skipped_reason,
         error: e?.error === true,
         skipped: e?.skipped === true || e?.status === "skipped",
+        removed: e?.removed === true,
         // Lifecycle status (pending/running/skipped) so EvalsTabView renders a
         // loading / queued / skipped state for not-yet-completed voice evals.
         status: e?.status,
@@ -303,7 +335,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows]);
+  }, [evalRows, passedById]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -356,6 +388,12 @@ const VoiceRightPanel = ({
         hiddenActionIds={hiddenActionIds}
       />
 
+      {unavailableSides.length > 0 && (
+        <Box sx={{ flexShrink: 0, px: 1.25, pb: 0.5 }}>
+          <ContentUnavailableChip sides={unavailableSides} subject="call" />
+        </Box>
+      )}
+
       <Stack
         direction="row"
         alignItems="center"
@@ -389,13 +427,12 @@ const VoiceRightPanel = ({
                 color="primary"
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
-                startIcon={<Iconify icon="mdi:swap-horizontal" width={14} />}
+                startIcon={
+                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
                   whiteSpace: "nowrap",
-                  fontSize: 11,
-                  height: 26,
-                  textTransform: "none",
                 }}
               >
                 Compare with baseline
@@ -425,6 +462,7 @@ const VoiceRightPanel = ({
           </ShowComponent>
 
           <ShowComponent condition={currentTab === TABS.EVALUATIONS}>
+            {evalRollup && <EvalRollupBreakdown rollup={evalRollup} />}
             <EvalsTabView
               evals={normalizedEvals}
               emptyMessage="No evaluations for this call"
@@ -506,17 +544,11 @@ const VoiceRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
                     onClick={() => onAction("annotate")}
                     sx={{
-                      textTransform: "none",
-                      fontSize: 12,
-                      fontWeight: 500,
                       borderColor: "divider",
                       color: "text.primary",
-                      borderRadius: "4px",
-                      px: 1.5,
-                      py: 0.25,
                     }}
                   >
                     Add Label
@@ -544,6 +576,7 @@ VoiceRightPanel.propTypes = {
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
   hideAnnotationTab: PropTypes.bool,
   showFixWithFalcon: PropTypes.bool,
+  initialEvalFocus: PropTypes.bool,
 };
 
 export default VoiceRightPanel;

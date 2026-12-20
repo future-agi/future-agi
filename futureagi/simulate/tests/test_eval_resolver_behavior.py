@@ -415,6 +415,53 @@ class TestEvalConfigStatusPersistence:
         ec.refresh_from_db()
         assert ec.status == StatusType.FAILED.value
 
+    @staticmethod
+    def _removed_mid_grade(ec):
+        """Remove and rename the eval while its grader is running, as the
+        drawer's remove button and a rename can."""
+        SimulateEvalConfig.objects.filter(id=ec.id).update(
+            deleted=True, name="Renamed mid-grade"
+        )
+
+    @patch("simulate.services.test_executor.run_eval_func")
+    def test_a_finished_grade_keeps_a_removal_made_while_it_ran(
+        self, mock_run, run_test, call_execution, transcript_data, eval_template
+    ):
+        ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+
+        def grade_while_removed(*args, **kwargs):
+            self._removed_mid_grade(ec)
+            return _SUCCESS_STUB
+
+        mock_run.side_effect = grade_while_removed
+
+        _run(ec, call_execution, transcript_data)
+
+        stored = SimulateEvalConfig.all_objects.get(id=ec.id)
+        assert stored.deleted is True
+        assert stored.name == "Renamed mid-grade"
+        assert stored.status == StatusType.COMPLETED.value
+
+    @patch("simulate.services.test_executor.run_eval_func")
+    def test_a_failed_grade_keeps_a_removal_made_while_it_ran(
+        self, mock_run, run_test, call_execution, transcript_data, eval_template
+    ):
+        ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+
+        def fail_while_removed(*args, **kwargs):
+            self._removed_mid_grade(ec)
+            raise RuntimeError("boom")
+
+        mock_run.side_effect = fail_while_removed
+
+        with pytest.raises(RuntimeError):
+            _run(ec, call_execution, transcript_data)
+
+        stored = SimulateEvalConfig.all_objects.get(id=ec.id)
+        assert stored.deleted is True
+        assert stored.name == "Renamed mid-grade"
+        assert stored.status == StatusType.FAILED.value
+
 
 @pytest.mark.django_db
 @patch("simulate.services.test_executor.close_old_connections", lambda: None)
@@ -1063,6 +1110,185 @@ def test_xl_error_write_stamps_failed_status(
     assert has_stored_verdict(call_execution, ec.id) is False
 
 
+_JUDGE_TEXT = "synthetic-provider-body-7f3a"
+
+
+def _assert_failure_keeps_judge_text_out(call_execution, ec, logs):
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
+    call_execution.refresh_from_db()
+    row = call_execution.eval_outputs[str(ec.id)]
+    assert row["reason"] == EVALUATION_FAILED_REASON
+    assert _JUDGE_TEXT not in repr(call_execution.eval_outputs)
+    assert _JUDGE_TEXT not in repr(logs)
+    [failed] = [e for e in logs if e.get("event") == "simulate_evaluation_failed"]
+    assert failed["error_type"] == "ValueError"
+    assert not [e for e in logs if e.get("exc_info")]
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_failure_records_a_fixed_reason_and_logs_only_the_class(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.views.utils import evals as evals_mod
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    error = ValueError(f"provider replied 500: {_JUDGE_TEXT}")
+    with capture_logs() as logs:
+        with patch.object(evals_mod, "run_eval_func", side_effect=error):
+            with pytest.raises(ValueError):
+                _run_xl(ec, call_execution, transcript_data)
+
+    _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_credit_failure_records_the_fixed_credit_message_not_the_returned_text(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from model_hub.views.utils import evals as evals_mod
+    from tfc.utils.error_codes import get_error_message
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    returned = f"insufficient_credits: {_JUDGE_TEXT}"
+    with patch.object(evals_mod, "run_eval_func", return_value=returned):
+        with pytest.raises(ValueError):
+            _run_xl(ec, call_execution, transcript_data)
+
+    call_execution.refresh_from_db()
+    row = call_execution.eval_outputs[str(ec.id)]
+    assert row["reason"] == get_error_message("INSUFFICIENT_CREDITS")
+    assert _JUDGE_TEXT not in repr(call_execution.eval_outputs)
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_loop_logs_only_the_class_of_a_failed_eval(
+    run_test, call_execution, transcript_data, eval_template, capsys
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.views.utils import evals as evals_mod
+    from simulate.temporal.activities import xl
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    error = ValueError(f"provider replied 500: {_JUDGE_TEXT}")
+    with capture_logs() as logs:
+        with (
+            patch.object(xl, "_build_transcript_data", return_value=transcript_data),
+            patch.object(evals_mod, "run_eval_func", side_effect=error),
+        ):
+            xl._run_evaluations_standalone(call_execution, [ec.id])
+
+    _assert_failure_keeps_judge_text_out(call_execution, ec, logs)
+    [looped] = [e for e in logs if e.get("event") == "simulate_evaluation_loop_failed"]
+    assert looped["error_type"] == "ValueError"
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_xl_tool_eval_failure_records_a_fixed_reason_and_logs_only_the_class(
+    test_execution, chat_call_execution, agent_definition, capsys
+):
+    """The tool-call judge raises on the Temporal path: the tool column stores
+    the fixed reason and the log names only the error class."""
+    from structlog.testing import capture_logs
+
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+    from simulate.temporal.activities import xl
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    error = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
+    logged_call = SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+    with (
+        capture_logs() as logs,
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent") as judge,
+        patch("ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
+            return_value=logged_call,
+        ),
+    ):
+        agent = judge.return_value
+        agent.llm = SimpleNamespace(model_name="synthetic-judge", cost={})
+        agent.evaluate_tool_calls.return_value = {
+            "tool_calls_data": [{"tool_name": "lookup_order", "tool_call_id": "c1"}],
+            "conversation_context": [],
+        }
+        agent._evaluate_single_tool_call.side_effect = error
+        xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+    agent._evaluate_single_tool_call.assert_called_once()
+    chat_call_execution.refresh_from_db()
+    [stored] = chat_call_execution.tool_outputs.values()
+    assert stored["status"] == "failed"
+    assert stored["reason"] == EVALUATION_FAILED_REASON
+    assert _JUDGE_TEXT not in repr(chat_call_execution.tool_outputs)
+    [failed] = [e for e in logs if e.get("event") == "simulate_tool_evaluation_failed"]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert _JUDGE_TEXT not in repr(logs)
+    assert not [e for e in logs if e.get("exc_info")]
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_xl_tool_eval_run_failure_logs_only_the_class(
+    test_execution, chat_call_execution, agent_definition, capsys
+):
+    """An error outside the per-call judge step, here while the judge reads the
+    transcript, reaches the run's last handler: its log names only the error
+    class, and nothing prints the error's text or a traceback."""
+    from structlog.testing import capture_logs
+
+    from simulate.temporal.activities import xl
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    error = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
+    with (
+        capture_logs() as logs,
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent") as judge,
+        patch("ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+    ):
+        agent = judge.return_value
+        agent.llm = SimpleNamespace(model_name="synthetic-judge", cost={})
+        agent.evaluate_tool_calls.side_effect = error
+        xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+    agent.evaluate_tool_calls.assert_called_once()
+    [failed] = [
+        e for e in logs if e.get("event") == "simulate_tool_evaluation_run_failed"
+    ]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert _JUDGE_TEXT not in repr(logs)
+    assert not [e for e in logs if e.get("exc_info")]
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
 @pytest.mark.django_db
 @patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
 def test_xl_mismatch_error_write_stamps_failed_status(
@@ -1085,13 +1311,14 @@ def test_xl_mismatch_error_write_stamps_failed_status(
     ec = _make_eval({"x": str(uuid.uuid4())}, run_test, eval_template)
 
     saved_snapshots = []
-    real_save = call_execution.save
+    real_save = CallExecution.save
 
-    def _spy_save(*args, **kwargs):
-        saved_snapshots.append(copy.deepcopy(call_execution.eval_outputs))
-        return real_save(*args, **kwargs)
+    def _spy_save(self, *args, **kwargs):
+        if self.pk == call_execution.pk:
+            saved_snapshots.append(copy.deepcopy(self.eval_outputs))
+        return real_save(self, *args, **kwargs)
 
-    with patch.object(call_execution, "save", side_effect=_spy_save):
+    with patch.object(CallExecution, "save", autospec=True, side_effect=_spy_save):
         with pytest.raises(ValueError):
             _run_xl(ec, call_execution, transcript_data)
 
@@ -1114,6 +1341,9 @@ def test_xl_mismatch_error_write_stamps_failed_status(
     final_row = call_execution.eval_outputs[str(ec.id)]
     assert final_row["status"] == StatusType.FAILED.value
     assert has_stored_verdict(call_execution, ec.id) is False
+    # The message that says which column to fix is the backend's own text, so
+    # the final write keeps it.
+    assert "Column mapping mismatch" in final_row["reason"]
 
 
 @pytest.mark.django_db
@@ -1546,7 +1776,7 @@ class TestRecordingSlotAvailability:
         assert ec.status == StatusType.FAILED.value
         call_execution.refresh_from_db()
         reason = call_execution.eval_outputs[str(ec.id)]["reason"]
-        assert "call.voice_recording" in reason  # actionable hint for the FE
+        assert "Available recordings: voice_recording" in reason
 
     @patch("simulate.services.test_executor.run_eval_func")
     def test_present_combined_recording_resolves_and_runs(
@@ -1660,6 +1890,54 @@ class TestLegacyTranscriptRecordingResolution:
 
         assert "agent: Hi, how can I help you?" in transcript_data["transcript"]
         assert "customer: I need a ride." in transcript_data["transcript"]
+
+    def test_eval_transcript_shows_a_failed_sealed_tool_call(self, call_execution):
+        from simulate.models.test_execution import CallTranscript
+        from simulate.temporal.activities.xl import _build_transcript_data
+
+        call_execution.provider_call_data = {
+            "livekit": {
+                "tool_calls": [
+                    {
+                        "name": "track_parcel",
+                        "arguments": {"tracking_number": "TRK123456"},
+                        "result": "HTTP 405: Axios Error",
+                        "ok": False,
+                        "error": "HTTP 405: Request failed with status code 405",
+                        "refused": False,
+                    },
+                    {
+                        "name": "open_claim",
+                        "arguments": {},
+                        "result": {"claim_id": "c-1"},
+                        "ok": True,
+                        "error": "",
+                        "refused": False,
+                    },
+                ]
+            }
+        }
+        call_execution.call_metadata = {"call_channel": "livekit"}
+        call_execution.save(update_fields=["provider_call_data", "call_metadata"])
+        CallTranscript.objects.create(
+            call_execution=call_execution,
+            speaker_role="assistant",
+            content="Sorry, I hit a technical issue.",
+            start_time_ms=0,
+            end_time_ms=1000,
+        )
+        executor = TestExecutor(initialize_voice_service=False)
+
+        for transcript in (
+            executor._get_call_transcript_data(call_execution)["transcript"],
+            _build_transcript_data(call_execution)["transcript"],
+        ):
+            assert "=== TOOL CALLS ===" in transcript
+            assert (
+                'track_parcel({"tracking_number": "TRK123456"}) -> failed: '
+                "HTTP 405: Request failed with status code 405"
+            ) in transcript
+            assert "open_claim({}) -> ok" in transcript
 
 
 # ---------------------------------------------------------------------------
@@ -2223,10 +2501,9 @@ def test_xl_standalone_no_transcript_write_keeps_derived_output_type(
 ):
     """The no-transcript write in ``_run_evaluations_standalone`` switched to
     ``build_skipped_eval_output_payload``, but that builder always sets
-    ``output_type`` to ``None``. ``get_kpi_eval_metrics_query``'s ``WHERE
-    output_type IN (...)`` filter needs the derived KPI type to keep the row
-    instead of silently dropping the metric, so the write restores that
-    derivation on top of the skipped-payload shape."""
+    ``output_type`` to ``None``. The write restores it to the template's
+    derived type (``derive_kpi_output_type``) on top of the skipped-payload
+    shape, as the other eval writers stamp their rows."""
     from simulate.temporal.activities.xl import _run_evaluations_standalone
 
     _no_tool_eval(run_test)
@@ -2657,19 +2934,10 @@ class TestToolEvaluationGate:
         assert not call_execution.tool_outputs
 
     @pytest.mark.requires_ee
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "TH-8055 known limit: ALK writes the tool result as "
-            "role=assistant/kind=tool_call_result; the judge only reads "
-            "role=tool with a tool_call_id -- follow-up ticket"
-        ),
-    )
     def test_harness_tool_call_is_extracted_with_its_result(self, chat_call_execution):
-        """Known gap: a harness chat call's tool result never reaches the
-        judge, because ALK writes it as `kind=tool_call_result` on a
-        `role=assistant` segment, and the judge only reads `role=tool` with
-        a `tool_call_id`."""
+        """A harness chat call's tool result reaches the judge: ALK writes it as
+        `kind=tool_call_result` on a `role=assistant` item with no
+        `tool_call_id`, and it answers the tool call before it."""
         from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
         from simulate.models.chat_message import ChatMessageModel
 
@@ -2707,5 +2975,1408 @@ class TestToolEvaluationGate:
         call_data = agent._get_chat_data_from_database(chat_call_execution)
         tool_calls = agent._extract_tool_calls(call_data)
 
-        assert tool_calls
-        assert tool_calls[0]["result"] is not None
+        assert len(tool_calls) == 1
+        assert tool_calls[0]["tool_call_id"] == "call_1"
+        assert tool_calls[0]["tool_name"] == "lookup_order"
+        assert tool_calls[0]["arguments"] == {"order_id": "123"}
+        assert tool_calls[0]["result"] == "The order shipped yesterday."
+        # The tool's output is not read back as something the agent said.
+        speech = [
+            item["content"]
+            for item in call_data["conversation_context"]
+            if item["speaker_role"] != "tool_call_result"
+        ]
+        assert "The order shipped yesterday." not in speech
+
+    def _ingest_harness_chat(self, call_execution):
+        """Store a two-tool harness transcript through ingestion itself: flat
+        `{id, name, arguments}` tool calls and id-less results, in call order."""
+        from simulate.services.alk_simulate_ingestion import (
+            _store_alk_chat_messages,
+        )
+
+        _store_alk_chat_messages(
+            call_execution,
+            [
+                {"speaker_role": "user", "content": "Where is order 123?"},
+                {
+                    "speaker_role": "tool_calls",
+                    "content": "lookup_order, track_parcel",
+                    "tool_calls": [
+                        {
+                            "id": "c1",
+                            "name": "lookup_order",
+                            "arguments": {"order_id": "123"},
+                        },
+                        {
+                            "id": "c2",
+                            "name": "track_parcel",
+                            "arguments": {"order_id": "123"},
+                        },
+                    ],
+                },
+                {
+                    "speaker_role": "tool_call_result",
+                    "content": '{"status": "shipped"}',
+                },
+                {"speaker_role": "tool_call_result", "content": "Out for delivery"},
+                {"speaker_role": "assistant", "content": "It is out for delivery."},
+            ],
+        )
+
+    @pytest.mark.requires_ee
+    def test_ingested_harness_tool_calls_get_their_results_in_call_order(
+        self, chat_call_execution
+    ):
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+        self._ingest_harness_chat(chat_call_execution)
+
+        agent = ToolEvalAgent(llm=Mock())
+        call_data = agent._get_chat_data_from_database(chat_call_execution)
+        tool_calls = sorted(
+            agent._extract_tool_calls(call_data), key=lambda c: c["tool_call_id"]
+        )
+
+        assert [
+            (c["tool_call_id"], c["tool_name"], c["arguments"], c["result"])
+            for c in tool_calls
+        ] == [
+            ("c1", "lookup_order", {"order_id": "123"}, {"status": "shipped"}),
+            ("c2", "track_parcel", {"order_id": "123"}, "Out for delivery"),
+        ]
+
+    @pytest.mark.requires_ee
+    def test_the_chat_adapter_pairs_ingested_harness_results_too(
+        self, chat_call_execution
+    ):
+        """The Temporal path reads chats through `ChatToolCallAdapter`."""
+        from ee.agenthub.tool_eval_agent.adapters import ChatToolCallAdapter
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+        self._ingest_harness_chat(chat_call_execution)
+
+        messages = ChatToolCallAdapter().get_tool_call_transcript(chat_call_execution)
+        assert [
+            (m.role, m.tool_call_id, m.content)
+            for m in messages
+            if m.role in ("tool_call", "tool_call_result")
+        ] == [
+            ("tool_call", "c1", "lookup_order"),
+            ("tool_call", "c2", "track_parcel"),
+            ("tool_call_result", "c1", '{"status": "shipped"}'),
+            ("tool_call_result", "c2", "Out for delivery"),
+        ]
+        assert [m.content for m in messages if m.role == "bot"] == [
+            "It is out for delivery."
+        ]
+
+        data = ToolEvalAgent(llm=Mock()).evaluate_tool_calls(messages)
+        assert [
+            (c["tool_name"], c["arguments"], c["result"])
+            for c in data["tool_calls_data"]
+        ] == [
+            ("lookup_order", {"order_id": "123"}, {"status": "shipped"}),
+            ("track_parcel", {"order_id": "123"}, "Out for delivery"),
+        ]
+
+    @pytest.mark.requires_ee
+    def test_a_native_tool_result_is_still_matched_by_its_id(self, chat_call_execution):
+        from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+        from simulate.models.chat_message import ChatMessageModel
+
+        ChatMessageModel.objects.create(
+            call_execution=chat_call_execution,
+            role=ChatMessageModel.RoleChoices.ASSISTANT,
+            messages=[""],
+            content=[
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "a", "function": {"name": "one", "arguments": "{}"}},
+                        {"id": "b", "function": {"name": "two", "arguments": "{}"}},
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "b", "content": "second"},
+                {"role": "tool", "tool_call_id": "a", "content": "first"},
+            ],
+            session_id="native-chat-test",
+            organization=chat_call_execution.test_execution.run_test.organization,
+            workspace=chat_call_execution.test_execution.run_test.workspace,
+        )
+
+        agent = ToolEvalAgent(llm=Mock())
+        tool_calls = agent._extract_tool_calls(
+            agent._get_chat_data_from_database(chat_call_execution)
+        )
+        assert {c["tool_call_id"]: c["result"] for c in tool_calls} == {
+            "a": "first",
+            "b": "second",
+        }
+
+
+# --- Grading a harness run's evals again ------------------------------------
+
+
+def _owned_by_a_harness_environment(run_test):
+    """Link the run test to a harness job, as registering an environment's
+    scenarios does; only then is it a harness run."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessJob
+
+    HostedHarnessJob.no_workspace_objects.create(
+        organization=run_test.organization,
+        workspace=run_test.workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=f"regrade-{uuid.uuid4()}",
+        request_digest=f"sha256:{'0' * 64}",
+        schema_version="1.4",
+        payload={},
+        state=HostedHarnessJob.State.COMPLETED,
+        seed=1,
+        scenario_count=1,
+        artifact_level="standard",
+        max_artifact_bytes=1,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        run_test=run_test,
+    )
+
+
+def _template_asking_for(organization, required_keys, owner="system"):
+    return EvalTemplate.objects.create(
+        name=f"template_{uuid.uuid4().hex[:6]}",
+        config={"required_keys": list(required_keys), "prompt": "Grade it"},
+        owner=owner,
+        organization=organization,
+    )
+
+
+def _grade(call_execution, configs):
+    """Run the grader for this call and these configs, the way a re-grade does."""
+    TestExecutor(initialize_voice_service=False)._run_simulate_evaluations(
+        call_execution,
+        eval_config_ids=[str(config.id) for config in configs],
+        skip_existing=False,
+    )
+
+
+_HARNESS_REFRESH_REASON = (
+    "The harness scores this evaluation during the call. "
+    "Only rerunning the call refreshes it."
+)
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.services.test_executor.decide_processing_skip", lambda **_: _NoSkip)
+@patch.object(TestExecutor, "_get_call_transcript_data")
+@patch("simulate.services.test_executor.run_eval_func")
+@pytest.mark.parametrize(
+    ("required_keys", "expected"),
+    [
+        (["conversation"], {"conversation": "Hello. Yes, order 123 shipped."}),
+        (
+            ["conversation", "agent_prompt"],
+            {
+                "conversation": "Hello. Yes, order 123 shipped.",
+                "agent_prompt": "You are a helpful agent.",
+            },
+        ),
+    ],
+    ids=["transcript", "transcript-and-instructions"],
+)
+def test_a_suite_eval_on_a_harness_run_is_graded_with_the_harness_inputs(
+    mock_run,
+    mock_transcript,
+    required_keys,
+    expected,
+    run_test,
+    call_execution,
+    transcript_data,
+    organization,
+):
+    _no_tool_eval(run_test)
+    _owned_by_a_harness_environment(run_test)
+    mock_transcript.return_value = transcript_data
+    mock_run.return_value = _SUCCESS_STUB
+    suite = _make_eval({}, run_test, _template_asking_for(organization, required_keys))
+
+    _grade(call_execution, [suite])
+
+    assert mock_run.call_count == 1
+    assert mock_run.call_args.kwargs["mappings"] == expected
+    suite.refresh_from_db()
+    call_execution.refresh_from_db()
+    assert suite.mapping == {}
+    assert call_execution.eval_outputs[str(suite.id)]["output"] == "8"
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.services.test_executor.decide_processing_skip", lambda **_: _NoSkip)
+@patch.object(TestExecutor, "_get_call_transcript_data")
+@patch("simulate.services.test_executor.run_eval_func")
+def test_each_config_on_a_harness_run_is_graded_with_its_own_mapping(
+    mock_run,
+    mock_transcript,
+    run_test,
+    call_execution,
+    transcript_data,
+    organization,
+):
+    """A person's eval keeps its own mapping, a suite eval gets the harness
+    inputs, and a per-scenario claim, which only the harness can judge, is
+    left with the skipped payload instead of a pending placeholder."""
+    _no_tool_eval(run_test)
+    _owned_by_a_harness_environment(run_test)
+    mock_transcript.return_value = transcript_data
+    mock_run.return_value = _SUCCESS_STUB
+    suite = _make_eval(
+        {}, run_test, _template_asking_for(organization, ["conversation"])
+    )
+    mapped = _make_eval(
+        {"output": "transcript"},
+        run_test,
+        _template_asking_for(organization, ["output"], owner="user"),
+    )
+    claim = _make_eval(
+        {}, run_test, _template_asking_for(organization, ["conversation"], "user")
+    )
+    call_execution.eval_outputs = {
+        str(config.id): {"status": "pending"} for config in (suite, mapped, claim)
+    }
+    call_execution.save(update_fields=["eval_outputs"])
+
+    _grade(call_execution, [suite, mapped, claim])
+
+    graded = sorted(
+        (call.kwargs["mappings"] for call in mock_run.call_args_list),
+        key=lambda mappings: sorted(mappings),
+    )
+    assert graded == [
+        {"conversation": "Hello. Yes, order 123 shipped."},
+        {"output": "Hello. Yes, order 123 shipped."},
+    ]
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(claim.id)] == _skipped_payload(
+        claim, _HARNESS_REFRESH_REASON
+    )
+    for config in (suite, mapped):
+        assert call_execution.eval_outputs[str(config.id)]["output"] == "8"
+    for config in (suite, mapped, claim):
+        config.refresh_from_db()
+    assert (suite.mapping, claim.mapping) == ({}, {})
+    assert mapped.mapping == {"output": "transcript"}
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.services.test_executor.decide_processing_skip", lambda **_: _NoSkip)
+@patch.object(TestExecutor, "_get_call_transcript_data")
+@patch.object(TestExecutor, "_run_single_simulate_evaluation")
+@pytest.mark.parametrize(
+    ("mapping", "asks_who_owns_the_run"),
+    [({"conversation": "call.transcript"}, False), ({}, True)],
+    ids=["mapped", "empty-mapping"],
+)
+def test_a_native_run_grades_every_config_exactly_as_before(
+    mock_single,
+    mock_transcript,
+    mapping,
+    asks_who_owns_the_run,
+    run_test,
+    call_execution,
+    transcript_data,
+    organization,
+):
+    _no_tool_eval(run_test)
+    mock_transcript.return_value = transcript_data
+    config = _make_eval(
+        mapping, run_test, _template_asking_for(organization, ["conversation"])
+    )
+
+    with patch(
+        "simulate.services.test_executor.is_harness_run_test", return_value=False
+    ) as harness_lookup:
+        _grade(call_execution, [config])
+
+    mock_single.assert_called_once_with(config, call_execution, transcript_data)
+    assert harness_lookup.called is asks_who_owns_the_run
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+def test_the_bulk_task_dispatches_ids_alone(run_test, call_execution, eval_template):
+    from simulate.services.test_executor import run_new_evals_on_call_executions_task
+
+    cfg = _make_eval({}, run_test, eval_template)
+
+    with patch(
+        "simulate.services.test_executor._run_simulate_evaluations_task.apply_async"
+    ) as spy:
+        run_new_evals_on_call_executions_task._original_func(
+            [str(call_execution.id)], [str(cfg.id)]
+        )
+
+    spy.assert_called_once_with(
+        args=(str(call_execution.id),),
+        kwargs={"eval_config_ids": [str(cfg.id)], "skip_existing": False},
+    )
+
+
+def test_the_eval_tasks_take_only_ids_and_flags():
+    """A job sent by a server older or newer than the worker binds the same
+    arguments, so nothing new may be added to what crosses the queue."""
+    from simulate.services.test_executor import run_new_evals_on_call_executions_task
+
+    assert list(
+        inspect.signature(_run_simulate_evaluations_task._original_func).parameters
+    ) == ["call_execution_id", "eval_config_ids", "skip_existing", "expected_reset"]
+    assert list(
+        inspect.signature(
+            run_new_evals_on_call_executions_task._original_func
+        ).parameters
+    ) == ["call_execution_ids", "eval_config_ids"]
+
+
+# --- An eval removed while its grading was queued ----------------------------
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.services.test_executor.decide_processing_skip", lambda **_: _NoSkip)
+@patch.object(TestExecutor, "_get_call_transcript_data")
+@patch("simulate.services.test_executor.run_eval_func")
+@pytest.mark.parametrize(
+    ("removal", "stored"),
+    [
+        ("soft-deleted", {"status": "pending"}),
+        ("gone", {"status": "pending"}),
+        ("soft-deleted", {"output": "Passed", "status": "completed"}),
+    ],
+    ids=["removed-placeholder", "missing-placeholder", "removed-verdict-kept"],
+)
+def test_an_eval_removed_before_its_grader_ran_leaves_no_placeholder(
+    mock_run,
+    mock_transcript,
+    removal,
+    stored,
+    run_test,
+    test_execution,
+    call_execution,
+    transcript_data,
+    eval_template,
+):
+    _no_tool_eval(run_test)
+    mock_transcript.return_value = transcript_data
+    mock_run.return_value = _SUCCESS_STUB
+    kept = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    removed = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    removed_id = str(removed.id)
+    call_execution.eval_outputs = {
+        str(kept.id): {"status": "pending"},
+        removed_id: dict(stored),
+    }
+    call_execution.call_metadata = {"eval_started": True, "eval_completed": False}
+    call_execution.save(update_fields=["eval_outputs", "call_metadata"])
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.save(update_fields=["status"])
+    if removal == "soft-deleted":
+        SimulateEvalConfig.objects.filter(id=removed.id).update(deleted=True)
+    else:
+        SimulateEvalConfig.all_objects.filter(id=removed.id).delete()
+
+    assert (
+        _run_simulate_evaluations_task._original_func(
+            str(call_execution.id),
+            eval_config_ids=[str(kept.id), removed_id],
+            skip_existing=False,
+        )
+        is True
+    )
+
+    call_execution.refresh_from_db()
+    test_execution.refresh_from_db()
+    assert mock_run.call_count == 1
+    assert call_execution.eval_outputs[str(kept.id)]["output"] == "8"
+    if stored.get("status") == "pending":
+        assert removed_id not in call_execution.eval_outputs
+    else:
+        assert call_execution.eval_outputs[removed_id] == stored
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+
+
+def _awaiting_regrade(call_execution, test_execution, configs):
+    """The state the re-grade request leaves before the bulk task runs."""
+    call_execution.eval_outputs = {
+        **(call_execution.eval_outputs or {}),
+        **{str(config.id): {"status": "pending"} for config in configs},
+    }
+    call_execution.call_metadata = {"eval_started": True, "eval_completed": False}
+    call_execution.save(update_fields=["eval_outputs", "call_metadata"])
+    test_execution.status = TestExecution.ExecutionStatus.EVALUATING
+    test_execution.save(update_fields=["status"])
+
+
+def _grade_inline(*, args, kwargs):
+    _run_simulate_evaluations_task._original_func(*args, **kwargs)
+    return SimpleNamespace(id=f"inline-{args[0]}")
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch.object(TestExecutor, "_run_tool_evaluation")
+@pytest.mark.parametrize(
+    "tool_evaluation", [False, True], ids=["tools-off", "tools-on"]
+)
+@pytest.mark.parametrize("removal", ["soft-deleted", "gone"])
+def test_a_regrade_whose_every_eval_was_removed_still_finishes_the_run(
+    mock_tool_eval,
+    tool_evaluation,
+    removal,
+    run_test,
+    test_execution,
+    call_execution,
+    eval_template,
+):
+    from simulate.services.test_executor import run_new_evals_on_call_executions_task
+
+    run_test.enable_tool_evaluation = tool_evaluation
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    cfg = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    cfg_id = str(cfg.id)
+    _awaiting_regrade(call_execution, test_execution, [cfg])
+    if removal == "soft-deleted":
+        SimulateEvalConfig.objects.filter(id=cfg.id).update(deleted=True)
+    else:
+        SimulateEvalConfig.all_objects.filter(id=cfg.id).delete()
+
+    with patch(
+        "simulate.services.test_executor._run_simulate_evaluations_task.apply_async",
+        side_effect=_grade_inline,
+    ):
+        run_new_evals_on_call_executions_task._original_func(
+            [str(call_execution.id)], [cfg_id]
+        )
+
+    call_execution.refresh_from_db()
+    test_execution.refresh_from_db()
+    assert cfg_id not in call_execution.eval_outputs
+    assert call_execution.call_metadata["eval_completed"] is True
+    assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+    mock_tool_eval.assert_not_called()
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.services.test_executor.decide_processing_skip", lambda **_: _NoSkip)
+@patch.object(TestExecutor, "_get_call_transcript_data")
+@patch("simulate.services.test_executor.run_eval_func")
+@pytest.mark.parametrize("failing", ["one-of-two", "every-call"])
+def test_a_call_whose_grader_could_not_be_started_does_not_hold_the_run(
+    mock_run,
+    mock_transcript,
+    failing,
+    run_test,
+    test_execution,
+    call_execution,
+    scenario,
+    agent_version,
+    transcript_data,
+    eval_template,
+):
+    from simulate.services.test_executor import run_new_evals_on_call_executions_task
+
+    _no_tool_eval(run_test)
+    mock_transcript.return_value = transcript_data
+    mock_run.return_value = _SUCCESS_STUB
+    cfg = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    cfg_id = str(cfg.id)
+    other_call = CallExecution.objects.create(
+        test_execution=test_execution,
+        scenario=scenario,
+        phone_number="+15551230001",
+        status=CallExecution.CallStatus.COMPLETED,
+        agent_version=agent_version,
+        duration_seconds=120,
+        simulation_call_type=CallExecution.SimulationCallType.VOICE,
+    )
+    for call in (call_execution, other_call):
+        _awaiting_regrade(call, test_execution, [cfg])
+    not_started = {str(other_call.id)}
+    if failing == "every-call":
+        not_started.add(str(call_execution.id))
+
+    def dispatch(*, args, kwargs):
+        if args[0] in not_started:
+            raise ConnectionError("temporal unavailable")
+        return _grade_inline(args=args, kwargs=kwargs)
+
+    with patch(
+        "simulate.services.test_executor._run_simulate_evaluations_task.apply_async",
+        side_effect=dispatch,
+    ):
+        run_new_evals_on_call_executions_task._original_func(
+            [str(call_execution.id), str(other_call.id)], [cfg_id]
+        )
+
+    test_execution.refresh_from_db()
+    for call in (call_execution, other_call):
+        call.refresh_from_db()
+        output = call.eval_outputs[cfg_id]
+        if str(call.id) in not_started:
+            assert output["status"] == StatusType.FAILED.value
+            assert output["reason"] == "Grading could not be started."
+            assert output["name"] == cfg.name
+        else:
+            assert output["status"] == StatusType.COMPLETED.value
+            assert output["output"] == "8"
+        assert call.call_metadata["eval_completed"] is True
+    assert mock_run.call_count == 2 - len(not_started)
+    assert test_execution.status == TestExecution.ExecutionStatus.COMPLETED
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("runner", [_run, _run_xl])
+@pytest.mark.parametrize("source", ["voice_recording", "call.voice_recording"])
+def test_audio_signal_metrics_uses_agent_recording(
+    runner,
+    source,
+    run_test,
+    call_execution,
+    transcript_data,
+    eval_template,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "simulate.services.test_executor.close_old_connections", lambda: None
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.activities.xl.close_old_connections", lambda: None
+    )
+    eval_template.name = "audio_signal_metrics"
+    eval_template.owner = "system"
+    eval_template.save()
+    ec = _make_eval({"input_audio": source}, run_test, eval_template)
+    target = (
+        "simulate.services.test_executor.run_eval_func"
+        if runner is _run
+        else "model_hub.views.utils.evals.run_eval_func"
+    )
+    with patch(target, return_value=_SUCCESS_STUB) as evaluate:
+        runner(ec, call_execution, transcript_data)
+    assert (
+        evaluate.call_args.kwargs["mappings"]["input_audio"]
+        == transcript_data["assistant_recording"]
+    )
+    ec.refresh_from_db()
+    assert ec.mapping == {"input_audio": source}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("runner", [_run, _run_xl])
+def test_audio_signal_metrics_does_not_fall_back_to_combined_audio(
+    runner, run_test, call_execution, transcript_data, eval_template, monkeypatch
+):
+    monkeypatch.setattr(
+        "simulate.services.test_executor.close_old_connections", lambda: None
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.activities.xl.close_old_connections", lambda: None
+    )
+    eval_template.name = "audio_signal_metrics"
+    eval_template.owner = "system"
+    eval_template.save()
+    ec = _make_eval({"input_audio": "voice_recording"}, run_test, eval_template)
+    transcript_data["assistant_recording"] = ""
+    target = (
+        "simulate.services.test_executor.run_eval_func"
+        if runner is _run
+        else "model_hub.views.utils.evals.run_eval_func"
+    )
+    with patch(target, return_value=_SUCCESS_STUB) as evaluate:
+        with pytest.raises(ValueError, match="assistant_recording") as error:
+            runner(ec, call_execution, transcript_data)
+    evaluate.assert_not_called()
+    assert "Map it to call.voice_recording" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "owner,name,source,expected",
+    [
+        ("system", "audio_signal_metrics", "voice_recording", "assistant_recording"),
+        (
+            "system",
+            "audio_signal_metrics",
+            "call.voice_recording",
+            "assistant_recording",
+        ),
+        ("user", "audio_signal_metrics", "voice_recording", "voice_recording"),
+        ("system", "other_audio_eval", "voice_recording", "voice_recording"),
+        ("system", "audio_signal_metrics", "customer_recording", "customer_recording"),
+    ],
+)
+def test_audio_signal_metrics_mapping_surfaces(owner, name, source, expected):
+    from simulate.services.harness_evals import (
+        eval_entry,
+        regrade_mapping,
+        resolve_eval_mapping,
+    )
+
+    template = SimpleNamespace(
+        owner=owner, name=name, config={"required_keys": ["input_audio"]}
+    )
+    mapping = {"input_audio": source}
+    assert regrade_mapping(
+        SimpleNamespace(eval_template=template, mapping=mapping)
+    ) == {"input_audio": expected}
+    assert mapping == {"input_audio": source}
+    if source == "voice_recording":
+        assert resolve_eval_mapping(template, "voice") == {"input_audio": expected}
+    assert resolve_eval_mapping(template, "text") is None
+    assert regrade_mapping(SimpleNamespace(eval_template=template, mapping={})) is None
+    template.description = ""
+    template.eval_tags = ["Audio"]
+    template.eval_type = "code"
+    entry = eval_entry(template, mapping, "voice")
+    assert entry["inputs"][0]["source"] == expected
+    if expected == "assistant_recording":
+        assert entry["inputs"][0]["label"] == "Agent recording"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("assistant_url", ["s3://bucket/hosted-agent.wav", ""])
+def test_audio_signal_metrics_reads_hosted_agent_track(call_execution, assistant_url):
+    from simulate.temporal.activities.xl import _build_transcript_data
+
+    call_execution.provider_call_data = {}
+    call_execution.call_metadata = {
+        "hosted_harness_artifacts": {"recording_assistant": {"url": assistant_url}}
+    }
+    executor = TestExecutor()
+    executor.voice_service_manager = None
+    assert (
+        executor._get_call_transcript_data(call_execution, url_save_only=True)[
+            "assistant_recording"
+        ]
+        == assistant_url
+    )
+    assert (
+        _build_transcript_data(call_execution)["assistant_recording"] == assistant_url
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "owner,expected", [("system", "assistant_recording"), ("user", "voice_recording")]
+)
+def test_audio_signal_metrics_saved_mapping_responses(
+    run_test, eval_template, organization, owner, expected
+):
+    from simulate.serializers.run_test import SimulateEvalConfigSimpleSerializer
+    from simulate.views.run_test import GetEvalConfigStructureView
+
+    eval_template.name = "audio_signal_metrics"
+    eval_template.owner = owner
+    eval_template.config = {"required_keys": ["input_audio"]}
+    eval_template.save()
+    ec = _make_eval({"input_audio": "voice_recording"}, run_test, eval_template)
+    data = SimulateEvalConfigSimpleSerializer(ec).data
+    assert data["mapping"] == {"input_audio": expected}
+    response = GetEvalConfigStructureView()._get_previously_configured_structure(
+        ec, organization
+    )
+    assert response.status_code == 200
+    assert response.data["result"]["eval"]["mapping"] == {"input_audio": expected}
+    ec.refresh_from_db()
+    assert ec.mapping == {"input_audio": "voice_recording"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "runner,target",
+    [
+        pytest.param(
+            _run,
+            "simulate.services.test_executor.run_eval_func",
+            id="test_executor",
+        ),
+        pytest.param(
+            _run_xl,
+            "model_hub.views.utils.evals.run_eval_func",
+            id="xl",
+        ),
+    ],
+)
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_graders_tolerate_scenario_with_null_dataset(
+    runner,
+    target,
+    organization,
+    workspace,
+    agent_definition,
+    run_test,
+    test_execution,
+    call_execution,
+    transcript_data,
+    eval_template,
+):
+    datasetless = Scenarios.objects.create(
+        name="Datasetless Scenario",
+        description="Scenario with no dataset attached",
+        source="manual",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+        dataset=None,
+        agent_definition=agent_definition,
+        status=StatusType.COMPLETED.value,
+    )
+    test_execution.scenario_ids = [str(datasetless.id)]
+    test_execution.save(update_fields=["scenario_ids"])
+    ec = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+
+    with patch(target, return_value=_SUCCESS_STUB) as mock_run:
+        runner(ec, call_execution, transcript_data)
+
+    assert mock_run.call_args.kwargs["mappings"]["conversation"] == (
+        "Hello. Yes, order 123 shipped."
+    )
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(ec.id)]["output"] == "8"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "runner,target",
+    [
+        pytest.param(
+            _run,
+            "simulate.services.test_executor.run_eval_func",
+            id="test_executor",
+        ),
+        pytest.param(
+            _run_xl,
+            "model_hub.views.utils.evals.run_eval_func",
+            id="xl",
+        ),
+    ],
+)
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_graders_resolve_dataset_column_from_call_row_id_when_metadata_empty(
+    runner,
+    target,
+    dataset_for_scenario,
+    run_test,
+    call_execution,
+    transcript_data,
+    eval_template,
+):
+    col_id = dataset_for_scenario.column_order[0]
+    row = Row.objects.filter(dataset=dataset_for_scenario).first()
+    call_execution.row_id = row.id
+    call_execution.save(update_fields=["row_id"])
+    call_execution.call_metadata = None
+    ec = _make_eval({"situation": col_id}, run_test, eval_template)
+
+    with patch(target, return_value=_SUCCESS_STUB) as mock_run:
+        runner(ec, call_execution, transcript_data)
+
+    assert mock_run.call_args.kwargs["mappings"]["situation"] == "row value"
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+def test_executor_failure_records_fixed_reason_and_preserves_provider_key_rejected(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from structlog.testing import capture_logs
+
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+    from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+    from tfc.utils.error_codes import get_error_message
+
+    key_err = ProviderKeyRejectedError("openai")
+    ec_key = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    with patch(
+        "simulate.services.test_executor.run_eval_func",
+        side_effect=key_err,
+    ):
+        with pytest.raises(ProviderKeyRejectedError):
+            _run(ec_key, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(ec_key.id)]["reason"] == str(key_err)
+    assert "Settings > AI Providers" in str(key_err)
+
+    ec_empty = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    with patch(
+        "simulate.services.test_executor.run_eval_func",
+        side_effect=ValueError(""),
+    ):
+        with pytest.raises(ValueError):
+            _run(ec_empty, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert (
+        call_execution.eval_outputs[str(ec_empty.id)]["reason"]
+        == EVALUATION_FAILED_REASON
+    )
+
+    secret_body = "SECRET_PROVIDER_BODY_99182"
+    ec_leak = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    with (
+        patch(
+            "simulate.services.test_executor.run_eval_func",
+            side_effect=ValueError(f"provider replied 500: {secret_body}"),
+        ),
+        capture_logs() as logs,
+    ):
+        with pytest.raises(ValueError):
+            _run(ec_leak, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert (
+        call_execution.eval_outputs[str(ec_leak.id)]["reason"]
+        == EVALUATION_FAILED_REASON
+    )
+    assert all(secret_body not in str(entry) for entry in logs)
+
+    ec_mismatch = _make_eval({"x": str(uuid.uuid4())}, run_test, eval_template)
+    with pytest.raises(ValueError):
+        _run(ec_mismatch, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert (
+        "Column mapping mismatch"
+        in call_execution.eval_outputs[str(ec_mismatch.id)]["reason"]
+    )
+
+    ec_credits = _make_eval(
+        {"conversation": "call.transcript"}, run_test, eval_template
+    )
+    with patch(
+        "simulate.services.test_executor.run_eval_func",
+        return_value="insufficient_credits: private tail text",
+    ):
+        with pytest.raises(ValueError):
+            _run(ec_credits, call_execution, transcript_data)
+    call_execution.refresh_from_db()
+    assert call_execution.eval_outputs[str(ec_credits.id)]["reason"] == (
+        get_error_message("INSUFFICIENT_CREDITS")
+    )
+    assert (
+        "private tail text"
+        not in call_execution.eval_outputs[str(ec_credits.id)]["reason"]
+    )
+
+
+@pytest.mark.django_db
+@patch("simulate.services.test_executor.close_old_connections", lambda: None)
+def test_concurrent_single_eval_writes_do_not_clobber_sibling_eval_output(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from model_hub.utils.eval_input_validation import MissingEvalInputError
+    from simulate.services.evaluation_denials import record_evaluation_denial
+    from simulate.utils.processing_outcomes import record_missing_eval_input
+    from tfc.utils.evaluation_denials import EvaluationRateLimited
+
+    ec_one = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    ec_two = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    ec_denied = _make_eval({"conversation": "call.transcript"}, run_test, eval_template)
+    ec_missing = _make_eval(
+        {"conversation": "call.transcript"}, run_test, eval_template
+    )
+    ec_harness = _make_eval({}, run_test, eval_template)
+
+    stale_two = CallExecution.objects.get(id=call_execution.id)
+    stale_denied = CallExecution.objects.get(id=call_execution.id)
+    stale_missing = CallExecution.objects.get(id=call_execution.id)
+    stale_harness = CallExecution.objects.get(id=call_execution.id)
+
+    with patch(
+        "simulate.services.test_executor.run_eval_func", return_value=_SUCCESS_STUB
+    ):
+        _run(ec_one, call_execution, transcript_data)
+        _run(ec_two, stale_two, transcript_data)
+
+    record_evaluation_denial(stale_denied, ec_denied, EvaluationRateLimited())
+    returned = record_missing_eval_input(
+        stale_missing,
+        ec_missing,
+        MissingEvalInputError("empty input", fields=["context"]),
+    )
+    assert returned is not None
+    TestExecutor(initialize_voice_service=False)._mark_eval_left_to_the_harness(
+        stale_harness, ec_harness
+    )
+
+    call_execution.refresh_from_db()
+    assert str(ec_one.id) in call_execution.eval_outputs
+    assert str(ec_two.id) in call_execution.eval_outputs
+    assert str(ec_denied.id) in call_execution.eval_outputs
+    assert str(ec_missing.id) in call_execution.eval_outputs
+    assert str(ec_harness.id) in call_execution.eval_outputs
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("provider", ["livekit", "livekit_bridge"])
+def test_livekit_voice_tools_reach_judge_once(
+    call_execution, test_execution, agent_version, run_test, legacy, provider
+):
+    from simulate.temporal.activities.xl import _run_tool_evaluation_standalone
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    agent_version.configuration_snapshot = {"provider": provider}
+    agent_version.save(update_fields=["configuration_snapshot"])
+    call_execution.transcripts.create(speaker_role="user", content="Track parcel")
+    rows = [
+        {
+            "name": "lookup",
+            "tool_call_id": f"lookup-{index}",
+            "arguments": {"parcel": index},
+            "result": {"state": state},
+            "start_time_ms": index * 1000,
+            "at": 1700000000 + index,
+            "ended_at": 1700000000.5 + index,
+        }
+        for index, state in enumerate(["sent", "received"], 1)
+    ]
+    call_execution.provider_call_data = {"livekit": {"tool_calls": rows}}
+    call_execution.tool_outputs = {}
+    call_execution.save(update_fields=["provider_call_data", "tool_outputs"])
+    stale = CallExecution.objects.get(pk=call_execution.pk)
+    evaluate = (
+        TestExecutor(initialize_voice_service=False)._run_tool_evaluation
+        if legacy
+        else _run_tool_evaluation_standalone
+    )
+    billing = (
+        "simulate.services.test_executor" if legacy else "ee.usage.utils.usage_entries"
+    )
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            f"{billing}.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        ) as charge,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        completion = model.return_value._get_completion_content
+        completion.return_value = '{"result":true,"summary":"matched"}'
+        evaluate(call_execution, test_execution)
+        evaluate(stale, test_execution)
+    assert charge.call_count == 2
+    assert completion.call_count == 6
+    for index, state in enumerate(["sent", "received"], 1):
+        prompt = completion.call_args_list[(index - 1) * 3].kwargs["messages"][0][
+            "content"
+        ]
+        assert f"Tool Call ID: lookup-{index}" in prompt
+        assert f'"parcel": {index}' in prompt
+        assert f'"state": "{state}"' in prompt
+        assert "Execution Time: 500 ms" in prompt
+        assert "Track parcel" in prompt
+    call_execution.refresh_from_db()
+    columns = call_execution.evaluation_data["tool_column_order"]
+    assert [column["column_name"] for column in columns] == ["lookup #1", "lookup #2"]
+    for column in columns:
+        output = call_execution.tool_outputs[column["id"]]
+        assert output["status"] == "completed"
+        assert output["value"] is True
+        assert output["reason"] == "matched"
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    "rows",
+    [
+        None,
+        [],
+        "bad",
+        [None, {}, {"name": " "}, {"name": "other", "call_execution_id": "foreign"}],
+    ],
+)
+def test_livekit_empty_or_invalid_trace_is_not_scored(call_execution, rows):
+    from ee.agenthub.tool_eval_agent.adapters import get_tool_call_adapter
+
+    call_execution.provider_call_data = {"livekit": {"tool_calls": rows}}
+    assert (
+        get_tool_call_adapter("livekit").get_tool_call_transcript(call_execution) == []
+    )
+
+
+@pytest.mark.requires_ee
+def test_livekit_trace_keeps_empty_failed_and_missing_results_distinct(call_execution):
+    from ee.agenthub.tool_eval_agent.adapters import get_tool_call_adapter
+    from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+    first = {"span_id": "a", "name": "lookup", "arguments": '{"n":1}', "result": ""}
+    rows = [
+        first,
+        first,
+        {"name": "lookup", "arguments": {"n": 2}, "ok": False, "error": "timeout"},
+        {"name": "lookup", "arguments": {"n": 3}},
+        {"name": "lookup", "arguments": {"n": 4}, "result": False},
+    ]
+    call_execution.provider_call_data = {"livekit": {"tool_calls": rows}}
+    messages = get_tool_call_adapter("livekit_bridge").get_tool_call_transcript(
+        call_execution
+    )
+    calls = ToolEvalAgent(llm=Mock()).evaluate_tool_calls(messages)["tool_calls_data"]
+    assert [row["arguments"]["n"] for row in calls] == [1, 2, 3, 4]
+    assert calls[0]["tool_call_id"] == "a"
+    assert len({row["tool_call_id"] for row in calls}) == 4
+    assert calls[0]["result"] == ""
+    assert calls[1]["result"] == {"ok": False, "error": "timeout"}
+    assert calls[2]["result"] is None
+    assert calls[2]["result_timestamp_ms"] is None
+    assert calls[3]["result"] is False
+
+
+@pytest.mark.requires_ee
+def test_livekit_voice_rerun_ignores_stale_call(
+    call_execution, test_execution, run_test
+):
+    from simulate.temporal.activities.xl import _run_tool_evaluation_standalone
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.tool_outputs = {}
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "previous"}]}
+    }
+    call_execution.save()
+    stale = CallExecution.objects.get(pk=call_execution.pk)
+    call_execution.reset_to_default()
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "current", "result": "done"}]}
+    }
+    call_execution.status = CallExecution.CallStatus.COMPLETED
+    call_execution.save()
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        ) as charge,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        model.return_value._get_completion_content.return_value = (
+            '{"result":true,"summary":"matched"}'
+        )
+        _run_tool_evaluation_standalone(stale, test_execution)
+        charge.assert_not_called()
+        test_execution.refresh_from_db()
+        assert not (test_execution.execution_metadata or {}).get("column_order")
+        _run_tool_evaluation_standalone(call_execution, test_execution)
+        charge.assert_called_once()
+        assert charge.call_args.kwargs["config"]["tool_name"] == "current"
+    call_execution.refresh_from_db()
+    assert [item["name"] for item in call_execution.tool_outputs.values()] == [
+        "current #1"
+    ]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("case", ["disabled", "wrong_room", "empty", "other_target"])
+def test_livekit_voice_tool_gates(call_execution, test_execution, run_test, case):
+    from simulate.temporal.activities.xl import _run_tool_evaluation_standalone
+
+    run_test.enable_tool_evaluation = case != "disabled"
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.tool_outputs = {}
+    call_execution.call_metadata = {
+        "hosted_target_provider": "retell" if case == "other_target" else "livekit"
+    }
+    call_execution.service_provider_call_id = "room"
+    call_execution.provider_call_data = {
+        "livekit": {
+            "room_name": "different" if case == "wrong_room" else "room",
+            "tool_calls": [] if case == "empty" else [{"name": "lookup"}],
+        }
+    }
+    call_execution.save()
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch("ee.usage.services.metering.check_usage") as usage,
+    ):
+        _run_tool_evaluation_standalone(call_execution, test_execution)
+        usage.assert_not_called()
+        model.return_value._get_completion_content.assert_not_called()
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == {}
+    if case == "empty":
+        assert call_execution.evaluation_data["tool_column_order"] == []
+    else:
+        assert "tool_column_order" not in (call_execution.evaluation_data or {})
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.django_db(transaction=True)
+def test_livekit_prepare_failure_retries_once(
+    call_execution, test_execution, run_test, legacy
+):
+    from asgiref.sync import async_to_sync
+    from temporalio.testing import ActivityEnvironment
+
+    from simulate.services.livekit_tool_evaluation import LiveKitToolPreparationError
+    from simulate.temporal.activities.xl import run_tool_call_evaluation
+    from simulate.temporal.types.activities import RunToolCallEvaluationInput
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "lookup", "result": "done"}]}
+    }
+    call_execution.tool_outputs = {}
+    call_execution.save()
+
+    async def run_activity(call):
+        return await ActivityEnvironment().run(
+            run_tool_call_evaluation,
+            RunToolCallEvaluationInput(call_execution_id=str(call.id)),
+        )
+
+    def evaluate(call):
+        if legacy:
+            TestExecutor(initialize_voice_service=False)._run_tool_evaluation(
+                call, test_execution
+            )
+        else:
+            assert async_to_sync(run_activity)(call).success
+
+    billing = (
+        "simulate.services.test_executor" if legacy else "ee.usage.utils.usage_entries"
+    )
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            f"{billing}.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        ) as charge,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        completion = model.return_value._get_completion_content
+        completion.return_value = '{"result":true,"summary":"matched"}'
+        with patch.object(
+            TestExecution, "save", side_effect=RuntimeError("column write failed")
+        ) as write:
+            if legacy:
+                evaluate(call_execution)
+            else:
+                with pytest.raises(LiveKitToolPreparationError):
+                    evaluate(call_execution)
+        write.assert_called_once_with(update_fields=["execution_metadata"])
+        charge.assert_not_called()
+        completion.assert_not_called()
+        stored = CallExecution.objects.get(pk=call_execution.pk)
+        assert not stored.tool_outputs
+        assert not (stored.evaluation_data or {}).get("tool_column_order")
+        evaluate(call_execution)
+        evaluate(stored)
+        charge.assert_called_once()
+        assert completion.call_count == 3
+    call_execution.refresh_from_db()
+    test_execution.refresh_from_db()
+    [column] = test_execution.execution_metadata["column_order"]
+    assert call_execution.tool_outputs[column["id"]]["status"] == "completed"
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    "state",
+    ["orphan", "recent", "progress", "registered", "claimed", "completed", "failed"],
+)
+def test_livekit_prepare_only_recovers_unregistered_legacy_rows(
+    call_execution, test_execution, run_test, state
+):
+    from django.utils import timezone
+
+    from simulate.services.livekit_tool_evaluation import (
+        livekit_tool_input,
+        prepare_livekit_tools,
+        store_livekit_tools,
+    )
+    from simulate.services.scoring_status import EVAL_PROGRESS_KEY, SCORING_JOB_TIMEOUT
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    column = {"id": "old", "column_name": "lookup #1", "type": "tool_evaluation"}
+    row = {
+        "name": "lookup #1",
+        "status": state if state in {"completed", "failed"} else "running",
+    }
+    if state == "claimed":
+        row["claim_id"] = "active"
+    if state == "registered":
+        test_execution.execution_metadata = {"column_order": [column]}
+        test_execution.save(update_fields=["execution_metadata"])
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    if state == "progress":
+        call_execution.call_metadata[EVAL_PROGRESS_KEY] = timezone.now().isoformat()
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "lookup", "result": "done"}]}
+    }
+    call_execution.evaluation_data = {"tool_column_order": [column]}
+    call_execution.tool_outputs = {"old": row}
+    call_execution.save()
+    if state != "recent":
+        CallExecution.objects.filter(pk=call_execution.pk).update(
+            updated_at=timezone.now() - 2 * SCORING_JOB_TIMEOUT
+        )
+    call_execution.refresh_from_db()
+    prepared = livekit_tool_input(call_execution, test_execution)
+    if state != "orphan":
+        assert prepared is None
+        return
+
+    assert prepared is not None
+    reset, messages = prepared
+    assert messages[0].content == "lookup"
+    call_execution.tool_outputs = {"old": dict(row)}
+    assert prepare_livekit_tools(call_execution, test_execution, [column], reset)
+    active = CallExecution.objects.get(pk=call_execution.pk)
+    assert livekit_tool_input(active, test_execution) is None
+    # A late completion with the previous claim must not replace the new worker.
+    call_execution.tool_outputs = {"old": {"status": "completed"}}
+    assert not store_livekit_tools(
+        call_execution, expected_reset=reset, running={"old": row}
+    )
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == active.tool_outputs
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("case", ["denied", "error", "abort", "reclaimed", "reset"])
+def test_livekit_incremental_tool_outputs(
+    call_execution, test_execution, run_test, case, request
+):
+    from django.db.models.signals import pre_save
+
+    from simulate.models import CallExecutionSnapshot
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    call_execution.provider_call_data = {
+        "livekit": {
+            "tool_calls": [
+                {"name": "lookup", "tool_call_id": str(i), "result": "done"}
+                for i in range(3)
+            ]
+        }
+    }
+    call_execution.tool_outputs = {}
+    call_execution.save()
+    snapshots = []
+
+    def interrupt_failed_write(sender, instance, update_fields, **kwargs):
+        if instance.pk == call_execution.pk and "tool_outputs" in (update_fields or ()):
+            pre_save.disconnect(interrupt_failed_write, sender=CallExecution)
+            raise RuntimeError("failed to persist second tool")
+
+    def bill(**kwargs):
+        current = CallExecution.objects.get(pk=call_execution.pk)
+        snapshots.append(current.tool_outputs)
+        if len(snapshots) == 2:
+            if case == "denied":
+                return None
+            if case == "abort":
+                # Fail the per-item error write once, forcing outer cleanup.
+                pre_save.connect(interrupt_failed_write, sender=CallExecution)
+                request.addfinalizer(
+                    lambda: pre_save.disconnect(
+                        interrupt_failed_write, sender=CallExecution
+                    )
+                )
+            if case in ("error", "abort"):
+                raise RuntimeError("billing unavailable")
+            if case == "reclaimed":
+                current.tool_outputs = {
+                    key: {**row, "claim_id": "replacement"}
+                    for key, row in current.tool_outputs.items()
+                }
+                current.save(update_fields=["tool_outputs"])
+            if case == "reset":
+                CallExecutionSnapshot.objects.create(
+                    call_execution=current,
+                    rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+                    status=current.status,
+                )
+        return SimpleNamespace(status=APICallStatusChoices.PROCESSING.value)
+
+    executor = TestExecutor(initialize_voice_service=False)
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "simulate.services.test_executor.log_and_deduct_cost_for_api_request",
+            side_effect=bill,
+        ),
+        patch("ee.usage.services.emitter.emit"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        model.return_value._get_completion_content.return_value = (
+            '{"result":true,"summary":"matched"}'
+        )
+        executor._run_tool_evaluation(call_execution, test_execution)
+        call_execution.refresh_from_db()
+        executor._run_tool_evaluation(call_execution, test_execution)
+    call_execution.refresh_from_db()
+    keys = [col["id"] for col in call_execution.evaluation_data["tool_column_order"]]
+    outputs = call_execution.tool_outputs
+    assert snapshots[1][keys[0]]["status"] == "completed"
+    assert snapshots[1][keys[1]]["claim_id"] == snapshots[0][keys[1]]["claim_id"]
+    if case == "abort":
+        assert len(snapshots) == 2
+        assert outputs[keys[0]] == snapshots[1][keys[0]]
+        assert [outputs[key]["status"] for key in keys[1:]] == ["failed", "failed"]
+    elif case in ("reclaimed", "reset"):
+        assert len(snapshots) == 2
+        if case == "reclaimed":
+            assert all(row["claim_id"] == "replacement" for row in outputs.values())
+        else:
+            assert outputs == snapshots[1]
+    else:
+        assert len(snapshots) == 3
+        assert snapshots[2][keys[1]]["status"] == "failed"
+        assert [outputs[key]["status"] for key in keys] == [
+            "completed",
+            "failed",
+            "completed",
+        ]

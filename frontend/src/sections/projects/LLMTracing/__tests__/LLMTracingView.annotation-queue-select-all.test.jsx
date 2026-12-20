@@ -52,6 +52,7 @@ const harness = vi.hoisted(() => {
       setOpenReplaySessionDrawer: vi.fn(),
     },
     testDetailState: { setTestDetailDrawerOpen: vi.fn() },
+    bookmarkedOnly: false,
     selectedGraph: "primary",
     selectedTab: "trace",
     traceStore: createStore({
@@ -133,7 +134,9 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
           ? harness.selectedTab
           : key === "selectedGraph"
             ? harness.selectedGraph
-            : defaultValue,
+            : key === "bookmarked"
+              ? harness.bookmarkedOnly
+              : defaultValue,
       ),
   };
 });
@@ -412,7 +415,7 @@ const spanSystemFilter = {
   },
 };
 
-async function applyMixedFiltersAndOpenQueue(user) {
+async function applyMixedFilters(user) {
   await user.click(screen.getByRole("button", { name: /mixed catalog/i }));
   await user.click(screen.getByRole("button", { name: /eval-only/i }));
   await user.click(screen.getByRole("button", { name: /toggle errors/i }));
@@ -434,7 +437,10 @@ async function applyMixedFiltersAndOpenQueue(user) {
     expect(state).toHaveAttribute("data-show-errors", "true");
     expect(state).toHaveAttribute("data-show-non-annotated", "true");
   });
+}
 
+async function applyMixedFiltersAndOpenQueue(user) {
+  await applyMixedFilters(user);
   await user.click(screen.getByRole("button", { name: /add selected rows/i }));
   await user.click(await screen.findByText("Manager Queue"));
 }
@@ -460,6 +466,7 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
   beforeEach(() => {
     window.localStorage?.clear();
     harness.addItems.mockReset();
+    harness.bookmarkedOnly = false;
     harness.selectedGraph = "primary";
     harness.selectedTab = "trace";
     harness.validatedFilters = {
@@ -468,6 +475,66 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
     };
     harness.traceStore.reset();
     harness.spanStore.reset();
+  });
+
+  // Under select-all, Add to dataset must carry the same filters the
+  // grid sends for its list, or the server falls back to the whole project.
+  it("hands Add to dataset the trace grid's filters under select-all", async () => {
+    const user = userEvent.setup();
+    await renderView();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Header select all traces",
+      }),
+    );
+    await applyMixedFilters(user);
+
+    await waitFor(() => {
+      expect(harness.addDatasetProps).toEqual(
+        expect.objectContaining({
+          currentTab: "trace",
+          selectAll: true,
+          selectedTraces: ["trace-excluded"],
+          selectAllFilters: [
+            traceSystemFilter,
+            FILTER_FOR_HAS_EVAL,
+            ...mixedCatalogFilters,
+            FILTER_FOR_ERRORS,
+            FILTER_FOR_NON_ANNOTATED,
+          ],
+        }),
+      );
+    });
+  });
+
+  it("hands Add to dataset the span grid's filters under select-all", async () => {
+    harness.selectedTab = "spans";
+    const user = userEvent.setup();
+    await renderView();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Header select all spans",
+      }),
+    );
+    await applyMixedFilters(user);
+
+    await waitFor(() => {
+      expect(harness.addDatasetProps).toEqual(
+        expect.objectContaining({
+          currentTab: "spans",
+          selectAll: true,
+          selectAllFilters: [
+            spanSystemFilter,
+            FILTER_FOR_HAS_EVAL,
+            ...mixedCatalogFilters,
+            FILTER_FOR_ERRORS,
+            FILTER_FOR_NON_ANNOTATED,
+          ],
+        }),
+      );
+    });
   });
 
   it("enables only the visible compare grid", async () => {
@@ -636,5 +703,79 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         expect.objectContaining({ onSuccess: expect.any(Function) }),
       );
     });
+  });
+
+  it("adds only the explicit bookmarked trace ID (never filter mode) to annotation queue and dataset when Bookmarked is active", async () => {
+    // Reproduces 1 bookmarked trace shown out of 2 total traces in range:
+    // header select-all under Bookmarked yields explicit toggledNodes with selectAll: false.
+    harness.bookmarkedOnly = true;
+    harness.traceStore.set({
+      selectAll: false,
+      toggledNodes: ["trace-bookmarked-1"],
+      totalRowCount: 1,
+      totalRowCountLowerBound: 1,
+      totalRowCountIsLowerBound: false,
+    });
+
+    const user = userEvent.setup();
+    await renderView();
+
+    // Add to dataset must NOT use filter-mode selectAll when Bookmarked is active.
+    await waitFor(() => {
+      expect(harness.addDatasetProps?.selectAll).toBe(false);
+      expect(harness.addDatasetProps?.selectedTraces).toEqual([
+        "trace-bookmarked-1",
+      ]);
+    });
+
+    // Add to annotation queue must send explicit items, never selection.mode="filter",
+    // so non-bookmarked trace-unbookmarked-2 is never added.
+    await user.click(
+      await screen.findByRole("button", { name: /add selected rows/i }),
+    );
+    await user.click(await screen.findByText("Manager Queue"));
+
+    await waitFor(() => {
+      expect(harness.addItems).toHaveBeenCalledWith(
+        {
+          queueId: "manager-queue",
+          project_id: "project-1",
+          items: [{ source_type: "trace", source_id: "trace-bookmarked-1" }],
+        },
+        expect.objectContaining({ onSuccess: expect.any(Function) }),
+      );
+    });
+    const sentPayload = harness.addItems.mock.calls[0][0];
+    expect(sentPayload.selection).toBeUndefined();
+    expect(JSON.stringify(sentPayload)).not.toContain("trace-unbookmarked-2");
+  });
+
+  it("blocks filter-mode select-all for annotation queue and dataset if selectAll is forced while Bookmarked is active", async () => {
+    harness.bookmarkedOnly = true;
+    const user = userEvent.setup();
+    await renderView();
+
+    // Even if store state somehow flips to inverted selectAll: true while Bookmarked is on,
+    // filter-mode select-all must stay disabled for both Add to dataset and Add to queue.
+    act(() =>
+      harness.traceStore.set({
+        selectAll: true,
+        toggledNodes: [],
+        totalRowCount: 1,
+        totalRowCountLowerBound: 1,
+        totalRowCountIsLowerBound: false,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(harness.addDatasetProps?.selectAll).toBe(false);
+    });
+    expect(screen.queryByTestId("select-all-banner")).not.toBeInTheDocument();
+
+    await user.click(
+      await screen.findByRole("button", { name: /add selected rows/i }),
+    );
+    expect(screen.queryByText("Manager Queue")).not.toBeInTheDocument();
+    expect(harness.addItems).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,5 @@
+import { OBSERVE_SKILL_COPY } from "./skillFilters";
+
 const makeColumn = (id, name, isVisible = true) => ({
   id,
   name,
@@ -17,6 +19,7 @@ export const TRACE_BUILT_IN_COLUMNS = [
   makeColumn("output", "Output"),
   makeColumn("start_time", "Timestamp"),
   makeColumn("status", "Status"),
+  makeColumn("issues", "Issues"),
   makeColumn("latency", "Latency"),
   makeColumn("total_tokens", "Tokens"),
   makeColumn("cost", "Total Cost"),
@@ -33,13 +36,13 @@ export const TRACE_BUILT_IN_COLUMNS = [
 export const SPAN_BUILT_IN_COLUMNS = [
   makeColumn("span_name", "Span Name"),
   makeColumn("status", "Status"),
+  makeColumn("start_time", "Timestamp"),
   makeColumn("input", "Input"),
   makeColumn("output", "Output"),
   makeColumn("latency_ms", "Duration"),
   makeColumn("total_tokens", "Tokens"),
   makeColumn("cost", "Total Cost"),
   makeColumn("model", "Model"),
-  makeColumn("start_time", "Timestamp"),
   makeColumn("span_id", "Span Id", false),
   makeColumn("trace_id", "Trace Id", false),
   makeColumn("prompt_tokens", "Prompt Tokens", false),
@@ -47,7 +50,124 @@ export const SPAN_BUILT_IN_COLUMNS = [
   makeColumn("provider", "Provider", false),
 ];
 
+// Put Timestamp early in the pristine API config as well as the fallback.
+// The grid still renders the current/saved column order after hydration.
+export const orderDefaultSpanColumns = (columns) => {
+  if (!Array.isArray(columns)) return columns;
+  const timestamp = columns.findIndex((column) => column.id === "start_time");
+  if (timestamp < 0) return columns;
+  const target = columns.findIndex(
+    (column) => column.id !== "span_name" && column.id !== "status",
+  );
+  if (timestamp === target) return columns;
+  const ordered = [...columns];
+  const [column] = ordered.splice(timestamp, 1);
+  ordered.splice(target, 0, column);
+  return ordered;
+};
+
+const PHONE_NAME_WIDTH = 160;
+const DESKTOP_NAME_MIN_WIDTH = 280;
+const DESKTOP_NAME_MAX_WIDTH = 360;
+
+export const clampDesktopObserveNameWidth = (width) =>
+  Math.max(DESKTOP_NAME_MIN_WIDTH, Math.min(width, DESKTOP_NAME_MAX_WIDTH));
+
+// Keep the name beside its eval chips and Timestamp while the grid scrolls.
+export const pinObserveNameColumn = (column, nameField, isPhone) => {
+  if (column.field !== nameField) return column;
+  const minWidth = isPhone ? PHONE_NAME_WIDTH : DESKTOP_NAME_MIN_WIDTH;
+  return {
+    ...column,
+    pinned: "left",
+    lockPinned: true,
+    flex: 0,
+    minWidth,
+    initialWidth: minWidth,
+    maxWidth: isPhone ? PHONE_NAME_WIDTH : DESKTOP_NAME_MAX_WIDTH,
+    resizable: !isPhone,
+    // Fitting the centre to the grid must not replace the default or saved pin width.
+    suppressSizeToFit: true,
+    ...(Number.isFinite(column.width)
+      ? {
+          width: isPhone
+            ? PHONE_NAME_WIDTH
+            : clampDesktopObserveNameWidth(column.width),
+        }
+      : {}),
+  };
+};
+
+// The 160px name pin and the 16px page gutters leave 198px for the scrolling
+// columns at 390px and 168px at 360px. The phone Timestamp stacks its date
+// over its time and zone, so a fixed 160px column shows it whole at both.
+export const PHONE_TIMESTAMP_WIDTH = 160;
+
+export const fitObserveTimestampColumn = (column, isPhone) => {
+  if (!isPhone || column.field !== "start_time") return column;
+  return {
+    ...column,
+    flex: 0,
+    minWidth: PHONE_TIMESTAMP_WIDTH,
+    initialWidth: PHONE_TIMESTAMP_WIDTH,
+    maxWidth: PHONE_TIMESTAMP_WIDTH,
+    resizable: false,
+    ...(Number.isFinite(column.width) ? { width: PHONE_TIMESTAMP_WIDTH } : {}),
+  };
+};
+
 const cloneColumns = (columns) => columns.map((column) => ({ ...column }));
+
+// Skill-trace columns (SKILL-TRACES §7.1, UX-12), offered in the column
+// chooser under "Skills" while the skillTraces flag is on. Skills is the one
+// shown by default, and only when the project has loads in the window. Agent
+// and Context are never added by default. They are custom columns: Skills is
+// hydrated per page from the trace-skills read (never the attribute path);
+// Agent and Context read the span attributes `gen_ai.agent.name` and
+// `fi.context.name` through the normal attribute hydration.
+export const SKILLS_COLUMN_ID = "skills";
+export const SKILL_AGENT_COLUMN_ID = "gen_ai.agent.name";
+export const SKILL_CONTEXT_COLUMN_ID = "fi.context.name";
+export const SKILL_TRACE_COLUMNS = Object.freeze([
+  Object.freeze({ id: SKILLS_COLUMN_ID, name: OBSERVE_SKILL_COPY.skillsColumn }),
+  Object.freeze({ id: SKILL_AGENT_COLUMN_ID, name: OBSERVE_SKILL_COPY.agentColumn }),
+  Object.freeze({ id: SKILL_CONTEXT_COLUMN_ID, name: OBSERVE_SKILL_COPY.contextColumn }),
+]);
+// Span list: "Ran after loading" is the span attribute `fi.skills.refs`.
+export const RAN_AFTER_LOADING_COLUMN_ID = "fi.skills.refs";
+export const SKILL_SPAN_COLUMNS = Object.freeze([
+  Object.freeze({ id: RAN_AFTER_LOADING_COLUMN_ID, name: OBSERVE_SKILL_COPY.fields["skill.in_scope"] }),
+]);
+/** Column ids that are not span attributes and must never be requested as attribute keys. */
+export const NON_ATTRIBUTE_CUSTOM_COLUMN_IDS = Object.freeze([SKILLS_COLUMN_ID]);
+
+const hasColumn = (columnsBySlot, slotKey, id) =>
+  (columnsBySlot?.[slotKey] || []).some((column) => column?.id === id);
+
+/**
+ * Add the Skills column to the trace tab, visible, when the list reports that
+ * the project has skill loads in the window (`exists`). It is added once: a
+ * column the person hid stays hidden, one they removed is not re-added while
+ * `alreadyOffered` is true, and a saved view's columns are never changed.
+ * Returns the same reference when nothing changes.
+ */
+export const withDefaultSkillsColumn = (
+  columnsBySlot,
+  { exists = false, savedView = false, alreadyOffered = false } = {},
+) => {
+  if (!exists || savedView || alreadyOffered) return columnsBySlot;
+  if (hasColumn(columnsBySlot, "primary-trace", SKILLS_COLUMN_ID)) {
+    return columnsBySlot;
+  }
+  return addCustomColumnsToTab(columnsBySlot, "trace", [
+    {
+      id: SKILLS_COLUMN_ID,
+      name: OBSERVE_SKILL_COPY.skillsColumn,
+      isVisible: true,
+      groupBy: "Custom Columns",
+    },
+  ]);
+};
 
 const tabSlotKeys = (tab) => {
   const suffix = tab === "spans" ? "spans" : "trace";

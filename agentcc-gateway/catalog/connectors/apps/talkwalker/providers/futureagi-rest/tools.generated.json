@@ -1,0 +1,758 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.talkwalker.com/api/v1/doc",
+    "sha256": "1a1671089c32d99f3a122ebfc919164da892061f438a8022f80b502e058223f9"
+  },
+  "tools": [
+    {
+      "name": "list_tw_projects",
+      "title": "List Talkwalker tw projects",
+      "description": "Retrieve a paginated list of tw projects from Talkwalker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tw projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tw_project",
+      "title": "Get Talkwalker tw project",
+      "description": "Fetch full details for one Talkwalker tw project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker tw project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tw_project",
+      "title": "Create Talkwalker tw project",
+      "description": "Create a new tw project record in Talkwalker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/search/p"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Listening project title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tw_project",
+      "title": "Update Talkwalker tw project",
+      "description": "Update fields on an existing Talkwalker tw project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/search/p/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker tw project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Listening project title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tw_topics",
+      "title": "List Talkwalker tw topics",
+      "description": "Retrieve a paginated list of tw topics from Talkwalker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/resources/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tw topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tw_topic",
+      "title": "Get Talkwalker tw topic",
+      "description": "Fetch full details for one Talkwalker tw topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/resources/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Talkwalker tw topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tw_topic",
+      "title": "Create Talkwalker tw topic",
+      "description": "Create a new tw topic record in Talkwalker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/search/p/{project_id}/resources/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Monitored brand topic title"
+          },
+          "query": {
+            "type": "string",
+            "description": "Boolean search expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "title",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tw_topic",
+      "title": "Update Talkwalker tw topic",
+      "description": "Update fields on an existing Talkwalker tw topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/search/p/{project_id}/resources/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Talkwalker tw topic identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Monitored brand topic title"
+          },
+          "query": {
+            "type": "string",
+            "description": "Boolean search expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tw_topic",
+      "title": "Delete Talkwalker tw topic",
+      "description": "Permanently delete a tw topic from Talkwalker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/search/p/{project_id}/resources/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Talkwalker tw topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tw_channels",
+      "title": "List Talkwalker tw channels",
+      "description": "Retrieve a paginated list of tw channels from Talkwalker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/resources/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tw channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tw_channel",
+      "title": "Get Talkwalker tw channel",
+      "description": "Fetch full details for one Talkwalker tw channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/resources/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Talkwalker tw channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tw_channel",
+      "title": "Create Talkwalker tw channel",
+      "description": "Create a new tw channel record in Talkwalker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/search/p/{project_id}/resources/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Owned social channel title"
+          },
+          "url": {
+            "type": "string",
+            "description": "Social page URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "title",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tw_channel",
+      "title": "Delete Talkwalker tw channel",
+      "description": "Permanently delete a tw channel from Talkwalker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/search/p/{project_id}/resources/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Talkwalker tw channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tw_streams",
+      "title": "List Talkwalker tw streams",
+      "description": "Retrieve a paginated list of tw streams from Talkwalker.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tw streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tw_stream",
+      "title": "Get Talkwalker tw stream",
+      "description": "Fetch full details for one Talkwalker tw stream by stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "stream_id": {
+            "type": "string",
+            "description": "Talkwalker tw stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tw_stream",
+      "title": "Create Talkwalker tw stream",
+      "description": "Create a new tw stream record in Talkwalker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/search/p/{project_id}/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Real-time collector stream"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Attached topic IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "name",
+          "topic_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tw_stream",
+      "title": "Update Talkwalker tw stream",
+      "description": "Update fields on an existing Talkwalker tw stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/search/p/{project_id}/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Talkwalker project id parameter"
+          },
+          "stream_id": {
+            "type": "string",
+            "description": "Talkwalker tw stream identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Real-time collector stream"
+          },
+          "topic_ids": {
+            "type": "array",
+            "description": "Attached topic IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_talkwalker_results",
+      "title": "Search Talkwalker social results",
+      "description": "Fetch live news, broadcast, and social posts matching a topic query.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "topic": {
+            "type": "string",
+            "description": "Topic ID"
+          },
+          "hpp": {
+            "type": "integer",
+            "description": "Hits per page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "topic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_talkwalker_histogram",
+      "title": "Get Talkwalker sentiment histogram",
+      "description": "Retrieve daily mention count and sentiment distribution for a listening topic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/search/p/{project_id}/summary/histogram"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "topic": {
+            "type": "string",
+            "description": "Topic ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkwalker.com",
+        "required": [
+          "project_id",
+          "topic"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

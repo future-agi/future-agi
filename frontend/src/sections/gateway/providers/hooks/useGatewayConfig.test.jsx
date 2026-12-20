@@ -3,12 +3,15 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderHook } from "src/utils/test-utils";
 import {
   MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { act, waitFor } from "@testing-library/react";
+import { handleError } from "src/utils/queryErrorHandler";
 import {
   asRequestError,
+  gatewayConfigRefreshFailed,
   useFetchProviderModels,
   useGatewayConfig,
   useReloadConfig,
@@ -21,8 +24,13 @@ import {
   useUpdateProvider,
 } from "./useGatewayConfig";
 
-const { post, get } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
+const { post, get, enqueueSnackbar } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  enqueueSnackbar: vi.fn(),
+}));
 
+vi.mock("notistack", () => ({ enqueueSnackbar }));
 vi.mock("src/utils/axios", () => ({
   default: { post, get },
   endpoints: {
@@ -144,6 +152,45 @@ describe("useUpdateProvider", () => {
   });
 });
 
+describe("gatewayConfigRefreshFailed", () => {
+  // The save POST and the config re-read are two calls. invalidateQueries
+  // resolves either way, so without this the dialog cannot tell a clean save
+  // from one whose screen is now stale.
+  const renderConfig = () => {
+    const client = new QueryClient({
+      queryCache: new QueryCache({ onError: () => {} }),
+      defaultOptions: { queries: { retry: false } },
+    });
+    const clientWrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useGatewayConfig("gw-1"), {
+      wrapper: clientWrapper,
+    });
+    return { client, result };
+  };
+
+  it("is false when the config has been re-read", async () => {
+    get.mockReset();
+    get.mockResolvedValue({ data: { result: { version: 1 } } });
+
+    const { client, result } = renderConfig();
+    await waitFor(() => expect(result.current.data).toBeTruthy());
+
+    expect(gatewayConfigRefreshFailed(client)).toBe(false);
+  });
+
+  it("is true when the re-read failed", async () => {
+    get.mockReset();
+    get.mockRejectedValue(new Error("gateway unreachable"));
+
+    const { client, result } = renderConfig();
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(gatewayConfigRefreshFailed(client)).toBe(true);
+  });
+});
+
 describe("config mutations", () => {
   // Each dialog closes in its mutate() onSuccess, and Edit reads the cached
   // config, so the mutation must not settle before the config is re-read.
@@ -213,7 +260,10 @@ describe("config mutations", () => {
 });
 
 describe("useFetchProviderModels", () => {
-  beforeEach(() => post.mockReset());
+  beforeEach(() => {
+    post.mockReset();
+    enqueueSnackbar.mockClear();
+  });
 
   const fetchWith = (vars) => {
     post.mockResolvedValue({ data: { result: { models: [] } } });
@@ -230,6 +280,7 @@ describe("useFetchProviderModels", () => {
 
     expect(post.mock.calls[0][1]).toEqual({
       provider_name: "perplexity",
+      api_format: "openai",
       api_path_prefix: "/openai/v1",
     });
   });
@@ -259,5 +310,126 @@ describe("useFetchProviderModels", () => {
     });
 
     expect(post.mock.calls[0][1]).not.toHaveProperty("api_path_prefix");
+  });
+
+  // The error bodies fetch_models sends when the provider refuses, fails or
+  // times out, as the axios interceptor rejects with them.
+  const lookupFailure = (statusCode, code, message) => ({
+    status: false,
+    code,
+    detail: message,
+    message,
+    error: message,
+    result: message,
+    statusCode,
+  });
+
+  it.each([
+    [
+      "a rejected key",
+      lookupFailure(
+        502,
+        "provider_auth_rejected",
+        "Provider denied model lookup. Check the API key and permissions.",
+      ),
+    ],
+    [
+      "a provider error",
+      lookupFailure(
+        502,
+        "error",
+        "Could not load the provider's models. Check the base URL or enter model IDs manually.",
+      ),
+    ],
+    [
+      "a provider timeout",
+      lookupFailure(
+        504,
+        "provider_timeout",
+        "Model lookup timed out. Check the provider's base URL and try again, or enter model IDs manually.",
+      ),
+    ],
+  ])(
+    "leaves %s to the dialog instead of the app-wide toast",
+    async (_, failure) => {
+      post.mockRejectedValue(failure);
+      // Same app-wide mutation error handler as src/app.jsx.
+      const client = new QueryClient({
+        mutationCache: new MutationCache({ onError: handleError }),
+        defaultOptions: { mutations: { retry: false } },
+      });
+      const appWrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => useFetchProviderModels(), {
+        wrapper: appWrapper,
+      });
+
+      await act(async () => {
+        await expect(
+          result.current.mutateAsync({
+            baseUrl: "https://provider.example",
+            apiKey: "sk-test",
+            apiFormat: "openai",
+          }),
+        ).rejects.toEqual(failure);
+      });
+
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+      // The handler does toast this error, generically, for a mutation that
+      // does not report its own failures, so the silence above comes from the
+      // hook.
+      handleError(failure);
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Something went wrong", {
+        variant: "error",
+      });
+    },
+  );
+});
+
+describe("duplicate provider save", () => {
+  it("shows one toast, not two, when a duplicate provider is refused", async () => {
+    enqueueSnackbar.mockReset();
+    const message = 'A provider named "openai" already exists.';
+    const duplicate = Object.assign(new Error(message), {
+      statusCode: 409,
+      result: message,
+    });
+    post.mockRejectedValue(duplicate);
+    // Same app-wide mutation error handler as src/app.jsx.
+    const client = new QueryClient({
+      mutationCache: new MutationCache({ onError: handleError }),
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const appWrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateProvider(), {
+      wrapper: appWrapper,
+    });
+
+    // The caller (AddProviderDialog) toasts the failure in its own onError.
+    let caught;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync(
+          { gatewayId: "gw-1", name: "openai", config: { create_only: true } },
+          {
+            onError: (err) => enqueueSnackbar(err.result, { variant: "error" }),
+          },
+        );
+      } catch (err) {
+        caught = err;
+      }
+    });
+
+    expect(caught).toBe(duplicate);
+
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      'A provider named "openai" already exists.',
+      { variant: "error" },
+    );
   });
 });

@@ -1,29 +1,32 @@
 import React from "react";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import { format } from "date-fns";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import { statusIcons } from "../sheet-view/icons";
+import StatusBadge from "src/components/status-badge/StatusBadge";
 
-const cellStyles = {
-  Processing: {
-    backgroundColor: "blue.o10",
-    color: "blue.500",
-  },
-  Failed: {
-    backgroundColor: "red.o10",
-    color: "red.500",
-  },
-  Completed: {
-    backgroundColor: "green.o10",
-    color: "green.500",
-  },
+// Design system: a file's processing state renders through the shared
+// StatusBadge. "Completed" here means the files are processed and ready to
+// use, so it takes the success role (green) — unlike a run's "Completed",
+// which means finished with mixed results and stays neutral.
+const STATUS_KEY = {
+  Processing: "running",
+  Failed: "failed",
+  Completed: "completed",
 };
+const STATUS_ROLE = { Completed: "success" };
 
-export const ProcessingStatusCell = ({ value, data }) => {
-  const status = value === "PartialCompleted" ? "Processing" : value;
-  const statusIconSrc = statusIcons[status];
+export const kbStatusLabel = (value) =>
+  value === "PartialCompleted" ? "Some files failed" : value;
+
+export const ProcessingStatusCell = ({
+  value,
+  data,
+  onRetry,
+  retrying = false,
+}) => {
+  const status = value === "PartialCompleted" ? "Failed" : value;
 
   return (
     <Box
@@ -33,43 +36,53 @@ export const ProcessingStatusCell = ({ value, data }) => {
         display: "flex",
         justifyContent: "flex-start",
         alignItems: "center",
+        gap: 0.5,
       }}
     >
-      <Stack
-        sx={{
-          px: "12px",
-          py: "4px",
-          gap: "8px",
-          height: "24px",
-          borderRadius: "20px",
-          ...cellStyles[status],
-        }}
-        direction={"row"}
-        alignItems={"center"}
-      >
-        <Box
-          component={"img"}
-          sx={{
-            height: "12px",
-            width: "12px",
-          }}
-          alt="document icon"
-          src={statusIconSrc}
-        />
-        <Typography variant="s2" fontWeight={"fontWeightMedium"}>
-          {status}
-        </Typography>
-        {status === "Failed" && data?.error && (
-          <CustomTooltip show={true} title={data.error} arrow>
+      <StatusBadge
+        status={STATUS_KEY[status] || "queued"}
+        role={STATUS_ROLE[status]}
+        label={kbStatusLabel(value)}
+      />
+      {status === "Failed" && data?.error && (
+        <CustomTooltip show={true} title={data.error} arrow>
+          <IconButton
+            size="small"
+            aria-label={`Indexing error: ${data.error}`}
+            onClick={(event) => event.stopPropagation()}
+            sx={{ p: 0.25, color: "text.secondary" }}
+          >
             <Iconify
-              icon="solar:info-circle-outline"
-              color="text.primary"
-              width={12}
-              height={12}
+              icon="solar:info-circle-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
             />
-          </CustomTooltip>
-        )}
-      </Stack>
+          </IconButton>
+        </CustomTooltip>
+      )}
+      {status === "Failed" && typeof onRetry === "function" && (
+        <CustomTooltip show={true} title="Retry indexing" arrow>
+          <IconButton
+            size="small"
+            aria-label="Retry indexing"
+            data-testid="kb-retry-button"
+            disabled={retrying}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetry(data);
+            }}
+            sx={{ p: 0.25, color: "text.secondary" }}
+          >
+            <Iconify
+              icon="solar:restart-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
+            />
+          </IconButton>
+        </CustomTooltip>
+      )}
     </Box>
   );
 };
@@ -77,6 +90,8 @@ export const ProcessingStatusCell = ({ value, data }) => {
 ProcessingStatusCell.propTypes = {
   value: PropTypes.string,
   data: PropTypes.object,
+  onRetry: PropTypes.func,
+  retrying: PropTypes.bool,
 };
 
 export const DateFormat = ({ value }) => {

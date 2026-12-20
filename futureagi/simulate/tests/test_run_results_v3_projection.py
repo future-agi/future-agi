@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.db import connection
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery, Value
 
 from simulate.models import CallExecution
 from simulate.services.run_results_v3_expressions import project_annotation
@@ -37,7 +37,7 @@ def _queryset(config_count=1, *, scalar_only=False):
     execution_id = uuid.UUID(int=1)
     with (
         patch(
-            "simulate.services.run_results_v3_queries.SimulateEvalConfig.objects.filter"
+            "simulate.services.run_results_v3_scoring.SimulateEvalConfig.objects.filter"
         ) as filtered,
         patch(
             "simulate.services.run_results_v3_queries.HostedHarnessJob.all_objects.filter"
@@ -46,7 +46,7 @@ def _queryset(config_count=1, *, scalar_only=False):
         filtered.return_value.select_related.return_value = configs
         jobs.return_value.values_list.return_value = []
         queryset = run_calls_queryset(
-            SimpleNamespace(run_test=None), [execution_id]
+            SimpleNamespace(run_test_id=None), [execution_id]
         ).order_by()
     if not scalar_only:
         return queryset
@@ -68,6 +68,8 @@ def _queryset(config_count=1, *, scalar_only=False):
     }
     return project_annotation(
         CallExecution.objects.filter(test_execution_id=execution_id)
+        # The in-memory recordset has no hosted registrations or allocations.
+        .alias(result_environment_error=Value(False))
         .annotate(result_outcome=projection.expression, **fields)
         .order_by(),
         "result_outcome",

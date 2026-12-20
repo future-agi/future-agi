@@ -1,0 +1,55 @@
+# Dropbox DocSend's hosted MCP server with MCP OAuth. The vendor help page
+# (fetched 2026-11-21; page sha256
+# 6f83cde6038185a0fae836e981e95204228cfb245038d4c54bd6620fe2299077) names
+# the server URL as https://docsend.com/mcp and says clients sign in to
+# DocSend through an OAuth authorization flow in the browser. The page is
+# marked Beta and says an account admin can switch the MCP server on or off
+# under Settings > Company > AI use.
+# URL note: the URL is the vendor-documented https://docsend.com/mcp, which
+# equals the resource named in the protected-resource metadata. The
+# mcp.docsend.com host also answers but its issuer differs, so it is not used.
+# Auth evidence: an unauthenticated request answers 401 with a Bearer
+# resource_metadata pointer to
+# https://docsend.com/.well-known/oauth-protected-resource/mcp. The
+# authorization server (https://docsend.com/.well-known/oauth-authorization-server,
+# response body sha256
+# 35ded78ba4aee62a977ca73da43563c949e67ab8e6e5c9a049edafef55d6bae5)
+# advertises a registration endpoint (https://docsend.com/oauth/register), so
+# clients register dynamically (DCR) with no pre-registered client; PKCE S256
+# is the only code challenge method and token_endpoint_auth_methods_supported
+# is none (public clients). Scopes: documents:read, files:write, spaces:read,
+# spaces:write, analytics:read, contacts:read, contacts:write.
+schema: "connector-manifest/v1#provider"
+app: docsend
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://docsend.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://help.dropbox.com/integrations/connect-docsend-mcp-server
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://docsend.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://help.dropbox.com/integrations/connect-docsend-mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docsend.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

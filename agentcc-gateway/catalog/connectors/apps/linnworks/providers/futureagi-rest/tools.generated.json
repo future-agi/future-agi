@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.linnworks.net/",
+    "sha256": "33beedbc416f9aad732cb929d94be183d6a309ee0113ab37d0682bdbf72cd87c"
+  },
+  "tools": [
+    {
+      "name": "list_lw_stock_items",
+      "title": "List Linnworks lw stock items",
+      "description": "Retrieve a paginated list of lw stock items from Linnworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/Inventory/StockItems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw stock items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_stock_item",
+      "title": "Get Linnworks lw stock item",
+      "description": "Fetch full details for one Linnworks lw stock item by stock_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/Inventory/StockItems/{stock_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_item_id": {
+            "type": "string",
+            "description": "Linnworks lw stock item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "stock_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lw_stock_item",
+      "title": "Create Linnworks lw stock item",
+      "description": "Create a new lw stock item record in Linnworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/Inventory/StockItems"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_number": {
+            "type": "string",
+            "description": "Master SKU"
+          },
+          "item_title": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "retail_price": {
+            "type": "number",
+            "description": "Retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "item_number",
+          "item_title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lw_stock_item",
+      "title": "Update Linnworks lw stock item",
+      "description": "Update fields on an existing Linnworks lw stock item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/Inventory/StockItems/{stock_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_item_id": {
+            "type": "string",
+            "description": "Linnworks lw stock item identifier"
+          },
+          "item_number": {
+            "type": "string",
+            "description": "Master SKU"
+          },
+          "item_title": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "retail_price": {
+            "type": "number",
+            "description": "Retail price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "stock_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lw_stock_item",
+      "title": "Delete Linnworks lw stock item",
+      "description": "Permanently delete a lw stock item from Linnworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/Inventory/StockItems/{stock_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stock_item_id": {
+            "type": "string",
+            "description": "Linnworks lw stock item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "stock_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lw_open_orders",
+      "title": "List Linnworks lw open orders",
+      "description": "Retrieve a paginated list of lw open orders from Linnworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/Orders/OpenOrders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw open orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_open_order",
+      "title": "Get Linnworks lw open order",
+      "description": "Fetch full details for one Linnworks lw open order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/Orders/OpenOrders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Linnworks lw open order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lw_open_order",
+      "title": "Create Linnworks lw open order",
+      "description": "Create a new lw open order record in Linnworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/Orders/OpenOrders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "Channel source name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "source",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lw_open_order",
+      "title": "Update Linnworks lw open order",
+      "description": "Update fields on an existing Linnworks lw open order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/Orders/OpenOrders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Linnworks lw open order identifier"
+          },
+          "source": {
+            "type": "string",
+            "description": "Channel source name"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stock_locations",
+      "title": "List Linnworks stock locations",
+      "description": "Retrieve a paginated list of stock locations from Linnworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/Inventory/Locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stock locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stock_location",
+      "title": "Get Linnworks stock location",
+      "description": "Fetch full details for one Linnworks stock location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/Inventory/Locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Linnworks stock location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stock_location",
+      "title": "Create Linnworks stock location",
+      "description": "Create a new stock location record in Linnworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/Inventory/Locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_name": {
+            "type": "string",
+            "description": "Fulfillment location name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "location_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stock_location",
+      "title": "Update Linnworks stock location",
+      "description": "Update fields on an existing Linnworks stock location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/Inventory/Locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Linnworks stock location identifier"
+          },
+          "location_name": {
+            "type": "string",
+            "description": "Fulfillment location name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lw_purchase_orders",
+      "title": "List Linnworks lw purchase orders",
+      "description": "Retrieve a paginated list of lw purchase orders from Linnworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/PurchaseOrder/Orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lw purchase orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lw_purchase_order",
+      "title": "Get Linnworks lw purchase order",
+      "description": "Fetch full details for one Linnworks lw purchase order by po_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/PurchaseOrder/Orders/{po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "Linnworks lw purchase order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lw_purchase_order",
+      "title": "Create Linnworks lw purchase order",
+      "description": "Create a new lw purchase order record in Linnworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/PurchaseOrder/Orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier UUID"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Receiving warehouse UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "supplier_id",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lw_purchase_order",
+      "title": "Delete Linnworks lw purchase order",
+      "description": "Permanently delete a lw purchase order from Linnworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/PurchaseOrder/Orders/{po_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "po_id": {
+            "type": "string",
+            "description": "Linnworks lw purchase order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "po_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "process_linnworks_order",
+      "title": "Process and dispatch Linnworks order",
+      "description": "Mark an open multichannel Linnworks order processed and decrement stock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/Orders/ProcessOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order UUID"
+          },
+          "scan_performed": {
+            "type": "boolean",
+            "description": "Barcode verified"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_linnworks_stock_level",
+      "title": "Update Linnworks warehouse stock level",
+      "description": "Adjust stock count for a SKU in a specific Linnworks warehouse location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/Stock/SetStockLevel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Master SKU"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "level": {
+            "type": "integer",
+            "description": "New quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eu-ext.linnworks.net",
+        "required": [
+          "sku",
+          "location_id",
+          "level"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

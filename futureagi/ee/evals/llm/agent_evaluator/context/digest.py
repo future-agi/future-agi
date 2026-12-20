@@ -17,9 +17,6 @@ can splice in the NEW digest while removing the OLD one, preventing
 unbounded digest stacking across iterations.
 """
 
-from typing import List
-
-
 DIGEST_OPEN = "<<<EVAL_CTX_DIGEST_BEGIN>>>"
 DIGEST_CLOSE = "<<<EVAL_CTX_DIGEST_END>>>"
 
@@ -121,10 +118,12 @@ def merge_digest_into_user_message(user_msg: dict, digest_block: str) -> dict:
                 )
                 digest_added = True
             elif isinstance(part, dict) and part.get("type") == "text":
-                new_parts.append({
-                    "type": "text",
-                    "text": strip_existing_digest(part.get("text", "")),
-                })
+                new_parts.append(
+                    {
+                        "type": "text",
+                        "text": strip_existing_digest(part.get("text", "")),
+                    }
+                )
             else:
                 # Media parts and other shapes — preserved as-is
                 new_parts.append(part)
@@ -132,7 +131,8 @@ def merge_digest_into_user_message(user_msg: dict, digest_block: str) -> dict:
             # No text part at all (multimodal-only) — insert digest as
             # leading text part
             new_parts.insert(
-                0, {"type": "text", "text": digest_block.rstrip()},
+                0,
+                {"type": "text", "text": digest_block.rstrip()},
             )
         return {**user_msg, "content": new_parts}
 
@@ -140,7 +140,7 @@ def merge_digest_into_user_message(user_msg: dict, digest_block: str) -> dict:
     return {**user_msg, "content": digest_block + str(content)}
 
 
-def attach_digest_to_anchors(anchors: List, digest: str) -> List:
+def attach_digest_to_anchors(anchors: list, digest: str) -> list:
     """Return a copy of ``anchors`` with the digest spliced into the
     first user message's content. If no user anchor exists (only system
     messages present), synthesize a user message containing just the

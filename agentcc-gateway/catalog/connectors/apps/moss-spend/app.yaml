@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "moss-spend"
+version: "1.0.0"
+name: "Moss Corporate Spend"
+description: "All-in-one European spend management with corporate cards, invoice approvals, and DATEV export."
+vendor:
+  name: "Moss"
+  domains:
+    - "getmoss.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spend-mgmt"
+  - "corporate-cards"
+  - "ap-automation"
+tags:
+  - "moss"
+  - "germany"
+  - "datev"
+  - "invoices"
+docsUrl: "https://docs.getmoss.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.getmoss.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

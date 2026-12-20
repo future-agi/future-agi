@@ -6,9 +6,10 @@ import uuid
 
 from django.db import transaction
 from django.db.models import Count, F, Max, Min, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from tracer.constants.grouping_versions import SAMPLED_GROUPING_POLICY_VERSION
+from tracer.constants.grouping_versions import SAMPLED_GROUPING_POLICY_VERSIONS
 from tracer.models.trace_error_analysis import (
     ErrorClusterTraces,
     FeedIssueStatus,
@@ -82,7 +83,7 @@ COMMAND_FIELDS = {
         "type",
         "source_issue_ids",
         "expected_revisions",
-        "temporary_id",
+        "survivor_issue_id",
         "mechanism",
         "prototype_occurrence_ids",
         "citations",
@@ -160,7 +161,12 @@ def _command_shape(command: object, *, sampled: bool = False) -> dict:
     fields = COMMAND_FIELDS[command["type"]]
     if sampled and command["type"] == "merge":
         fields = fields | {"reviewed_occurrence_ids"}
-    if set(command) != fields:
+    legacy_merge_fields = (
+        (fields - {"survivor_issue_id"}) | {"temporary_id"}
+        if command["type"] == "merge"
+        else None
+    )
+    if set(command) != fields and set(command) != legacy_merge_fields:
         raise GroupingControlError("grouping command has unknown or missing fields")
     return command
 
@@ -578,6 +584,31 @@ def _protected(state: TraceGroupingIssueState) -> bool:
     )
 
 
+def _refresh_prototypes(
+    state: TraceGroupingIssueState | None, command: dict, members: list[str]
+) -> list[str]:
+    if (
+        state is None
+        or state.retired
+        or state.revision != command["expected_issue_revision"]
+    ):
+        raise GroupingConflict("refresh target is stale or not offered")
+    if _mechanism(command["mechanism"]) != state.mechanism:
+        raise GroupingConflict("refresh cannot silently relabel the issue")
+    prototypes = _ids(
+        command["prototype_occurrence_ids"], limit=5, label="refreshed prototypes"
+    )
+    if not set(prototypes).issubset(members):
+        raise GroupingConflict("refreshed prototype is not a current member")
+    if _protected(state):
+        if set(prototypes) != set(state.prototype_occurrence_ids):
+            raise GroupingConflict("refresh target is stale or not offered")
+        # Old checkpoints may contain a refresh caused only by ID sorting.
+        # Accept it without changing the human-owned issue's order or revision.
+        return state.prototype_occurrence_ids
+    return prototypes
+
+
 def _hard_safe(
     scope: TraceGroupingScope, member_ids: list[str], issue_id: str | None = None
 ) -> None:
@@ -599,19 +630,8 @@ def _hard_safe(
         raise GroupingConflict("hard issue exclusion forbids membership")
 
 
-def _clear_rca(cluster: TraceErrorGroup) -> None:
-    cluster.rca_synthesis = None
-    cluster.rca_fix = None
-    cluster.rca_confidence = None
-    cluster.rca_evidence_trace_ids = []
-    cluster.rca_at = None
-    cluster.rca_failures_at_run = None
-    cluster.rca_trace = None
+def _recount(state: TraceGroupingIssueState, *, structural: bool = False) -> None:
 
-
-def _recount(
-    state: TraceGroupingIssueState, *, preserve_reviewed: bool = False
-) -> None:
     cluster = state.cluster
     memberships = ErrorClusterTraces.no_workspace_objects.filter(
         Q(
@@ -633,11 +653,12 @@ def _recount(
         span_id__isnull=True,
         trace_session_id__isnull=True,
     )
+    effective_time = Coalesce("occurred_at", "finding__report__recorded_at")
     totals = memberships.aggregate(
         count=Count("finding_id", distinct=True),
         traces=Count("trace_id", distinct=True),
-        first=Min("finding__report__recorded_at"),
-        last=Max("finding__report__recorded_at"),
+        first=Min(effective_time),
+        last=Max(effective_time),
     )
     cluster.error_count = totals["count"] or 0
     cluster.total_events = totals["count"] or 0
@@ -647,26 +668,30 @@ def _recount(
     cluster.error_ids = []
     cluster.first_seen = totals["first"]
     cluster.last_seen = totals["last"]
-    if not preserve_reviewed:
-        _clear_rca(cluster)
-    cluster.save(
-        update_fields=[
-            "error_count",
-            "total_events",
-            "unique_traces",
-            "error_ids",
-            "first_seen",
-            "last_seen",
-            "rca_synthesis",
-            "rca_fix",
-            "rca_confidence",
-            "rca_evidence_trace_ids",
-            "rca_at",
-            "rca_failures_at_run",
-            "rca_trace",
-            "updated_at",
-        ]
-    )
+    update_fields = [
+        "error_count",
+        "total_events",
+        "unique_traces",
+        "error_ids",
+        "first_seen",
+        "last_seen",
+        "updated_at",
+    ]
+    if not cluster.issue_category:
+        derived_category = (
+            memberships.exclude(finding__category__isnull=True)
+            .exclude(finding__category="")
+            .order_by("id")
+            .values_list("finding__category", flat=True)
+            .first()
+        )
+        if derived_category:
+            cluster.issue_category = derived_category[:100]
+            update_fields.append("issue_category")
+    cluster.save(update_fields=update_fields)
+    from tracer.services.feed_escalation import request_evaluation
+
+    request_evaluation(cluster.pk, structural=structural)
 
 
 def _new_issue(
@@ -675,8 +700,8 @@ def _new_issue(
     cluster_id = uuid.uuid4()
     for width in (8, 12, 16):
         display_id = f"S-{cluster_id.hex[:width].upper()}"
-        if not TraceErrorGroup.no_workspace_objects.filter(
-            project_id=scope.project_id, cluster_id=display_id, deleted=False
+        if not TraceErrorGroup.all_objects.filter(
+            project_id=scope.project_id, cluster_id=display_id
         ).exists():
             break
     else:
@@ -689,12 +714,21 @@ def _new_issue(
     if len(prototype_scopes) != 1:
         raise GroupingConflict("grouping prototypes cross execution scopes")
     test_execution_id = next(iter(prototype_scopes))
+    prototype_category = (
+        TraceInvestigationFinding.no_workspace_objects.filter(id__in=prototype_ids)
+        .exclude(category__isnull=True)
+        .exclude(category="")
+        .order_by("ordinal", "id")
+        .values_list("category", flat=True)
+        .first()
+    )
     cluster = TraceErrorGroup.no_workspace_objects.create(
         id=cluster_id,
         project_id=scope.project_id,
         cluster_id=display_id,
         source="scanner",
         issue_group="Investigation findings",
+        issue_category=prototype_category[:100] if prototype_category else None,
         eval_target_type=None,
         error_type=mechanism["mechanism"][:200],
         title=mechanism.get("title", mechanism["mechanism"])[:1000],
@@ -732,6 +766,7 @@ def _assign(
         raise GroupingConflict("finding has another active membership")
     if finding.cluster_id not in {None, state.cluster_id}:
         raise GroupingConflict("finding is owned by another issue")
+    job = finding.report.job
     junction, _ = ErrorClusterTraces.no_workspace_objects.get_or_create(
         cluster=state.cluster,
         finding=finding,
@@ -739,6 +774,10 @@ def _assign(
             "trace_id": finding.report.trace_id,
             "span_id": None,
             "trace_session_id": None,
+            "occurred_at": job.root_end_time if job else None,
+            "occurrence_time_source": "omega_root_end"
+            if job and job.root_end_time
+            else "",
         },
     )
     if (
@@ -783,7 +822,7 @@ def _unassign(
             "scope": scope,
             "disposition": (
                 "waiting_budget"
-                if scope.policy_version == SAMPLED_GROUPING_POLICY_VERSION
+                if scope.policy_version in SAMPLED_GROUPING_POLICY_VERSIONS
                 and reason.startswith("budget_exhausted:")
                 else "deferred"
             ),
@@ -982,7 +1021,7 @@ def publish_grouping(
             for item in snap["occurrences"]
         }
         if (
-            scope.policy_version == SAMPLED_GROUPING_POLICY_VERSION
+            scope.policy_version in SAMPLED_GROUPING_POLICY_VERSIONS
             and attempt.pending_occurrence_ids
         ):
             if not set(attempt.pending_occurrence_ids).issubset(pending_ids):
@@ -1001,7 +1040,12 @@ def publish_grouping(
         }
         if set(states) != set(attempt.offered_issue_ids):
             raise GroupingConflict("offered issue changed")
-        sampled = scope.policy_version == SAMPLED_GROUPING_POLICY_VERSION
+        from tracer.services.feed_alerts.events import issue_snapshot
+
+        alert_before = {
+            key: issue_snapshot(state.cluster) for key, state in states.items()
+        }
+        sampled = scope.policy_version in SAMPLED_GROUPING_POLICY_VERSIONS
         membership = {}
         evidence_members = {}
         for key, state in states.items():
@@ -1121,6 +1165,7 @@ def publish_grouping(
         reopened_issues = []
         touched = set()
         new_ids = {}
+        redirects = {}
         if (
             any(
                 item.get("type") in {"create", "attach", "merge", "split", "remove"}
@@ -1155,15 +1200,14 @@ def publish_grouping(
                     _unassign(findings[item], scope, command["reason"])
                 deferred_pending.update(ids)
                 continue
-            if kind in {"create", "merge", "split"}:
-                if kind != "split":
-                    temporary_id = command["temporary_id"]
-                    if (
-                        not isinstance(temporary_id, str)
-                        or not temporary_id
-                        or temporary_id in states
-                    ):
-                        raise GroupingControlError("duplicate temporary issue ID")
+            if kind == "create":
+                temporary_id = command["temporary_id"]
+                if (
+                    not isinstance(temporary_id, str)
+                    or not temporary_id
+                    or temporary_id in states
+                ):
+                    raise GroupingControlError("duplicate temporary issue ID")
             if kind == "create":
                 ids = _ids(
                     command["occurrence_ids"], limit=100, label="new issue members"
@@ -1244,17 +1288,45 @@ def publish_grouping(
                 membership[command["issue_id"]] = combined
                 if sampled and state.cluster.status == FeedIssueStatus.RESOLVED:
                     # Recurrence changes workflow, not the reviewed issue identity.
-                    state.cluster.status = FeedIssueStatus.FOR_REVIEW
-                    state.cluster.save(update_fields=["status", "updated_at"])
+                    reopened_at = timezone.now()
+                    state.cluster.status = FeedIssueStatus.REOPENED
+                    state.cluster.status_origin = "system"
+                    state.cluster.status_revision += 1
+                    state.cluster.status_changed_at = reopened_at
+                    state.cluster.status_changed_by = None
+                    if state.cluster.escalation_state:
+                        state.cluster.escalation_state = {
+                            key: value
+                            for key, value in state.cluster.escalation_state.items()
+                            if key
+                            not in {
+                                "reason",
+                                "progress",
+                                "shadow_status",
+                                "live_frozen_baseline",
+                                "evaluation_error",
+                            }
+                        }
+                    state.cluster.save(
+                        update_fields=[
+                            "status",
+                            "status_origin",
+                            "status_revision",
+                            "status_changed_at",
+                            "status_changed_by",
+                            "escalation_state",
+                            "updated_at",
+                        ]
+                    )
                     state.protected = True
                     reopened_issues.append(
                         {
                             "issue_id": str(state.cluster_id),
                             "from_status": FeedIssueStatus.RESOLVED,
-                            "to_status": FeedIssueStatus.FOR_REVIEW,
+                            "to_status": FeedIssueStatus.REOPENED,
                             "reason": "new_occurrence",
                             "occurrence_ids": ids,
-                            "reopened_at": timezone.now().isoformat(),
+                            "reopened_at": reopened_at.isoformat(),
                         }
                     )
                 state.membership_revision += 1
@@ -1265,24 +1337,13 @@ def publish_grouping(
                 touched.add(str(state.cluster_id))
             elif kind == "refresh":
                 state = states.get(command["issue_id"])
-                if (
-                    state is None
-                    or state.retired
-                    or _protected(state)
-                    or state.revision != command["expected_issue_revision"]
-                ):
-                    raise GroupingConflict("refresh target is stale or not offered")
-                if _mechanism(command["mechanism"]) != state.mechanism:
-                    raise GroupingConflict("refresh cannot silently relabel the issue")
-                prototypes = _ids(
-                    command["prototype_occurrence_ids"],
-                    limit=5,
-                    label="refreshed prototypes",
+                prototypes = _refresh_prototypes(
+                    state, command, membership.get(command["issue_id"], [])
                 )
-                if not set(prototypes).issubset(membership[command["issue_id"]]):
-                    raise GroupingConflict(
-                        "refreshed prototype is not a current member"
-                    )
+                if _protected(state):
+                    # The validated protected refresh is a no-op, including
+                    # recounting and enqueueing another severity assessment.
+                    continue
                 if prototypes != state.prototype_occurrence_ids:
                     state.prototype_occurrence_ids = prototypes
                     state.revision += 1
@@ -1302,6 +1363,15 @@ def publish_grouping(
                     key not in states or states[key].retired for key in source_ids
                 ):
                     raise GroupingConflict("merge sources were not both offered")
+                survivor_id = command.get("survivor_issue_id")
+                if survivor_id is not None and survivor_id not in source_ids:
+                    raise GroupingControlError("merge survivor must be a source issue")
+                if survivor_id is None and (
+                    not isinstance(command["temporary_id"], str)
+                    or not command["temporary_id"]
+                    or command["temporary_id"] in states
+                ):
+                    raise GroupingControlError("invalid temporary merge issue identity")
                 if not isinstance(command["expected_revisions"], dict) or set(
                     command["expected_revisions"]
                 ) != set(source_ids):
@@ -1389,10 +1459,42 @@ def publish_grouping(
                         "merge citations differ from stored reconciliation"
                     )
                 _validate_citations(command, set(reviewed_ids), snapshots, findings)
-                target = _new_issue(scope, _mechanism(command["mechanism"]), prototypes)
-                new_ids[command["temporary_id"]] = str(target.cluster_id)
-                states[command["temporary_id"]] = target
-                membership[command["temporary_id"]] = list(ids)
+                if survivor_id is None:
+                    target = _new_issue(
+                        scope, _mechanism(command["mechanism"]), prototypes
+                    )
+                    new_ids[command["temporary_id"]] = str(target.cluster_id)
+                    states[command["temporary_id"]] = target
+                    membership[command["temporary_id"]] = list(ids)
+                else:
+                    target = states[survivor_id]
+                    target.mechanism = _mechanism(command["mechanism"])
+                    target.prototype_occurrence_ids = prototypes
+                    target.revision += 1
+                    target.membership_revision += 1
+                    target.save(
+                        update_fields=[
+                            "mechanism",
+                            "prototype_occurrence_ids",
+                            "revision",
+                            "membership_revision",
+                            "updated_at",
+                        ]
+                    )
+                    target.cluster.title = target.mechanism.get(
+                        "title", target.mechanism["mechanism"]
+                    )[:1000]
+                    target.cluster.error_type = target.mechanism["mechanism"][:200]
+                    target.cluster.combined_description = target.mechanism["mechanism"]
+                    target.cluster.save(
+                        update_fields=[
+                            "title",
+                            "error_type",
+                            "combined_description",
+                            "updated_at",
+                        ]
+                    )
+                    membership[survivor_id] = list(ids)
                 old_uuid = {state.cluster_id for state in sources}
                 if sampled:
                     _move_merge_members(
@@ -1402,6 +1504,9 @@ def publish_grouping(
                     for item in ids:
                         _move(findings[item], old_uuid, target, scope)
                 for state in sources:
+                    if state.cluster_id == target.cluster_id:
+                        continue
+                    redirects[state.cluster_id] = target.cluster_id
                     state.retired = True
                     state.revision += 1
                     state.membership_revision += 1
@@ -1493,8 +1598,11 @@ def publish_grouping(
                         "split citations differ from stored reconciliation"
                     )
                 _validate_citations(command, set(all_ids), snapshots, findings)
+                redirect_part = max(part_specs, key=lambda part: len(part[1]))[0]
                 for temp, ids, mechanism, prototypes in part_specs:
                     target = _new_issue(scope, mechanism, prototypes)
+                    if temp == redirect_part:
+                        redirects[state.cluster_id] = target.cluster_id
                     new_ids[temp] = str(target.cluster_id)
                     states[temp] = target
                     membership[temp] = list(ids)
@@ -1610,10 +1718,42 @@ def publish_grouping(
             state = TraceGroupingIssueState.no_workspace_objects.select_related(
                 "cluster"
             ).get(cluster_id=_uuid(key, "issue ID"))
-            _recount(state, preserve_reviewed=sampled and _protected(state))
+            structural = any(
+                command["type"] in {"merge", "split", "remove"}
+                and (
+                    key == command.get("issue_id")
+                    or key in command.get("source_issue_ids", [])
+                    or key == new_ids.get(command.get("temporary_id"))
+                    or any(
+                        key == new_ids.get(part.get("temporary_id"))
+                        for part in command.get("parts", [])
+                    )
+                )
+                for command in commands
+            )
+            _recount(state, structural=structural)
             from tracer.services.grouping.severity import enqueue_severity
 
             enqueue_severity(issue=state, attempt=attempt)
+            if not state.retired:
+                from tracer.services.feed_alerts.events import record_issue_event
+
+                record_issue_event(
+                    cluster=state.cluster,
+                    before=alert_before.get(key),
+                    source_key=f"grouping:{attempt.id}:{key}",
+                )
+        now = timezone.now()
+        for source_id, target_id in redirects.items():
+            TraceErrorGroup.no_workspace_objects.filter(pk=source_id).update(
+                redirect_to_id=target_id,
+                deleted=True,
+                deleted_at=now,
+                updated_at=now,
+            )
+            TraceGroupingIssueState.no_workspace_objects.filter(
+                cluster_id=source_id
+            ).update(deleted=True, deleted_at=now, updated_at=now)
         waiting_reports = set(
             TraceGroupingFindingState.no_workspace_objects.filter(
                 scope=scope,
@@ -1627,7 +1767,8 @@ def publish_grouping(
                 if work.report_id in waiting_reports
                 else GroupingWorkState.COMPLETED
             )
-            work.save(update_fields=["state", "updated_at"])
+            work.failure_code = ""
+            work.save(update_fields=["state", "failure_code", "updated_at"])
             work.report.grouping_status = (
                 TraceInvestigationGroupingStatus.PENDING
                 if work.report_id in waiting_reports
@@ -1639,6 +1780,14 @@ def publish_grouping(
         scope.registry_revision = F("registry_revision") + 1
         scope.save(update_fields=["registry_revision", "updated_at"])
         scope.refresh_from_db(fields=["registry_revision"])
+        if new_ids or any(command["type"] == "merge" for command in commands):
+            from tracer.services.grouping.revisit import requeue_deferred_reports
+
+            requeue_deferred_reports(
+                scope=scope,
+                source_attempt=attempt,
+                reviewed_work_ids=[work.id for work in works],
+            )
         result = {
             "status": "completed",
             "registry_revision": scope.registry_revision,

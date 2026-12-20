@@ -26,14 +26,23 @@ detect_public_ip() {
 }
 
 print_summary() { # frontend port, backend port
-  local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url gateway_port
-  local ui_url upgrade_cmd setup_line host_api profiles
+  local frontend_port="$1" backend_port="$2" lan_ip public_ip collector_http_port collector_url api_url gateway_port
+  local ui_url upgrade_cmd setup_line host_api ui_bind gateway_bind profiles
   lan_ip=$(detect_lan_ip)
 
   collector_http_port=$(env_value FI_COLLECTOR_OTLP_HTTP_PORT 4318)
   # The URL SDKs send traces to, as the compose files give it to the app.
   collector_url=$(compose_env_value FI_COLLECTOR_PUBLIC_URL "http://localhost:${collector_http_port}")
+  # The API URL SDKs call (FI_BASE_URL), in the app's order: BASE_URL, which
+  # reaches it from .env only (the compose files do not interpolate it), then
+  # the UI's VITE_HOST_API, then the published API port.
+  api_url=$(env_value BASE_URL "")
+  [[ -n "$api_url" ]] || api_url=$(compose_env_value VITE_HOST_API "")
+  [[ -n "$api_url" ]] || api_url="http://localhost:${backend_port}"
+  api_url="${api_url%/}"
   gateway_port=$(env_value AGENTCC_GATEWAY_PORT 8090)
+  ui_bind=$(env_value FI_UI_BIND 127.0.0.1)
+  gateway_bind=$(env_value FI_GATEWAY_BIND 127.0.0.1)
   ui_url="http://localhost:${frontend_port}"
   upgrade_cmd="git pull && ./bin/install"
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then
@@ -68,10 +77,19 @@ print_summary() { # frontend port, backend port
     say "  ${BOLD}1. Create your account${RESET}"
     say "     ${ui_url}   ${DIM}(a short setup check, then sign-up)${RESET}"
   fi
-  # The UI calls the API at VITE_HOST_API, http://localhost:8000 when unset:
-  # other devices reach a working UI only once it names this machine.
+  # The UI binds to FI_UI_BIND (127.0.0.1 by default) and calls the API at
+  # VITE_HOST_API (http://localhost:8000 when unset): other devices reach a
+  # working UI only once FI_UI_BIND exposes it and VITE_HOST_API names this host.
   host_api=$(env_value VITE_HOST_API "")
-  if [[ -z "$host_api" || "$host_api" == *://localhost* || "$host_api" == *://127.0.0.1* ]]; then
+  if [[ "$ui_bind" == "127.0.0.1" || "$ui_bind" == "localhost" || "$ui_bind" == "::1" ]]; then
+    if [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]]; then
+      if [[ -z "$host_api" || "$host_api" == *://localhost* || "$host_api" == *://127.0.0.1* ]]; then
+        say "     ${DIM}Other devices: set FI_UI_BIND=0.0.0.0 and VITE_HOST_API=http://${lan_ip}:${backend_port} in .env, then $DC up -d${RESET}"
+      else
+        say "     ${DIM}Other devices: UI binds ${ui_bind}; set FI_UI_BIND=0.0.0.0 in .env, then $DC up -d, to reach http://${lan_ip}:${frontend_port}${RESET}"
+      fi
+    fi
+  elif [[ -z "$host_api" || "$host_api" == *://localhost* || "$host_api" == *://127.0.0.1* ]]; then
     [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]] && \
       say "     ${DIM}Other devices: set VITE_HOST_API=http://${lan_ip}:${backend_port} in .env, then $DC up -d${RESET}"
   else
@@ -92,8 +110,8 @@ print_summary() { # frontend port, backend port
   say "  ${BOLD}3. Send your first trace${RESET} ${DIM}(on this machine; paste with your keys from step 2)${RESET}"
   say ""
   # Flush left, so the heredoc and the Python indentation survive a copy-paste.
-  say "pip install fi-instrumentation-otel"
-  say "export FI_API_KEY=\"<your API key>\" FI_SECRET_KEY=\"<your secret key>\" FI_BASE_URL=\"${collector_url}\""
+  say "pip install -U \"fi-instrumentation-otel>=1.5.0\""
+  say "export FI_API_KEY=\"<your API key>\" FI_SECRET_KEY=\"<your secret key>\" FI_BASE_URL=\"${api_url}\" FI_TRACES_URL=\"${collector_url}\""
   say "python3 - <<'PY'"
   say "from fi_instrumentation import register"
   say "from fi_instrumentation.fi_types import ProjectType"
@@ -107,14 +125,22 @@ print_summary() { # frontend port, backend port
 
   say ""
   say "  ${BOLD}Endpoints${RESET}"
-  say "     UI           ${ui_url}"
+  if [[ "$ui_bind" == "127.0.0.1" || "$ui_bind" == "localhost" || "$ui_bind" == "::1" ]]; then
+    say "     UI           ${ui_url}  ${DIM}(this machine only; FI_UI_BIND=${ui_bind})${RESET}"
+  else
+    say "     UI           ${ui_url}"
+  fi
   say "     API          http://localhost:${backend_port}"
   if [[ "$collector_url" == "http://localhost:${collector_http_port}" ]]; then
     say "     Traces       ${collector_url}  ${DIM}(OTLP/HTTP; this machine only)${RESET}"
   else
     say "     Traces       ${collector_url}  ${DIM}(OTLP/HTTP)${RESET}"
   fi
-  say "     LLM gateway  http://localhost:${gateway_port}"
+  if [[ "$gateway_bind" == "127.0.0.1" || "$gateway_bind" == "localhost" || "$gateway_bind" == "::1" ]]; then
+    say "     LLM gateway  http://localhost:${gateway_port}  ${DIM}(this machine only; FI_GATEWAY_BIND=${gateway_bind})${RESET}"
+  else
+    say "     LLM gateway  http://localhost:${gateway_port}"
+  fi
   if (( DISTRIBUTED == 1 )); then
     profiles=",$(env_value COMPOSE_PROFILES ""),"
     [[ "$profiles" == *,all,* || "$profiles" == *,full,* || "$profiles" == *,peerdb,* ]] && \

@@ -11,10 +11,17 @@ connection pool exhaustion when using PgBouncer. Without this, connections
 accumulate and hit PgBouncer's pool limit (~20 by default).
 """
 
-from django.db import close_old_connections
+from uuid import UUID
+
+from asgiref.sync import sync_to_async
+from django.db import close_old_connections, transaction
 from temporalio import activity
 
 from simulate.models.test_execution import CallExecution
+from simulate.services.call_rerun import (
+    extract_eval_only_child_rerun_id,
+    is_eval_only_child_owner,
+)
 from simulate.temporal.types.activities import (
     CheckBalanceInput,
     CheckBalanceOutput,
@@ -31,6 +38,152 @@ from simulate.utils.processing_outcomes import (
     build_skipped_eval_output_payload,
     set_processing_skip_metadata,
 )
+from simulate.utils.verdicts import is_sealed_verdict, store_eval_row
+
+
+def _current_eval_only_child_rerun_id() -> str | None:
+    try:
+        info = activity.info()
+    except RuntimeError:
+        return None
+    raw_wf_id = getattr(info, "workflow_id", None)
+    if not isinstance(raw_wf_id, str) or not raw_wf_id:
+        return None
+    return extract_eval_only_child_rerun_id(raw_wf_id)
+
+
+def _update_call_status_locked(
+    call_id: UUID,
+    input: UpdateCallStatusInput,
+    child_rerun_id: str | None,
+) -> bool:
+    from django.utils import timezone
+
+    from simulate.models.run_test import CreateCallExecution
+    from simulate.models.test_execution import TestExecution
+
+    with transaction.atomic():
+        call = CallExecution.objects.select_for_update().get(id=call_id)
+        if child_rerun_id is not None:
+            te_row = (
+                TestExecution.no_workspace_objects.filter(id=call.test_execution_id)
+                .values("status", "execution_metadata")
+                .first()
+            )
+            if te_row is None or not is_eval_only_child_owner(
+                call_status=call.status,
+                call_metadata=call.call_metadata,
+                test_execution_status=te_row["status"],
+                test_execution_metadata=te_row["execution_metadata"],
+                child_rerun_id=child_rerun_id,
+            ):
+                return False
+        call.status = input.status
+        update_fields = ["status"]
+        # Zero included: a rerun that reuses the row never keeps the duration
+        # of an earlier run.
+        if input.duration_seconds is not None:
+            call.duration_seconds = input.duration_seconds
+            update_fields.append("duration_seconds")
+        final_statuses = (
+            CallExecution.CallStatus.FAILED,
+            CallExecution.CallStatus.CANCELLED,
+        )
+        if input.status in final_statuses and input.result_storage_error:
+            call.ended_reason = input.result_storage_error
+            call.ended_at = call.ended_at or timezone.now()
+            update_fields.extend(["ended_reason", "ended_at"])
+            create_status = (
+                CreateCallExecution.CallStatus.CANCELLED
+                if input.status == CallExecution.CallStatus.CANCELLED
+                else CreateCallExecution.CallStatus.FAILED
+            )
+            CreateCallExecution.objects.filter(call_execution_id=call_id).update(
+                status=create_status
+            )
+        call.save(update_fields=update_fields)
+        return True
+
+
+def _persist_processing_skip_state_locked(
+    input: PersistProcessingSkipStateInput,
+    child_rerun_id: str | None,
+) -> bool:
+    from simulate.models import SimulateEvalConfig
+    from simulate.models.test_execution import TestExecution
+
+    with transaction.atomic():
+        call = CallExecution.objects.select_for_update().get(id=input.call_id)
+        te_row = (
+            TestExecution.no_workspace_objects.filter(id=call.test_execution_id)
+            .values("status", "execution_metadata", "run_test_id")
+            .first()
+        )
+        if child_rerun_id is not None:
+            if te_row is None or not is_eval_only_child_owner(
+                call_status=call.status,
+                call_metadata=call.call_metadata,
+                test_execution_status=te_row["status"],
+                test_execution_metadata=te_row["execution_metadata"],
+                child_rerun_id=child_rerun_id,
+            ):
+                return False
+
+        call_metadata = (
+            dict(call.call_metadata) if isinstance(call.call_metadata, dict) else {}
+        )
+        update_fields: list[str] = []
+
+        processing_skipped = input.processing_skipped
+        skip_reason = input.processing_skip_reason
+
+        if processing_skipped is not None:
+            call_metadata = set_processing_skip_metadata(
+                call_metadata,
+                skipped=bool(processing_skipped),
+                reason=skip_reason,
+            )
+            update_fields.append("call_metadata")
+
+        if (
+            input.mark_eval_outputs_skipped
+            and bool(processing_skipped)
+            and te_row is not None
+            and te_row["run_test_id"] is not None
+        ):
+            eval_outputs = (
+                dict(call.eval_outputs) if isinstance(call.eval_outputs, dict) else {}
+            )
+            eval_configs = SimulateEvalConfig.objects.filter(
+                run_test_id=te_row["run_test_id"],
+                deleted=False,
+            ).values("id", "name")
+
+            for eval_config in eval_configs:
+                eval_id = str(eval_config["id"])
+                # Never overwrite a sealed platform or harness verdict with skipped.
+                if is_sealed_verdict(eval_outputs.get(eval_id)):
+                    continue
+                store_eval_row(
+                    eval_outputs,
+                    eval_id,
+                    build_skipped_eval_output_payload(
+                        eval_name=eval_config["name"],
+                        reason=skip_reason,
+                    ),
+                )
+
+            call.eval_outputs = eval_outputs
+            call_metadata["eval_completed"] = True
+            if "eval_outputs" not in update_fields:
+                update_fields.append("eval_outputs")
+            if "call_metadata" not in update_fields:
+                update_fields.append("call_metadata")
+
+        if update_fields:
+            call.call_metadata = call_metadata
+            call.save(update_fields=list(set(update_fields)))
+        return True
 
 
 @activity.defn(name="update_call_status")
@@ -39,8 +192,8 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
     Update CallExecution status in database.
 
     Updates intermediate workflow progress (REGISTERED, ONGOING, etc.).
-    CreateCallExecution status is NOT updated here - it stays ONGOING until
-    persist_call_result updates it to final status (COMPLETED/FAILED/CANCELLED).
+    Result persistence normally finalizes CreateCallExecution. If that step failed
+    or was cancelled, finalize the linked row here without repeating provider writes.
 
     If test_execution_id is provided and status is REGISTERED, also updates
     TestExecution status from PENDING to RUNNING (first slot allocated).
@@ -56,9 +209,20 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
 
         from simulate.models.test_execution import TestExecution
 
-        call = await CallExecution.objects.aget(id=input.call_id)
-        call.status = input.status
-        await call.asave(update_fields=["status"])
+        try:
+            call_id = UUID(input.call_id)
+        except ValueError as exc:
+            raise ValueError("call_id must be a valid UUID") from exc
+
+        child_rerun_id = _current_eval_only_child_rerun_id()
+        updated = await sync_to_async(_update_call_status_locked)(
+            call_id, input, child_rerun_id
+        )
+        if not updated:
+            activity.logger.info(
+                f"Skipped stale eval-only update_call_status for {input.call_id}"
+            )
+            return
 
         activity.logger.info(f"Updated call status: {input.call_id} -> {input.status}")
 
@@ -112,10 +276,10 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
                     f"(all calls are analyzing or complete)"
                 )
 
-    except CallExecution.DoesNotExist:
+    except CallExecution.DoesNotExist as err:
         activity.logger.error(f"Call not found: {input.call_id}")
         activity.logger.exception(f"Call not found: {input.call_id}")
-        raise Exception(f"Call not found: {input.call_id}")
+        raise Exception(f"Call not found: {input.call_id}") from err
 
     except Exception as e:
         activity.logger.error(f"Failed to update call status: {str(e)}")
@@ -133,60 +297,19 @@ async def persist_processing_skip_state(input: PersistProcessingSkipStateInput) 
     close_old_connections()
 
     try:
-        from simulate.models import SimulateEvalConfig
-
-        call = await CallExecution.objects.select_related(
-            "test_execution__run_test"
-        ).aget(id=input.call_id)
-
-        call_metadata = call.call_metadata or {}
-        update_fields = []
-
-        processing_skipped = input.processing_skipped
-        skip_reason = input.processing_skip_reason
-
-        if processing_skipped is not None:
-            call_metadata = set_processing_skip_metadata(
-                call_metadata,
-                skipped=bool(processing_skipped),
-                reason=skip_reason,
+        child_rerun_id = _current_eval_only_child_rerun_id()
+        applied = await sync_to_async(_persist_processing_skip_state_locked)(
+            input, child_rerun_id
+        )
+        if not applied:
+            activity.logger.info(
+                "persist_processing_skip_state_skipped_stale_owner "
+                f"call_id={input.call_id}"
             )
-            update_fields.append("call_metadata")
 
-        if (
-            input.mark_eval_outputs_skipped
-            and bool(processing_skipped)
-            and call.test_execution
-            and call.test_execution.run_test
-        ):
-            eval_outputs = call.eval_outputs or {}
-            eval_configs = SimulateEvalConfig.objects.filter(
-                run_test=call.test_execution.run_test,
-                deleted=False,
-            ).values("id", "name")
-
-            async for eval_config in eval_configs:
-                eval_outputs[str(eval_config["id"])] = (
-                    build_skipped_eval_output_payload(
-                        eval_name=eval_config["name"],
-                        reason=skip_reason,
-                    )
-                )
-
-            call.eval_outputs = eval_outputs
-            call_metadata["eval_completed"] = True
-            if "eval_outputs" not in update_fields:
-                update_fields.append("eval_outputs")
-            if "call_metadata" not in update_fields:
-                update_fields.append("call_metadata")
-
-        if update_fields:
-            call.call_metadata = call_metadata
-            await call.asave(update_fields=list(set(update_fields)))
-
-    except CallExecution.DoesNotExist:
+    except CallExecution.DoesNotExist as err:
         activity.logger.error(f"Call not found while setting outcomes: {input.call_id}")
-        raise Exception(f"Call not found: {input.call_id}")
+        raise Exception(f"Call not found: {input.call_id}") from err
     except Exception as e:
         activity.logger.error(f"Failed to set call processing outcomes: {str(e)}")
         activity.logger.exception(f"Failed to set call processing outcomes: {str(e)}")
@@ -216,17 +339,61 @@ async def check_call_balance(input: CheckBalanceInput) -> CheckBalanceOutput:
         except ImportError:
             check_usage = None
 
-        # Check voice_call limit (covers both voice and text — both are sim calls)
-        result = await sync_to_async(check_usage)(input.org_id, "voice_call")
+        # Meter the call as its usage is recorded (text_call or voice_call).
+        if check_usage is not None:
+            action = "voice_call"
+            if input.call_id:
+                from simulate.services.harness_usage import native_call_action_for_call
 
-        if not result.allowed:
-            activity.logger.warning(
-                f"Call blocked for org {input.org_id}: {result.reason}"
+                action = await sync_to_async(native_call_action_for_call)(input.call_id)
+            result = await sync_to_async(check_usage)(input.org_id, action)
+
+            if not result.allowed:
+                activity.logger.warning(
+                    f"Call blocked for org {input.org_id}: {result.reason}"
+                )
+                if input.test_execution_id or input.call_id:
+                    from simulate.services.harness_usage import (
+                        record_native_org_usage_refusal,
+                    )
+
+                    try:
+                        await sync_to_async(record_native_org_usage_refusal)(
+                            input.test_execution_id,
+                            call_id=input.call_id,
+                            error_code=getattr(result, "error_code", None),
+                            reason=result.reason or "Usage limit exceeded",
+                        )
+                    except Exception:  # noqa: BLE001 - recording refusal metadata must not mask the org limit refusal
+                        activity.logger.exception(
+                            "Failed to record native org usage refusal for execution=%s call=%s",
+                            input.test_execution_id,
+                            input.call_id,
+                        )
+                return CheckBalanceOutput(
+                    sufficient=False,
+                    error=result.reason or "Usage limit exceeded",
+                    error_code=getattr(result, "error_code", None),
+                )
+
+        if input.test_execution_id:
+            from simulate.services.harness_usage import check_native_run_usage
+
+            run_decision = await sync_to_async(check_native_run_usage)(
+                input.test_execution_id, call_id=input.call_id
             )
-            return CheckBalanceOutput(
-                sufficient=False,
-                error=result.reason or "Usage limit exceeded",
-            )
+            if not run_decision.get("allowed", True):
+                activity.logger.warning(
+                    "Call blocked by native run limit for test_execution=%s: %s",
+                    input.test_execution_id,
+                    run_decision.get("reason"),
+                )
+                return CheckBalanceOutput(
+                    sufficient=False,
+                    error=run_decision.get("reason")
+                    or "This run reached its credit limit.",
+                    error_code=run_decision.get("error_code"),
+                )
 
         return CheckBalanceOutput(sufficient=True)
 

@@ -170,12 +170,17 @@ class ClickHouseClientSingleton:
     def initialize_client(self):
         # Bounded reads clamp the lazy connection; analytics keeps its ordinary
         # connection/idle transport failure detection, not a statement wall.
-        self._client = Client(
-            host=settings.CLICKHOUSE["CH_HOST"],
-            port=settings.CLICKHOUSE["CH_PORT"],
-            user=settings.CLICKHOUSE["CH_USERNAME"],
-            password=settings.CLICKHOUSE["CH_PASSWORD"],
-            database=settings.CLICKHOUSE["CH_DATABASE"],
+        from tfc.telemetry.instrumentation import instrument_clickhouse_client
+        from tfc.utils.clickhouse_auth import resolve_ch_password
+
+        self._client = instrument_clickhouse_client(
+            Client(
+                host=settings.CLICKHOUSE["CH_HOST"],
+                port=settings.CLICKHOUSE["CH_PORT"],
+                user=settings.CLICKHOUSE["CH_USERNAME"],
+                password=resolve_ch_password(settings.CLICKHOUSE),
+                database=settings.CLICKHOUSE["CH_DATABASE"],
+            )
         )
 
     def _execute_guarded_read(
