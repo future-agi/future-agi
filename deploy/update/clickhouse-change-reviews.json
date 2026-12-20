@@ -1337,6 +1337,27 @@
         "review": "https://github.com/future-agi/future-agi/pull/13496#discussion_r4992540771",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/backfill.py",
+      "before_sha256": "d64487067622f4d16ede7c3a7445e282e41ac1621f95193dc1579d0e32cbab14",
+      "after_sha256": "cb2d86a78cd87af330e39593bf95fb62c1f956057adf0b66234211b2fcd03ba2",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change",
+          "clickhouse_rewrite"
+        ],
+        "tables": [
+          "clickhouse:spans",
+          "clickhouse:spans_v2_dead_letter",
+          "clickhouse:backfill_checkpoints"
+        ],
+        "mitigation": "No statement changes: the same two OPTIMIZE TABLE hits (the --optimize-every help text and OPTIMIZE TABLE spans FINAL DEDUPLICATE, off unless --optimize-every is set; ch25_cutover sets 500) only move down; no table or column name changes. Only change: dead-letter raw_pg_row JSON is cleaned of skill file-read evidence like adapt(), and the direct script run imports through the tracer package. Operator-only (manage.py ch25_backfill, ch25_cutover, ch25_doctor); no update step, migration, schedule or entrypoint runs it. The OPTIMIZE merges duplicate ReplacingMergeTree versions (part rewrite, no inverse, same query results). Large volume: 3.0M source rows, dev and head blobs twice each: same spans, dead-letter counts, per-window parity and span hashes; similar time and memory. No schema change or stored state; rollback: revert the file.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/13048#discussion_r4993130165",
+        "large_volume_rehearsal": true
+      }
     }
   ]
 }
