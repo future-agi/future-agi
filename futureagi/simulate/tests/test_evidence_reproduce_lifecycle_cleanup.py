@@ -239,6 +239,74 @@ def test_advance_reproduce_relaunches_canceled_chunk_with_fresh_idempotency_key(
     assert done is False
 
 
+def test_advance_reproduce_does_not_relaunch_externally_canceled_running_chunk() -> (
+    None
+):
+    env = SimpleNamespace(id="env-1")
+    imp = SimpleNamespace(
+        id="imp-1",
+        environment=env,
+        reproduce_trials=1,
+        refresh_from_db=MagicMock(),
+    )
+    running_case = SimpleNamespace(
+        id="case-running",
+        proposal_object_key="obj/running",
+        scenario_key="scen-running",
+        reproduction={
+            "status": "running",
+            "trials": 1,
+            "run_id": "run-ext-canceled-0",
+        },
+    )
+    canceled_chunk = SimpleNamespace(
+        chunk_index=0,
+        case_ids=["case-running"],
+        created_at=datetime(2026, 12, 19, tzinfo=UTC),
+        delete=MagicMock(),
+        run=SimpleNamespace(
+            id="run-ext-canceled-0",
+            state=er.HostedHarnessJob.State.CANCELED,
+            test_execution_id=None,
+            test_execution=None,
+        ),
+    )
+
+    qs_import = MagicMock()
+    qs_import.select_related.return_value = qs_import
+    qs_import.filter.return_value = qs_import
+    qs_import.first.return_value = imp
+
+    qs_cases = MagicMock()
+    qs_cases.filter.return_value = qs_cases
+    qs_cases.order_by.return_value = [running_case]
+
+    qs_runs = MagicMock()
+    qs_runs.filter.return_value = qs_runs
+    qs_runs.select_related.return_value = qs_runs
+    qs_runs.order_by.return_value = [canceled_chunk]
+
+    import_model = SimpleNamespace(no_workspace_objects=qs_import)
+    case_model = SimpleNamespace(
+        Status=er.EvidenceImportCase.Status, no_workspace_objects=qs_cases
+    )
+    run_model = SimpleNamespace(no_workspace_objects=qs_runs)
+
+    with (
+        patch.object(er, "EvidenceImport", import_model),
+        patch.object(er, "EvidenceImportCase", case_model),
+        patch.object(er, "EvidenceReproduceRun", run_model),
+        patch.object(er, "_settle_chunk") as settle_mock,
+        patch.object(er, "_launch_reproduce_chunks") as launch_mock,
+    ):
+        done = er.advance_reproduce("imp-1")
+
+    settle_mock.assert_called_once()
+    canceled_chunk.delete.assert_not_called()
+    launch_mock.assert_not_called()
+    assert done is True
+
+
 def test_launch_reproduce_chunks_skips_queued_dispatch_for_cancelled_empty_chunk() -> (
     None
 ):

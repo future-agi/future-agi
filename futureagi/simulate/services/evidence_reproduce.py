@@ -815,15 +815,24 @@ def advance_reproduce(evidence_import_id: str) -> bool:
                     active_chunk_indices.add(repro_run.chunk_index)
             continue
         if run.state == HostedHarnessJob.State.CANCELED:
-            # Restored DRAFTED cases (e.g. after unreject_cases) should relaunch with a
-            # fresh idempotency key instead of settling as failed or replaying the canceled run.
-            # Defer deleting the link until the chunk acquires a launch slot so deferred ticks
-            # still preserve relaunch_from_run_id.
-            relaunch_from_run_id[repro_run.chunk_index] = str(run.id)
-            canceled_relaunch_links[repro_run.chunk_index] = repro_run
-            existing_by_chunk.pop(repro_run.chunk_index, None)
-            cancelled_chunk_indices.add(repro_run.chunk_index)
-            continue
+            restored = [c for c in unsettled if c.reproduction is None]
+            if restored:
+                # Settle any sibling cases still running/pending on the canceled run
+                # so only cases restored to reproduction=None relaunch.
+                non_restored_by_id = {
+                    str(c.id): c for c in unsettled if c.reproduction is not None
+                }
+                if non_restored_by_id:
+                    _settle_chunk(repro_run, non_restored_by_id, trials)
+                # Restored DRAFTED cases (e.g. after unreject_cases) relaunch with a
+                # fresh idempotency key instead of settling as failed or replaying
+                # the canceled run. Defer deleting the link until the chunk acquires
+                # a launch slot so deferred ticks preserve relaunch_from_run_id.
+                relaunch_from_run_id[repro_run.chunk_index] = str(run.id)
+                canceled_relaunch_links[repro_run.chunk_index] = repro_run
+                existing_by_chunk.pop(repro_run.chunk_index, None)
+                cancelled_chunk_indices.add(repro_run.chunk_index)
+                continue
         timed_out = now - repro_run.created_at > REPRODUCE_TIMEOUT
         evals_done = (
             run.test_execution_id is None
