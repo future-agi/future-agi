@@ -668,6 +668,20 @@ describe("a field list that failed to read", () => {
     expect(onCatalogRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("draws Retry as a button, not a line of text", () => {
+    panel({
+      properties: [],
+      designedPicker: true,
+      catalogError: true,
+      catalogErrorText: "Filter fields could not load. Try again.",
+      onCatalogRetry: vi.fn(),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Property" }));
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(retry).toHaveClass("MuiButton-outlined");
+    expect(retry.querySelector(".component-iconify")).not.toBeNull();
+  });
+
   it("says it is loading while Retry reads again, not 'No properties found'", () => {
     panel({
       properties: [],

@@ -168,12 +168,21 @@ def _ratio(part, whole) -> float | None:
 
 
 def ids_digest(unit_ids) -> str | None:
-    """A short name for a set of unit ids (None: every unit)."""
+    """A short name for a set of unit ids (None: every unit). A hub filter's
+    ids (``scope.UnitIds``, tens of thousands) name every copy a filtered
+    read keeps, a few dozen a page: the set keeps its name, with how many
+    ids it named, so they are sorted for it once."""
     if unit_ids is None:
         return None
-    return hashlib.sha1(
+    kept = getattr(unit_ids, "digest", None)
+    if isinstance(kept, tuple) and len(kept) == 2 and kept[0] == len(unit_ids):
+        return str(kept[1])
+    digest = hashlib.sha1(
         "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
     ).hexdigest()
+    if hasattr(type(unit_ids), "digest"):
+        unit_ids.digest = (len(unit_ids), digest)
+    return digest
 
 
 def data_stamp(read, version, topics: str) -> str:
@@ -1222,8 +1231,12 @@ def topic_rows(
     # draws the measure a day too (the topic page, the list's Over time view)
     # asks for it through ``_context["daily_measure"]`` and finds the series
     # in its context and each row's ``measure_daily``.
+    # A caller that shows neither the users nor the sparkline (All projects
+    # under a filter) asks for a lean read: both are left out (0 and []),
+    # each a pass over the filtered units fewer.
+    lean = bool((_context or {}).get("lean"))
     series_ids = unit_ids
-    if unit_ids is not None and filters:
+    if unit_ids is not None and filters and not lean:
         span = (end - timedelta(days=DAILY_DAYS), end)
         series_ids = _prev_unit_ids(project, config, filters, span)
     with_measure = bool((_context or {}).get("daily_measure"))
@@ -1236,6 +1249,7 @@ def topic_rows(
             unit_ids=unit_ids,
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
+            with_users=not lean,
             _stamp=stamp,
         )
 
@@ -1255,7 +1269,7 @@ def topic_rows(
         )
 
     def read_series() -> dict:
-        if not ids:
+        if not ids or lean:
             return {}
         return daily(
             project,

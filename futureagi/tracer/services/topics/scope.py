@@ -141,7 +141,17 @@ class ScopeUnavailable(ValueError):
     (``unavailable_response``) with this message."""
 
 
-class AllUnits(set):
+class UnitIds(set):
+    """The ids of the units filters keep (``matching_unit_ids``): a set like
+    any other, which also keeps the short name its reads key their copies
+    on (``analytics.ids_digest``) once named, with how many ids it named.
+    A broad filter's tens of thousands of ids are then sorted for it once,
+    not on every read, and the name goes with the set."""
+
+    digest: tuple[int, str] | None = None
+
+
+class AllUnits(UnitIds):
     """The ids of every unit in ``window``: what filters that keep them all
     (Status is one of OK, ERROR) match. A set like any other, so a caller
     may read it as one; a read over that window may skip narrowing to it
@@ -195,9 +205,13 @@ def _packed(ids: set[str]):
     else ``{"z": zlib of the newline-joined ids}`` (with ``"all"``, the
     window, for AllUnits); None when even that is over CACHE_MAX_BYTES."""
     ordered = sorted(ids)
+    text = "\n".join(ordered)
+    if isinstance(ids, UnitIds):
+        # Sorted and joined here anyway: the set's name, for its reads.
+        ids.digest = (len(ids), _digest_of(text))
     if len(ordered) <= CACHE_MAX_IDS and not isinstance(ids, AllUnits):
         return ordered
-    blob = zlib.compress("\n".join(ordered).encode("utf-8"), 1)
+    blob = zlib.compress(text.encode("utf-8"), 1)
     if len(blob) > CACHE_MAX_BYTES:
         return None
     packed: dict = {"z": blob}
@@ -210,25 +224,41 @@ def _unpacked(hit) -> set[str] | None:
     """The ids a cache entry holds (``_packed``), or None when it holds
     none it can read."""
     if isinstance(hit, list | tuple):
-        return set(hit)
+        return UnitIds(hit)
     if isinstance(hit, dict) and isinstance(hit.get("z"), bytes):
         try:
             text = zlib.decompress(hit["z"]).decode("utf-8")
-            ids = set(text.split("\n")) if text else set()
+            ids = UnitIds(text.split("\n")) if text else UnitIds()
             held = hit.get("all")
             if held:
                 start, end = (datetime.fromisoformat(value) for value in held)
-                return AllUnits(ids, (start, end))
+                ids = AllUnits(ids, (start, end))
         except (zlib.error, UnicodeDecodeError, TypeError, ValueError):
             return None
+        # The text is the sorted ids, one a line: what the digest names.
+        ids.digest = (len(ids), _digest_of(text))
         return ids
     return None
+
+
+def _digest_of(text: str) -> str:
+    """``analytics.ids_digest`` of the ids ``text`` holds sorted, one a line."""
+    return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+_CANONICAL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 
 
 def _canonical(unit: str, row_id: str) -> str:
     """A session id as the facts key it (a dashed lower-case UUID when it
     parses); any other id as it is."""
     if unit != "sessions":
+        return row_id
+    if type(row_id) is str and _CANONICAL_UUID.fullmatch(row_id):
+        # Already as uuid.UUID writes it back: a broad filter's 100,000 ids
+        # are not parsed one by one.
         return row_id
     try:
         return str(uuid.UUID(str(row_id)))
@@ -332,6 +362,22 @@ def _keeps_every_session(rows_service, project_id: str, window, matched: int) ->
     return 0 < total <= matched
 
 
+def _read_more_than(project_id: str, unit: str, window, matched: int) -> bool:
+    """Whether Topics read more of the window's units than ``matched``: the
+    filters then can't keep every session, and the grid's count of them all
+    (``_keeps_every_session``, a second ClickHouse read of the window) is
+    not needed. One count on the facts' window index. A count that can't
+    be read answers False (the check is read then)."""
+    try:
+        from tracer.services.topics import store
+
+        read = store.facts(project_id, unit=unit, window=window).count()
+    except Exception:  # noqa: BLE001 - only a shortcut is lost
+        logger.warning("topics_scope_read_count_unreadable", exc_info=True)
+        return False
+    return int(read) > matched
+
+
 def matching_unit_ids(
     project_id: str,
     unit: str,
@@ -397,11 +443,12 @@ def matching_unit_ids(
 
     if not limit and len(picked) > MAX_MATCHED:
         raise ScopeUnavailable(TOO_MANY)
-    ids = {_canonical(unit, row_id) for row_id, _ in picked if row_id}
+    ids = UnitIds(_canonical(unit, row_id) for row_id, _ in picked if row_id)
     if (
         not limit
         and unit == "sessions"
         and len(ids) > CACHE_MAX_IDS
+        and not _read_more_than(project_id, unit, (start, end), len(ids))
         and _keeps_every_session(rows_service, project_id, (start, end), len(ids))
     ):
         # The filters keep every session of the window: reads over it need
