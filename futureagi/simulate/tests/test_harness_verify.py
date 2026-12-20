@@ -824,7 +824,7 @@ class TestVerifyApi:
                 meta = {
                     "hosted_harness_receipt": {
                         "status": "passed" if passed_verdict else "failed",
-                        "sub_goals": [{"name": "ok", "passed": passed_verdict}],
+                        "sub_goals": [{"name": "ok", "held": passed_verdict}],
                     }
                 }
             return SimpleNamespace(
