@@ -783,7 +783,9 @@ def test_empty_call_mark_on_earliest_span_does_not_claim_trace(spans, monkeypatc
         at=START + timedelta(minutes=1),
     )
     spans(trace, call=owner, at=START + timedelta(minutes=2))
-    spans(trace, kind="llm", model="m-empty", cost=0.03, at=START + timedelta(minutes=3))
+    spans(
+        trace, kind="llm", model="m-empty", cost=0.03, at=START + timedelta(minutes=3)
+    )
     source = run_traces_v3.run_traces_source(None)
 
     usage = run_traces_v3.run_usage(SimpleNamespace())
