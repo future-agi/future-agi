@@ -141,6 +141,11 @@ class FilesystemStore:
         return 0
 
 
+# The minio client's smallest part size; a part_size of at least the object's length sends it in
+# one PUT.
+SINGLE_PUT_MIN_PART = 5 * 1024 * 1024
+
+
 class ObjectStore:
     """Private object storage. Object operations only: the bucket itself is provisioned and
     verified by `storage_provision` (bootstrap, the operations check, or an operator job), so Hub
@@ -186,7 +191,8 @@ class ObjectStore:
             )
             # S3 refuses a put with object lock parameters that carries no Content-MD5 or
             # x-amz-checksum-* header (the bundled VersityGW enforces it; MinIO did not). The
-            # minio client sends neither and would rename Content-MD5 to user metadata.
+            # minio client sends neither and would rename Content-MD5 to user metadata. The
+            # checksum is the whole object's, so the put stays one request (part_size below).
             metadata = {
                 "x-amz-checksum-sha256": base64.b64encode(
                     hashlib.sha256(data).digest()
@@ -200,6 +206,7 @@ class ObjectStore:
                 len(data),
                 metadata=metadata,
                 retention=retention,
+                part_size=max(len(data), SINGLE_PUT_MIN_PART) if metadata else 0,
             )
         except S3Error as exc:
             raise _storage_error(exc, self.bucket) from exc

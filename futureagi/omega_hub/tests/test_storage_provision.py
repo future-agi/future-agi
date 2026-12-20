@@ -76,11 +76,14 @@ class FakeS3:
         )
         self.buckets[bucket]["rules"] = list(config.rules)
 
-    def put_object(self, bucket, key, data, length, metadata=None, retention=None):
+    def put_object(
+        self, bucket, key, data, length, metadata=None, retention=None, part_size=0
+    ):
         if self.put_error is not None:
             raise self.put_error
         self.writes.append(("put_object", key, retention is not None))
         self.put_metadata = metadata
+        self.put_part_size = part_size
         return SimpleNamespace(version_id="v-new")
 
     def list_objects(self, bucket, prefix, recursive, include_version):
@@ -725,5 +728,10 @@ def test_a_locked_bundle_put_carries_a_checksum_header(s3, monkeypatch):
             hashlib.sha256(b"bundle").digest()
         ).decode()
     }
+    # One PUT, so the checksum covers the whole object, even above the client's part size.
+    big = b"b" * (storage.SINGLE_PUT_MIN_PART + 1)
+    store.put("bundles/big.tgz", io.BytesIO(big))
+    assert s3.put_part_size == len(big)
     store.put("raw/a.zip", io.BytesIO(b"raw"))
     assert s3.put_metadata is None
+    assert s3.put_part_size == 0
