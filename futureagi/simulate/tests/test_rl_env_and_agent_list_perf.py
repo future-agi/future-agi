@@ -86,11 +86,13 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         run_ended,
         scenario_counts,
         scenario_result,
+        stopped_skip_expression,
         trial_pass_from,
     )
 
     calls_qs = run_calls_queryset(execution).annotate(
         result_environment_error=_environment_error(),
+        result_stopped_skip=stopped_skip_expression(),
         result_scenario_ref=scenario_ref(),
     )
     if exclude_call_ids:
@@ -99,6 +101,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         calls_qs.values(
             "result_outcome",
             "result_environment_error",
+            "result_stopped_skip",
             "result_scenario_ref",
             "call_metadata",
         )
@@ -126,7 +129,11 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         ref = str(row["result_scenario_ref"])
         by_scenario.setdefault(ref, []).append(outcome)
         by_scenario_rollup.setdefault(ref, []).append(
-            rollup_trial_outcome(outcome, environment_error=is_env_error)
+            rollup_trial_outcome(
+                outcome,
+                environment_error=is_env_error,
+                stopped_skip=bool(row["result_stopped_skip"]),
+            )
         )
 
     passed = all_outcomes["passed"]
