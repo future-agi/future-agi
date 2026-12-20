@@ -126,6 +126,21 @@ export function originBack(origin) {
   return { label: text(origin.label, 200), href: origin.href };
 }
 
+/**
+ * A run's way back inside the hub: where it came from, else, for a run
+ * scoped to a topic that kept no origin (a seeded or older run), that
+ * topic's page, named for the topic. Null for Ask's own way back.
+ * `topicHref(lens, topicId)` builds the topic page's link.
+ */
+export function runBack(origin, topic, topicHref) {
+  const kept = originBack(origin);
+  if (kept) return kept;
+  const name = text(topic?.name, 200);
+  if (!name || !topic?.topic_id || !topic?.lens || !topicHref) return null;
+  const href = topicHref(topic.lens, String(topic.topic_id));
+  return inApp(href) ? { label: name, href } : null;
+}
+
 /** The answer that means something went wrong: "No" unless it says. */
 export const originProblem = (origin) => text(origin?.problem, 100) || "No";
 

@@ -313,8 +313,9 @@ function RunCard({
               item={item}
               counts={runItem.counts[item.configId]}
               hub={inHub}
-              // While it answers, the rows still to come stay grey.
-              rows={state === "live" ? rows : null}
+              // Until it finishes (answering, quiet or interrupted), the rows
+              // still to come stay grey.
+              rows={state ? rows : null}
             />
           </Box>
           <Typography

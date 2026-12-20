@@ -35,6 +35,7 @@ import { useOrgOverview } from "src/sections/topics/explore/live/customize/custo
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { ScopeChips } from "src/sections/topics/explore/TopicsScope";
 import RecentQuestions from "./RecentQuestions.jsx";
+import { pickOrder, pickTip } from "./pickCards";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 
 // /dashboard/insights/{topics,ask,reports}: a tab with no project yet. Each
@@ -294,16 +295,27 @@ function ProjectCards({ projects, tab, headlines, measuring = false }) {
             gap: 2,
           }}
         >
-          {projects.map((project) => (
-            <Box component="li" key={project.id} sx={{ display: "flex" }}>
-              <ProjectCard
-                project={project}
-                tab={tab}
-                workspaceId={currentWorkspaceId}
-                headline={headlines?.get(String(project.id))}
-                measuring={measuring}
-              />
-            </Box>
+          {pickOrder(projects, headlines).map((project) => (
+            <CustomTooltip
+              key={project.id}
+              show
+              describeChild
+              title={pickTip(project, tab)}
+              placement="top"
+              arrow
+              size="small"
+              type="black"
+            >
+              <Box component="li" sx={{ display: "flex" }}>
+                <ProjectCard
+                  project={project}
+                  tab={tab}
+                  workspaceId={currentWorkspaceId}
+                  headline={headlines?.get(String(project.id))}
+                  measuring={measuring}
+                />
+              </Box>
+            </CustomTooltip>
           ))}
         </Box>
         {tab === HUB_TABS.ASK && <RecentQuestions />}

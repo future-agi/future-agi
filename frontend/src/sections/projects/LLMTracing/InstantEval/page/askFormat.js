@@ -110,5 +110,20 @@ export function runTime(run, lead) {
   const idle = run.summary?.idle_s || 0;
   // A minute or so between answers is part of running, not a pause.
   const shown = idle >= 120 ? ` (idle ${formatElapsed(idle * 1000)})` : "";
-  return `${lead}${formatElapsed(active * 1000)}${shown}`;
+  const ms = run.activeMs ?? active * 1000;
+  return `${lead}${formatElapsed(ms)}${shown}`;
+}
+
+/**
+ * The time a run has answered, in ms, as its status line shows it: the
+ * server's active time (`activeS`, read at `readAt`), and while it is live,
+ * the time since that read too, so it ticks between reads, never below what
+ * was already shown (`floor`). Null before the server says.
+ */
+export function activeTime({ activeS, readAt, now, live, floor = 0 }) {
+  if (activeS == null) return null;
+  const server = activeS * 1000;
+  if (!live) return server;
+  const since = readAt ? Math.max(0, now - readAt) : 0;
+  return Math.max(server + since, floor);
 }

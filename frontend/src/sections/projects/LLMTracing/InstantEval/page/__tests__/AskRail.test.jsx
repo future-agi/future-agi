@@ -292,6 +292,40 @@ describe("the open run's card while it is answered", () => {
     expect(within(done).queryByTestId("rail-pending")).toBeNull();
   });
 
+  // A run quiet for a while, or interrupted, still has rows to come.
+  it("keeps the grey remainder on a quiet or interrupted run", () => {
+    history.runs = [
+      item({
+        taskId: "quiet-task",
+        status: "running",
+        unit: "sessions",
+        rows: 500,
+        answered: 400,
+        pending: 100,
+        lastActivityAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        counts: { q1: { Yes: 300, No: 100 } },
+      }),
+      item({
+        taskId: "stalled-task",
+        status: "stalled",
+        unit: "sessions",
+        rows: 50,
+        answered: 20,
+        pending: 30,
+        counts: { q1: { Yes: 15, No: 5 } },
+      }),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const quiet = screen.getByRole("img", {
+      name: "Answers: Yes 300 · No 100 · not answered yet 100",
+    });
+    expect(within(quiet).getByTestId("rail-pending")).toBeInTheDocument();
+    const stalled = screen.getByRole("img", {
+      name: "Answers: Yes 15 · No 5 · not answered yet 30",
+    });
+    expect(within(stalled).getByTestId("rail-pending")).toBeInTheDocument();
+  });
+
   it("keeps History's count for a run that isn't open", () => {
     history.runs = [
       item({

@@ -16,6 +16,7 @@ import {
   tabForUnit,
 } from "../askLinks";
 import {
+  activeTime,
   dayGroup,
   facetLine,
   formatElapsed,
@@ -923,6 +924,22 @@ describe("how long a run took", () => {
     ).toBe("running 41 min");
     // A summary without the split: the wall time since it started.
     expect(runTime({ elapsedMs: 21000, summary: {} }, " in ")).toBe(" in 21 s");
+  });
+
+  it("ticks between reads while it runs and never goes back", () => {
+    // 60 s answered at the last read, 45 s ago: 1 min 45 s, with seconds.
+    const live = { activeS: 60, readAt: 1_000_000, now: 1_045_000, live: true };
+    expect(activeTime(live)).toBe(105_000);
+    expect(
+      runTime({ activeMs: 105_000, summary: { active_s: 60 } }, "running "),
+    ).toBe("running 1 min 45 s");
+    // A read that says less than was already shown keeps what was shown.
+    expect(activeTime({ ...live, now: 1_000_000, floor: 105_000 })).toBe(
+      105_000,
+    );
+    // Not live: the server's own time, and nothing before it says.
+    expect(activeTime({ ...live, live: false })).toBe(60_000);
+    expect(activeTime({ ...live, activeS: undefined })).toBeNull();
   });
 });
 

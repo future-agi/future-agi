@@ -215,6 +215,7 @@ export default function AskRowsTable({
   total,
   runTotal,
   loading,
+  counting = false,
   waiting = false,
   paused = false,
   error,
@@ -231,8 +232,11 @@ export default function AskRowsTable({
   const isUser = unit === "users";
   const answerColumns = questions.slice(0, MAX_ANSWER_COLUMNS);
   const count = total ?? records.length;
-  const heading =
-    filterLabel && runTotal != null
+  // While a new selection's rows are read, the count on screen is the last
+  // selection's: say it is being counted instead.
+  const heading = counting
+    ? `Counting ${meta.plural}…`
+    : filterLabel && runTotal != null
       ? `${count.toLocaleString()} of ${runTotal.toLocaleString()} ${meta.plural}`
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
@@ -544,6 +548,8 @@ AskRowsTable.propTypes = {
   total: PropTypes.number,
   runTotal: PropTypes.number,
   loading: PropTypes.bool,
+  // A new selection's rows are being read: the count shown is not its own.
+  counting: PropTypes.bool,
   // The run hasn't finished: no rows yet means none read so far.
   waiting: PropTypes.bool,
   // With `waiting`: the run is paused or stalled, so nothing more is read
