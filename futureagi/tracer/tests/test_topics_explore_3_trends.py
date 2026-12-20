@@ -441,3 +441,47 @@ def test_live_counts_active_topics_folds_merges_and_narrows(observe_project):
     # Only this week's units are left, so there is no week to compare with.
     assert narrowed["items"][0]["kind"] == "steady"
     assert narrowed["state"] == "weak"
+
+
+def test_complete_days_leave_out_a_day_the_window_ends_inside():
+    assert trends.complete_days((END - timedelta(days=7), END))[-1] == date(
+        2026, 12, 8
+    )
+    days = trends.complete_days((END, END + timedelta(hours=5)))
+    assert len(days) == 14
+    assert (days[0], days[-1]) == (date(2026, 11, 25), date(2026, 12, 8))
+
+
+@pytest.mark.django_db
+def test_a_week_is_compared_on_whole_days_only(observe_project):
+    # The hub's window ends at 05:00 on Dec 9. Counting that part of a day
+    # as this week's seventh day made every steady topic read as fading.
+    from tracer.models.topics import Topic, TopicConfig
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    for back in range(1, 15):
+        for _ in range(20):
+            f = _fact(project, uuid.uuid4(), END - timedelta(days=back, hours=-12))
+            _assign(project, "want", f, refund)
+    # Today, before the window's end: left out with its day.
+    f = _fact(project, uuid.uuid4(), END + timedelta(hours=2))
+    _assign(project, "want", f, refund)
+
+    out = compute(
+        project,
+        lens="want",
+        window=(END - timedelta(days=7), END + timedelta(hours=5)),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )
+
+    (item,) = out["items"]
+    assert (item["last_week"], item["this_week"]) == (140, 140)
+    assert item["kind"] == "steady"
+    assert out["extra"]["days"][-1] == "2026-12-08"

@@ -110,6 +110,14 @@ export function useMapHandoffs({
         0,
       ),
     );
+  // A selection named as a topic is seeded with its dots' own units: as a
+  // split's parts, the message says so when the dots stand for more.
+  const seededFromDots = (points) => {
+    const n = points.length;
+    const held = standsFor(points);
+    if (n > MAX_EDIT_IDS || held <= n) return seeded(n);
+    return ` · seeded with ${formatCount(n)} of its about ${formatCount(held)} ${many}, one for each dot`;
+  };
   const ofAbout = (moved, points) => {
     const all = standsFor(points);
     return all > moved
@@ -329,7 +337,7 @@ export function useMapHandoffs({
       const id = result?.topic_ids?.[0];
       const added = { id, topic_id: id, name, lens: editLens };
       say(
-        `Added “${name}” to ${lensName} · sorting 30 days${seeded(points.length)}`,
+        `Added “${name}” to ${lensName} · sorting 30 days${seededFromDots(points)}`,
         "success",
         id && onOpenTopic
           ? (key) => (

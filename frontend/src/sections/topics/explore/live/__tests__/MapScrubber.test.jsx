@@ -59,6 +59,13 @@ describe("A release on the map's scrubber", () => {
 });
 
 describe("Dragging the week on the map's scrubber", () => {
+  // jsdom has no PointerEvent: a mouse event of the pointer's type carries
+  // the pointer's position.
+  const pointer = (node, type, clientX) =>
+    fireEvent(
+      node,
+      new MouseEvent(type, { bubbles: true, cancelable: true, clientX }),
+    );
   // A 1400px track: one day is 100px.
   const track = (start) => {
     const onWindow = vi.fn();
@@ -89,9 +96,9 @@ describe("Dragging the week on the map's scrubber", () => {
     // Pressed on day 6 (the middle of days 3 to 9), below the bracket, and
     // dragged two days right: the week starts on day 5, not where the
     // pointer ends.
-    fireEvent.pointerDown(slider, { clientX: 650, button: 0, pointerId: 1 });
-    fireEvent.pointerMove(slider, { clientX: 850, pointerId: 1 });
-    fireEvent.pointerUp(slider, { clientX: 850, pointerId: 1 });
+    pointer(slider, "pointerdown", 650);
+    pointer(slider, "pointermove", 850);
+    pointer(slider, "pointerup", 850);
     fireEvent.click(slider, { clientX: 850 });
     expect(onWindow).toHaveBeenCalledTimes(1);
     expect(onWindow).toHaveBeenCalledWith(5, 7);
@@ -99,9 +106,9 @@ describe("Dragging the week on the map's scrubber", () => {
 
   it("moves the last week back by the distance dragged", () => {
     const { slider, onWindow } = track(7);
-    fireEvent.pointerDown(slider, { clientX: 1050, button: 0, pointerId: 1 });
-    fireEvent.pointerMove(slider, { clientX: 850, pointerId: 1 });
-    fireEvent.pointerUp(slider, { clientX: 850, pointerId: 1 });
+    pointer(slider, "pointerdown", 1050);
+    pointer(slider, "pointermove", 850);
+    pointer(slider, "pointerup", 850);
     fireEvent.click(slider, { clientX: 850 });
     expect(onWindow).toHaveBeenCalledTimes(1);
     expect(onWindow).toHaveBeenCalledWith(5, 7);
@@ -109,16 +116,16 @@ describe("Dragging the week on the map's scrubber", () => {
 
   it("leaves the week where it is on a press without a drag", () => {
     const { slider, onWindow } = track(3);
-    fireEvent.pointerDown(slider, { clientX: 650, button: 0, pointerId: 1 });
-    fireEvent.pointerUp(slider, { clientX: 650, pointerId: 1 });
+    pointer(slider, "pointerdown", 650);
+    pointer(slider, "pointerup", 650);
     fireEvent.click(slider, { clientX: 650 });
     expect(onWindow).not.toHaveBeenCalled();
   });
 
   it("ends the week on a day clicked outside it", () => {
     const { slider, onWindow } = track(3);
-    fireEvent.pointerDown(slider, { clientX: 1250, button: 0, pointerId: 1 });
-    fireEvent.pointerUp(slider, { clientX: 1250, pointerId: 1 });
+    pointer(slider, "pointerdown", 1250);
+    pointer(slider, "pointerup", 1250);
     fireEvent.click(slider, { clientX: 1250 });
     // Day 12 clicked: the week is days 6 to 12.
     expect(onWindow).toHaveBeenCalledWith(6, 7);

@@ -38,8 +38,10 @@ Window = tuple[datetime, datetime]
 UNITS = ("sessions", "traces")
 DATE_COLUMNS = ("created_at", "start_time")
 # Matches of this many units or fewer are kept for a few minutes: one page
-# asks the same question of several Topics endpoints at once.
-CACHE_MAX_IDS = 20000
+# asks the same question of several Topics endpoints at once. As many as
+# the map's read asks for (its 14 days on the lead project match tens of
+# thousands, which took 18-36 s to read again on every map read).
+CACHE_MAX_IDS = 50000
 CACHE_SECONDS = 300
 NIL_UUID = "00000000-0000-0000-0000-000000000000"
 FILTERS_UNREADABLE = "filters_unreadable"

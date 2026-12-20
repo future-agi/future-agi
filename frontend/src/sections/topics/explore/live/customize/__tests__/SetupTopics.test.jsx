@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -26,7 +32,7 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
   useProjectEnvironments: () => h.environments,
 }));
 
-import SetupTopics from "../SetupTopics";
+import SetupTopics, { PREVIEW_PATIENCE_MS } from "../SetupTopics";
 import { setupFound, setupWeek } from "../setupModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
@@ -225,6 +231,74 @@ describe("Setting Topics up", () => {
       project_id: "p1",
       reading_mode: "basic",
     });
+  });
+
+  // The preview is optional: one still reading never holds Turn on back.
+  it("lets Turn on go ahead without a preview still reading after 30s", async () => {
+    vi.useFakeTimers();
+    try {
+      h.preview = { data: { status: "running" } };
+      setup();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(h.start).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Next: preview topics" }),
+      );
+      const next = screen.getByRole("button", { name: "Next: turn on" });
+      expect(next).toBeDisabled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PREVIEW_PATIENCE_MS);
+      });
+      expect(next).toBeEnabled();
+      expect(screen.getByText(/The preview is optional/)).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("picks Basic when the models already refused the preview", async () => {
+    h.preview = {
+      data: {
+        status: "failed",
+        error_code: "no_model",
+        error:
+          "The preview needs a model, and this deployment can't reach one.",
+      },
+    };
+    setup(true, { ...CONFIG, reading_mode: "model" });
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(screen.getByRole("radio", { name: "Basic" })).toBeChecked();
+  });
+
+  it("turns Topics on with Basic in one click when AI-assisted is refused", async () => {
+    h.enable.mockRejectedValueOnce(
+      new Error("Insights couldn't use Future AGI's managed models."),
+    );
+    setup(true, { ...CONFIG, reading_mode: "model" });
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Turn on with Basic" }),
+    );
+    await waitFor(() => expect(h.enable).toHaveBeenCalledTimes(2));
+    expect(h.save).toHaveBeenLastCalledWith({
+      project_id: "p1",
+      reading_mode: "basic",
+    });
+    expect(screen.getByRole("radio", { name: "Basic" })).toBeChecked();
   });
 
   it("says when the sample could not be read, with a retry, and still explains Topics", async () => {

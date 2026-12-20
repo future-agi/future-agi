@@ -146,6 +146,16 @@ def series_days(window) -> list[date]:
     return [last - timedelta(days=DAYS - 1 - i) for i in range(DAYS)]
 
 
+def complete_days(window) -> list[date]:
+    """The 14 UTC dates ending on the last date the window holds whole: a
+    window ending inside a day (the hub's reads end on the hour) leaves
+    that day out, so this week is never a part of a day short of last week
+    and every topic does not read as fading (F477)."""
+    end = cast(datetime, as_utc(window[1]))
+    last = end.date() - timedelta(days=1)
+    return [last - timedelta(days=DAYS - 1 - i) for i in range(DAYS)]
+
+
 def day_start(day: date) -> datetime:
     return datetime.combine(day, time.min, tzinfo=UTC)
 
@@ -566,7 +576,8 @@ def compute(
     source,
 ) -> dict:
     """E19 ``trends``. Ignores the measure and compare (SPEC-v6-views.md:158);
-    the window only fixes the end of the 14 days."""
+    the window only fixes the end of the 14 days: its complete days, so
+    this week and last week are both seven whole days."""
     rl = row_lens(lens)
     lens_label = lens_name(project, rl)
     if source == BRIDGE:
@@ -577,9 +588,8 @@ def compute(
 
     from tracer.services.topics import store
 
-    days = series_days(window)
-    # series_days has already read window[1] as a date or datetime.
-    end = cast(datetime, as_utc(window[1]))
+    days = complete_days(window)
+    end = day_start(days[-1] + timedelta(days=1))
     rows = (
         store.assignments(
             project,

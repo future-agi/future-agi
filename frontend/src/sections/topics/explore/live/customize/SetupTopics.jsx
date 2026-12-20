@@ -45,6 +45,11 @@ import { setupFound, setupWeek } from "./setupModel";
 // is read, a preview, then Turn on. Topics never turns on by itself.
 
 const SAMPLE = 500;
+// The preview is optional: past this long reading, Next: turn on goes on
+// without it.
+export const PREVIEW_PATIENCE_MS = 30000;
+const PREVIEW_SLOW =
+  "This is taking longer than usual. The preview is optional: you can turn Topics on without it.";
 const panelSx = { border: 1, borderColor: "divider", borderRadius: "8px" };
 // Why the last Turn on went back off (the config's paused_reason), as the
 // setup page says it.
@@ -311,6 +316,22 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // why in the server's words and offers no Retry.
   const noModel =
     !startError && data?.status === "failed" && data?.error_code === "no_model";
+  // The server has already said this install can't use the models: Basic
+  // is picked, so Turn on never meets that refusal first.
+  const refused = noModel || config.paused_reason === "no_model";
+  useEffect(() => {
+    if (refused) setMode("basic");
+  }, [refused]);
+  // A preview still reading after half a minute no longer holds up Turn on.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!reading) return undefined;
+    const timer = setTimeout(() => setSlow(true), PREVIEW_PATIENCE_MS);
+    return () => clearTimeout(timer);
+  }, [reading]);
+  // The reading the last failed Turn on asked for.
+  const [failedMode, setFailedMode] = useState(null);
   const week = setupWeek(data);
   const perWeek = data?.estimate?.credits_per_week;
   const month = data?.estimate?.credits_30_days;
@@ -355,17 +376,19 @@ export default function SetupTopics({ projectId, config, canWrite }) {
     }
     setStep(2);
   };
-  const turnOn = async () => {
-    if (busy || (needsConsent && !consent)) return;
+  const turnOn = async (readingMode = mode) => {
+    const consenting = readingMode === "model" && savedMode !== "model";
+    if (busy || (consenting && !consent)) return;
     setError("");
+    setFailedMode(null);
     try {
       // The reading shown (the project's own unless changed here) is
       // confirmed with the server before Topics turns on.
       const saved = await save.mutateAsync({
         project_id: projectId,
-        reading_mode: mode,
+        reading_mode: readingMode,
       });
-      if (saved?.reading_mode && saved.reading_mode !== mode)
+      if (saved?.reading_mode && saved.reading_mode !== readingMode)
         throw new Error("Reading mode was not confirmed. Refresh and retry.");
       await enable.mutateAsync({
         project_id: projectId,
@@ -380,7 +403,13 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       );
     } catch (err) {
       setError(errorMessage(err, "Could not turn on Topics. Try again."));
+      setFailedMode(readingMode);
     }
+  };
+  // AI-assisted was refused: one click turns Topics on with Basic.
+  const turnOnBasic = () => {
+    setMode("basic");
+    turnOn("basic");
   };
 
   if (step === 0)
@@ -588,6 +617,11 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 {`Reading a sample of ${SAMPLE} ${unit}…`}
               </Typography>
               <LinearProgress aria-label="Reading a sample" />
+              {slow && (
+                <Typography variant="s1" color="text.secondary">
+                  {PREVIEW_SLOW}
+                </Typography>
+              )}
             </Stack>
           )}
           {!reading && failed && (
@@ -646,7 +680,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             <Button
               variant="contained"
               color="primary"
-              disabled={reading}
+              disabled={reading && !slow}
               onClick={() => setStep(3)}
             >
               Next: turn on
@@ -721,14 +755,32 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               variant="contained"
               color="primary"
               disabled={busy || (needsConsent && !consent)}
-              onClick={turnOn}
+              onClick={() => turnOn()}
             >
               Turn on
             </Button>
           </Box>
         </Stack>
       </Step>
-      {error && <Alert severity="error">{error}</Alert>}
+      {error && (
+        <Alert
+          severity="error"
+          action={
+            failedMode === "model" ? (
+              <Button
+                color="inherit"
+                size="small"
+                disabled={busy}
+                onClick={turnOnBasic}
+              >
+                Turn on with Basic
+              </Button>
+            ) : undefined
+          }
+        >
+          {error}
+        </Alert>
+      )}
     </Stack>
   );
 }

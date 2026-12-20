@@ -344,8 +344,11 @@ function statusText(config, view) {
       ? `Sorting ${Math.min(100, Math.floor((100 * done) / scheduled))}%`
       : `Sorting · ${asNumber(done)} ${words.many}`;
   const resort = resortProgress(config);
-  if (resort != null) return `Sorting ${resort}%`;
   const count = countText(config, view);
+  // A grouping sorted again keeps its count (and "x of y" under filters)
+  // beside how far the sort has got (map.js:2286-2300).
+  if (resort != null)
+    return count ? `Sorting ${resort}% · ${count}` : `Sorting ${resort}%`;
   if (config.status === "paused_credits")
     return count ? `Paused · ${count}` : "Paused";
   return count ?? "Live";
