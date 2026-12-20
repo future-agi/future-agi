@@ -992,7 +992,8 @@ describe("A lens's measures", () => {
       },
       {
         id: "evals",
-        label: "Evals",
+        // The server's catalog word; the explainer's menu says "Evals".
+        label: "Your evals",
         items: [{ id: "eval:c1", label: "Eval · Tone" }],
       },
       {

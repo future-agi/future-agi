@@ -633,6 +633,32 @@ def test_the_change_a_release_shipped_lands_at_the_release():
     assert explanations.landed_at_release({}, [shipped]) == [shipped]
 
 
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+def test_a_version_shipped_by_the_release_is_compared_around_it(bucket):
+    """A release marked at 23:59 whose prompt version the spans first show
+    at 00:00, folded into one change: around that release the version is
+    the change at the split, so it is compared, by a topic's sessions and a
+    project's spans alike. Unfolded, the 00:00 version came after it."""
+    at = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+    ref = str(uuid.uuid4())
+    ramp = [{"t": at + timedelta(minutes=1), "share": 1.0}]
+    version = lanes.event(
+        "prompt", ref, at + timedelta(minutes=1), "Prompt v2.4", "x", ref, ramp=ramp
+    )
+    shipped = {
+        **version,
+        "release": {
+            "kind": "agent",
+            "id": "agent:Prompt v2.4:m1:20261212T2359",
+            "label": "Prompt v2.4",
+            "at": at.isoformat(),
+        },
+    }
+    for pick in (explanations.topic_candidates, explanations.candidates):
+        assert [event["id"] for event in pick([shipped], at, bucket)] == [version["id"]]
+    assert explanations.topic_candidates([version], at, bucket) == []
+
+
 @pytest.mark.parametrize("closed_after", [0, 2])
 def test_a_release_with_too_few_points_after_it_says_so(
     observe_project, monkeypatch, closed_after

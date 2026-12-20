@@ -1435,28 +1435,68 @@ def _markers(ctx) -> list[dict]:
         }
         for item in found or []
     ]
-    return releases + _expected_marks(ctx.project, window)
+    return releases + _expected_marks(ctx.project, window, ctx.measure_id)
 
 
 # At most this many changes marked as expected are drawn on one chart.
 EXPECTED_MARKS = 5
 
 
-def _expected_marks(project, window) -> list[dict]:
+def _explained_measure(asked) -> str | None:
+    """The topic measure id an explanation's request is about (``eval:<id>``
+    for an eval's own number), or None for any other number."""
+    metric = (asked or {}).get("metric") if isinstance(asked, dict) else None
+    if not isinstance(metric, dict) or not metric.get("id"):
+        return None
+    if metric.get("type") == "topic_measure":
+        return str(metric["id"])
+    if metric.get("type") == "eval_metric":
+        return f"eval:{metric['id']}".lower()
+    return None
+
+
+def _expected_marks(project, window, measure_id=None) -> list[dict]:
     """The project's changes marked as expected inside ``window``, newest
-    last, named as the explainer named the change."""
-    from tracer.models.why import EXPECTED, ChangeMarker
+    last, named as the explainer named the change. A mark made on an
+    explanation is drawn only on charts of the number that explanation is
+    about (a Tone eval's step on the Tone charts, not on Resolution rate's);
+    one with no explanation behind it on every chart."""
+    from tracer.models.why import EXPECTED, ChangeMarker, WhyExplanation
 
     start, end = window
-    rows = (
+    rows = list(
         ChangeMarker.no_workspace_objects.filter(
             project=project, kind=EXPECTED, at__gte=start, at__lt=end
         )
         .order_by("-at")
-        .values("id", "name", "at", "metadata")[:EXPECTED_MARKS]
+        .values("id", "name", "at", "metadata")[: EXPECTED_MARKS * 4]
     )
+    explained = {}
+    for row in rows:
+        metadata = row["metadata"] if isinstance(row["metadata"], dict) else {}
+        if metadata.get("explanation_id"):
+            explained[row["id"]] = str(metadata["explanation_id"])
+    measures = {}
+    if explained and measure_id:
+        # One read for every mark's explanation.
+        measures = {
+            str(found["id"]): _explained_measure(found["request"])
+            for found in WhyExplanation.no_workspace_objects.filter(
+                project=project, id__in=set(explained.values())
+            ).values("id", "request")
+        }
+    wanted = str(measure_id or "").lower()
+
+    def drawn(row) -> bool:
+        explanation_id = explained.get(row["id"])
+        if not explanation_id or not measure_id or explanation_id not in measures:
+            return True
+        about = measures[explanation_id]
+        return about is not None and about.lower() == wanted
+
+    rows = [row for row in rows if drawn(row)][:EXPECTED_MARKS]
     marks = []
-    for row in reversed(list(rows)):
+    for row in reversed(rows):
         metadata = row["metadata"] if isinstance(row["metadata"], dict) else {}
         name = str(metadata.get("display_name") or row["name"] or "")
         marks.append(

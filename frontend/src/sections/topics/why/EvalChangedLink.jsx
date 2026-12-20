@@ -8,17 +8,20 @@ import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { startExplanation } from "./whyApi";
-import { evalChangeRequest, evalChangeTip } from "./whyEntry";
-import { useWhyInTopics } from "./whyList";
+import { evalChangeRequest, evalChangeTip, savedEvalChange } from "./whyEntry";
+import { fetchExplanations, useWhyInTopics } from "./whyList";
 
 // "Why did the eval change?" beside Evals vs users' answer, when the eval
 // picked changed its definition inside the view's days (the server's
-// `eval_changed`, `{ label, at }`, from the why eval lane). It explains the
-// eval's own number over the same days, so the explainer finds the step and
-// names the version change. Only with explanations on, for those who can
-// start one.
+// `eval_changed`, `{ label, at }`, from the why eval lane). It opens the
+// saved explanation of the eval's change; without one, it explains the
+// eval's own number over the view's days and a week before the change, so
+// the explainer finds the step and names the version change. Only with
+// explanations on; starting one is for those who can start runs.
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
+// Said to someone who cannot start an explanation when none is saved.
+const NO_SAVED = "No explanation of this eval's change is saved yet.";
 
 export default function EvalChangedLink({ scope, evalId, changed }) {
   const navigate = useNavigate();
@@ -30,20 +33,31 @@ export default function EvalChangedLink({ scope, evalId, changed }) {
     evalId,
     start: scope?.start,
     end: scope?.end,
+    changedAt: changed?.at,
   });
-  if (!why.on || !canRun || !body || !isText(changed?.at)) return null;
+  if (!why.on || !body || !isText(changed?.at)) return null;
+  const go = (id) =>
+    navigate(paths.dashboard.insightsHub.why(body.project_id, id), {
+      state: { from: "topics" },
+    });
+  // The saved explanation of the eval's change opens; only without one is
+  // another started, over days that hold a week before the change.
   const start = async () => {
     if (busy) return;
     setBusy(true);
     try {
-      const started = await startExplanation(body);
-      if (started?.id) {
-        const page = paths.dashboard.insightsHub.why(
-          body.project_id,
-          started.id,
-        );
-        navigate(page, { state: { from: "topics" } });
+      const rows = await fetchExplanations(body.project_id);
+      const saved = savedEvalChange(rows, evalId);
+      if (saved) {
+        go(saved.id);
+        return;
       }
+      if (!canRun) {
+        enqueueSnackbar(NO_SAVED, { variant: "info" });
+        return;
+      }
+      const started = await startExplanation(body);
+      if (started?.id) go(started.id);
     } catch (err) {
       enqueueSnackbar(
         actionErrorMessage(err, {

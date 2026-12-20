@@ -14,12 +14,21 @@ export const ASK_STEP = Object.freeze({ minEach: 30, minGap: 0.08, minZ: 3 });
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
+// A timeline bin's time in ms, sent as ms or as an ISO string; NaN for
+// anything else. (Date.parse reads a number as text and gives NaN, so every
+// bin of a real run was dropped and no run ever got the link.)
+const binTime = (value) => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  return isText(value) ? Date.parse(value) : NaN;
+};
+
 // Each UTC day's answers to the question, and how many were `answer`.
 function dailyAnswers(timeline, configId, answer) {
   const days = new Map();
   const bins = Array.isArray(timeline?.bins) ? timeline.bins : [];
   bins.forEach((bin) => {
-    const t = Date.parse(bin?.t ?? "");
+    // The summary sends a bin's time in ms; an ISO string reads the same.
+    const t = binTime(bin?.t);
     const counts = bin?.counts?.[configId];
     if (!Number.isFinite(t) || !counts || typeof counts !== "object") return;
     let n = 0;

@@ -362,6 +362,9 @@ describe("The grid by prompt version and model", () => {
     expect(model).toHaveTextContent("anthropic/claude-haiku-5-5");
     // A line may break after the provider's "/", not inside a word.
     expect(model.querySelector("wbr")).not.toBeNull();
+    // The column holds the model's own name on one line, not
+    // "claude-haiku-" then "5-5".
+    expect(model).toHaveStyle({ minWidth: "16ch" });
   });
 
   // The prompt change's own groups split by model: v2.4 against the rest,

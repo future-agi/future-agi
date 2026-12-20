@@ -527,18 +527,18 @@ def test_two_changes_in_the_same_hour_cannot_be_separated():
 
 
 def test_changes_minutes_apart_across_an_hour_boundary_landed_together():
-    prompt = event("prompt", ONSET - 10 * HOUR - 2 * MINUTE, "coder-v16")
-    gateway = event("gateway", ONSET - 10 * HOUR + 3 * MINUTE, "Long runs")
+    prompt = event("prompt", ONSET - 2 * MINUTE, "coder-v16")
+    gateway = event("gateway", ONSET + 3 * MINUTE, "Long runs")
     result = explain.explain(change(), sources(), [prompt, gateway])
     assert result["confidence"] == explain.CANT_SEPARATE
     # Each session ran one prompt version, so two prompts can still be split.
-    other = event("prompt", ONSET - 10 * HOUR + 3 * MINUTE, "coder-v17")
+    other = event("prompt", ONSET + 3 * MINUTE, "coder-v17")
     result = explain.explain(change(), sources(), [prompt, other])
     assert result["confidence"] == explain.TIMING_ONLY
     # A change that was compared, even with no settled answer, did not land
     # together with an uncompared change minutes later.
-    checked = event("prompt", ONSET - 10 * HOUR, "coder-v18")
-    later = event("gateway", ONSET - 10 * HOUR + 5 * MINUTE, "Long runs v2")
+    checked = event("prompt", ONSET - 30 * MINUTE, "coder-v18")
+    later = event("gateway", ONSET - 25 * MINUTE, "Long runs v2")
     unsettled = {checked["id"]: compared(-35.0, p=0.03)}
     result = explain.explain(change(), sources(), [checked, later], unsettled)
     assert result["confidence"] == explain.TIMING_ONLY
@@ -550,8 +550,8 @@ def test_a_new_kind_of_request_next_to_an_uncompared_change_stays_timing_only():
     """A new kind of request is never compared, and sessions do not run with
     or without one, so one Topics found minutes from an uncompared prompt
     change does not make the two land together."""
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    cancel = event("traffic", ONSET - 10 * HOUR + 5 * MINUTE, "Cancel subscription")
+    prompt = event("prompt", ONSET - 30 * MINUTE, "coder-v16")
+    cancel = event("traffic", ONSET - 25 * MINUTE, "Cancel subscription")
     result = explain.explain(change(), sources(), [prompt, cancel])
     assert result["verdict"]["kind"] == explain.TIMING
     assert result["confidence"] == explain.TIMING_ONLY
@@ -562,8 +562,8 @@ def test_a_new_kind_of_request_next_to_an_uncompared_change_stays_timing_only():
 def test_a_release_next_to_an_uncompared_change_stays_timing_only():
     """Nothing compares releases yet, so one minutes from an uncompared
     prompt change does not make the two land together."""
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    release = event("agent", ONSET - 10 * HOUR + 5 * MINUTE, "Agent 1.9")
+    prompt = event("prompt", ONSET - 30 * MINUTE, "coder-v16")
+    release = event("agent", ONSET - 25 * MINUTE, "Agent 1.9")
     result = explain.explain(change(), sources(), [prompt, release])
     assert result["verdict"]["kind"] == explain.TIMING
     assert result["confidence"] == explain.TIMING_ONLY
@@ -574,8 +574,8 @@ def test_a_release_next_to_an_uncompared_change_stays_timing_only():
 def test_a_tool_change_next_to_an_uncompared_change_stays_timing_only():
     """Tool changes are never compared, so one minutes from an uncompared
     prompt change does not make the two land together."""
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    slower = event("tool", ONSET - 10 * HOUR + 5 * MINUTE, "Search v2")
+    prompt = event("prompt", ONSET - 30 * MINUTE, "coder-v16")
+    slower = event("tool", ONSET - 25 * MINUTE, "Search v2")
     result = explain.explain(change(), sources(), [prompt, slower])
     assert result["verdict"]["kind"] == explain.TIMING
     assert result["confidence"] == explain.TIMING_ONLY
@@ -584,8 +584,10 @@ def test_a_tool_change_next_to_an_uncompared_change_stays_timing_only():
 
 
 def test_every_run_of_changes_that_landed_together_is_marked():
-    model = event("model", ONSET - 50 * HOUR, "openai/gpt-5.1-mini")
-    docs = event("kb", ONSET - 50 * HOUR + 20 * MINUTE, "Docs index")
+    # Two runs, more than an hour apart, both at the break: the hour before
+    # the onset and the onset's own hour.
+    model = event("model", ONSET - HOUR, "openai/gpt-5.1-mini")
+    docs = event("kb", ONSET - HOUR + 2 * MINUTE, "Docs index")
     prompt = event("prompt", ONSET + 10 * MINUTE, "coder-v16")
     gateway = event("gateway", ONSET + 15 * MINUTE, "Long runs")
     result = explain.explain(change(), sources(), [prompt, gateway, model, docs])
@@ -615,12 +617,12 @@ def test_every_run_of_changes_that_landed_together_is_marked():
 
 
 def test_changes_that_landed_together_take_the_family_of_the_first():
-    prompt = event("prompt", ONSET - 10 * HOUR + 5 * MINUTE, "coder-v16")
-    tone = event("eval", ONSET - 10 * HOUR, "Tone v4")
+    prompt = event("prompt", ONSET - 25 * MINUTE, "coder-v16")
+    tone = event("eval", ONSET - 30 * MINUTE, "Tone v4")
     # At the same minute, the lane's place in the strip breaks the tie. (A
     # new kind of request never lands together with anything, so a
     # knowledge base change stands in for the later lane.)
-    docs = event("kb", ONSET - 10 * HOUR + 5 * MINUTE, "Docs index")
+    docs = event("kb", ONSET - 25 * MINUTE, "Docs index")
     for ordered, family in (
         ([tone, prompt], explain.MEASUREMENT),
         ([prompt, docs], explain.AGENT),
@@ -633,9 +635,67 @@ def test_changes_that_landed_together_take_the_family_of_the_first():
             assert joint["event_ids"] == [e["id"] for e in ordered]
 
 
+def test_changes_that_landed_together_before_the_break_fit_only_by_timing():
+    """Two uncompared changes minutes apart that landed hours before the
+    number moved, with it level in between, are not what moved it: they fit
+    by timing, as the design's 'Not sure yet' lists them, and nothing reads
+    them as landing together. The same pair in the day before a day-bucket
+    onset did reach the break."""
+    model = event("model", ONSET - 16 * HOUR, "gpt-5.1 for product answers")
+    prompt = event("prompt", ONSET - 16 * HOUR + 20 * MINUTE, "Product answers v3")
+    result = explain.explain(
+        change(delta=1495.0, before=3.0), sources(), [model, prompt]
+    )
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["confidence"] == explain.TIMING_ONLY
+    assert result["family"] is None and result["cause_event_id"] is None
+    found = states(result)
+    assert found["model"] == found["prompt"] == explain.NOT_TESTED
+    # The bucket before the onset's still counts: an hour before an hourly
+    # onset, or the day before a daily one.
+    near = [
+        event("model", ONSET - 50 * MINUTE, "gpt-5.1 for product answers"),
+        event("prompt", ONSET - 30 * MINUTE, "Product answers v3"),
+    ]
+    together = explain.explain(change(), sources(), near)
+    assert together["verdict"]["kind"] == explain.OVERLAP
+    daily = explain.explain(change(), sources(), [model, prompt], bucket="day")
+    assert daily["verdict"]["kind"] == explain.OVERLAP
+    assert daily["confidence"] == explain.CANT_SEPARATE
+
+
+def test_a_version_folded_with_its_release_fits_from_when_the_release_landed():
+    """Around a release marked at 23:59 whose prompt version the spans first
+    show at 00:00, the version is the change at the split, not one that came
+    after the number started to move."""
+    marked = ONSET - MINUTE
+    version = {
+        **event("prompt", ONSET, "Prompt v2.4"),
+        explain.FOLDED: {
+            "kind": "agent",
+            "id": "agent:v2.4",
+            "label": "Prompt v2.4",
+            "at": marked,
+        },
+    }
+    around = change()
+    around["onset"] = {**around["onset"], "t": marked}
+    result = explain.explain(
+        around, sources(), [version], {version["id"]: compared(-30.0)}
+    )
+    assert result["cause_event_id"] == version["id"]
+    assert states(result)["prompt"] == explain.CAUSE
+    assert explain.shipped_at(version) == marked
+    # Not folded with a release, the same version came after the onset's hour.
+    alone = event("prompt", ONSET, "Prompt v2.4")
+    result = explain.explain(around, sources(), [alone])
+    assert states(result)["prompt"] == explain.AFTER
+    assert explain.shipped_at(alone) == ONSET
+
+
 def test_changes_an_hour_apart_fit_only_by_timing():
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    gateway = event("gateway", ONSET - 9 * HOUR, "Long runs")
+    prompt = event("prompt", ONSET - HOUR, "coder-v16")
+    gateway = event("gateway", ONSET, "Long runs")
     result = explain.explain(change(), sources(), [prompt, gateway])
     found = states(result)
     assert found["prompt"] == found["gateway"] == explain.NOT_TESTED

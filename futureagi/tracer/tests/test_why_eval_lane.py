@@ -1102,9 +1102,11 @@ def test_an_eval_change_landed_with_another_change_is_still_the_verdict():
 
 
 def test_an_eval_change_is_the_verdict_over_other_changes_landed_together():
-    tone = eval_event(ONSET - 3 * HOUR)
-    prompt = lanes.event("prompt", "v2", ONSET - 3 * HOUR, "Prompt v2", "x")
-    model = lanes.event("model", "m", ONSET - 150 * MINUTE, "gpt-4o", "y")
+    # In the hour before the onset: changes landed together there reached
+    # the break, so with any other metric they cannot be separated.
+    tone = eval_event(ONSET - 50 * MINUTE)
+    prompt = lanes.event("prompt", "v2", ONSET - 50 * MINUTE, "Prompt v2", "x")
+    model = lanes.event("model", "m", ONSET - 20 * MINUTE, "gpt-4o", "y")
     found = [prompt, model, tone]
     other = explain.explain(change(), sources(), found, eval_config_id="")
     assert other["verdict"]["kind"] == explain.OVERLAP

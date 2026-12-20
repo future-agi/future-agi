@@ -1128,6 +1128,10 @@ export default function WhyListPage() {
   // The week's count until the two weeks' changes are read; then the
   // design's line, its count opening those changes.
   let line = countLine(weekCount, week);
+  // A number moved when the line says: one that moved in the days the line
+  // names is under Moved your numbers, as the line's "M moved" and the
+  // Reports pill count it; one that moved before them is saved history.
+  const movedSince = recent.range.start;
   const projectName = workspace?.project?.name;
   const open = () => setSaving(true);
   const dialog = (
@@ -1260,7 +1264,7 @@ export default function WhyListPage() {
     const saved = snapshots.byId.get(id) ?? row;
     return saved ? weeklyState(saved) : WEEKLY_ORIGIN;
   };
-  const groups = groupExplanations(query.data, week.start, snapshots.byId);
+  const groups = groupExplanations(query.data, movedSince, snapshots.byId);
   if (changes) {
     // How many numbers moved: the cards under "Moved your numbers", once
     // every snapshot is read (one not read may have read no number), as

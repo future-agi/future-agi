@@ -1,6 +1,6 @@
 """The signed-in Why entry points enforce a scoped, bounded contract."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -144,7 +144,11 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
 
     onset = {"t": (now - timedelta(days=2)).isoformat(), "delta": -31.0}
     moved = {"onset": onset, "segments": [{"mean": 92.0}, {"mean": 61.0}]}
-    earlier = {**moved, "onset": {**onset, "t": (now - timedelta(days=9)).isoformat()}}
+
+    def started(days_ago):
+        t = (now - timedelta(days=days_ago)).isoformat()
+        return {**moved, "onset": {**onset, "t": t}}
+
     saved("agent", moved)
     # The same drop explained again: one number, counted once.
     saved("agent", moved)
@@ -153,8 +157,8 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     saved("noise", {**moved, "is_noise": True})
     # A topic with no readings in its filters.
     saved(None, None)
-    # Moved before this week: saved history.
-    saved("agent", earlier)
+    # Moved before the two weeks the list's line names: saved history.
+    saved("agent", started(16))
     saved("agent", moved, status="failed")
     # A run around a release shipped at 23:59 and one that found the break
     # at the next midnight read the same drop: one number.
@@ -162,6 +166,14 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     for t in (day - timedelta(minutes=1), day):
         shipped = {**moved, "onset": {**onset, "t": t.isoformat()}}
         saved("agent", shipped, measure="latency_p95")
+    # Nine days ago is inside the line's two weeks: it moved a number, as
+    # the line and the list's Moved group count it.
+    saved("agent", started(9), measure="cost")
+    # One drop that one run found a day later than another is one move; the
+    # same number moving again three days before is another.
+    saved("agent", started(5), measure="span_count")
+    saved("agent", started(4), measure="span_count")
+    saved("agent", started(8), measure="span_count")
     window = {"start": (now - timedelta(days=14)).isoformat(), "end": now.isoformat()}
     response = editor.get(
         "/tracer/why/changes-summary/",
@@ -169,8 +181,38 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     )
     assert response.status_code == 200, response.content
     result = response.json()["result"]
-    assert result["moved"] == 3
-    assert result["tooltip"] == "0 changes detected · 3 moved your numbers"
+    assert result["moved"] == 6
+    assert result["tooltip"] == "0 changes detected · 6 moved your numbers"
+    # A window that starts later counts only the moves inside it.
+    week = {"start": (now - timedelta(days=7)).isoformat(), "end": now.isoformat()}
+    response = editor.get(
+        "/tracer/why/changes-summary/",
+        {"project_id": str(observe_project.pk), **week},
+    )
+    assert response.json()["result"]["moved"] == 4
+
+
+def test_runs_of_one_number_are_one_move_by_day_or_by_cause():
+    """As What changed this week shows one card a move: one number's runs a
+    day apart, or naming the same cause, are one move."""
+    from tracer.services.why import lookup
+
+    dec16 = datetime(2026, 12, 16, tzinfo=UTC)
+    dec13 = dec16 - timedelta(days=3)
+    v24 = "prompt:v24:20261213T0000"
+    next_day = [("a", dec13 + timedelta(days=1), None), ("a", dec13, None)]
+    assert lookup.count_moves(next_day) == 1
+    assert lookup.count_moves([("a", dec16, None), ("a", dec13, None)]) == 2
+    # A run that joins one move by its day and another by its cause makes
+    # them one: a "Not sure yet" at 23:59 and two runs naming Prompt v2.4.
+    joined = [
+        ("a", dec13 - timedelta(minutes=1), None),
+        ("a", dec16, v24),
+        ("a", dec13, v24),
+    ]
+    assert lookup.count_moves(joined) == 1
+    # Another number never joins.
+    assert lookup.count_moves([("a", dec16, v24), ("b", dec16, v24)]) == 2
 
 
 def test_a_number_opens_its_strongest_saved_answer_not_its_newest():

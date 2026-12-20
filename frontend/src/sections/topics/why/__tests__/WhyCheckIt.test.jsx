@@ -53,7 +53,12 @@ vi.mock("../whyApi", async (importOriginal) => ({
 import { enqueueSnackbar } from "src/components/snackbar";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
-import { checkItRequest, checkItText, eventById } from "../whyApi";
+import {
+  checkItRequest,
+  checkItText,
+  eventById,
+  isMarkedChange,
+} from "../whyApi";
 import ChipPopover from "../ChipPopover";
 import WhyPage from "../WhyPage";
 import {
@@ -237,6 +242,30 @@ describe("checkItRequest", () => {
     expect(checkItRequest(sample, event())).toBeNull();
     expect(checkItRequest(topic, { ...event(), kind: "kb" })).toBeNull();
     expect(checkItRequest({ ...topic, id: null }, event())).toBeNull();
+  });
+
+  it("runs nothing for a prompt or model someone marked by hand on a topic", () => {
+    const base = explanation();
+    const topic = {
+      ...base,
+      request: {
+        ...base.request,
+        metric: { type: "topic_measure", id: "resolution_rate" },
+      },
+    };
+    // The server answers 400 "cannot be compared on the same days" for one:
+    // no session records a marked change.
+    const marked = {
+      ...event(),
+      id: "model:marked-22f0bd59:20261215T1000",
+      origin: "from marked changes",
+    };
+    expect(isMarkedChange(marked)).toBe(true);
+    expect(checkItRequest(topic, marked)).toBeNull();
+    // A release marker is the agent lane's own, and is checked.
+    const release = { ...marked, kind: "agent", id: "agent:marked-1:x" };
+    expect(isMarkedChange(release)).toBe(false);
+    expect(checkItRequest(topic, release)).not.toBeNull();
   });
 
   it("runs nothing for a filtered scope or another lane", () => {

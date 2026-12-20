@@ -114,6 +114,16 @@ describe("Failure and recovery", () => {
     expect(screen.getByText("abcdef03")).toBeVisible();
     expect(screen.getByText(/Rechecked on later/)).toBeVisible();
   });
+  it("shows no return read from buckets that held no rows", () => {
+    const empty = { ...recovered, value: 0, n: 0 };
+    view([loss, step("recovery", incident, empty, b, c)], {
+      truth_status: "still_true",
+    });
+    expect(screen.queryByText("Recovery")).toBeNull();
+    expect(screen.queryByText(/returned after this snapshot/)).toBeNull();
+    expect(screen.queryByText("What changed at recovery")).toBeNull();
+    expect(screen.getByText("Regression")).toBeVisible();
+  });
   it("reports incomplete data rather than guessing a cause", () => {
     view([{ ...loss, changes: [], stable: [], quality: "too_large" }]);
     expect(screen.getByText(/Too many records/)).toBeVisible();

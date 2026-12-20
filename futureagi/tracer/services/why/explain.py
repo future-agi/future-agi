@@ -267,6 +267,19 @@ def _before(events: list[dict], at: datetime) -> str:
     return "just before" if early else "as"
 
 
+def shipped_at(event: dict) -> datetime:
+    """When a change reached the agent, for whether it fits by timing: a
+    prompt version or model folded with the release that shipped it
+    (``FOLDED``) shipped with that release when the release came first. A
+    release marked at 23:59 whose prompt version the spans first show at
+    00:00 is one change that landed at 23:59, so around that release it is
+    the change at the split, not one that came after."""
+    own: datetime = lanes.utc(event["at"])
+    folded = event.get(FOLDED)
+    shipped = _at(folded.get("at")) if isinstance(folded, dict) else None
+    return min(own, shipped) if shipped is not None else own
+
+
 def _landed(event: dict, at: datetime | None) -> datetime:
     """When the sentence says a change landed: a prompt version folded with
     the release that shipped it lands when the release did, the time its
@@ -399,14 +412,24 @@ def bounded(band: dict | None, unit: str) -> dict | None:
 
 
 def _tangled(
-    fits: list[dict], roles: dict, comparisons: dict, loose=NOT_GROUPED_KINDS
+    fits: list[dict],
+    roles: dict,
+    comparisons: dict,
+    loose=NOT_GROUPED_KINDS,
+    near: datetime | None = None,
 ) -> list[dict]:
     """Uncompared changes on two or more lanes, each less than an hour after
     the one before: no sessions ran with one and not the other. On one lane
     each session ran one version, so changes there can still be split. Every
     such run counts, not only the largest. Changes on the ``loose`` lanes
     (agent releases and tool changes) are left out: with no comparison of
-    their own they stay candidates by timing only."""
+    their own they stay candidates by timing only.
+
+    Only a run that reached the break counts: its last change landed at or
+    after ``near`` (the start of the bucket before the onset's), as two
+    changes in the hour cost rose do. A run that landed earlier, with the
+    number holding level in the buckets after it, is not what moved it: its
+    changes fit by timing only. With no ``near`` every run counts."""
     uncompared = [
         event
         for event in fits
@@ -418,6 +441,7 @@ def _tangled(
         event
         for run in _together(uncompared)
         if len({e["kind"] for e in run}) >= 2
+        and (near is None or lanes.utc(run[-1]["at"]) >= near)
         for event in run
     ]
 
@@ -428,6 +452,7 @@ def _decide(
     delta: float,
     loose=NOT_GROUPED_KINDS,
     compared: bool = True,
+    near: datetime | None = None,
 ) -> tuple[str, str | None, dict[str, str], dict[str, float]]:
     """``(kind, cause id, roles, parts)`` from the changes that fit by
     timing. Roles map event ids to lane states; parts map each change whose
@@ -435,7 +460,8 @@ def _decide(
     change whose part is zero holds none of the metric and is ruled out.
     Changes on the ``loose`` lanes never count as landed together. Without
     ``compared`` no same-days comparison was read, so changes that landed
-    together fit by timing only: they are not read as one change."""
+    together fit by timing only: they are not read as one change. Changes
+    that landed together before ``near`` fit by timing only (``_tangled``)."""
     roles: dict[str, str] = {}
     parts: dict[str, float] = {}
     # In time, then lane, order, so parts that tie go to the first of them
@@ -467,7 +493,7 @@ def _decide(
         if cause:
             roles[cause] = CAUSE
         return (CAUSE if cause else PARTIAL), cause, roles, parts
-    tangled = _tangled(fits, roles, comparisons, loose) if compared else []
+    tangled = _tangled(fits, roles, comparisons, loose, near) if compared else []
     if tangled:
         roles.update({event["id"]: PARTLY for event in tangled})
         return OVERLAP, None, roles, parts
@@ -1163,7 +1189,7 @@ def explain(
     users: dict | None = None
     if at is not None:
         early, late = at - FIT_BEFORE, bucket_end(at, bucket)
-        fits = [e for e in events if early <= lanes.utc(e["at"]) < late]
+        fits = [e for e in events if early <= shipped_at(e) < late]
         if noise:
             # Nothing moved: a compared change is not it, the rest fit only
             # by timing, and nothing came after.
@@ -1173,18 +1199,19 @@ def explain(
             loose = NOT_GROUPED_KINDS
             if eval_config_id is not None:
                 loose = NOT_GROUPED_KINDS | {EVAL}
+            # Changes landed together are what moved the number only when
+            # they reached the break: in the onset's bucket or the one before.
+            near = bucket_end(at, bucket) - 2 * STEP[bucket]
             kind, cause, roles, parts = _decide(
-                fits, comparisons, delta, loose, compared
+                fits, comparisons, delta, loose, compared, near
             )
-            later = sorted(
-                (e for e in events if lanes.utc(e["at"]) >= late), key=_order
-            )
+            later = sorted((e for e in events if shipped_at(e) >= late), key=_order)
             for event in events:
                 if event["id"] in roles:
                     continue
                 if _read(comparisons.get(event["id"]), delta) == NOT_IT:
                     roles[event["id"]] = NOT_IT
-                elif lanes.utc(event["at"]) >= late:
+                elif shipped_at(event) >= late:
                     roles[event["id"]] = AFTER
             # The metric's own eval changed and nothing measured explains the
             # change: until old sessions are re-scored that is the verdict.

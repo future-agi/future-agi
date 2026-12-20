@@ -58,6 +58,30 @@ const RELEASE = "release";
 // The kind a change in `lane` is recorded as.
 const kindOf = (lane) => (lane === AGENT ? RELEASE : lane);
 
+// The values a change in each lane keeps, `[key, label, placeholder]`: a
+// release the versions on either side of it, and the two lanes whose
+// marker is the only record of what changed there what the change's row
+// shows (the server reads them as its detail): a gateway's rule and the
+// share of runs it routes, a knowledge base's document and how often
+// replies found it before and after.
+const LANE_FIELDS = {
+  [AGENT]: [
+    ["previous", "Previous version (optional)", ""],
+    ["current", "New version (optional)", ""],
+  ],
+  gateway: [
+    ["rule", "Rule (optional)", "e.g. Runs over 8k tokens → larger model"],
+    ["routed_share", "Routes (optional)", "e.g. 46%"],
+  ],
+  kb: [
+    ["doc", "Document (optional)", "e.g. refund-policy.md"],
+    ["found_before", "Found before (optional)", "e.g. 62%"],
+    ["found_after", "Found after (optional)", "e.g. 18%"],
+  ],
+};
+// A rule or a document runs longer than a version.
+const FIELD_MAX = { rule: 300, doc: 300 };
+
 // A change type in the picker: its lane's icon, then its name.
 function KindOption({ icon, title }) {
   return (
@@ -153,14 +177,16 @@ function MarkForm({
   const [when, setWhen] = useState(() => localInputValue(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const isAgent = lane === AGENT;
+  const fields = LANE_FIELDS[lane] ?? [];
   const trimmed = name.trim();
   const at = isoOf(when);
   const ready =
     canEdit && !busy && Boolean(projectId) && Boolean(trimmed) && Boolean(at);
-  const versionField = (key, label) => (
+  const detailField = ([key, label, placeholder]) => (
     <TextField
+      key={key}
       label={label}
+      placeholder={placeholder || undefined}
       size="small"
       fullWidth
       disabled={!canEdit || busy}
@@ -168,7 +194,7 @@ function MarkForm({
       onChange={(event) =>
         setDetails({ ...details, [key]: event.target.value })
       }
-      inputProps={{ maxLength: 120 }}
+      inputProps={{ maxLength: FIELD_MAX[key] ?? 120 }}
     />
   );
 
@@ -178,14 +204,12 @@ function MarkForm({
     setBusy(true);
     setError("");
     try {
-      // Only a release carries the versions it moved between.
-      const metadata = isAgent
-        ? Object.fromEntries(
-            Object.entries(details)
-              .map(([k, v]) => [k, v.trim()])
-              .filter(([, v]) => v),
-          )
-        : {};
+      // Only the values the chosen lane keeps, each filled one.
+      const metadata = Object.fromEntries(
+        fields
+          .map(([key]) => [key, (details[key] || "").trim()])
+          .filter(([, value]) => value),
+      );
       const kind = kindOf(lane);
       const marker = await recordMarker({
         projectId,
@@ -298,10 +322,12 @@ function MarkForm({
             </MenuItem>
           ))}
         </TextField>
-        {isAgent && (
-          <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
-            {versionField("previous", "Previous version (optional)")}
-            {versionField("current", "New version (optional)")}
+        {fields.length > 0 && (
+          <Stack
+            direction={{ xs: "column", sm: lane === AGENT ? "row" : "column" }}
+            gap={1}
+          >
+            {fields.map(detailField)}
           </Stack>
         )}
         {error && (

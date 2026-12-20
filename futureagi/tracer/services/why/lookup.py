@@ -72,8 +72,13 @@ MIN_RATE_EFFECT = 0.02
 ONSET_SLACK = timedelta(days=1)
 MAX_EVENTS_LISTED = 50
 # What changed this week lists, under "Moved your numbers", the numbers that
-# moved in the last week; "M moved your numbers" counts those cards.
-MOVED_SINCE = timedelta(days=7)
+# moved in the days its line names (the last two weeks, as All changes
+# reads them); "M moved your numbers" counts those cards. Without a window
+# the count reads this far back.
+MOVED_SINCE = timedelta(days=14)
+# Runs of one number whose onsets are this many days apart, or fewer, read
+# the same move: one found the drop at Dec 13, another at Dec 14.
+SAME_MOVE_DAYS = 1
 CAUSE_WORDS = 6
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
@@ -922,35 +927,62 @@ def _names_cause(row: dict) -> bool:
 NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
 
 
-def _number_key(row: dict, at: datetime) -> str:
+def _number_key(row: dict) -> str:
     """Which number a run explained, as What changed this week shows one
-    card a number: its measure, its scope (filters included) and the UTC
-    midnight nearest where it started to move, so a run around a release
-    shipped at 23:59 and one that found the break at the next midnight read
-    the same drop."""
+    card a number: its measure and its scope (filters included). Runs of
+    one number are one move when their onsets are close (``_move_day``,
+    SAME_MOVE_DAYS)."""
     metric = row.get("request__metric")
     metric = metric if isinstance(metric, dict) else {}
-    nearest = (at.astimezone(UTC) + timedelta(hours=12)).date()
     return json.dumps(
-        [
-            [metric.get(key) for key in NUMBER_FIELDS],
-            row.get("request__scope"),
-            nearest.isoformat(),
-        ],
+        [[metric.get(key) for key in NUMBER_FIELDS], row.get("request__scope")],
         sort_keys=True,
         default=str,
     )
 
 
-def moved_numbers(project, now: datetime) -> int:
-    """How many numbers moved this week, as What changed this week's
+def _move_day(at: datetime) -> date:
+    """The UTC midnight nearest where a number started to move, so a run
+    around a release shipped at 23:59 and one that found the break at the
+    next midnight read the same day."""
+    return (at.astimezone(UTC) + timedelta(hours=12)).date()
+
+
+def count_moves(found: list[tuple[str, datetime, str | None]]) -> int:
+    """How many moves ``(number key, onset, cause event id)`` runs hold, as
+    What changed this week shows one card a move: one number's runs whose
+    onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
+    that name the same change as the cause, are one move, so one drop found
+    at Dec 13 by one run and at Dec 14 by another counts once. A run that
+    joins two moves (one by its day, one by its cause) makes them one."""
+    moves: dict[str, list[tuple[set[date], set[str]]]] = {}
+    for key, at, cause in found:
+        day = _move_day(at)
+        held = moves.get(key, [])
+        joined = [
+            move
+            for move in held
+            if (cause and cause in move[1])
+            or any(abs((day - other).days) <= SAME_MOVE_DAYS for other in move[0])
+        ]
+        days, causes = {day}, {cause} if cause else set()
+        for move_days, move_causes in joined:
+            days |= move_days
+            causes |= move_causes
+        moves[key] = [move for move in held if move not in joined] + [(days, causes)]
+    return sum(len(held) for held in moves.values())
+
+
+def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
+    """How many numbers moved in the window, as What changed this week's
     "Moved your numbers" counts its cards: the project's completed
-    explanations of a change that started in the last MOVED_SINCE (the
-    onset the snapshot found, else the end of the days it read), that is
-    not normal ups and downs and that read a number moving (a change with
-    a size and a level before it), each number once however many runs
-    explained it (``_number_key``). One read of those few fields."""
-    since = now - MOVED_SINCE
+    explanations of a change that started at or after ``since`` (the
+    window's start; MOVED_SINCE before ``now`` without one), by the onset
+    the snapshot found, else the end of the days it read, that is not
+    normal ups and downs and that read a number moving (a change with a
+    size and a level before it), each number's move once however many runs
+    explained it (``count_moves``). One read of those few fields."""
+    since = since if since is not None else now - MOVED_SINCE
     fields = (
         "result__family",
         "result__change",
@@ -967,7 +999,7 @@ def moved_numbers(project, now: datetime) -> int:
         .order_by("-created_at")
         .values(*fields)[:SAVED_LIMIT]
     )
-    numbers: set[str] = set()
+    found: list[tuple[str, datetime, str | None]] = []
     for row in rows:
         change = row.get("result__change")
         if row.get("result__family") == explain.NOISE:
@@ -978,8 +1010,9 @@ def moved_numbers(project, now: datetime) -> int:
         onset = change.get("onset") if moved else None
         at = _utc((onset or {}).get("t")) or _utc(row.get("request__window__end"))
         if at is not None and at >= since:
-            numbers.add(_number_key(row, at))
-    return len(numbers)
+            cause = row.get("result__cause_event_id")
+            found.append((_number_key(row), at, str(cause) if cause else None))
+    return count_moves(found)
 
 
 def changes_summary(
@@ -1025,7 +1058,8 @@ def changes_summary(
     moved = kept.get("moved") or {}
     changes = len(listed)
     # Read apart from the cached events, so a run that just finished counts.
-    moved_count = moved_numbers(project, now)
+    # The numbers that moved in the same days as the changes counted.
+    moved_count = moved_numbers(project, now, since=start)
     seen = _utc(seen_at)
     fresh = changes
     if seen is not None:

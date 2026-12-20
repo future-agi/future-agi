@@ -254,6 +254,26 @@ describe("What the re-score found", () => {
     expect(exampleTurns({})).toEqual([]);
   });
 
+  it("reads the note from the cells, never saying a column holds that falls", () => {
+    const grid = (before, after) => ({
+      columns: ["Tone v3", "Tone v4"],
+      rows: [{ cells: before }, { cells: after }],
+    });
+    // The demo's re-score: Tone v4 also falls 84% → 77% down the rows.
+    expect(gridNote(grid([92, 84], [91, 77]))).toBe(
+      "The score moves mostly along the columns, and some down the rows.",
+    );
+    expect(gridNote(grid([92, 80], [91, 80]))).toBe(
+      "The score moves along the columns, not down the rows.",
+    );
+    expect(gridNote(grid([92, 91], [70, 70]))).toBe(
+      "The score moves down the rows, not along the columns.",
+    );
+    expect(gridNote(grid([92, 85], [70, 60]))).toBe(
+      "The score moves mostly down the rows, and some along the columns.",
+    );
+  });
+
   it("shows the progress while it runs, then the sentence and the grid", () => {
     const running = rescoreModel({
       ...measured(),

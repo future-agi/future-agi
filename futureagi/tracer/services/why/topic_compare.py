@@ -392,6 +392,9 @@ NOT_SPLIT = frozenset(
 OWN_KEYS = {
     PROMPT: frozenset({"prompt_version", "llm.prompt_template.version"}),
     MODEL: frozenset({"model", "provider", "gen_ai.request.model"}),
+    # A release is a value of the service version its sessions ran: a split
+    # by it would only draw the release again, as a mix of old and new.
+    AGENT: frozenset({"service_version", "service.version"}),
 }
 ATTRIBUTE_PREFIX = "attr:"
 NO_SEGMENTS = "no_segments"

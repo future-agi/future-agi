@@ -143,6 +143,15 @@ describe("Which requests", () => {
     expect(screen.queryByTestId("why-cause-story")).toBeNull();
   });
 
+  it("marks the new kind of request among the shares", () => {
+    const shares = [{ ...SHARES[1], isNew: true }, SHARES[0]];
+    wrap(<RequestShares rows={shares} />);
+    const rows = screen.getAllByTestId("why-request-share");
+    expect(rows[0]).toHaveTextContent("Cancel subscription0% → 6%");
+    expect(rows[0]).toHaveAttribute("data-new", "true");
+    expect(rows[1]).not.toHaveAttribute("data-new");
+  });
+
   it("draws nothing with no shares", () => {
     wrap(<RequestShares rows={[]} />);
     expect(screen.queryByTestId("why-request-shares")).toBeNull();

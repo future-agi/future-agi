@@ -144,13 +144,16 @@ def _steps(rows: list[dict], delta: float, digits: int) -> dict:
 
 
 def _shares(rows: list[dict], n0: int, n1: int) -> list[dict]:
-    """Each topic's share of the sessions before and after, in percent, the
-    largest first; topics past MAX_SHARES and Other are one row."""
+    """Each topic's share of the sessions before and after, in percent: the
+    new kinds of request first (one is the cause, "Cancel subscription 0% →
+    6%", so it is never folded into Other), then the largest; topics past
+    MAX_SHARES and Other are one row."""
     ranked = sorted(
         (row for row in rows if row["topic_id"] is not None),
         key=lambda row: (-max(row["n0"] / n0, row["n1"] / n1), row["label"]),
     )
-    shown = ranked[:MAX_SHARES]
+    new = [row for row in ranked if row["new"]][:MAX_SHARES]
+    shown = new + [row for row in ranked if not row["new"]][: MAX_SHARES - len(new)]
     found = [
         {
             "topic_id": row["topic_id"],

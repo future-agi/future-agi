@@ -2142,10 +2142,70 @@ export function promptDiffLines(diff) {
       .filter((row) => isRow(row) && typeof row.text === "string")
       .map((row) => ({ op: row.op, text: row.text }));
   }
-  const shown = lines
-    .filter((line) => DIFF_OPS[line.op])
-    .map((line) => ({ op: DIFF_OPS[line.op], text: line.text }));
+  const shown = bySentences(
+    lines
+      .filter((line) => DIFF_OPS[line.op])
+      .map((line) => ({ op: DIFF_OPS[line.op], text: line.text })),
+  );
   return shown.some((line) => line.op !== "same") ? shown : [];
+}
+
+// Where one sentence ends and the next starts, inside a line.
+const SENTENCE_GAP = /(?<=[.!?])\s+/;
+
+// A removed paragraph and the added one that replaced it, as sentences: the
+// sentences both keep at either end plain, only those that changed removed
+// and added. Null when either is one sentence, or they share none.
+function sentenceDiff(removed, added) {
+  const old = removed.trim().split(SENTENCE_GAP);
+  const now = added.trim().split(SENTENCE_GAP);
+  if (old.length < 2 || now.length < 2) return null;
+  let head = 0;
+  while (head < old.length && head < now.length && old[head] === now[head]) {
+    head += 1;
+  }
+  let tail = 0;
+  while (
+    tail < old.length - head &&
+    tail < now.length - head &&
+    old[old.length - 1 - tail] === now[now.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const gone = old.slice(head, old.length - tail);
+  const came = now.slice(head, now.length - tail);
+  if (head + tail === 0 || (!gone.length && !came.length)) return null;
+  const as = (op) => (text) => ({ op, text });
+  return [
+    ...old.slice(0, head).map(as("same")),
+    ...gone.map(as("del")),
+    ...came.map(as("add")),
+    ...old.slice(old.length - tail).map(as("same")),
+  ];
+}
+
+// A diff whose change is one long paragraph out and one in (a prompt saved
+// as one line) is read by sentence, so the reader sees the sentences that
+// changed instead of finding them by eye in two whole paragraphs.
+function bySentences(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    const lone =
+      line.op === "del" &&
+      next?.op === "add" &&
+      lines[i - 1]?.op !== "del" &&
+      lines[i + 2]?.op !== "add";
+    const split = lone ? sentenceDiff(line.text, next.text) : null;
+    if (split) {
+      out.push(...split);
+      i += 1;
+    } else {
+      out.push(line);
+    }
+  }
+  return out;
 }
 
 const textOf = (value) => (isText(value) ? value.trim() : "");
@@ -3280,6 +3340,8 @@ export const OWN_ATTRIBUTES = {
     "gen_ai.response.model",
     "llm.request.model",
   ],
+  // A release is a value of the service version its sessions ran.
+  agent: ["service_version", "service.version"],
 };
 
 const WHERE_ROWS = 4;
@@ -3291,6 +3353,29 @@ const SPLIT_REASONS = {
   no_segments: "No values to split by in these windows",
 };
 
+// Words a key names that are written in capitals: "ide" reads "IDE".
+const ACRONYMS = new Set(["ide", "api", "llm", "url", "sdk", "ui"]);
+
+/**
+ * The segment key in plain words, as a list of splits names it: "plan
+ * tier" for plan_tier, "shop coupon code" for shop.coupon_code, "IDE" for
+ * ide; "service" for the service split; an attribute that cannot be written
+ * plainly as segmentWord quotes it.
+ */
+export function segmentName(key) {
+  const word = segmentWord(key);
+  if (!word || word.startsWith("Attribute ")) return word;
+  return word
+    .replace(/[_.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .map((part) =>
+      ACRONYMS.has(part.toLowerCase()) ? part.toUpperCase() : part,
+    )
+    .join(" ");
+}
+
 /**
  * The segment key's values in words, for "Even across …": "services", an
  * attribute's own name in words and made plural ("channels", "plan tiers",
@@ -3298,11 +3383,10 @@ const SPLIT_REASONS = {
  */
 export function segmentPlural(key) {
   if (key === SERVICE_NAME) return "services";
-  const word = segmentWord(key);
-  if (!word || word.startsWith("Attribute ")) return "values";
-  // An attribute's key in words: "plan_tier" reads "plan tier".
-  const words = word.replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!words) return "values";
+  const words = segmentName(key);
+  if (!words || words.startsWith("Attribute ")) return "values";
+  // "IDEs", never "ides".
+  if (ACRONYMS.has(words.split(" ").at(-1).toLowerCase())) return `${words}s`;
   if (/s$/i.test(words)) return words;
   if (/[^aeiou]y$/i.test(words)) return `${words.slice(0, -1)}ies`;
   if (/(x|z|ch|sh)$/i.test(words)) return `${words}es`;
@@ -3383,9 +3467,12 @@ export function whereModel(result, saved = result?.decompose) {
         }
       : null;
   }
-  const digits = Number.isInteger(split.digits)
+  const own = Number.isInteger(split.digits)
     ? split.digits
     : partDigits(delta, unit);
+  // Money keeps at least the cents the title writes it with ("$0.061
+  // ↑$0.011"): a split rounded for a rate would write a $0.011 rise as $0.
+  const digits = unit === "USD" ? Math.max(own, partDigits(delta, unit)) : own;
   const even = typeof split.even === "boolean" ? split.even : null;
   const rows = segments.slice(0, WHERE_ROWS).map((row, i) => {
     const before = isNumber(row.r0) ? row.r0 : null;
@@ -3423,11 +3510,11 @@ export function whereModel(result, saved = result?.decompose) {
   const points = sameChange
     ? wholePoints(headline.before, headline.after, unit)
     : null;
-  const own = isNumber(split.delta_display) ? split.delta_display : delta;
+  const shown = isNumber(split.delta_display) ? split.delta_display : delta;
   const overall =
     points !== null
       ? formatPart(points, unit, 0)
-      : formatPart(own, unit, digits);
+      : formatPart(unit === "USD" ? delta : shown, unit, digits);
   const worst = rows.find((row) => row.worst);
   let answer = `${overall} overall`;
   if (worst) {
@@ -3453,7 +3540,7 @@ export function whereModel(result, saved = result?.decompose) {
     // Which they are, in words, as the opened list names them.
     evenSplits: scored
       .filter((item) => item.even === true)
-      .map((item) => segmentWord(item.key) || item.key),
+      .map((item) => segmentName(item.key) || item.key),
     options: [key, ...scored.map((item) => item.key)].filter(
       (option) => option === key || isRow(splits[option]),
     ),
@@ -4621,6 +4708,9 @@ const isTopicMeasure = (item, report) =>
   !item.id.startsWith(TOPIC_ATTRIBUTE_PREFIX) &&
   (!report || TOPIC_REPORT_MEASURES.includes(item.id));
 
+// The catalog's group of evals, as the explainer's menu heads it.
+const EVALS_GROUP = { id: "evals", label: "Evals" };
+
 /**
  * A lens's measure catalog (`{ default, groups: [{ id, label, items }] }`)
  * as the measures one of its topics can be explained on, in the catalog's
@@ -4631,8 +4721,15 @@ const isTopicMeasure = (item, report) =>
 export function topicMeasureOptions(catalog, { report = false } = {}) {
   const options = [];
   listOf(catalog?.groups).forEach((group) => {
-    const groupLabel = isText(group?.label) ? group.label : "";
     const groupId = isText(group?.id) ? group.id : "";
+    // The explainer's menu heads its evals "Evals", as the design's does;
+    // the catalog's "Your evals" is the Topics measure menu's word.
+    const groupLabel =
+      groupId === EVALS_GROUP.id
+        ? EVALS_GROUP.label
+        : isText(group?.label)
+          ? group.label
+          : "";
     listOf(group?.items).forEach((item) => {
       if (!isTopicMeasure(item, report)) return;
       options.push({
@@ -5472,6 +5569,21 @@ const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
 // API contract lists it.
 const TOPIC_CHECK_PATH = "/tracer/why/check/";
 
+// A prompt or model change someone marked by hand, saved as
+// "model:marked-<id>:<when>". A release marker is the agent lane's own.
+const MARKED_ID = /^[a-z_]+:marked-/;
+
+/**
+ * Whether a change is one someone marked by hand rather than one the traces
+ * record (a release marker excepted): no session names it, so it cannot be
+ * compared on the same days.
+ */
+export function isMarkedChange(event) {
+  return (
+    event?.kind !== "agent" && isText(event?.id) && MARKED_ID.test(event.id)
+  );
+}
+
 /**
  * The body of the request that runs the same-days check for one change the
  * run did not settle ("Check it"). On a topic's measure, the body of POST
@@ -5493,6 +5605,9 @@ export function checkItRequest(explanation, event) {
     if (metric.run_id || !TOPIC_CHECK_LANES.includes(event?.kind)) {
       return null;
     }
+    // The sessions record no marked prompt or model, so the server answers
+    // that it cannot compare one: the button says so instead.
+    if (isMarkedChange(event)) return null;
     return isText(event?.id)
       ? { explanation_id: String(id), event_id: event.id }
       : null;

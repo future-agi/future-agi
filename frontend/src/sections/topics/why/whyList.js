@@ -287,8 +287,10 @@ export function readMove(snapshot) {
  *   list holds explanations, not changes, so nothing is put there: the
  *   page fills it from the change events.
  * Rows without an id are left out. "Moved your numbers" holds one card a
- * number (numberKey): runs of the same measure, scope and onset day show
- * once, the one saved to the project's changes if any, else the newest.
+ * move (numberKey): runs of the same measure and scope whose onsets are a
+ * day apart or less, or that name the same cause, show once, the one saved
+ * to the project's changes if any, else one that named a cause, else the
+ * newest.
  * The line's "M moved your numbers" is the size of that group, as the
  * server's changes summary counts it for the pill.
  */
@@ -310,16 +312,52 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (snapshot && !readMove(snapshot)) {
       groups[GROUP.UNFINISHED].push(row);
     } else {
-      moved.push({ row, key: numberKey(row, snapshot) });
+      const cause = snapshot?.result?.cause_event_id;
+      moved.push({
+        row,
+        key: numberKey(row, snapshot),
+        day: moveDay(at),
+        cause: isText(cause) ? cause : null,
+        rank: (row.saved_at ? 2 : 0) + (isText(cause) || row.family ? 1 : 0),
+      });
     }
   });
-  // One card a number: the saved run, else the first (newest) one.
-  const kept = new Map();
-  moved.forEach(({ row, key }) => {
-    const held = kept.get(key);
-    if (!held || (!held.saved_at && row.saved_at)) kept.set(key, row);
+  // One card a move: runs of one number whose onsets are a day apart or
+  // less, or that name the same change as the cause, read the same move.
+  // The card shows the saved run, else one that named a cause (a newer
+  // "Not sure yet" does not hide it), else the first (newest) one.
+  const cards = new Map();
+  moved.forEach(({ row, key, day, cause, rank }, index) => {
+    const held = cards.get(key) ?? [];
+    const near = (one) =>
+      (cause !== null && one.causes.has(cause)) ||
+      (day !== null &&
+        [...one.days].some((other) => Math.abs(day - other) <= SAME_MOVE));
+    // A run can join two cards (one by its day, one by its cause): they
+    // are one move.
+    const joined = held.filter(near);
+    const card = {
+      row,
+      rank,
+      index,
+      days: new Set(day === null ? [] : [day]),
+      causes: new Set(cause === null ? [] : [cause]),
+    };
+    joined.forEach((one) => {
+      one.days.forEach((other) => card.days.add(other));
+      one.causes.forEach((other) => card.causes.add(other));
+      const better =
+        one.rank > card.rank ||
+        (one.rank === card.rank && one.index < card.index);
+      if (better) {
+        Object.assign(card, { row: one.row, rank: one.rank, index: one.index });
+      }
+    });
+    cards.set(key, [...held.filter((one) => !joined.includes(one)), card]);
   });
-  const shown = new Set(kept.values());
+  const shown = new Set(
+    [...cards.values()].flatMap((held) => held.map((card) => card.row)),
+  );
   groups[GROUP.MOVED] = moved
     .map(({ row }) => row)
     .filter((row) => shown.has(row));
@@ -330,26 +368,36 @@ export function groupExplanations(rows, since = null, snapshots = null) {
 // topic and lens (and a saved report's run).
 const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Runs of one number whose onsets are this many days apart, or fewer, read
+// the same move (one found the drop at Dec 13, another at Dec 14), as the
+// server's changes summary counts them.
+const SAME_MOVE = 1;
+
+/**
+ * The day, as a whole number of days since 1970, of the UTC midnight
+ * nearest a move's time: a run around a release shipped at 23:59 and one
+ * that found the break at the next midnight read the same day. Null with
+ * no time.
+ */
+function moveDay(at) {
+  return at === null ? null : Math.round(at / DAY_MS);
+}
 
 /**
  * Which number a completed run explained, so runs of the same one share a
- * card: its measure, its scope and filters (from its snapshot's request,
- * once read), and the UTC midnight nearest where its number started to
- * move (a run around a release shipped at 23:59 and one that found the
- * break at the next midnight read the same drop). A run with no time known
- * is its own number.
+ * card when their moves are close (groupExplanations): its measure and
+ * its scope and filters (from its snapshot's request, once read). A run
+ * with no time known is its own number.
  */
 export function numberKey(row, snapshot = null) {
   const at = movedAt(row, snapshot);
   if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
   const metric = snapshot?.request?.metric ?? row?.metric ?? {};
   const request = snapshot?.request ?? {};
-  const midnight = Math.round(at / DAY_MS) * DAY_MS;
   return JSON.stringify([
     METRIC_KEYS.map((key) => metric?.[key] ?? null),
     request.scope ?? null,
     request.topic_filters ?? null,
-    new Date(midnight).toISOString().slice(0, 10),
   ]);
 }
 

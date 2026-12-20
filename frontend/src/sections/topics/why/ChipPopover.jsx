@@ -39,6 +39,7 @@ import {
   gridIsWhole,
   gridMeasure,
   interactionGridOf,
+  isMarkedChange,
   laneLabelFor,
   lowerIsWorse,
   originText,
@@ -480,6 +481,8 @@ BalanceNote.propTypes = {
 };
 
 const CHECK_IT_TIP = "A same-day check from here is not available yet.";
+const CHECK_MARKED_TIP =
+  "A change marked by hand is not in the traces, so it can't be compared on the same days.";
 const checkItRunTip = (noun) =>
   `Compares ${noun} with this change and without it on the same days.`;
 
@@ -504,7 +507,10 @@ function CheckIt({ explanation, event, noun = "traces" }) {
     return (
       <Box>
         {/* Focusable, so the reason shows from the keyboard too. */}
-        <Tooltip title={CHECK_IT_TIP} arrow>
+        <Tooltip
+          title={isMarkedChange(event) ? CHECK_MARKED_TIP : CHECK_IT_TIP}
+          arrow
+        >
           <span tabIndex={0} data-testid="why-check-it">
             <Button size="small" variant="outlined" disabled>
               Check it

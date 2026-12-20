@@ -54,10 +54,10 @@ describe("ChangeTemplate", () => {
       "href",
       paths.dashboard.insightsHub.whyList("p1"),
     );
-    // What it opens, in its tooltip.
+    // What it opens, in its tooltip, as the design's template row says it.
     expect(row).toHaveAttribute(
       "title",
-      "What changed this week: each number that moved, what led to it and how sure we are",
+      "Each number that moved this week and what led to it",
     );
     // The template rows' text style, not a size of its own.
     const text = screen.getByText("Why did a number change?");

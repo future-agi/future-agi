@@ -394,6 +394,30 @@ describe("behaviourOf", () => {
     expect(model.reason).toBeNull();
   });
 
+  it("leaves out rows of which none moved by a small effect", () => {
+    // Spans 2.242 → 2.238 a run, tokens 250.4 → 250.2: structural counts
+    // that did not move say nothing the agent does differently.
+    const flat = ROWS.map((row) => ({ ...row, change: 0.01 }));
+    const withPath = behaviourOf({
+      behaviour: behaviour({ summary: { rows: flat } }),
+    });
+    expect(withPath.rows).toEqual([]);
+    expect(withPath.path).not.toBeNull();
+    expect(withPath.reason).toBeNull();
+    // With the pairs alone left, the section draws just them.
+    const pairsOnly = behaviourOf({
+      behaviour: behaviour({
+        summary: { rows: flat, path: null, flips: FLIPS },
+      }),
+    });
+    expect(pairsOnly).toBeNull();
+    // With nothing else, it says nothing moved clearly.
+    const none = behaviourOf({
+      behaviour: behaviour({ summary: { rows: flat, path: null } }),
+    });
+    expect(none.reason).toBe("Nothing the runs do moved clearly");
+  });
+
   it("names the sides plainly when the snapshot does not", () => {
     const model = behaviourOf({
       behaviour: behaviour({ summary: { a: null, b: { label: "" } } }),

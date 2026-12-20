@@ -60,6 +60,17 @@ describe("a step in an Ask answer's share", () => {
     });
   });
 
+  it("reads bins timed in ms, as the run's summary sends them", () => {
+    // GET /tracer/instant-eval/summary/ times each bin in ms, not ISO text.
+    const sent = timeline();
+    const inMs = {
+      ...sent,
+      bins: sent.bins.map((bin) => ({ ...bin, t: Date.parse(bin.t) })),
+    };
+    expect(askStep(inMs, CONFIG, "No")).toEqual(askStep(sent, CONFIG, "No"));
+    expect(askStep(inMs, CONFIG, "No").at).toBe(Date.UTC(2026, 10, 27));
+  });
+
   it("names a fall as one", () => {
     const step = askStep(timeline(0.0), CONFIG, "No");
     expect(step.up).toBe(false);

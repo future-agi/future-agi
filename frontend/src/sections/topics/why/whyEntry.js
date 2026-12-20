@@ -194,6 +194,8 @@ export function connectPage(lane, projectId) {
 
 // The longest window an explanation reads, as the server takes it.
 const MAX_EXPLAIN_MS = 42 * 24 * 3600 * 1000;
+// The days before an eval's change its explanation reads, at least.
+const EVAL_BEFORE_MS = 7 * 24 * 3600 * 1000;
 
 /**
  * The body that explains an eval's own number over a view's days (its last
@@ -201,12 +203,25 @@ const MAX_EXPLAIN_MS = 42 * 24 * 3600 * 1000;
  * without an eval or a window. The eval is named by its id alone, as the
  * Measure menu asks for one: the server names it.
  */
-export function evalChangeRequest({ projectId, evalId, start, end }) {
+export function evalChangeRequest({
+  projectId,
+  evalId,
+  start,
+  end,
+  changedAt = null,
+}) {
   if (![projectId, evalId, start, end].every(isText)) return null;
   const to = Date.parse(end);
-  const from = Date.parse(start);
+  let from = Date.parse(start);
   if (!Number.isFinite(to) || !Number.isFinite(from) || to <= from) {
     return null;
+  }
+  // The days before the eval's change are what its step is read against:
+  // a week of them at least, so a change two days into the view is not
+  // read as inside the normal range.
+  const changed = isText(changedAt) ? Date.parse(changedAt) : NaN;
+  if (Number.isFinite(changed) && changed < to) {
+    from = Math.min(from, changed - EVAL_BEFORE_MS);
   }
   return {
     project_id: projectId,
@@ -215,6 +230,33 @@ export function evalChangeRequest({ projectId, evalId, start, end }) {
     end: new Date(to).toISOString(),
     bucket: "day",
   };
+}
+
+// The headline of an explanation that found the eval itself changed.
+const EVAL_CHANGED = "Eval changed";
+
+/**
+ * The saved explanation of an eval's change, for "Why did the eval
+ * change?" to open instead of starting another: of a project's
+ * explanations (newest first), the newest finished one of this eval's own
+ * number that found the eval changed ("Eval changed: Tone v4"). One that
+ * read the same eval as inside its normal range does not answer the link.
+ * Null with none.
+ */
+export function savedEvalChange(rows, evalId) {
+  const id = evalId === null || evalId === undefined ? "" : String(evalId);
+  if (!Array.isArray(rows) || !isText(id)) return null;
+  return (
+    rows.find(
+      (row) =>
+        row?.status === "completed" &&
+        isText(row?.id) &&
+        row?.metric?.type === "eval_metric" &&
+        String(row.metric.id) === id &&
+        isText(row.headline) &&
+        row.headline.startsWith(EVAL_CHANGED),
+    ) ?? null
+  );
 }
 
 // The longest side a comparison around a release reads, as the server

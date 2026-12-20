@@ -31,6 +31,7 @@ import {
   roundLikeHeadline,
   ruledOutRows,
   scopeText,
+  segmentName,
   segmentPlural,
   segmentWord,
   sourceTip,
@@ -1148,6 +1149,38 @@ describe("promptDiffLines", () => {
     ]);
   });
 
+  it("reads a paragraph out and one in by sentence", () => {
+    // A prompt saved as one line: only the sentence that changed is marked.
+    const lines = [
+      {
+        op: "-",
+        text: "You are the support assistant. Be brief. Only confirm a refund after the refund tool returns issued.",
+      },
+      {
+        op: "+",
+        text: "You are the support assistant. Be brief. Confirm the refund once the refund tool replies.",
+      },
+    ];
+    expect(promptDiffLines(lines)).toEqual([
+      { op: "same", text: "You are the support assistant." },
+      { op: "same", text: "Be brief." },
+      {
+        op: "del",
+        text: "Only confirm a refund after the refund tool returns issued.",
+      },
+      { op: "add", text: "Confirm the refund once the refund tool replies." },
+    ]);
+    // Paragraphs that share no sentence stay whole.
+    const apart = [
+      { op: "-", text: "One. Two." },
+      { op: "+", text: "Three. Four." },
+    ];
+    expect(promptDiffLines(apart)).toEqual([
+      { op: "del", text: "One. Two." },
+      { op: "add", text: "Three. Four." },
+    ]);
+  });
+
   it.each([
     ["null", null],
     ["nothing added or removed", [{ op: " ", text: "same" }]],
@@ -1516,6 +1549,42 @@ describe("whereModel", () => {
     expect(score.answer).toBe("checkout −37 · overall −31.4");
   });
 
+  it("writes money to the cents the title writes, not to whole dollars", () => {
+    // Cost per session $0.049 → $0.061, a +$0.011 rise the split rounded
+    // for a rate (one decimal), which wrote "$0 overall" and "$0" rows.
+    const row = (key, r0, r1) => ({
+      key,
+      kind: "value",
+      n0: 400,
+      n1: 420,
+      r0,
+      r1,
+      change: r1 - r0,
+      range: 0.002,
+    });
+    const where = whereModel(
+      resultWith({
+        decompose: serviceSplit(
+          {
+            unit: "USD",
+            before: 0.0491,
+            after: 0.0605,
+            delta: 0.0114,
+            delta_display: 0,
+            digits: 1,
+            even: true,
+            worst: null,
+            segments: [row("US", 0.049, 0.061), row("DE", 0.05, 0.061)],
+          },
+          { segment_key: "attr:country" },
+        ),
+      }),
+    );
+    expect(where.title).toBe("Where it rose");
+    expect(where.answer).toMatch(/· \+\$0\.011 overall$/);
+    expect(where.rows.map((r) => r.changeText)).toEqual(["+$0.012", "+$0.011"]);
+  });
+
   it("says an even split is even, and marks no row", () => {
     const where = whereModel(
       resultWith({ decompose: serviceSplit({ even: true, worst: null }) }),
@@ -1547,6 +1616,25 @@ describe("whereModel", () => {
       cause_event_id: MODEL_EVENT,
     });
     expect(whereModel(modelByModel)).toBeNull();
+  });
+
+  it("leaves out a split by a release's own service version", () => {
+    const release = {
+      id: "agent:Concierge 3.2:r1:20261124T2200",
+      kind: "agent",
+      label: "Concierge 3.2",
+      at: "2026-11-24T22:00:00+00:00",
+    };
+    const byVersion = serviceSplit({}, { segment_key: "attr:service_version" });
+    const releaseLeads = resultWith({
+      decompose: byVersion,
+      events: [...(resultWith({}).events ?? []), release],
+      cause_event_id: release.id,
+    });
+    // Old and new release sessions read as a mix: the split says nothing.
+    expect(whereModel(releaseLeads)).toBeNull();
+    // With a prompt leading, the split by service version stays.
+    expect(whereModel(resultWith({ decompose: byVersion }))).not.toBeNull();
   });
 
   const unsplit = (reason) => ({
@@ -1662,6 +1750,29 @@ describe("whereModel", () => {
     expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
     expect(picked.answer).toBe("Even across plans · −31 overall");
     expect(keptWhereModel(result, "attr:language")).toBeNull();
+  });
+
+  it("names the even splits and their values in plain words", () => {
+    // Raw keys read "plan_tier", "shop.coupon_code" and "Even across ides".
+    expect(segmentName("attr:plan_tier")).toBe("plan tier");
+    expect(segmentName("attr:shop.coupon_code")).toBe("shop coupon code");
+    expect(segmentName("attr:ide")).toBe("IDE");
+    expect(segmentPlural("attr:ide")).toBe("IDEs");
+    expect(segmentPlural("attr:plan_tier")).toBe("plan tiers");
+    expect(segmentName("service_name")).toBe("service");
+    const base = serviceSplit({}, { segment_key: "attr:channel" });
+    const decompose = {
+      ...base,
+      scored: [
+        { key: "attr:channel", score: 40, even: false },
+        { key: "attr:plan_tier", score: 2, even: true },
+        { key: "attr:repo_language", score: 1, even: true },
+      ],
+    };
+    expect(whereModel(resultWith({ decompose })).evenSplits).toEqual([
+      "plan tier",
+      "repo language",
+    ]);
   });
 });
 

@@ -253,10 +253,44 @@ def attribute(
     cached: list[dict] | None = cache.get(key)
     if cached is not None:
         return cached
-    population = _Population(project, lens, (start, end))
-    items = _evaluate(population, str(topic_id), found, measure_id)
+    if _eval_changed(project, measure_id, start, end):
+        items = _unattributed(found)
+    else:
+        population = _Population(project, lens, (start, end))
+        items = _evaluate(population, str(topic_id), found, measure_id)
     cache.set(key, items, ATTRIBUTION_TTL_S)
     return items
+
+
+EVAL_PREFIX = "eval:"
+
+
+def _eval_changed(project, measure_id: str, start: datetime, end: datetime) -> bool:
+    """Whether an eval measure's own eval changed its definition inside the
+    window (the why eval lane). Its units on either side of a release are
+    then scored by two rulers, so the rule would blame the release for the
+    eval's own step (Tone v4 marked on Prompt v2.4's sessions): such a
+    window names no release. Any other measure, or a read that fails, says
+    no."""
+    text = str(measure_id or "")
+    if not text.startswith(EVAL_PREFIX):
+        return False
+    eval_id = text[len(EVAL_PREFIX) :].lower()
+    try:
+        found = why_events.collect(project, start, end, kinds={"eval"})
+    except Exception:  # noqa: BLE001 - attribution then reads as before
+        logger.info("topics_release_eval_change_unread", project_id=str(project.id))
+        return False
+    return any(
+        isinstance(event, dict)
+        and str((event.get("diff") or {}).get("config_id") or "").lower() == eval_id
+        for event in (found or {}).get("events") or []
+    )
+
+
+def _unattributed(found: list[dict]) -> list[dict]:
+    """The releases, none attributed."""
+    return [{**marker, "attributed": False, "rule": None} for marker in found]
 
 
 def warm_bases(project, lens: str, *, window) -> None:
@@ -312,12 +346,20 @@ def attribute_many(
         return {topic_id: [] for topic_id in ids}
     start, end = _bounds(window)
     population: _Population | None = None
+    eval_changed: bool | None = None
     out: dict[str, list[dict]] = {}
     for topic_id in ids:
         key = _attribution_key(project, lens, topic_id, measure_id, start, end, found)
         cached = cache.get(key)
         if cached is not None:
             out[topic_id] = cached
+            continue
+        if eval_changed is None:
+            eval_changed = _eval_changed(project, measure_id, start, end)
+        if eval_changed:
+            items = _unattributed(found)
+            cache.set(key, items, ATTRIBUTION_TTL_S)
+            out[topic_id] = items
             continue
         if population is None:
             population = _Population(project, lens, (start, end))
