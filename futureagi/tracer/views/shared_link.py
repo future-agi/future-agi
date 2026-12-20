@@ -427,14 +427,14 @@ def resolve_shared_link(request, token):
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
-    return Response(
-        {
-            "resource_type": link.resource_type,
-            "resource_id": link.resource_id,
-            "access_type": link.access_type,
-            "data": resource_data,
-        }
-    )
+    payload = {
+        "resource_type": link.resource_type,
+        "access_type": link.access_type,
+        "data": resource_data,
+    }
+    if link.resource_type != ResourceType.DASHBOARD.value:
+        payload["resource_id"] = link.resource_id
+    return Response(payload)
 
 
 @swagger_auto_schema(
@@ -1401,7 +1401,6 @@ def _serialize_shared_dashboard_widget(widget):
         DASHBOARD_TIME_RANGE_PRESETS,
     )
     return {
-        "id": str(widget.id),
         "name": widget.name,
         "description": widget.description,
         "width": widget.width,

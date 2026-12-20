@@ -13,22 +13,8 @@ from integrations.services.credentials import CredentialManager
 
 OAUTH_AUTH_TYPES = frozenset({"oauth", "oauth2", "oauth_pkce", "oidc"})
 
-_CODEX_PROVIDERS = frozenset({"codex", "openai-codex", "chatgpt", "openai-oidc"})
-_REMOVED_CODEX_SHARING_POLICY_KEY = "allow_shared_codex_subscriptions"
-
-
-def is_codex_provider(*providers):
-    return any(str(p or "").strip().lower() in _CODEX_PROVIDERS for p in providers)
-
-
-def is_codex_account(provider="", oauth_provider="", auth_type="oauth"):
-    prov = str(provider or "").strip().lower()
-    oauth_prov = str(oauth_provider or "").strip().lower()
-    if prov in _CODEX_PROVIDERS or oauth_prov in _CODEX_PROVIDERS:
-        return True
-    at = str(auth_type or "").strip().lower()
-    return prov == "openai" and oauth_prov == "" and (not at or at in OAUTH_AUTH_TYPES)
-
+# Django-owned policy flag: never forwarded to the gateway.
+CODEX_SHARING_POLICY_KEY = "allow_shared_codex_subscriptions"
 
 logger = structlog.get_logger(__name__)
 
@@ -139,9 +125,7 @@ def persist_account_record(
         "provider": str(provider or ""),
         "label": str(label or ""),
         "auth_type": str(auth_type or "oauth"),
-        "scope": "personal"
-        if is_codex_account(provider, oauth_provider, auth_type)
-        else str(scope or "personal"),
+        "scope": str(scope or "personal"),
         "base_url": str(base_url or ""),
         "models_list": effective_models,
         "user_models": resolved_user_models,
@@ -183,26 +167,6 @@ def update_persisted_account(org_id, gateway_account_id, patch):
     ):
         if field in patch:
             if field == "scope":
-                eff_provider = (
-                    patch.get("provider")
-                    if "provider" in patch
-                    else getattr(rec, "provider", "")
-                )
-                eff_oauth_provider = (
-                    patch.get("oauth_provider")
-                    if "oauth_provider" in patch
-                    else getattr(rec, "oauth_provider", "")
-                )
-                rec_auth_type = getattr(rec, "auth_type", "oauth")
-                if is_codex_account(
-                    eff_provider, eff_oauth_provider, rec_auth_type
-                ) or is_codex_account(
-                    getattr(rec, "provider", ""),
-                    getattr(rec, "oauth_provider", ""),
-                    rec_auth_type,
-                ):
-                    setattr(rec, field, "personal")
-                    continue
                 raw_scope = patch[field]
                 if raw_scope is None or not str(raw_scope).strip():
                     continue
@@ -254,49 +218,40 @@ def list_persisted_accounts(org_id, *, caller_user_id="", role="member"):
     qs = AgentccAccountPoolRecord.objects.filter(organization_id=org_id, deleted=False)
     if role not in ("admin", "owner") and caller_user_id:
         qs = qs.filter(owner_user_id=str(caller_user_id))
-    out = []
-    for r in qs:
-        is_codex = is_codex_account(r.provider, r.oauth_provider, r.auth_type)
-        if (
-            caller_user_id
-            and is_codex
-            and str(r.owner_user_id or "") != str(caller_user_id)
-        ):
-            continue
-        out.append(
-            {
-                "id": r.gateway_account_id,
-                "provider": r.provider,
-                "label": r.label or r.gateway_account_id,
-                "auth_type": r.auth_type,
-                "scope": "personal" if is_codex else r.scope,
-                "owner_user_id": r.owner_user_id,
-                "models": _merge_model_ids(
-                    getattr(r, "user_models", None),
-                    getattr(r, "discovered_models", None),
-                    getattr(r, "models_list", None),
-                ),
-                "user_models": _normalize_model_ids(getattr(r, "user_models", None)),
-                "discovered_models": _normalize_model_ids(
-                    getattr(r, "discovered_models", None)
-                ),
-                "models_verified": bool(getattr(r, "models_verified", False)),
-                "models_status": (
-                    "verified" if getattr(r, "models_verified", False) else "unverified"
-                ),
-                "paused": r.paused,
-                "oauth_provider": r.oauth_provider,
-                "priority": r.priority,
-                "weight": r.weight,
-                "daily_token_cap": r.daily_token_cap,
-                "monthly_usd_cap": r.monthly_usd_cap,
-                # Without stored tokens the gateway cannot be re-seeded after a restart,
-                # so the user has to sign in again.
-                "needs_reconnect": not bool(r.encrypted_credentials),
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-        )
-    return out
+    return [
+        {
+            "id": r.gateway_account_id,
+            "provider": r.provider,
+            "label": r.label or r.gateway_account_id,
+            "auth_type": r.auth_type,
+            "scope": r.scope,
+            "owner_user_id": r.owner_user_id,
+            "models": _merge_model_ids(
+                getattr(r, "user_models", None),
+                getattr(r, "discovered_models", None),
+                getattr(r, "models_list", None),
+            ),
+            "user_models": _normalize_model_ids(getattr(r, "user_models", None)),
+            "discovered_models": _normalize_model_ids(
+                getattr(r, "discovered_models", None)
+            ),
+            "models_verified": bool(getattr(r, "models_verified", False)),
+            "models_status": (
+                "verified" if getattr(r, "models_verified", False) else "unverified"
+            ),
+            "paused": r.paused,
+            "oauth_provider": r.oauth_provider,
+            "priority": r.priority,
+            "weight": r.weight,
+            "daily_token_cap": r.daily_token_cap,
+            "monthly_usd_cap": r.monthly_usd_cap,
+            # Without stored tokens the gateway cannot be re-seeded after a restart,
+            # so the user has to sign in again.
+            "needs_reconnect": not bool(r.encrypted_credentials),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in qs
+    ]
 
 
 def persisted_pool_meta(org_id):
@@ -372,13 +327,13 @@ def get_persisted_pool_policy(org_id):
     policy = AgentccAccountPoolPolicy.objects.filter(
         organization_id=org_id, deleted=False
     ).first()
-    return gateway_policy_payload(policy.policy_config) if policy is not None else {}
+    return dict(policy.policy_config or {}) if policy is not None else {}
 
 
 def persist_pool_policy(org_id, policy_config):
     """Merge ``policy_config`` into the stored policy so partial PUTs keep other keys."""
     merged = get_persisted_pool_policy(org_id)
-    merged.update(gateway_policy_payload(policy_config))
+    merged.update(dict(policy_config or {}))
     policy, _ = AgentccAccountPoolPolicy.objects.update_or_create(
         organization_id=org_id,
         defaults={"policy_config": merged, "deleted": False},
@@ -387,11 +342,11 @@ def persist_pool_policy(org_id, policy_config):
 
 
 def gateway_policy_payload(policy_config):
-    """Strip removed keys before reading or forwarding a pool policy."""
+    """Strip Django-owned keys before sending a policy to the gateway."""
     return {
         k: v
         for k, v in dict(policy_config or {}).items()
-        if k != _REMOVED_CODEX_SHARING_POLICY_KEY
+        if k != CODEX_SHARING_POLICY_KEY
     }
 
 
@@ -485,9 +440,7 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
             "provider": rec.provider,
             "label": rec.label,
             "auth_type": rec.auth_type,
-            "scope": "personal"
-            if is_codex_account(rec.provider, rec.oauth_provider, rec.auth_type)
-            else ((rec.scope or "").strip() or "personal"),
+            "scope": (rec.scope or "").strip() or "personal",
             "owner_user_id": rec.owner_user_id,
             "models": effective_models,
             "user_models": user_models,
@@ -516,3 +469,97 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
                 "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
             )
     return rehydrated
+
+
+def _positive_float(value, default: float) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _positive_int(value, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def export_internal_rehydration_state() -> dict[str, list[dict]]:
+    """Export active durable pool policies and encrypted OAuth accounts for gateway
+    startup rehydration after a Redis/file store wipe (served only over the
+    admin-token internal route)."""
+    policies: list[dict] = []
+    for pol in AgentccAccountPoolPolicy.objects.filter(deleted=False):
+        cfg = pol.policy_config if isinstance(pol.policy_config, dict) else {}
+        gw_pol = gateway_policy_payload(cfg)
+        strategy = (
+            str(
+                gw_pol.get("strategy")
+                or gw_pol.get("default_strategy")
+                or "cache_sticky_balanced"
+            ).strip()
+            or "cache_sticky_balanced"
+        )
+        managed_prompt_caching = gw_pol.get("managed_prompt_caching")
+        if managed_prompt_caching is None:
+            managed_prompt_caching = True
+        policies.append(
+            {
+                "workspace_id": str(pol.organization_id),
+                "fallback_to_byok": bool(gw_pol.get("fallback_to_byok", True)),
+                "strategy": strategy,
+                "managed_prompt_caching": bool(managed_prompt_caching),
+                "soft_balance_cap_pct": _positive_float(
+                    gw_pol.get("soft_balance_cap_pct"), 80.0
+                ),
+                "sticky_affinity_ttl_sec": _positive_int(
+                    gw_pol.get("sticky_affinity_ttl_sec"), 600
+                ),
+            }
+        )
+
+    accounts: list[dict] = []
+    for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
+        if not rec.encrypted_credentials:
+            continue
+        if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
+            continue
+        creds = _decrypt_payload(rec.encrypted_credentials)
+        if not isinstance(creds, dict) or not creds:
+            continue
+        user_models = _normalize_model_ids(getattr(rec, "user_models", None))
+        discovered_models = _normalize_model_ids(
+            getattr(rec, "discovered_models", None)
+        )
+        effective_models = _merge_model_ids(
+            user_models, discovered_models, getattr(rec, "models_list", None)
+        )
+        accounts.append(
+            {
+                "workspace_id": str(rec.organization_id),
+                "owner_user_id": str(rec.owner_user_id or ""),
+                "account": {
+                    "id": rec.gateway_account_id,
+                    "provider": rec.provider,
+                    "label": rec.label,
+                    "auth_type": rec.auth_type,
+                    "scope": (rec.scope or "").strip() or "personal",
+                    "models": effective_models,
+                    "paused": bool(rec.paused),
+                    "oauth_provider": rec.oauth_provider,
+                    "priority": rec.priority,
+                    "weight": rec.weight,
+                    "daily_token_cap": rec.daily_token_cap,
+                    "monthly_usd_cap": rec.monthly_usd_cap,
+                    "credentials": creds,
+                },
+            }
+        )
+    return {"policies": policies, "accounts": accounts}

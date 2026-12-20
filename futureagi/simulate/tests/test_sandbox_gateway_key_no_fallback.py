@@ -423,10 +423,15 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
+# None: the setting is unset, so the Cloud default (CLOUD_DEPLOYMENT=US) applies.
+@pytest.mark.parametrize("require_value", ["true", None])
 def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephemeral_returns_none(
-    organization, monkeypatch, connector
+    organization, monkeypatch, connector, require_value
 ):
-    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    if require_value is None:
+        monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)
     monkeypatch.setattr(
         "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
@@ -445,7 +450,7 @@ def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephem
     job, _ = create_hosted_job(
         organization,
         payload,
-        idempotency_key=f"no-fallback-normal-{connector}-503",
+        idempotency_key=f"no-fallback-normal-{connector}-503-{require_value}",
     )
     sandbox = _RecordingSandbox()
     client = _RecordingClient(sandbox)
@@ -983,9 +988,11 @@ def test_require_ephemeral_sandbox_key_true_fails_closed_with_503_when_mint_retu
 
 @pytest.mark.parametrize("require_value", [None, "false", "0"])
 def test_require_ephemeral_sandbox_key_false_falls_back_to_harness_key(
-    monkeypatch, require_value
+    settings, monkeypatch, require_value
 ):
     if require_value is None:
+        # Unset falls back only on a self-hosted install; Cloud requires the key.
+        settings.CLOUD_DEPLOYMENT = ""
         monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     else:
         monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)
@@ -1016,9 +1023,11 @@ def test_require_ephemeral_sandbox_key_false_falls_back_to_harness_key(
 @pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
 @pytest.mark.parametrize("require_value", [None, "false"])
 def test_launch_with_slot_normal_build_falls_back_to_harness_key_when_ephemeral_not_required(
-    organization, monkeypatch, connector, require_value
+    organization, settings, monkeypatch, connector, require_value
 ):
     if require_value is None:
+        # Unset falls back only on a self-hosted install; Cloud requires the key.
+        settings.CLOUD_DEPLOYMENT = ""
         monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
     else:
         monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", require_value)

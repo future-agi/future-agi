@@ -27,7 +27,7 @@ name = "futureagi/standalone"
 runs = "The Standalone app container: API with an embedded Temporal worker, Temporal dev server, fi-collector, agentcc-gateway, UI, Redis and object storage under supervisord (`code-executor` runs in its own container). Built on the `-slim` backend"
 setups = "Standalone"
 ports = "3000 UI, 8000 API, 4317/4318 OTLP, 8080 gateway, 9005 object storage"
-user = "`futureagi` (10001). The compose file starts it as root with a few capabilities only to hand `/data` over, then every process runs as 10001 with none"
+user = "`futureagi` (10001). The image and the compose file start it as root (the compose file with a few capabilities) only to hand `/data` over, then every process runs as 10001 with none"
 health_check = "the five URLs of the compose `app` healthcheck"
 architectures = ["amd64", "arm64"]
 

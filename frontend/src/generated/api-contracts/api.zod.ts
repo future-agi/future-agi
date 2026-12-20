@@ -348,6 +348,19 @@ export const AccountsAwsMarketplaceLaunchClaimCreateResponse = zod.object({
 });
 
 /**
+ * Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.
+ */
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateBody = zod.object({
+  code: zod.string().min(1),
+});
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateResponse =
+  zod.object({
+    onboarding_attempt: zod.string().min(1),
+  });
+
+/**
  * This endpoint is called after token verification to create a new user account
 for an AWS Marketplace customer.
  * @summary Complete AWS Marketplace customer signup
@@ -4230,9 +4243,6 @@ export const AgentccAccountPoolsListResponse = zod.object({
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
     )
     .default(agentccAccountPoolsListResponseAccountsDefault),
-  oauth_providers: zod.array(zod.record(zod.string(), zod.string())).optional(),
-  codex_subscription_enabled: zod.boolean().optional(),
-  codex_oauth_configured: zod.boolean().optional(),
   rehydrated: zod.boolean().optional(),
   source: zod.string().optional(),
 });
@@ -4852,7 +4862,6 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
   provider: zod.string().optional(),
-  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4926,7 +4935,6 @@ export const agentccAccountPoolsOauthStartCreateBodyScopeDefault = `personal`;
 
 export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
   provider: zod.string().optional(),
-  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4950,6 +4958,7 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4960,6 +4969,7 @@ export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
@@ -4969,6 +4979,7 @@ export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4979,6 +4990,7 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
@@ -4988,6 +5000,7 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -30042,6 +30055,194 @@ export const ModelHubDatasetsAddVectorDbColumnCreateResponse = zod.object({
     message: zod.string().min(1),
     new_column_id: zod.guid(),
     new_column_name: zod.string().min(1),
+  }),
+});
+
+export const DatasetAssignmentsListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetAssignmentsListQueryAssigneeDefault = `anyone`;
+
+export const datasetAssignmentsListQueryStatusDefault = `open`;
+export const datasetAssignmentsListQueryTimezoneDefault = `UTC`;
+export const datasetAssignmentsListQueryTimezoneMax = 100;
+
+export const DatasetAssignmentsListQueryParams = zod.object({
+  assignee: zod
+    .string()
+    .min(1)
+    .default(datasetAssignmentsListQueryAssigneeDefault),
+  status: zod.string().default(datasetAssignmentsListQueryStatusDefault),
+  run_id: zod.string().optional(),
+  timezone: zod
+    .string()
+    .min(1)
+    .max(datasetAssignmentsListQueryTimezoneMax)
+    .default(datasetAssignmentsListQueryTimezoneDefault),
+});
+
+export const DatasetAssignmentsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    assignments: zod.array(
+      zod.object({
+        id: zod.guid(),
+        dataset_id: zod.guid(),
+        row_id: zod.guid(),
+        example_id: zod.guid(),
+        run_id: zod.guid(),
+        assignee: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        assigned_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        note: zod.string(),
+        due_at: zod.iso.datetime({ offset: true }),
+        status: zod.enum(["open", "done"]),
+        batch_id: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        done_at: zod.iso.datetime({ offset: true }),
+        done_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+      }),
+    ),
+    row_ids: zod.array(zod.guid()),
+    counts: zod.object({
+      open: zod.number(),
+      overdue: zod.number(),
+      done: zod.number(),
+      unassigned: zod.number(),
+    }),
+    open_rows: zod.number(),
+    people: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        open: zod.number(),
+        rows: zod.number(),
+      }),
+    ),
+    limits: zod.object({
+      max_rows: zod.number(),
+    }),
+    members: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email().min(1),
+        can_view: zod.boolean(),
+      }),
+    ),
+    me: zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+      perms: zod.object({
+        view: zod.boolean(),
+        edit: zod.boolean(),
+      }),
+    }),
+  }),
+});
+
+export const DatasetAssignmentsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetAssignmentsCreateBodyNoteDefault = ``;
+
+export const DatasetAssignmentsCreateBody = zod.object({
+  row_ids: zod.array(zod.guid()),
+  assignee_id: zod.guid(),
+  run_id: zod.guid().optional(),
+  note: zod.string().default(datasetAssignmentsCreateBodyNoteDefault),
+  due_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const DatasetAssignmentPatchParams = zod.object({
+  dataset_id: zod.string(),
+  assignment_id: zod.string(),
+});
+
+export const DatasetAssignmentPatchBody = zod.object({
+  status: zod.enum(["open", "done"]).optional(),
+  assignee_id: zod.guid().optional(),
+  due_at: zod.iso.datetime({ offset: true }).optional(),
+  unassign: zod.boolean().optional(),
+});
+
+export const DatasetAssignmentPatchResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    assignment: zod.object({
+      id: zod.guid(),
+      dataset_id: zod.guid(),
+      row_id: zod.guid(),
+      example_id: zod.guid(),
+      run_id: zod.guid(),
+      assignee: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      assigned_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      note: zod.string(),
+      due_at: zod.iso.datetime({ offset: true }),
+      status: zod.enum(["open", "done"]),
+      batch_id: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+      done_at: zod.iso.datetime({ offset: true }),
+      done_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+    }),
+    reassigned: zod
+      .object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email().min(1),
+        can_view: zod.boolean(),
+      })
+      .optional(),
+    unassigned: zod.boolean().optional(),
+    removed: zod
+      .object({
+        id: zod.guid(),
+        dataset_id: zod.guid(),
+        row_id: zod.guid(),
+        example_id: zod.guid(),
+        run_id: zod.guid(),
+        assignee: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        assigned_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        note: zod.string(),
+        due_at: zod.iso.datetime({ offset: true }),
+        status: zod.enum(["open", "done"]),
+        batch_id: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        done_at: zod.iso.datetime({ offset: true }),
+        done_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+      })
+      .optional(),
   }),
 });
 
@@ -189732,7 +189933,13 @@ export const TracerSharedReadResponse = zod.object({
     "error_feed_issue",
     "session",
   ]),
-  resource_id: zod.string().min(1),
+  resource_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Identifier of the resolved resource; omitted for dashboard links.",
+    ),
   access_type: zod.enum(["public", "restricted"]),
   data: zod.object({
     trace: zod

@@ -120,6 +120,7 @@ type Manager struct {
 	refreshClient                *http.Client
 	providerBaseOverrides        map[string]string // test-only override for provider /models base URL
 	onAccountChanged             func(workspaceID, accountID string)
+	onCredentialsRefreshed       func(workspaceID, accountID string, mat CredentialMaterial)
 	stopOnce                     sync.Once
 	stopCh                       chan struct{}
 }
@@ -411,6 +412,131 @@ func (m *Manager) notifyAccountChanged(workspaceID, accountID string) {
 	}
 }
 
+// SetOnCredentialsRefreshed registers a hook invoked whenever OAuth token
+// refresh rotates credentials so the control plane can persist the updated
+// token material for store-loss durability.
+func (m *Manager) SetOnCredentialsRefreshed(fn func(workspaceID, accountID string, mat CredentialMaterial)) {
+	m.mu.Lock()
+	m.onCredentialsRefreshed = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) notifyCredentialsRefreshed(workspaceID, accountID string, mat CredentialMaterial) {
+	m.mu.RLock()
+	fn := m.onCredentialsRefreshed
+	m.mu.RUnlock()
+	if fn != nil {
+		fn(workspaceID, accountID, mat)
+	}
+}
+
+// RehydrateAccountPayload holds the decrypted durable mirror of an OAuth account
+// fetched from the Django control plane during gateway startup rehydration.
+type RehydrateAccountPayload struct {
+	ID            string             `json:"id"`
+	Provider      string             `json:"provider"`
+	Label         string             `json:"label"`
+	AuthType      AuthType           `json:"auth_type"`
+	Scope         Scope              `json:"scope"`
+	Models        []string           `json:"models,omitempty"`
+	Paused        bool               `json:"paused"`
+	OAuthProvider string             `json:"oauth_provider,omitempty"`
+	Priority      int                `json:"priority,omitempty"`
+	Weight        int                `json:"weight,omitempty"`
+	DailyTokenCap int64              `json:"daily_token_cap,omitempty"`
+	MonthlyUSDCap float64            `json:"monthly_usd_cap,omitempty"`
+	Credentials   CredentialMaterial `json:"credentials"`
+}
+
+// RehydratePolicy restores a durable pool policy from the control plane at startup
+// without requiring an interactive UI visit first.
+func (m *Manager) RehydratePolicy(workspaceID string, policy PoolPolicy) error {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return ErrInvalidInput
+	}
+	def := DefaultPoolPolicy()
+	if policy.Strategy == "" {
+		policy.Strategy = def.Strategy
+	}
+	if policy.SoftBalanceCapPct <= 0 {
+		policy.SoftBalanceCapPct = def.SoftBalanceCapPct
+	}
+	if policy.StickyAffinityTTLSec <= 0 {
+		policy.StickyAffinityTTLSec = def.StickyAffinityTTLSec
+	}
+	m.mu.Lock()
+	m.policies[ws] = policy
+	m.mu.Unlock()
+	if ps, ok := m.store.(PolicyStore); ok {
+		if err := ps.PutPolicy(ws, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RehydrateAccount restores a durable mirrored account from the control plane at
+// startup when the local/Redis pool store does not already hold it.
+func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req RehydrateAccountPayload) error {
+	ws := strings.TrimSpace(workspaceID)
+	id := strings.TrimSpace(req.ID)
+	if ws == "" || id == "" {
+		return ErrInvalidInput
+	}
+	if _, exists := m.store.Get(id); exists {
+		return nil
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	if provider == "" || IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
+		return ErrInvalidInput
+	}
+	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
+	if err != nil {
+		return err
+	}
+	weight := req.Weight
+	if weight <= 0 {
+		weight = 1
+	}
+	scope := req.Scope
+	if scope == "" {
+		scope = ScopePersonal
+	}
+	authType := req.AuthType
+	if authType == "" {
+		authType = AuthTypeOAuth
+	}
+	now := m.now()
+	acct := &Account{
+		ID:             id,
+		WorkspaceID:    ws,
+		OwnerUserID:    strings.TrimSpace(ownerUserID),
+		Provider:       provider,
+		Label:          strings.TrimSpace(req.Label),
+		AuthType:       authType,
+		Scope:          scope,
+		Models:         sanitizeModels(req.Models),
+		Priority:       req.Priority,
+		Weight:         weight,
+		DailyTokenCap:  req.DailyTokenCap,
+		MonthlyUSDCap:  req.MonthlyUSDCap,
+		Strategy:       StrategyCacheStickyBalanced,
+		Paused:         req.Paused,
+		OAuthProvider:  strings.TrimSpace(req.OAuthProvider),
+		Ciphertext:     ct,
+		KeyFingerprint: MaskSecret(req.Credentials.ActiveSecret()),
+		TokenExpiresAt: req.Credentials.ExpiresAt,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := m.store.Put(acct); err != nil {
+		return err
+	}
+	m.notifyAccountChanged(ws, id)
+	return nil
+}
+
 // GetPolicy returns the workspace's active balancing & managed prompt-cache policy.
 func (m *Manager) GetPolicy(workspaceID string) PoolPolicy {
 	if ps, ok := m.store.(PolicyStore); ok {
@@ -508,9 +634,6 @@ func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
 		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
-		if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
-			continue
-		}
 		if accountSupportsModel(a, wantModel) {
 			return true
 		}
@@ -561,10 +684,6 @@ func CanAccess(caller Caller, acct *Account) bool {
 	if acct.WorkspaceID == "" || acct.WorkspaceID != caller.WorkspaceID {
 		return false
 	}
-	// Codex subscriptions are strictly owner-only, even if stored as workspace_pool.
-	if IsCodexAccount(acct) {
-		return caller.UserID != "" && caller.UserID == acct.OwnerUserID
-	}
 	switch acct.Scope {
 	case ScopePersonal:
 		return caller.UserID != "" && caller.UserID == acct.OwnerUserID
@@ -583,9 +702,6 @@ func CanMutate(caller Caller, acct *Account) bool {
 	}
 	if acct.WorkspaceID == "" || acct.WorkspaceID != caller.WorkspaceID {
 		return false
-	}
-	if IsCodexAccount(acct) {
-		return caller.UserID != "" && caller.UserID == acct.OwnerUserID
 	}
 	if caller.IsAdmin {
 		// Workspace admins can manage workspace_pool accounts and their own personal accounts,
@@ -613,10 +729,6 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if IsDisallowedOAuthProvider(provider) || IsDisallowedOAuthProvider(req.OAuthProvider) {
 		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
-	if IsDisallowedAnthropicOAuthToken(req.OAuthAccessToken) || IsDisallowedAnthropicOAuthToken(req.AccessToken) ||
-		IsDisallowedAnthropicOAuthToken(req.OAuthRefreshToken) || IsDisallowedAnthropicOAuthToken(req.RefreshToken) {
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth tokens are not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-	}
 	if len(provider) > maxProviderLength {
 		return nil, fmt.Errorf("%w: provider exceeds maximum length (%d)", ErrInvalidInput, maxProviderLength)
 	}
@@ -643,9 +755,6 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	scope, err := NormalizeScope(req.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
-	}
-	if IsCodexProvider(provider, req.OAuthProvider) && scope != ScopePersonal {
-		return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 	}
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
@@ -695,21 +804,13 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
 	}
-	if IsOAuthAuthType(authType) && (IsCodexProvider(provider, oauthProv) || strings.EqualFold(provider, "openai")) {
+	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
 		claims := ExtractOpenAICodexClaims("", accessToken)
 		mat.ChatGPTAccountID = claims.ChatGPTAccountID
 		mat.PlanType = claims.PlanType
 		mat.Email = claims.Email
-		if claims.ChatGPTAccountID != "" && oauthProv == "" {
-			oauthProv = "openai-codex"
-		}
-		if (IsCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "") && scope != ScopePersonal {
-			return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
-		}
-		if IsCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "" {
-			if mat.ClientID == "" {
-				mat.ClientID = OpenAICodexClientID()
-			}
+		if mat.ClientID == "" {
+			mat.ClientID = OpenAICodexClientID()
 		}
 	}
 	if mat.ActiveSecret() == "" {
@@ -733,7 +834,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		if err != nil {
 			return nil, err
 		}
-	} else if IsOAuthAuthType(authType) && (IsCodexProvider(provider, oauthProv) || mat.ChatGPTAccountID != "") {
+	} else if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
 		modelsList = codexFallbackModels()
 	} else {
 		modelsList = DefaultModelsForProvider(provider)
@@ -794,14 +895,6 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat CredentialMaterial) (*AccountView, error) {
 	if pending == nil {
 		return nil, ErrInvalidInput
-	}
-	if IsExplicitCodexProvider(pending.TargetProv, pending.Provider) || pending.Provider == "openai-codex" || strings.TrimSpace(mat.ChatGPTAccountID) != "" {
-		if pending.Scope != ScopePersonal {
-			return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
-		}
-		if !CodexSubscriptionEnabled() {
-			return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
-		}
 	}
 	if IsDisallowedOAuthProvider(pending.Provider) || IsDisallowedOAuthProvider(pending.TargetProv) ||
 		IsDisallowedAnthropicOAuthToken(mat.AccessToken) || IsDisallowedAnthropicOAuthToken(mat.RefreshToken) ||
@@ -925,21 +1018,10 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.Label = v
 			}
 		}
-		if req.OAuthProvider != nil {
-			op := strings.TrimSpace(*req.OAuthProvider)
-			if IsDisallowedOAuthProvider(op) {
-				return fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-			}
-			acct.OAuthProvider = op
-		}
-		isCodexAcct := IsCodexAccount(acct)
 		if req.Scope != nil && strings.TrimSpace(string(*req.Scope)) != "" {
 			sc, err := NormalizeScope(*req.Scope)
 			if err != nil {
 				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
-			}
-			if isCodexAcct && sc != ScopePersonal {
-				return fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 			}
 			if (sc == ScopeWorkspacePool || acct.Scope == ScopeWorkspacePool) && !caller.IsAdmin {
 				return ErrForbidden
@@ -948,8 +1030,6 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.OwnerUserID = caller.UserID
 			}
 			acct.Scope = sc
-		} else if isCodexAcct && req.OAuthProvider != nil && acct.Scope != ScopePersonal {
-			return fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 		}
 		if req.Paused != nil {
 			acct.Paused = *req.Paused
@@ -1165,6 +1245,7 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				return updErr
 			}
 			m.notifyAccountChanged(wsID, acctID)
+			m.notifyCredentialsRefreshed(wsID, acctID, updated)
 			return nil
 		})
 		if err == nil {
@@ -1188,35 +1269,36 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 
 // RefreshAccountOAuth forces an immediate single-flight OAuth token refresh for an account.
 func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id string) (*AccountView, error) {
+	view, _, err := m.RefreshAccountOAuthWithMaterial(ctx, caller, id)
+	return view, err
+}
+
+// RefreshAccountOAuthWithMaterial forces an immediate single-flight OAuth token
+// refresh and returns the refreshed CredentialMaterial for trusted control-plane mirroring.
+func (m *Manager) RefreshAccountOAuthWithMaterial(ctx context.Context, caller Caller, id string) (*AccountView, CredentialMaterial, error) {
 	if !caller.Valid() {
-		return nil, ErrUnauthenticated
+		return nil, CredentialMaterial{}, ErrUnauthenticated
 	}
 	acct, ok := m.store.Get(id)
 	if !ok || acct.WorkspaceID != caller.WorkspaceID {
-		return nil, ErrNotFound
+		return nil, CredentialMaterial{}, ErrNotFound
 	}
 	if !CanMutate(caller, acct) {
-		return nil, ErrForbidden
+		return nil, CredentialMaterial{}, ErrForbidden
 	}
 	if !IsOAuthAuthType(acct.AuthType) {
-		return nil, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
 	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
 		quarantined := *acct
 		quarantined.Paused = true
 		quarantined.UpdatedAt = time.Now().UTC()
 		_ = m.store.Put(&quarantined)
-		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
-	}
-	if IsCodexAccount(acct) && !CodexSubscriptionEnabled() {
-		return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
 	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
-		return nil, err
-	}
-	if IsCodexOAuthAccount(acct, mat) && !CodexSubscriptionEnabled() {
-		return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+		return nil, CredentialMaterial{}, err
 	}
 	if acct.OAuthProvider != "" {
 		provKey := NormalizeOAuthProviderID(acct.OAuthProvider)
@@ -1227,7 +1309,7 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 		}
 	}
 	var updatedAcct *Account
-	_, err = m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
+	refreshedMat, err := m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
 		latest, ok := m.store.Get(acct.ID)
 		if !ok || latest.WorkspaceID != caller.WorkspaceID {
 			return CredentialMaterial{}, ErrNotFound
@@ -1267,16 +1349,17 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			return updErr
 		}
 		m.notifyAccountChanged(saved.WorkspaceID, saved.ID)
+		m.notifyCredentialsRefreshed(saved.WorkspaceID, saved.ID, updated)
 		updatedAcct = saved
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, CredentialMaterial{}, err
 	}
 	if updatedAcct == nil {
 		updatedAcct = acct
 	}
-	return m.toView(updatedAcct), nil
+	return m.toView(updatedAcct), refreshedMat, nil
 }
 
 // SaveOAuthClientConfig encrypts and stores workspace-scoped OAuth app credentials for a provider (admin only).
@@ -1475,10 +1558,6 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
 	}
-	isCodexReq := isCodexOAuthTarget(req.Provider, req.OAuthProvider)
-	if isCodexReq && scope != ScopePersonal {
-		return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
-	}
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
 	}
@@ -1499,9 +1578,6 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 		req.Models = validated
 	}
 	provKey := NormalizeOAuthProviderID(req.Provider)
-	if provKey == "" && strings.TrimSpace(req.OAuthProvider) != "" {
-		provKey = NormalizeOAuthProviderID(req.OAuthProvider)
-	}
 	spec, hasSpec := m.oauth.SpecFor(provKey)
 	if provKey != "custom-oidc" && hasSpec {
 		// Reject custom auth_url/token_url overrides on built-in providers BEFORE
@@ -1818,17 +1894,11 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 	if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
 		return out
 	}
-	if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
-		return out
-	}
 	mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
 	if err != nil || mat.ActiveSecret() == "" {
 		out.failed = true
 		out.errMsg = "failed to decrypt account credentials"
 		m.recordAccountSyncFailure(a.WorkspaceID, a.ID, out.errMsg)
-		return out
-	}
-	if IsCodexOAuthAccount(a, mat) && !CodexSubscriptionEnabled() {
 		return out
 	}
 	// Refresh expiring OAuth tokens before probing upstream /models so valid refreshable
@@ -1963,9 +2033,6 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 			continue
 		}
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
-			continue
-		}
-		if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
 			continue
 		}
 		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
@@ -2163,9 +2230,6 @@ func (m *Manager) refreshWorkspaceAccounts(ctx context.Context, workspaceID stri
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
-		if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
-			continue
-		}
 		targets = append(targets, a)
 	}
 	if len(targets) == 0 {
@@ -2333,14 +2397,6 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
-		}
-		if IsCodexAccount(a) {
-			if !CodexSubscriptionEnabled() {
-				continue
-			}
-			if caller.UserID == "" || a.OwnerUserID != caller.UserID {
-				continue
-			}
 		}
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
