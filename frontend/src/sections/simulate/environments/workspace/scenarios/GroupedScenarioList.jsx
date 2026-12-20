@@ -170,7 +170,7 @@ function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection
                   <ScenarioDetail
                     row={s}
                     env={env}
-                    mark={<LifecycleMark lifecycle={s.lifecycle} validating={Boolean(isValidating?.(s))} />}
+                    mark={env?.benchmarkRelease ? null : <LifecycleMark lifecycle={s.lifecycle} validating={Boolean(isValidating?.(s))} />}
                   />
                 </Box>
                 <Tooltip arrow title={editLocked ? lockTooltip : SCENARIOS_COPY.editLabel}>

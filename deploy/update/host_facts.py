@@ -26,7 +26,7 @@ from .compatibility import Observations, RuntimeImage, decode_document, topology
 from .contracts import InstallationBinding, ReasonCode, VerificationSnapshot
 from .install import Installation, DISTRIBUTED_FILE, PRODUCTION_ENV, PRODUCTION_OVERLAY
 from .manifest import ManifestError, hash_path, manifest_hash, parse_image_ref, read_deployment_file_list, validate_manifest
-from .orchestrator import GuardRefused, check_binding, check_deployment, fingerprints, profiles, require
+from .orchestrator import GuardRefused, PrerequisiteRefused, check_binding, check_deployment, fingerprints, profiles, require
 from .runner_state import RunnerStateStore, StoreError
 from .trust import FetchedManifest, Verifier
 
@@ -35,18 +35,43 @@ def now():
     return datetime.now(timezone.utc)
 
 
+# Fixed text only: the refusal crosses to the terminal and never names the path.
+PATH_SCOPE = ('the checkout, its .env or Compose files, your home directory, the backup destination '
+              'or one of their parent directories')
+PATH_NOT_ABSOLUTE = 'a checked path is not absolute or contains ".."'
+PATH_SYMLINK = PATH_SCOPE + ' is a symbolic link. Use the real path for the checkout and the backup destination'
+PATH_FOREIGN_OWNER = (PATH_SCOPE + ' is owned by another user (only you or root may own them). '
+                      'Run setup as the user that owns the checkout')
+PATH_WRITABLE = (PATH_SCOPE + ' is group- or world-writable. A clone made with umask 0002 is. '
+                 'Remove group and other write permission (for example `chmod -R go-w` on the checkout) '
+                 'and check its parent directories, then retry')
+PATH_NOT_DIRECTORY = PATH_SCOPE + ' is not a directory where one is needed'
+
+
+def _path_refused(prerequisite):
+    raise PrerequisiteRefused(ReasonCode.OWNERSHIP_UNCONFIRMED, prerequisite)
+
+
 def safe_path(path, *, directory=False):
-    """Reject alias ancestry and writable/foreign objects; never repair them."""
+    """Reject alias ancestry and writable/foreign objects; never repair them.
+
+    Every refusal is ownership_unconfirmed; the attached prerequisite says which
+    check failed, without the path."""
     path = Path(path)
-    require(path.is_absolute() and '..' not in path.parts, ReasonCode.OWNERSHIP_UNCONFIRMED)
+    if not (path.is_absolute() and '..' not in path.parts):
+        _path_refused(PATH_NOT_ABSOLUTE)
     current = Path('/')
     for part in path.parts[1:]:
         current /= part
         info = current.lstat()
-        require(not stat.S_ISLNK(info.st_mode) and info.st_uid in (0, os.geteuid())
-                and not info.st_mode & 0o022, ReasonCode.OWNERSHIP_UNCONFIRMED)
-        if current != path or directory:
-            require(stat.S_ISDIR(info.st_mode), ReasonCode.OWNERSHIP_UNCONFIRMED)
+        if stat.S_ISLNK(info.st_mode):
+            _path_refused(PATH_SYMLINK)
+        if info.st_uid not in (0, os.geteuid()):
+            _path_refused(PATH_FOREIGN_OWNER)
+        if info.st_mode & 0o022:
+            _path_refused(PATH_WRITABLE)
+        if (current != path or directory) and not stat.S_ISDIR(info.st_mode):
+            _path_refused(PATH_NOT_DIRECTORY)
     return path
 
 
@@ -243,7 +268,8 @@ def executor_implementation_sha256(root):
         'update_rehearsal_resources.py', 'update_rehearsal_spool.py', 'update_rehearsal_trace_reference.py',
         'update_rehearsal_eval_task_reference.py', 'update_rehearsal_usage_reference.py',
         'update_rehearsal_investigation_reference.py', 'update_rehearsal_call_snapshot_reference.py',
-        'update_rehearsal_test_execution_reference.py', 'update_rehearsal_model_hub_reference.py', 'update_rehearsal_model_hub_cell_reference.py')]
+        'update_rehearsal_test_execution_reference.py', 'update_rehearsal_model_hub_reference.py', 'update_rehearsal_model_hub_cell_reference.py',
+        'update_rehearsal_inventory.py')]
     paths.extend(root / name for name in ('bin/update', 'deploy/standalone/bin/start',
         'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf', *HOST_RUNTIME_CONTRACTS))
     base = safe_path(root / 'deploy/update', directory=True)

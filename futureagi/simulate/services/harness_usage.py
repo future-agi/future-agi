@@ -711,9 +711,12 @@ def provisional_sim_usd_batch(
     return out
 
 
-def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
+def pending_eval_hold_usd(
+    job: HostedHarnessJob, *, include_asking_call: bool = True
+) -> Decimal:
     """Option A eval-lag projection: hold Epoch's worst-case eval cost for each call with
-    a billable receipt whose evals have not finished yet, plus one for the asking call."""
+    a billable receipt whose evals have not finished yet, plus one for the asking call
+    when ``include_asking_call`` is True."""
     if not job.run_test_id:
         return Decimal("0.0000")
     from simulate.services.harness_evals import runnable_eval_config_ids
@@ -753,7 +756,9 @@ def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
         .distinct()
         .count()
     )
-    pending = pending_count + 1
+    pending = pending_count + (1 if include_asking_call else 0)
+    if pending <= 0:
+        return Decimal("0.0000")
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
@@ -815,10 +820,14 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
             if limit_hit and job.limit_reached_at is None:
                 job.limit_reached_at = timezone.now()
                 update_fields.append("limit_reached_at")
-        elif "usage_limit" in metadata:
-            metadata.pop("usage_limit")
-            job.payload = {**job.payload, "metadata": metadata}
-            update_fields.append("payload")
+        else:
+            if "usage_limit" in metadata:
+                metadata.pop("usage_limit")
+                job.payload = {**job.payload, "metadata": metadata}
+                update_fields.append("payload")
+            if job.limit_reached_at is not None:
+                job.limit_reached_at = None
+                update_fields.append("limit_reached_at")
         if update_fields:
             update_fields.append("updated_at")
             job.save(update_fields=update_fields)
@@ -894,7 +903,9 @@ def native_sim_usd(
     return usd, usage
 
 
-def native_pending_eval_hold_usd(execution: TestExecution) -> Decimal:
+def native_pending_eval_hold_usd(
+    execution: TestExecution, *, include_asking_call: bool = True
+) -> Decimal:
     """Option A eval-lag projection for a native voice run."""
     if not execution.run_test_id:
         return Decimal("0.0000")
@@ -918,7 +929,9 @@ def native_pending_eval_hold_usd(execution: TestExecution) -> Decimal:
         .exclude(call_metadata__eval_completed=True)
         .count()
     )
-    pending = pending_calls + 1
+    pending = pending_calls + (1 if include_asking_call else 0)
+    if pending <= 0:
+        return Decimal("0.0000")
     per_eval_usd = Decimal(
         str(getattr(settings, "AGENT_FIX_WORST_CASE_USD_PER_EVAL", "0.02"))
     )
@@ -1038,9 +1051,13 @@ def check_native_run_usage(
             if limit_hit and not budget.get("limit_reached_at"):
                 budget["limit_reached_at"] = timezone.now().isoformat()
             changed = True
-        elif "usage_limit" in budget:
-            budget.pop("usage_limit", None)
-            changed = True
+        else:
+            if "usage_limit" in budget:
+                budget.pop("usage_limit", None)
+                changed = True
+            if budget.get("limit_reached_at"):
+                budget["limit_reached_at"] = None
+                changed = True
         if changed:
             metadata[NATIVE_RUN_BUDGET_KEY] = budget
             execution.execution_metadata = metadata
@@ -3283,6 +3300,22 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
             return False
         if projected_credits < max_credits:
+            tick_update_fields: list[str] = []
+            if job.limit_reached_at is not None:
+                job.limit_reached_at = None
+                tick_update_fields.append("limit_reached_at")
+            tick_metadata = dict((job.payload or {}).get("metadata") or {})
+            usage_limit_entry = tick_metadata.get("usage_limit")
+            if (
+                isinstance(usage_limit_entry, dict)
+                and usage_limit_entry.get("error_code") == "RUN_CREDIT_LIMIT"
+            ):
+                tick_metadata.pop("usage_limit", None)
+                job.payload = {**(job.payload or {}), "metadata": tick_metadata}
+                tick_update_fields.append("payload")
+            if tick_update_fields:
+                tick_update_fields.append("updated_at")
+                job.save(update_fields=tick_update_fields)
             return False
         metadata = dict((job.payload or {}).get("metadata") or {})
         metadata["usage_limit"] = {

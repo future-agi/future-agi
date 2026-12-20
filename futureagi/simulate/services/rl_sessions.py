@@ -4671,14 +4671,23 @@ def _emit_usage_event(*, session: RlSession, record: dict) -> None:
         return
     from ee.usage.schemas.events import UsageEvent
     from ee.usage.services.emitter import emit
+    from simulate.services import rl_ledger
 
+    occurred_at = (
+        getattr(session, "metering_settled_at", None)
+        or getattr(session, "ended_at", None)
+        or getattr(session, "finished_at", None)
+        or getattr(session, "sandbox_deleted_at", None)
+        or getattr(session, "created_at", None)
+        or timezone.now()
+    )
     emit(
         UsageEvent(
             event_id=str(_usage_event_id(session)),
             org_id=str(session.organization_id),
             event_type=record["action"],
             amount=record["amount"],
-            timestamp=timezone.now(),
+            timestamp=occurred_at,
             properties={
                 "source": "rl_session",
                 "source_id": str(session.id),
@@ -4692,6 +4701,9 @@ def _emit_usage_event(*, session: RlSession, record: dict) -> None:
                 "gateway_total_tokens": int(record.get("gateway_total_tokens") or 0),
             },
         )
+    )
+    rl_ledger.record_rl_episode_ledger_debit(
+        session, record=record, occurred_at=occurred_at
     )
 
 
@@ -5021,7 +5033,9 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
     start_ts = getattr(session, "boot_started_at", None) or getattr(
         session, "created_at", None
     )
-    end_ts = deleted_at or timezone.now()
+    end_ts = (
+        deleted_at or getattr(session, "sandbox_deleted_at", None) or timezone.now()
+    )
     if start_ts is None or end_ts is None:
         return 0
     elapsed_s = max(
@@ -5043,9 +5057,11 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
         "active_seconds": round(elapsed_s, 3),
         "source": "rl_session",
     }
+    vcpu_seconds = round(elapsed_s * vcpu, 4)
+    ram_gib_seconds = round(elapsed_s * ram_gib, 4)
     for event_type, amount in (
-        (V2BillingEventType.SANDBOX_VCPU_SECONDS, round(elapsed_s * vcpu, 4)),
-        (V2BillingEventType.SANDBOX_RAM_GIB_SECONDS, round(elapsed_s * ram_gib, 4)),
+        (V2BillingEventType.SANDBOX_VCPU_SECONDS, vcpu_seconds),
+        (V2BillingEventType.SANDBOX_RAM_GIB_SECONDS, ram_gib_seconds),
     ):
         emit(
             UsageEvent(
@@ -5062,4 +5078,12 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
             )
         )
         emitted += 1
+    from simulate.services import rl_ledger
+
+    rl_ledger.record_rl_sandbox_ledger_debits(
+        session,
+        vcpu_seconds=vcpu_seconds,
+        ram_gib_seconds=ram_gib_seconds,
+        occurred_at=end_ts,
+    )
     return emitted

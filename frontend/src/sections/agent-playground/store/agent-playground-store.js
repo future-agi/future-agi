@@ -74,13 +74,25 @@ export const generateOutputLabel = (nodes) => {
   return `${prefix}${maxNum + 1}`;
 };
 
+const isFinitePosition = (position) =>
+  position !== null &&
+  typeof position === "object" &&
+  !Array.isArray(position) &&
+  typeof position.x === "number" &&
+  Number.isFinite(position.x) &&
+  typeof position.y === "number" &&
+  Number.isFinite(position.y);
+
 // Helper to calculate new node position
-const calculateNodePosition = (nodes) => {
-  if (nodes.length === 0) {
+export const calculateNodePosition = (nodes) => {
+  if (!Array.isArray(nodes) || nodes.length === 0) {
     return { x: 100, y: 0 };
   }
 
   const lastNode = nodes[nodes.length - 1];
+  if (!isFinitePosition(lastNode?.position)) {
+    return { x: 100, y: 0 };
+  }
 
   return {
     x: lastNode.position.x + NODE_X_OFFSET,
@@ -421,7 +433,9 @@ export const useAgentPlaygroundStore = create(
         const newNode = {
           id: nodeId,
           type,
-          position: position || calculateNodePosition(nodes),
+          position: isFinitePosition(position)
+            ? position
+            : calculateNodePosition(nodes),
           data: {
             label,
             ...(ports && { ports }),

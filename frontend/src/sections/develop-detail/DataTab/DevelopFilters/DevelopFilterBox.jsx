@@ -97,6 +97,28 @@ export const storeFilterToPanel = (storeFilter, columnLookup) => {
 };
 export { panelFilterToStore, unwrapScalarValue };
 
+export const removeStoreFilterAt = (
+  prev,
+  storeIdx,
+  createId = getRandomId,
+) => {
+  const next = (prev || []).filter((_, i) => i !== storeIdx);
+  return next.length
+    ? next
+    : [
+        {
+          id: createId(),
+          columnId: "",
+          filterConfig: {
+            filterType: "text",
+            filterOp: "equals",
+            filterValue: "",
+          },
+          _meta: { parentProperty: "" },
+        },
+      ];
+};
+
 const FREE_TEXT_NO_OPTIONS_TEXT = "No matching values. Type one to add it";
 
 // The AI box's example: a plain sentence that fits a 390 px panel whole
@@ -805,23 +827,7 @@ const DevelopFilterBox = () => {
     (chipIdx) => {
       const storeIdx = validFilterIndices[chipIdx];
       if (storeIdx === undefined) return;
-      setFilters((prev) => {
-        const next = prev.filter((_, i) => i !== storeIdx);
-        return next.length
-          ? next
-          : [
-              {
-                id: getRandomId(),
-                columnId: "",
-                filterConfig: {
-                  filterType: "text",
-                  filterOp: "equals",
-                  filterValue: "",
-                },
-                _meta: { parentProperty: "" },
-              },
-            ];
-      });
+      setFilters((prev) => removeStoreFilterAt(prev, storeIdx));
       if (gridApi?.current?.onFilterChanged) {
         gridApi.current.onFilterChanged();
       }
