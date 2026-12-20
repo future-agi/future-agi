@@ -3987,9 +3987,13 @@ export function PropertyPicker({
               !searchedCatalogOwnsResults &&
               onCatalogRetry && (
                 <Button
+                  variant="outlined"
+                  color="inherit"
                   size="small"
+                  data-catalog-retry
                   onClick={() => onCatalogRetry()}
-                  sx={{ mt: 0.5, px: 0, minWidth: 0 }}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                  sx={{ mt: 0.75, alignSelf: "flex-start" }}
                 >
                   Retry
                 </Button>

@@ -1,3 +1,5 @@
+import { useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -54,6 +56,54 @@ export function orgFieldsError(query) {
   if (!body || typeof body !== "object" || body.status !== false)
     return ORG_FIELDS_FAILED;
   return errorMessage(error, ORG_FIELDS_FAILED);
+}
+
+// All projects' applied filters live in the page's URL, as the panel's rows
+// (JSON), so a reload or a shared link opens the same filtered page.
+export const ORG_FILTERS_PARAM = "org_filters";
+
+function isRow(row) {
+  return Boolean(row) && typeof row === "object" && !Array.isArray(row);
+}
+
+/** The panel rows a `?org_filters=` value holds; [] when none or unreadable. */
+export function readOrgFilterRows(raw) {
+  if (!raw) return [];
+  try {
+    const rows = JSON.parse(raw);
+    return Array.isArray(rows) ? rows.filter(isRow) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * `[rows, setRows]` for All projects' filters, kept in the URL
+ * (ORG_FILTERS_PARAM): setting none removes the param. Each change replaces
+ * the history entry, so Back leaves the page rather than stepping through
+ * filter edits.
+ */
+export function useOrgFilterRows() {
+  const [params, setParams] = useSearchParams();
+  const raw = params.get(ORG_FILTERS_PARAM);
+  const rows = useMemo(() => readOrgFilterRows(raw), [raw]);
+  const setRows = useCallback(
+    (next) =>
+      setParams(
+        (prev) => {
+          const updated = new URLSearchParams(prev);
+          if (Array.isArray(next) && next.length) {
+            updated.set(ORG_FILTERS_PARAM, JSON.stringify(next));
+          } else {
+            updated.delete(ORG_FILTERS_PARAM);
+          }
+          return updated;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+  return [rows, setRows];
 }
 
 /**
