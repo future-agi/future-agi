@@ -16,6 +16,9 @@ class LegacyAgentUnblockTests(SimpleTestCase):
     ):
         definition = SimpleNamespace(
             connector_type=connector,
+            provider=connector,
+            agent_type="voice",
+            websocket_url=None,
             config={"url": "wss://lk.example.com"}
             if connector == "livekit"
             else {"phone_number": "+15551234567"},

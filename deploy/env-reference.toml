@@ -616,15 +616,21 @@ for verifying workspace deployment ownership before linking Observe monitors.
 
     [[part.section.row]]
     keys = ["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]
-    default = "redis://redis:6379/0 in the distributed Omega overlay; empty in Standalone"
+    default = "`redis://:<REDIS_PASSWORD>@app:6379/0` in the Standalone Omega overlay; `redis://redis:6379/0` in the Distributed Omega overlay"
     setups = ["S", "D", "H"]
-    text = 'Dedicated Django auth-revocation Redis URL (`redis://` or `rediss://`) used by `omega-gateway` to verify the Django revocation heartbeat and enable API-key assertion pooling. Defaults to the stack Redis DB 0 (`redis://redis:6379/0`) in `deploy/docker-compose.omega.distributed.yml` (which also mounts the shared host-events keyring into `backend`) and to `futureagi.redis.url` (DB 0) in Helm by default (also setting `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` for non-TLS stack Redis unless explicitly set to `off`; `omega.gateway.authRevocationRedis.existingSecret` or explicit `extraEnv` overrides).'
+    text = 'Dedicated Django auth-revocation Redis URL (`redis://` or `rediss://`) used by `omega-gateway` to verify the Django revocation heartbeat and enable API-key assertion pooling. Defaults to stack Redis DB 0 in `deploy/docker-compose.omega.standalone.yml` (pointing at `app:6379/0` with `REDIS_PASSWORD`, `REDIS_BIND=0.0.0.0`, and the shared host-events keyring staged into `app`), `deploy/docker-compose.omega.distributed.yml` (`redis://redis:6379/0` alongside the shared `backend` host-events keyring), and Helm (`futureagi.redis.url` DB 0, also setting `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` for non-TLS stack Redis unless explicitly set to `off`; `omega.gateway.authRevocationRedis.existingSecret` or explicit `extraEnv` overrides). Set `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=""` to disable assertion pooling explicitly, or set a `rediss://...` URL to use TLS/external Redis.'
 
     [[part.section.row]]
     keys = ["OMEGA_HOST_EVENTS_KEY_ID"]
-    default = "selfhost-1 in the distributed Omega overlay"
-    setups = ["D", "H"]
+    default = "selfhost-1 in the Standalone and Distributed Omega overlays"
+    setups = ["S", "D", "H"]
     text = 'Key identifier selecting the active shared HMAC secret from `OMEGA_HOST_EVENTS_SECRETS_FILE` (Compose) or `OMEGA_HOST_EVENTS_SECRET_FILE` (Helm) so Django signs the Redis revocation heartbeat and verifies gateway API-key assertion batch requests.'
+
+    [[part.section.row]]
+    keys = ["REDIS_BIND"]
+    default = "127.0.0.1 (0.0.0.0 in the Standalone Omega overlay)"
+    setups = ["S"]
+    text = "Bind address for the Standalone bundled Redis (`127.0.0.1` or `0.0.0.0`). Base `docker-compose.yml` binds loopback only; `deploy/docker-compose.omega.standalone.yml` sets `0.0.0.0` (requiring a non-empty `REDIS_PASSWORD` and never publishing port 6379 to the host) so `omega-gateway` can reach the Django revocation Redis feed over the Compose network."
 
   [[part.section]]
   heading = "Agent simulations in hosted sandboxes"

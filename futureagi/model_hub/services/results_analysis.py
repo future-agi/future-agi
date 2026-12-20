@@ -19,7 +19,11 @@ from model_hub.services.experiment_analysis import (
     compare_run_items,
     summarize_run_items,
 )
-from model_hub.services.experiment_run_writes import RunWriteError, _canonical
+from model_hub.services.experiment_run_writes import (
+    RunWriteError,
+    _canonical,
+    same_dataset_snapshot,
+)
 from model_hub.services.persisted_run_comparison import (
     _MAX_ITEMS as MAX_RUN_ITEMS,
 )
@@ -74,7 +78,7 @@ def _mean(values):
 def _incompatibility(before, after, metric, shared=False):
     """With ``shared`` only a version or plan mismatch is waived, never a binding one."""
     if not shared:
-        if before["run"].dataset_version_id != after["run"].dataset_version_id:
+        if not same_dataset_snapshot(before["run"], after["run"]):
             return "Runs use different immutable dataset versions."
         if before["plan"] != after["plan"]:
             return "Runs do not share the exact example/trial plan."

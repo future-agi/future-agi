@@ -319,6 +319,10 @@ outbox-drain and lifecycle schedules are registered and drained; `e2e.env` sets 
   `FI_ATTACHMENTS_MEDIA_ORIGIN`. Media sessions and the gateway are https and same-origin with the
   app, so it sends the attachment paths to the backend and everything else to the SPA. Its
   certificate comes from Caddy's internal CA; the flow sets `ignoreHTTPSErrors`.
+  The flow's API requests to this origin need `@playwright/test` 1.63 or later. On Node 22.24.0,
+  older versions hand a new TLS socket to the request before its handshake finishes. When the
+  server's handshake reply is already waiting, Node's pending-read check fails the request with
+  `socket hang up` before it is sent (nodejs/node#68144).
 - The API and worker have separate mode-0700 scratch mounts owned by the image runtime UID.
   Bubblewrap must be able to traverse this directory to bind its input file. The validation worker runs
   the production bubblewrap sandbox; import and derivative jobs use the seccomp decoder.

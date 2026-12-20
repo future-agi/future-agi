@@ -226,7 +226,10 @@ import {
   traceRefsFromGridRowIds,
 } from "./traceGridRowId";
 import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
-import { serializeTraceFiltersForPersistence } from "./filter_persistence";
+import {
+  removeExtraFiltersAndSyncStorage,
+  serializeTraceFiltersForPersistence,
+} from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
 import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
@@ -2888,19 +2891,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const handleChipRemoveFilter = useCallback(
     (idx) => {
       startObserveFilterTimer("chip_remove");
-      setExtraFilters((prev) => {
-        const next = prev.filter((_, i) => i !== idx);
-        if (next.length === 0) {
-          try {
-            localStorage.removeItem(filtersStorageKey);
-          } catch {
-            /* noop */
-          }
-        }
-        return next;
-      });
+      const next = removeExtraFiltersAndSyncStorage(
+        extraFilters,
+        [idx],
+        filtersStorageKey,
+      );
+      setExtraFilters(next);
     },
-    [setExtraFilters, filtersStorageKey],
+    [extraFilters, setExtraFilters, filtersStorageKey],
   );
   const handleChipClearFilters = useCallback(() => {
     startObserveFilterTimer("chip_clear", 0);
@@ -4348,20 +4346,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           }}
           onRemoveFilters={(indices) => {
             // A Skill chip is one correlation group of several items.
-            const remove = new Set(indices);
             setExternalFilterAnchor(null);
             startObserveFilterTimer("chip_remove");
-            setExtraFilters((prev) => {
-              const next = prev.filter((_, i) => !remove.has(i));
-              if (next.length === 0) {
-                try {
-                  localStorage.removeItem(filtersStorageKey);
-                } catch {
-                  /* noop */
-                }
-              }
-              return next;
-            });
+            const next = removeExtraFiltersAndSyncStorage(
+              extraFilters,
+              indices,
+              filtersStorageKey,
+            );
+            setExtraFilters(next);
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);
