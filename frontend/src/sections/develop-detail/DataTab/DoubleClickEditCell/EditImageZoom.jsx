@@ -1,4 +1,4 @@
-import { Box, Button, DialogActions, Typography } from "@mui/material";
+import { Box, Button, DialogActions, Stack, TextField, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import ErrorMessage from "./ErrorMessage";
@@ -34,6 +34,25 @@ const UNREADABLE_IMAGE_MESSAGE =
 const UNSAVABLE_TYPE_MESSAGE =
   "This file type can't be saved. Choose a PNG, JPEG, GIF, WebP or BMP.";
 const READ_FAILED_MESSAGE = "Couldn't read this file. Choose another image.";
+const INVALID_URL_MESSAGE = "Enter a valid http:// or https:// image URL.";
+const INACCESSIBLE_URL_MESSAGE =
+  "Couldn't load an image from this URL. Check that the link is accessible and points to an image.";
+
+export function validateImageUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) {
+    return { valid: false, error: INVALID_URL_MESSAGE, url: "" };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      return { valid: false, error: INVALID_URL_MESSAGE, url: "" };
+    }
+    return { valid: true, error: "", url: parsed.toString() };
+  } catch {
+    return { valid: false, error: INVALID_URL_MESSAGE, url: "" };
+  }
+}
 
 // "PNG image · 300 × 200 px · 1.2 KB", leaving out what is not known. The
 // size is in the Save version dialog's KB (1024 bytes), so one image reads
@@ -56,6 +75,8 @@ const EditImageZoom = ({
   const fileInputRef = useRef(null);
   const [selectedFile, setSelectedFile] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [urlInput, setUrlInput] = useState("");
+  const [showUrlEditor, setShowUrlEditor] = useState(false);
   const [error, setError] = useState("");
   const [zoom] = useState(1); // Zoom level
   const [rotation] = useState(0);
@@ -136,6 +157,8 @@ const EditImageZoom = ({
     setIsLoading(false);
     setImageUrl("");
     setSelectedFile("");
+    setUrlInput("");
+    setShowUrlEditor(false);
     setError("");
     setIsDeleteDialogOpen(false);
   };
@@ -189,6 +212,7 @@ const EditImageZoom = ({
           });
           setImageUrl(base64String);
           setIsLoading(false);
+          setShowUrlEditor(false);
         };
         // A file the browser cannot draw is not a usable image either:
         // saving it would fail, so say so instead of keeping it.
@@ -203,6 +227,45 @@ const EditImageZoom = ({
 
       reader.readAsDataURL(file);
     }
+  };
+
+  const handleApplyImageUrl = () => {
+    const check = validateImageUrl(urlInput);
+    if (!check.valid) {
+      setError(check.error);
+      return;
+    }
+
+    pickRef.current += 1;
+    const pick = pickRef.current;
+    const isCurrent = () => pickRef.current === pick;
+
+    pickOwnsPreviewRef.current = true;
+    setIsLoading(true);
+    setError("");
+    setImgDimensions({ width: 0, height: 0 });
+
+    const img = new window.Image();
+    img.onload = () => {
+      if (!isCurrent()) return;
+      setSelectedFile("");
+      setImageUrl(check.url);
+      setImgDimensions({
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+      });
+      setIsLoading(false);
+      setShowUrlEditor(false);
+    };
+    img.onerror = () => {
+      if (!isCurrent()) return;
+      pickOwnsPreviewRef.current = false;
+      setImageUrl(params?.value || "");
+      setImgDimensions(cellImageSizeRef.current);
+      setIsLoading(false);
+      setError(INACCESSIBLE_URL_MESSAGE);
+    };
+    img.src = check.url;
   };
 
   const imageStyles = {
@@ -255,6 +318,19 @@ const EditImageZoom = ({
           icon: "ic_replace",
           title: "Replace",
           action: handleButtonClick,
+        },
+        {
+          icon: "ic_replace",
+          title: "Replace by URL",
+          action: () => {
+            setShowUrlEditor((prev) => !prev);
+            setUrlInput(
+              typeof imageUrl === "string" && /^https?:\/\//i.test(imageUrl)
+                ? imageUrl
+                : "",
+            );
+            setError("");
+          },
         },
         {
           icon: "ic_delete",
@@ -430,6 +506,64 @@ const EditImageZoom = ({
               </ShowComponent>
             </Box>
           </Box>
+          {isEmpty && !showUrlEditor && (
+            <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.75 }}>
+              <Button
+                type="button"
+                size="small"
+                variant="text"
+                onClick={() => {
+                  setShowUrlEditor(true);
+                  setError("");
+                }}
+                data-testid="edit-image-url-toggle"
+                sx={buttonStyles}
+              >
+                Use image URL
+              </Button>
+            </Box>
+          )}
+          {showUrlEditor && (
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ mt: 1.25 }}
+              data-testid="edit-image-url-bar"
+            >
+              <TextField
+                size="small"
+                fullWidth
+                value={urlInput}
+                onChange={(e) => {
+                  setUrlInput(e.target.value);
+                  if (error) setError("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleApplyImageUrl();
+                  }
+                }}
+                placeholder="https://example.com/image.png"
+                inputProps={{
+                  "aria-label": "Image URL",
+                  "data-testid": "edit-image-url-input",
+                }}
+              />
+              <Button
+                type="button"
+                size="small"
+                variant="outlined"
+                onClick={handleApplyImageUrl}
+                disabled={isLoading}
+                data-testid="edit-image-url-apply"
+                sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
+              >
+                Use URL
+              </Button>
+            </Stack>
+          )}
           {error && (
             <ErrorMessage isError={Boolean(error)} errorMessage={error} />
           )}

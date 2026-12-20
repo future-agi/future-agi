@@ -23,7 +23,7 @@ GIT_ENV = {
 }
 
 
-def resolve(event, cwd=None, **env):
+def resolve_result(event, cwd=None, **env):
     result = subprocess.run(
         ["bash", str(SCRIPT)],
         env={**GIT_ENV, "EVENT_NAME": event, **env},
@@ -33,7 +33,11 @@ def resolve(event, cwd=None, **env):
         timeout=30,
         check=False,
     )
-    return result.returncode, result.stdout.strip()
+    return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+
+def resolve(event, cwd=None, **env):
+    return resolve_result(event, cwd=cwd, **env)[:2]
 
 
 class Repo:
@@ -63,6 +67,9 @@ class Repo:
 
     def origin_main(self, sha):
         self.git("update-ref", "refs/remotes/origin/main", sha)
+
+    def origin_ref(self, branch, sha):
+        self.git("update-ref", f"refs/remotes/origin/{branch}", sha)
 
 
 class UpdateSafetyBaseTest(unittest.TestCase):
@@ -104,8 +111,88 @@ class UpdateSafetyBaseTest(unittest.TestCase):
                 "PR_BASE: ${{ github.event.pull_request.base.sha }}",
                 "PUSH_BEFORE: ${{ github.event.before }}",
                 "MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}",
+                "MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}",
             ):
                 self.assertIn(name, text, workflow)
+
+    def test_merge_group_uses_landed_target_base_over_ahead_queue_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            landed_dev = repo.commit()
+            queued_ahead = repo.commit()
+            repo.commit()  # speculative merge-group HEAD after queued entry
+            repo.origin_ref("dev", landed_dev)
+
+            rc, out, err = resolve_result(
+                "merge_group",
+                cwd=repo.path,
+                MERGE_GROUP_BASE=queued_ahead,
+                MERGE_GROUP_BASE_REF="refs/heads/dev",
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out, landed_dev)
+            self.assertIn(landed_dev, err)
+            self.assertIn("landed dev base", err)
+
+            # Pull requests keep comparing against their own base commit.
+            self.assertEqual(
+                resolve("pull_request", cwd=repo.path, PR_BASE=queued_ahead),
+                (0, queued_ahead),
+            )
+
+    def test_merge_group_falls_back_to_event_base_when_landed_base_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            base_sha = repo.commit()
+            repo.commit()
+
+            # 1. Missing target branch ref -> falls back to event base and logs fallback.
+            rc, out, err = resolve_result(
+                "merge_group",
+                cwd=repo.path,
+                MERGE_GROUP_BASE=base_sha,
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out, base_sha)
+            self.assertIn("falling back to event base", err)
+            self.assertIn(base_sha, err)
+
+            # 2. Target origin/<branch> ref missing locally -> falls back to event base.
+            rc, out, err = resolve_result(
+                "merge_group",
+                cwd=repo.path,
+                MERGE_GROUP_BASE=base_sha,
+                MERGE_GROUP_BASE_REF="refs/heads/dev",
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out, base_sha)
+            self.assertIn("falling back to event base", err)
+
+            # 3. Non-branch ref -> falls back safely instead of trusting an arbitrary ref.
+            rc, out, err = resolve_result(
+                "merge_group",
+                cwd=repo.path,
+                MERGE_GROUP_BASE=base_sha,
+                MERGE_GROUP_BASE_REF="refs/pull/42/merge",
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out, base_sha)
+            self.assertIn("falling back to event base", err)
+
+            # 4. Unrelated orphan commit at origin/dev -> falls back safely.
+            repo.git("checkout", "--orphan", "other-history", "-q")
+            orphan = repo.commit()
+            repo.git("checkout", "work", "-q")
+            repo.origin_ref("dev", orphan)
+            rc, out, err = resolve_result(
+                "merge_group",
+                cwd=repo.path,
+                MERGE_GROUP_BASE=base_sha,
+                MERGE_GROUP_BASE_REF="refs/heads/dev",
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(out, base_sha)
+            self.assertIn("falling back to event base", err)
 
 
 class ReleasedLineTest(unittest.TestCase):

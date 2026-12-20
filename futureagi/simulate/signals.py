@@ -22,6 +22,7 @@ from simulate.models import (
     ReadinessFixRun,
     SimulateAsk,
 )
+from simulate.services import erasure as _erasure  # noqa: F401
 from simulate.utils.websocket_notifications import (
     EnvironmentUpdateResource,
     schedule_agent_runtime_update,

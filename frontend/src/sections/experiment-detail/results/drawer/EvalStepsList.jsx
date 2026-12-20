@@ -17,8 +17,8 @@ import {
 
 const TONE = {
   fail: "accent.fail",
-  error: "error.main",
-  na: "info.main",
+  error: "status.danger.fg",
+  na: "status.info.fg",
   skipped: "text.disabled",
   not_reached: "text.disabled",
   pass: "accent.pass",

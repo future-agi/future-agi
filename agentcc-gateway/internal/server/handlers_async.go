@@ -162,6 +162,11 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		}
 		return true
 	}
+	if (h.asyncStore == nil || !h.asyncStore.Shared()) && rc != nil && rc.Metadata != nil {
+		// Ownership of any pooled-account quota reservation now belongs to the queued job's
+		// executor (jobRC); clear it on rc so ChatCompletion's defer does not release it at 202.
+		delete(rc.Metadata, accountPoolReservationKey)
+	}
 	if h.asyncStore != nil {
 		if snap := h.asyncStore.Get(jobID); snap != nil {
 			status, expiresAt = snap.Status, snap.ExpiresAt
@@ -200,6 +205,8 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 	retries = mergeConfigRetryOverrides(reqCtx, retries, orgCfg)
 
 	return func(ctx context.Context) (*async.Execution, error) {
+		defer jobRC.Release() // runs the finalizers the job's pre-plugins registered
+		defer h.releaseAccountPoolReservation(jobRC)
 		jobRC.StartTime = time.Now()
 		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
@@ -224,7 +231,6 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 			CredentialSource: jobRC.CredentialSource,
 			Metadata:         jobMetadata(jobRC.Metadata),
 		}
-		jobRC.Release() // runs the finalizers the job's pre-plugins registered
 		return result, err
 	}
 }
@@ -301,6 +307,12 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	// Check ownership and delete in one step and, if the job is running,
 	// cancel its provider call. Another org's or another key's job answers
 	// 404, the same as a missing one, and is left untouched.
+	var queuedReservationID string
+	if !h.asyncStore.Shared() && h.accountPoolMgr != nil {
+		if snap, snapErr := h.asyncStore.GetForOwnerErr(jobID, caller.orgID, caller.principal); snapErr == nil && snap != nil && snap.Status == async.StatusQueued {
+			queuedReservationID = snap.Metadata[accountPoolReservationKey]
+		}
+	}
 	deleted, err := h.asyncStore.DeleteForOwnerErr(jobID, caller.orgID, caller.principal)
 	if err != nil {
 		writeStoreUnavailable(w, "async job", err)
@@ -309,6 +321,9 @@ func (h *Handlers) DeleteAsyncJob(w http.ResponseWriter, r *http.Request) {
 	if !deleted {
 		models.WriteError(w, models.ErrNotFound("job_not_found", "Async job not found"))
 		return
+	}
+	if queuedReservationID != "" && h.accountPoolMgr != nil {
+		h.accountPoolMgr.Quota().Release(queuedReservationID)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

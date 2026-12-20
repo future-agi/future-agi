@@ -24,6 +24,9 @@ class StrictSerializer(serializers.Serializer):
 
 class NewTargetSerializer(StrictSerializer):
     name = serializers.CharField(max_length=200)
+    # The sheet's dataset kind ("rows", "conversations"); recorded, not used
+    # to pick columns.
+    kind = serializers.CharField(max_length=40, required=False)
 
     def validate_name(self, value):
         if not value.strip():
@@ -244,7 +247,11 @@ class ImportRequestSerializer(StrictSerializer):
     match = MatchSerializer(required=False)
     max_trials = serializers.IntegerField(required=False, min_value=1, max_value=100)
     granularity = serializers.ChoiceField(choices=["per_trace"], required=False)
-    dedupe = serializers.ChoiceField(choices=["none"], required=False)
+    # Production sources skip a session or trace already imported into the
+    # target dataset (its row metadata names it); "none" keeps every row.
+    dedupe = serializers.ChoiceField(
+        choices=["none", "source_session_id", "source_trace_id"], required=False
+    )
 
     def validate(self, attrs):
         self._validate_shapes(attrs)
@@ -281,9 +288,20 @@ class ImportRequestSerializer(StrictSerializer):
             raise serializers.ValidationError(
                 "Match fields apply only to the match_rows shape."
             )
-        if "new" in target and (source["kind"] != "dataset" or matching):
+        if "new" in target and (
+            source["kind"] not in ("dataset", "sessions", "traces") or matching
+        ):
             raise serializers.ValidationError(
-                "A new dataset is created from a dataset source."
+                "A new dataset is created from a dataset, session or trace source."
+            )
+        dedupe = attrs.get("dedupe", "none")
+        if dedupe != "none" and (
+            matching
+            or {"source_session_id": "sessions", "source_trace_id": "traces"}[dedupe]
+            != source["kind"]
+        ):
+            raise serializers.ValidationError(
+                {"dedupe": "Dedupe by session for sessions, by trace for traces."}
             )
         if source.get("mode") and "dataset_id" not in target:
             raise serializers.ValidationError("Refresh an existing dataset.")
@@ -363,6 +381,14 @@ class DatasetImportPreviewItemSerializer(serializers.Serializer):
     row_id = serializers.UUIDField(required=False)
     row_label = serializers.CharField(required=False)
     traces = DatasetImportTraceLinkSerializer(many=True, required=False)
+    session_id = serializers.CharField(required=False)
+    trace_id = serializers.CharField(required=False)
+
+
+class DatasetImportSkippedItemSerializer(serializers.Serializer):
+    temp_id = serializers.CharField()
+    session_id = serializers.CharField(required=False)
+    trace_id = serializers.CharField(required=False)
 
 
 class DatasetImportUnmatchedItemsSerializer(serializers.Serializer):
@@ -414,6 +440,7 @@ class DatasetImportBatchSerializer(StrictSerializer):
     total = serializers.IntegerField(min_value=0)
     summary = DatasetImportPreviewSummarySerializer()
     v1 = DatasetImportNewDatasetSerializer(required=False)
+    skipped = DatasetImportSkippedItemSerializer(many=True, required=False)
 
 
 class DatasetImportPreviewResultSerializer(
@@ -462,6 +489,7 @@ class DatasetImportCompletionSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False)
     rows_updated = serializers.IntegerField(min_value=0, required=False)
     matched = serializers.IntegerField(min_value=0, required=False)
+    skipped_duplicates = serializers.IntegerField(min_value=0, required=False)
 
     class Meta:
         # Keep x-nullable on the nested object, not alongside a Swagger 2 $ref.

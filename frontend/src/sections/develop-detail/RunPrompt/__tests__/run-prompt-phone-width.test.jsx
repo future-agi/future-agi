@@ -167,8 +167,9 @@ describe("Run prompt drawer width on a phone", () => {
     const paperWidth = Math.min(content + border, max);
     expect(viewport - paperWidth).toBeGreaterThanOrEqual(0);
     expect(content + border).toBeLessThanOrEqual(paperWidth);
-    // Nothing on the paper itself holds it wider on a phone.
-    expect(rulesOf(paper).base.width).toBeUndefined();
+    // Nothing on the paper itself holds it wider on a phone (SideDrawer
+    // sets a fixed size by default, so RunPrompt explicitly overrides to auto).
+    expect(rulesOf(paper).base.width).toBe("auto");
 
     // From sm up: no max width and the 1px border, as before.
     expect(rules[SM_UP]?.["max-width"]).toBe("none");

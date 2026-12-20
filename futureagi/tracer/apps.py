@@ -44,6 +44,8 @@ class SdkConfig(AppConfig):
 
         from accounts.models.workspace import Workspace
         from tracer.models import (
+            attachment,  # noqa: F401
+            attachment_recording,  # noqa: F401
             custom_eval_config,  # noqa: F401
             dashboard,  # noqa: F401
             derived_metric,  # noqa: F401
@@ -68,6 +70,7 @@ class SdkConfig(AppConfig):
             shared_link,  # noqa: F401
             span_notes,  # noqa: F401
             sql_query,  # noqa: F401
+            topics,  # noqa: F401
             trace,  # noqa: F401
             trace_annotation,  # noqa: F401
             trace_error_analysis,  # noqa: F401
@@ -76,6 +79,7 @@ class SdkConfig(AppConfig):
             trace_investigation,  # noqa: F401
             trace_scan,  # noqa: F401
             trace_session,  # noqa: F401
+            why,  # noqa: F401
         )
         from tracer.services.feed_escalation_settings import provision_policy
 
@@ -119,3 +123,12 @@ class SdkConfig(AppConfig):
                 "ID_TOKEN_SECRET is unset; plain entity tokens will be used."
             )
             self._warned_unset_id_token_secret = True
+
+        if getattr(settings, "FI_ATTACHMENTS_ENABLED", False):
+            from tracer.services.attachments.cache_config import verify_admission_cache
+
+            # Shared admission is a process prerequisite, storage is not. Each new
+            # admission calls require_new_admission; historical work resolves its
+            # persisted binding only after selecting its owner. Invalid default B
+            # must not prevent an enabled worker from erasing historical binding A.
+            verify_admission_cache(settings)

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { generate } from "orval";
+import { attachmentTransport } from "./attachment-client.mjs";
 import prettier from "prettier";
 import { checkGeneratedOutput } from "./lib/check-generated-output.mjs";
 
@@ -349,6 +350,9 @@ const NULLABLE_FIELDS_ONLY = {
   OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
+  // Status always includes the device timestamp and recovery count, even when null.
+  TOTPStatus: [],
+  TwoFactorStatus: [],
   // A checking or paused adaptation has no final proof, failure, or composition yet.
   HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
@@ -397,6 +401,10 @@ const NULLABLE_REFS = {
   ManagedSettingItem: ["last_plan"],
   // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
   DeploymentInfoResult: ["sdk_urls"],
+  // A comparison with no day both groups ran has no grid or sides, and a grid
+  // cell with too few traces is null.
+  WhyCompareResult: ["interaction_grid", "sides"],
+  WhyGridColumn: ["with", "without"],
   // RL access attempts: a "train my model" episode has no trainer session, and an
   // attempt still running has no reward, end or grading yet.
   RlAccessSession: [],
@@ -409,13 +417,20 @@ const NULLABLE_REFS = {
   RlUiSupport: ["lock"],
   RlUiCompareTraining: [],
   RlUiCompareHeadline: [],
+  // Dataset table columns and upload progress carry null for unset column
+  // flags/scores and unreached lifecycle timestamps or error messages.
+  DatasetTableColumn: [],
+  DatasetCreationProgressResult: [],
 };
 
 function hasNullableFields(name) {
   return (
+    name === "AgentccAPIKeyListItem" ||
     name.startsWith("SimulationEvidence") ||
     name.startsWith("AgentFixIssue") ||
     name in NULLABLE_REFS ||
+    // A group with no root span in the window has no mean latency.
+    name === "WhyAlsoMoved" ||
     name === "AgentFixEpochIssue" ||
     // The launch form's parts of an agent: a part it may change has no reason.
     name === "AgentFixLaunchSurface" ||
@@ -555,6 +570,8 @@ function normalizeManagementSpec(spec) {
       schemas: Object.fromEntries(
         Object.entries(spec.components?.schemas || {}).map(([name, schema]) => [
           name,
+          name === "AttachmentImportRequest" ||
+          name === "AttachmentImportResponse" ||
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
@@ -902,7 +919,7 @@ async function runGeneration(schemaPath, swagger, outputDir, mutatorPath) {
     "headers: ApiResponseHeaders",
     "Axios response headers",
   );
-  fs.writeFileSync(apiOutputPath, api);
+  fs.writeFileSync(apiOutputPath, attachmentTransport(api));
 
   const promptConfigNullableFields = Object.entries(
     swagger.definitions.PromptConfig.properties,
@@ -1095,6 +1112,7 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "EvalRollupEvalApiChoicesMap",
       "EvalRollupEvalApiAggregate",
       "EvidenceLabelApiValue",
+      "HarnessStageOutputApiData",
       "ModelListEntryApiBestFor",
       "ModelListEntryApiUseCase",
       "ModelListEntryApiCutoff",
@@ -1946,13 +1964,15 @@ export type ${jsonAlias} = JsonValueApi;`,
     }
     // A locked version always has a label: undo the version rows' label rewrite on it, in
     // every versions response that carries locked versions (the drafts read carries none).
+    // The label can sit anywhere among the locked version's fields (the serializer adds it
+    // in get_fields, so it comes last), so match it at any position inside that one object.
     for (const response of VERSIONS_RESPONSES.filter(
       (name) => name !== "SimulateApiHarnessEnvironmentsDraftsResponse",
     )) {
       zod = assertReplaceRegexInNamedBlock(
         zod,
         `export const ${response} =`,
-        /("locked_versions": zod\.array\(\s*zod\.object\(\{\s*"id": zod\.uuid\(\),\s*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
+        /("locked_versions": zod\.array\(\s*zod\.object\(\{(?:(?!"label":)[^{}]|\{[^{}]*\})*"label": zod\.string\(\)\.min\(1\))\.nullable\(\)/,
         "$1",
         `${response}.locked_versions.label required`,
       );
@@ -2267,6 +2287,20 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       "$1jsonValueSchema.describe('Any valid JSON value.'),",
       "DashboardFilterValueOption zod value → recursive JSON value",
     );
+
+    for (const responseName of [
+      "SimulateApiHarnessJobsListResponseItem",
+      "SimulateApiHarnessJobsReadResponse",
+      "SimulateApiHarnessJobsCancelResponse",
+    ]) {
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        `export const ${responseName} = zod.object({`,
+        /("stage_outputs": zod\.array\(zod\.object\(\{[^}]*"data": )zod\.looseObject\(\{\s*\}\)(?=\.describe\('Any valid JSON value\.'\))/,
+        "$1jsonValueSchema",
+        `${responseName}.stage_outputs data → recursive JSON value`,
+      );
+    }
 
     // Both detail endpoints expose the same typed rollup. Scope scalar
     // rewrites to that property so provider-level fields keep their own rules.

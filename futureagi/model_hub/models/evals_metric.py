@@ -138,7 +138,7 @@ class EvalTemplate(ModelBaseModel):
     eval_id = models.IntegerField(default=0)
     criteria = models.CharField(max_length=100000, blank=True, default="", null=True)
     choices = models.JSONField(default=list, blank=True, null=True)
-    multi_choice = models.BooleanField(default=False, null=True)
+    multi_choice = models.BooleanField(default=False, null=True, blank=True)
     model = models.CharField(max_length=255, null=True, blank=True)
     visible_ui = models.BooleanField(default=True)
     proxy_agi = models.BooleanField(default=True)
@@ -674,6 +674,11 @@ class EvalTemplateVersionManager(models.Manager):
                     is_default=False
                 )
 
+            from model_hub.services.jury_versions import snapshot_jury
+
+            config_snapshot = snapshot_jury(
+                eval_template, config_snapshot, created_source == "restore"
+            )
             version = self.create(
                 eval_template=eval_template,
                 version_number=next_version,
@@ -815,12 +820,13 @@ class EvalTemplateVersion(ModelBaseModel):
         related_name="eval_versions",
     )
 
-    # --- Column-level snapshot fields (TH-4787) ---
-    # These mirror the EvalTemplate columns that aren't part of `config`.
-    # Captured at version-creation time so a restore is lossless. All are
-    # nullable: NULL means "this version pre-dates the snapshot fix" — the
-    # restore views skip restoring NULL fields and leave the template's
-    # current value intact in that case.
+    # --- Column-level snapshot fields ---
+    # Mirror EvalTemplate columns outside `config` so restores are lossless.
+    # All are nullable on the version row: while the version-build rollout
+    # switch is off, NULL fields are skipped on restore; when on, NULL on
+    # nullable template columns overwrites the template as the version's own
+    # value, while non-nullable columns (error_localizer_enabled, eval_tags)
+    # still skip NULL.
     output_type_normalized = models.CharField(
         max_length=20,
         choices=EvalTemplate.OutputTypeNormalized.choices,

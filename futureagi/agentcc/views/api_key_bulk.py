@@ -16,6 +16,7 @@ from agentcc.services.auth_bridge import (
     BulkKeyRow,
     _live_keys,
     gateway_key_payload,
+    server_metadata_for_keys,
 )
 from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
@@ -105,10 +106,15 @@ class APIKeyBulkView(APIView):
                     page_rows = list(values_qs)
                     has_more = False
 
+                loadable_rows = [
+                    BulkKeyRow(**row) for row in page_rows if row["key_hash"]
+                ]
+                server_meta = server_metadata_for_keys(loadable_rows)
                 result = [
-                    gateway_key_payload(BulkKeyRow(**row))
-                    for row in page_rows
-                    if row["key_hash"]
+                    gateway_key_payload(row, server_metadata=meta)
+                    if (meta := server_meta.get(row.id))
+                    else gateway_key_payload(row)
+                    for row in loadable_rows
                 ]
                 complete = all(row["key_hash"] for row in page_rows)
 

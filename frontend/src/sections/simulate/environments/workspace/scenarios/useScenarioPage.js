@@ -61,6 +61,12 @@ export default function useScenarioPage({
       ? lastPage.current
       : null;
   const data = previous?.data ?? query.data;
+  // keepPreviousData keeps a page change on screen; a new search, filter,
+  // suite or grouping has no rows yet, so the views show the loading spinner instead.
+  const listKey = JSON.stringify([search, filters, groupBy, ordering]);
+  const settledKey = useRef(null);
+  if (query.data && !query.isPlaceholderData) settledKey.current = listKey;
+  const switching = query.isPlaceholderData && settledKey.current !== listKey;
 
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const groups = useMemo(() => data?.groups ?? [], [data]);
@@ -129,6 +135,7 @@ export default function useScenarioPage({
     displayedPage: previous?.page ?? page,
     limit: pageSize,
     loading: query.isPending,
+    switching,
     isError: query.isError,
     refetch: query.refetch,
     error: query.error,

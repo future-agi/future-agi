@@ -18,6 +18,15 @@ import { environmentVersionsKey } from "./versions";
 
 // Fix my agent v0 (agent-fix-runs).
 export const FIX_LIVE_STATES = new Set(["queued", "running", "stopping"]);
+export const EPOCH_UPDATE_DEBOUNCE_MIN_MS = 400;
+export const EPOCH_UPDATE_DEBOUNCE_JITTER_MS = 1100;
+
+export function nextEpochUpdateDelayMs(random = Math.random) {
+  return (
+    EPOCH_UPDATE_DEBOUNCE_MIN_MS +
+    Math.floor(random() * EPOCH_UPDATE_DEBOUNCE_JITTER_MS)
+  );
+}
 export const FIX_POLL_FALLBACK_MS = 60_000;
 export const FIX_POLL_DISCONNECTED_MS = 15_000;
 export const FIX_POLL_MS = FIX_POLL_FALLBACK_MS;
@@ -229,6 +238,7 @@ function useFixRunsList({
 
   const { connected } = useEpochSocket({
     enabled: Boolean(allowed && enabled && (hasLive || pageVisible)),
+    environmentId: envId || null,
     onEvent: (msg) => {
       if (msg?.type === "reconnected") {
         queryClient.invalidateQueries({ queryKey: key });
@@ -237,8 +247,8 @@ function useFixRunsList({
       if (msg?.type === "epoch_update") {
         if (
           envId &&
-          msg.data?.environment_id &&
-          String(msg.data.environment_id) !== String(envId)
+          (!msg.data?.environment_id ||
+            String(msg.data.environment_id) !== String(envId))
         ) {
           return;
         }
@@ -247,7 +257,7 @@ function useFixRunsList({
         debounceTimerRef.current = setTimeout(() => {
           debounceTimerRef.current = null;
           refreshFixRuns(queryClient, targetEnvId);
-        }, 400);
+        }, nextEpochUpdateDelayMs());
         return;
       }
       if (msg?.type === "epoch_queue_changed") {
@@ -330,7 +340,10 @@ function useFixRunsList({
 
 export function useFixRun(fixId) {
   const queryClient = useQueryClient();
-  const [socketWanted, setSocketWanted] = useState(false);
+  const [socketTarget, setSocketTarget] = useState({
+    wanted: false,
+    environmentId: null,
+  });
   const dataRef = useRef(null);
   const queueTimerRef = useRef(null);
 
@@ -342,7 +355,9 @@ export function useFixRun(fixId) {
   );
 
   const { connected } = useEpochSocket({
-    enabled: Boolean(fixId && socketWanted),
+    enabled: Boolean(fixId && socketTarget.wanted),
+    environmentId: socketTarget.environmentId,
+    fixRunId: fixId || null,
     onEvent: (msg) => {
       if (!fixId) return;
       if (msg?.type === "reconnected") {
@@ -350,7 +365,11 @@ export function useFixRun(fixId) {
         return;
       }
       if (msg?.type === "epoch_update") {
-        if (String(msg.data?.fix_run_id) !== String(fixId)) return;
+        if (
+          !msg.data?.fix_run_id ||
+          String(msg.data.fix_run_id) !== String(fixId)
+        )
+          return;
         queryClient.invalidateQueries({ queryKey: fixRunKey(fixId) });
         if (msg.data?.state && !FIX_LIVE_STATES.has(msg.data.state)) {
           const targetEnvId =
@@ -394,9 +413,16 @@ export function useFixRun(fixId) {
       data &&
       (FIX_LIVE_STATES.has(data.state) || data.eval_grading === "pending"),
   );
+  const nextEnvironmentId = needsLiveSocket
+    ? data?.environment_id || null
+    : null;
   useEffect(() => {
-    setSocketWanted(needsLiveSocket);
-  }, [needsLiveSocket]);
+    setSocketTarget((prev) =>
+      prev.wanted === needsLiveSocket && prev.environmentId === nextEnvironmentId
+        ? prev
+        : { wanted: needsLiveSocket, environmentId: nextEnvironmentId },
+    );
+  }, [needsLiveSocket, nextEnvironmentId]);
   return { fix: data, isLoading, error };
 }
 

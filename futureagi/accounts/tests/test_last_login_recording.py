@@ -1,5 +1,6 @@
 """Regression tests verifying User.last_login is recorded on sign-in completion."""
 
+import inspect
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -85,8 +86,19 @@ def test_record_last_login_updates_db_and_instance(user):
 
 def test_sso_and_oauth_sign_in_paths_call_record_last_login():
     """Every direct SSO/OAuth sign-in token mint calls record_last_login."""
-    views_src = Path(saml_views.__file__).read_text(encoding="utf-8")
-    assert views_src.count("record_last_login(user_model)") >= 3
+    helper_src = inspect.getsource(saml_views._issue_oauth_access_token)
+    assert "record_last_login(user_model)" in helper_src
+
+    for view_cls in (
+        saml_views.Auth0CallbackView,
+        saml_views.GithubCallbackView,
+        saml_views.MicrosoftCallbackView,
+    ):
+        view_src = inspect.getsource(view_cls)
+        assert (
+            "_issue_oauth_access_token(" in view_src
+            or "record_last_login(user_model)" in view_src
+        )
 
     services_src = Path(saml_services.__file__).read_text(encoding="utf-8")
     assert "record_last_login(user, at=now)" in services_src

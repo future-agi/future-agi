@@ -35,6 +35,9 @@
 #                                      # notify/download also supported; default off
 #                                      # apply: 6-hour checks, 02:00-06:00 UTC,
 #                                      # cold-backup downtime; host tools required
+#   ./bin/install --with-omega         # layer the matching Omega overlay and
+#                                      # enable profiles omega, omega-console-bundle,
+#                                      # and omega-ee in COMPOSE_FILE / COMPOSE_PROFILES
 #   ./bin/install --no-telemetry       # turn deployment telemetry off
 #                                      # (FUTURE_AGI_TELEMETRY_DISABLED=true
 #                                      # in .env;
@@ -257,6 +260,7 @@ NON_INTERACTIVE=0
 NON_INTERACTIVE_FLAG=0
 WIPE_VOLUMES_FLAG=0
 NEW_INSTANCE_FLAG=0
+WITH_OMEGA=0
 NO_TELEMETRY=0
 AUTO_UPDATE_MODE=""
 while [[ $# -gt 0 ]]; do
@@ -269,6 +273,7 @@ while [[ $# -gt 0 ]]; do
     --no-up) NO_UP=1 ;;
     --wipe-volumes) WIPE_VOLUMES_FLAG=1 ;;
     --new-instance) NEW_INSTANCE_FLAG=1 ;;
+    --with-omega) WITH_OMEGA=1 ;;
     --no-telemetry) NO_TELEMETRY=1 ;;
     --auto-update)
       [[ $# -ge 2 ]] || die "--auto-update requires notify, download or apply"
@@ -406,7 +411,7 @@ fi
 
 # ---------------- telemetry and unsafe settings ----------------
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if (( NO_TELEMETRY == 1 )); then
   # set_env_var says why it refused, naming only the key.
   set_env_var FUTURE_AGI_TELEMETRY_DISABLED true \
@@ -428,6 +433,7 @@ install_retry_command() {
   if (( NO_UP == 1 )); then command+=" --no-up"; fi
   if (( WIPE_VOLUMES_FLAG == 1 )); then command+=" --wipe-volumes"; fi
   if (( NEW_INSTANCE_FLAG == 1 )); then command+=" --new-instance"; fi
+  if (( WITH_OMEGA == 1 )); then command+=" --with-omega"; fi
   if (( NO_TELEMETRY == 1 )); then command+=" --no-telemetry"; fi
   if [[ -n "$AUTO_UPDATE_MODE" ]]; then command+=" --auto-update $AUTO_UPDATE_MODE"; fi
   if (( NON_INTERACTIVE_FLAG == 1 )); then command+=" -y"; fi
@@ -494,7 +500,15 @@ telemetry_notice() {
     say "  When the first account is created, this install registers with ${host}:"
     say "  instance id, version, deployment type, and the emails and domains of owners,"
     say "  admins and staff/superuser accounts. Then it"
-    say "  sends usage counts every ${hours} h; never traces, prompts or other content."
+    say "  sends usage counts every ${hours} h and content-free journey events, such as"
+    say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    say "  key, or an agent or MCP client header (including route template, method,"
+    say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if [[ -n "${DO_NOT_TRACK:-}${FUTURE_AGI_ANALYTICS:-}" ]]; then
+      say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    fi
     say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     say "  With telemetry off, this install sends nothing, no registration included."
   fi
@@ -748,10 +762,52 @@ refuse_standalone_to_distributed() {
 # existing distributed install, otherwise only once the preflight checks pass, so
 # a refused --distributed leaves .env as it was.
 new_compose_setting=""
+new_profiles_setting=""
+new_omega_remote_setting=""
 record_mode() {
   if [[ -n "$new_compose_setting" ]]; then
     set_env_var COMPOSE_FILE "$new_compose_setting"
     new_compose_setting=""
+  fi
+  if [[ -n "$new_profiles_setting" ]]; then
+    set_env_var COMPOSE_PROFILES "$new_profiles_setting"
+    new_profiles_setting=""
+  fi
+  if [[ -n "$new_omega_remote_setting" ]]; then
+    set_env_var OMEGA_REMOTE_BASE_URL "$new_omega_remote_setting"
+    new_omega_remote_setting=""
+  fi
+}
+
+# Append ENTRY to colon-separated LIST if not already present.
+append_colon_entry() { # LIST ENTRY
+  local list="$1" entry="$2" item IFS=':'
+  for item in $list; do
+    if [[ "$item" == "$entry" ]]; then
+      printf '%s' "$list"
+      return 0
+    fi
+  done
+  if [[ -n "$list" ]]; then
+    printf '%s:%s' "$list" "$entry"
+  else
+    printf '%s' "$entry"
+  fi
+}
+
+# Append PROFILE to comma-separated LIST if not already present.
+append_csv_entry() { # LIST PROFILE
+  local list="$1" entry="$2" item IFS=','
+  for item in $list; do
+    if [[ "$item" == "$entry" ]]; then
+      printf '%s' "$list"
+      return 0
+    fi
+  done
+  if [[ -n "$list" ]]; then
+    printf '%s,%s' "$list" "$entry"
+  else
+    printf '%s' "$entry"
   fi
 }
 distributed_setting=""
@@ -769,6 +825,41 @@ if (( DISTRIBUTED == 1 )); then
       die "COMPOSE_FILE=${compose_file_setting} in .env lists no docker-compose.yml, so the installer cannot point it at the distributed stack. Add docker-compose.distributed.yml to it yourself, then re-run ./bin/install."
     fi
     new_compose_setting="$distributed_setting"
+  fi
+fi
+
+if (( WITH_OMEGA == 1 )); then
+  if (( DISTRIBUTED == 1 )); then
+    omega_overlay="deploy/docker-compose.omega.distributed.yml"
+    omega_base_compose="${distributed_setting:-docker-compose.distributed.yml}"
+  else
+    omega_overlay="deploy/docker-compose.omega.standalone.yml"
+    if [[ -n "$compose_file_setting" ]]; then
+      omega_base_compose="$compose_file_setting"
+    else
+      omega_base_compose="docker-compose.yml"
+      if [[ -f docker-compose.override.yml ]]; then
+        omega_base_compose+=":docker-compose.override.yml"
+      fi
+    fi
+  fi
+  omega_compose_setting=$(append_colon_entry "$omega_base_compose" "$omega_overlay")
+  if [[ "$omega_compose_setting" != "$compose_file_setting" ]]; then
+    new_compose_setting="$omega_compose_setting"
+  fi
+  if (( DISTRIBUTED == 1 )); then
+    distributed_setting="$omega_compose_setting"
+  fi
+  existing_profiles=$(env_value COMPOSE_PROFILES "")
+  merged_profiles="$existing_profiles"
+  for omega_profile in omega omega-console-bundle omega-ee; do
+    merged_profiles=$(append_csv_entry "$merged_profiles" "$omega_profile")
+  done
+  if [[ "$merged_profiles" != "$existing_profiles" ]]; then
+    new_profiles_setting="$merged_profiles"
+  fi
+  if [[ -z "$(env_value OMEGA_REMOTE_BASE_URL "")" ]]; then
+    new_omega_remote_setting="http://omega-ee:8787"
   fi
 fi
 
@@ -864,6 +955,15 @@ if compose_state_render "$render_compose_file"; then
     fi
     if [[ "$COMPOSE_STATE" != off ]]; then
       warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+      exported_telemetry_vars=()
+      for telemetry_var in FUTURE_AGI_TELEMETRY_DISABLED DO_NOT_TRACK FUTURE_AGI_ANALYTICS; do
+        if _env_exported "$telemetry_var"; then
+          exported_telemetry_vars+=("$telemetry_var")
+        fi
+      done
+      if (( ${#exported_telemetry_vars[@]} > 0 )); then
+        warn "  Exported in your shell: ${exported_telemetry_vars[*]}. Clear with: unset ${exported_telemetry_vars[*]}"
+      fi
     fi
   fi
 elif (( WIPE_VOLS == 1 )); then
@@ -911,6 +1011,9 @@ check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
   telemetry_notice
+  if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
+    telemetry_containers_notice "$project_name"
+  fi
   step "Done (--no-up)"
   (( FROM_SOURCE == 1 )) && warn "--from-source builds nothing with --no-up; re-run without --no-up to build."
   say "  .env is ready. Bring up the stack with:"
@@ -1243,7 +1346,7 @@ while IFS=$'\t' read -r service image; do
   fi
   if [[ "$image" != *:local ]]; then
     pull_services+=("$service")
-  elif [[ "$image" != futureagi/fi-collector:local ]] && ! docker image inspect "$image" >/dev/null 2>&1; then
+  elif [[ "$image" != futureagi/fi-collector:local && "$image" != futureagi/omega-gateway:local ]] && ! docker image inspect "$image" >/dev/null 2>&1; then
     # fi-collector:local has a build: section in the distributed stack; anything
     # else tagged `local` exists only after --from-source.
     preflight_fail "$image is not built yet. Re-run with --from-source to build it from this checkout, or set its tag in .env (FUTURE_AGI_VERSION, or CODE_EXECUTOR_VERSION for the code executor) back to a published release"
@@ -1264,6 +1367,15 @@ if (( ${#pull_services[@]} > 0 )); then
       say "$floating_images"
       die "These images are latest or untagged, so the registry decides which release they run. Pin each to a release tag (FUTURE_AGI_VERSION and the other *_VERSION keys in .env, or your compose override), or set FI_ALLOW_FLOATING_IMAGES=1 in the shell or .env to pull them anyway."
     fi
+  fi
+fi
+
+# Enforce gateway-first upgrade order before pulling or starting a distributed stack.
+if (( DISTRIBUTED == 1 )); then
+  effective_backend_ver=$(compose_env_value FUTURE_AGI_VERSION "")
+  effective_gateway_ver=$(compose_env_value AGENTCC_GATEWAY_VERSION "")
+  if ! gw_order_err=$(check_gateway_version_order "$effective_backend_ver" "$effective_gateway_ver" 2>&1); then
+    die "$gw_order_err"
   fi
 fi
 
@@ -1582,6 +1694,7 @@ save_readiness_diagnostics() {
     $DC logs --tail 80 property-catalog-kafka property-catalog-kafka-volume-init \
       property-catalog-runtime-volume-init property-catalog-topic-init \
       property-catalog-clickhouse-bootstrap metrics-schema-bootstrap \
+      post-rollout-reconcile \
       fi-collector fi-property-catalog-consumer \
       backend \
       >&3 2>&1 || true
@@ -1903,7 +2016,7 @@ if [[ -z "$AUTO_UPDATE_MODE" ]] && (( NON_INTERACTIVE == 0 && DISTRIBUTED == 0 &
   say "Apply includes cold-backup downtime and container replacement. Private backups under HOME are retained."
   say "Uses the current Docker context and your host user; requires Python 3.9+, Compose v2, cosign v3+ and running cron."
   say "No packages/global permissions/migrations are installed. Disable later with ./bin/update disable."
-  say "Only releases with a signed update manifest are installed; setup warns if none has one yet (the schedule then updates nothing)."
+  say "Only releases with a signed update manifest are installed, and setup needs one for the running release; without it setup stops and says so."
   read -r -p "Opt in once to supported automatic updates? [y/N] " auto_update_answer || auto_update_answer=""
   case "$auto_update_answer" in y|Y|yes|YES) AUTO_UPDATE_MODE=apply ;; esac
 fi

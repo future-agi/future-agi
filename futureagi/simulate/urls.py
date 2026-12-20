@@ -27,6 +27,9 @@ from simulate.views.harness_quality_review import (
     HarnessScenarioQualityReviewBulkView,
     HarnessScenarioQualityReviewView,
 )
+from simulate.views.harness_release_publishing import (
+    HarnessReleasePublishingViewSet,
+)
 from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
@@ -58,6 +61,11 @@ from simulate.views.rl_ui import (
     RlUiScenariosView,
     RlUiSupportView,
     RlUiWorkspaceRunsView,
+)
+from simulate.views.run_calibration import (
+    RunGraderAgreementView,
+    RunGraderRegradeView,
+    RunVerdictOverrideView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -101,6 +109,13 @@ from simulate.views.run_test import (
     UpdateEvalConfigView,
 )
 from simulate.views.session_comparison_chat_sim import SessionComparisonChatSimView
+from simulate.views.suite_schedules import (
+    suite_schedule_collection,
+    suite_schedule_detail,
+    suite_schedule_history,
+    suite_schedule_pause,
+    suite_schedule_resume,
+)
 from tracer.views.run_insights import (
     RunInsightAskView,
     RunInsightConfigDetailView,
@@ -1203,5 +1218,73 @@ urlpatterns = [
         "api/livekit/validate-credentials/",
         ValidateLiveKitCredentialsView.as_view(),
         name="livekit-validate-credentials",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/verdict-overrides/",
+        RunVerdictOverrideView.as_view(),
+        name="test-execution-verdict-overrides",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/grader-agreement/",
+        RunGraderAgreementView.as_view(),
+        name="test-execution-grader-agreement",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/grader-agreement/regrade/",
+        RunGraderRegradeView.as_view(),
+        name="test-execution-grader-regrade",
+    ),
+]
+
+_SUITE_SCHEDULES = "api/harness-environments/<uuid:environment_id>/suite-schedules/"
+urlpatterns += [
+    path(
+        _SUITE_SCHEDULES,
+        suite_schedule_collection,
+        name="harness-suite-schedules",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/",
+        suite_schedule_detail,
+        name="harness-suite-schedule-detail",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/pause/",
+        suite_schedule_pause,
+        name="harness-suite-schedule-pause",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/resume/",
+        suite_schedule_resume,
+        name="harness-suite-schedule-resume",
+    ),
+    path(
+        _SUITE_SCHEDULES + "<uuid:schedule_id>/history/",
+        suite_schedule_history,
+        name="harness-suite-schedule-history",
+    ),
+]
+
+_RELEASE_PUBLISHING = "api/harness-releases/publishing/"
+urlpatterns += [
+    path(
+        _RELEASE_PUBLISHING + "publish/",
+        HarnessReleasePublishingViewSet.as_view({"post": "publish"}),
+        name="harness-release-publish",
+    ),
+    path(
+        _RELEASE_PUBLISHING + "versions/",
+        HarnessReleasePublishingViewSet.as_view({"get": "versions"}),
+        name="harness-release-versions",
+    ),
+    path(
+        _RELEASE_PUBLISHING + "install/",
+        HarnessReleasePublishingViewSet.as_view({"post": "install"}),
+        name="harness-release-install",
+    ),
+    path(
+        _RELEASE_PUBLISHING + "installs/",
+        HarnessReleasePublishingViewSet.as_view({"get": "installs"}),
+        name="harness-release-installs",
     ),
 ]

@@ -40,6 +40,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -165,6 +166,16 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 				providers.ResolveModelName(rc.Model), h.accessGroupChecker.DescribeAllowed(keyGroups))))
 			return
 		}
+	}
+	// Attach a read-only GenAI view before provider resolution so account-pool quota
+	// reservation can estimate prompt tokens and maxOutputTokens while rc.Request is nil.
+	switch action {
+	case "generateContent", "streamGenerateContent":
+		rc.PassThrough = requestview.Gemini(body, model, action == "streamGenerateContent")
+	case "countTokens":
+		rc.PassThrough = requestview.GeminiCountTokens(body, model)
+	case "embedContent":
+		rc.PassThrough = requestview.GeminiEmbedContent(body)
 	}
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
@@ -300,6 +311,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Translation path: provider speaks OpenAI-canonical internally.
+	rc.PassThrough = nil
 	translator, ok := translation.InboundFor("google")
 	if !ok {
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL", "google translator not registered")

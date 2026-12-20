@@ -22,7 +22,7 @@ type Kpis = {
   connected_calls: number;
   debug_failures_connected_calls: number;
 };
-type Decision = { disabled: boolean; reason: string };
+type Decision = { disabled: boolean; reason: string; checking: boolean };
 type RowsUpdate = { rowData?: CallRow[]; update?: CallRow[] };
 type GridApi = {
   setGridOption: () => void;
@@ -142,19 +142,22 @@ const { default: TestRunDetailGrid } = await import("../TestRunDetailGrid");
 
 const EXECUTION_ID = "e1";
 const POLL_MS = 5000;
-const ENABLED: Decision = { disabled: false, reason: "" };
+const ENABLED: Decision = { disabled: false, reason: "", checking: false };
 const BLOCKED: Decision = {
   disabled: true,
   reason: "You need at least 15 connected calls to debug failures.",
+  checking: false,
 };
 const COUNT_NOT_LOADED: Decision = {
   disabled: true,
   reason: "Couldn't load the call count. Refresh to try again.",
+  checking: false,
 };
 const STILL_RUNNING: Decision = {
   disabled: true,
   reason:
     "The test run is still running. You can debug its failures once it finishes.",
+  checking: false,
 };
 
 const runPage = (status: RunStatus, results: CallRow[] = []): RunPage => ({
@@ -405,7 +408,11 @@ describe("Debug failures when the first status read is already finished", () => 
     await vi.waitFor(() => expect(server.kpis).toHaveBeenCalledTimes(2));
     await settle();
     // The first read answered 15, but it says nothing about the finished run.
-    expect(decision.current).toEqual({ disabled: true, reason: "" });
+    expect(decision.current).toEqual({
+      disabled: true,
+      reason: "",
+      checking: true,
+    });
 
     await act(async () => finalRead.resolve(kpis(14)));
     await vi.waitFor(() => expect(decision.current).toEqual(BLOCKED));
@@ -875,5 +882,128 @@ describe("Call rows after a poll that sees the run finish", () => {
     await poll();
     await settle();
     expect(server.runPage).toHaveBeenCalledTimes(readsBeforePoll);
+  });
+
+  it("skips blocks already read as finished when retrying a failed block", async () => {
+    const run = { finished: false, block1Fails: false };
+    const reads: number[] = [];
+    server.runPage.mockImplementation((_url, page) => {
+      reads.push(page);
+      if (page === 1 && run.block1Fails) {
+        return Promise.reject(new Error("network"));
+      }
+      const status: RunStatus = run.finished ? "completed" : "running";
+      const callStatus = run.finished ? "completed" : "queued";
+      return Promise.resolve(
+        page === 1
+          ? runPage(status, callRows(1, 30, callStatus))
+          : runPage(status, callRows(31, 31, callStatus)),
+      );
+    });
+    server.kpis.mockResolvedValue(kpis(15));
+    openRunPage({ cachedPages: 2 });
+    await vi.waitFor(() =>
+      expect(useTestExecutionStore.getState().status).toBe("running"),
+    );
+    await settle();
+
+    run.finished = true;
+    run.block1Fails = true;
+    await poll();
+    await vi.waitFor(() =>
+      expect(useTestExecutionStore.getState().status).toBe("completed"),
+    );
+    await settle();
+
+    const readsBeforeRetry = reads.length;
+    run.block1Fails = false;
+    await poll();
+    await vi.waitFor(() =>
+      expect(grid.rows.get("call-1")?.status).toBe("completed"),
+    );
+    await settle();
+
+    // Page 2 already finished with no running block in that sweep, so retry reads only page 1.
+    expect(reads.slice(readsBeforeRetry)).toEqual([1]);
+
+    // Every block is now finished: subsequent polls make no page reads.
+    const readsAfterFinish = reads.length;
+    await poll();
+    await settle();
+    expect(reads).toHaveLength(readsAfterFinish);
+  });
+
+  it("does not mark a finished page done when an earlier page in the same sweep was still running", async () => {
+    const run = { page1Finished: false, page2Finished: false };
+    const reads: number[] = [];
+    server.runPage.mockImplementation((_url, page) => {
+      reads.push(page);
+      const finished = page === 1 ? run.page1Finished : run.page2Finished;
+      const status: RunStatus = finished ? "completed" : "running";
+      const callStatus = finished ? "completed" : "queued";
+      return Promise.resolve(
+        page === 1
+          ? runPage(status, callRows(1, 30, callStatus))
+          : runPage(status, callRows(31, 31, callStatus)),
+      );
+    });
+    server.kpis.mockResolvedValue(kpis(15));
+    openRunPage({ cachedPages: 2 });
+    await vi.waitFor(() =>
+      expect(useTestExecutionStore.getState().status).toBe("running"),
+    );
+    await settle();
+
+    // Sweep 1: page 1 is still running while page 2 sees completed.
+    run.page2Finished = true;
+    await poll();
+    await vi.waitFor(() =>
+      expect(useTestExecutionStore.getState().status).toBe("completed"),
+    );
+    await settle();
+
+    // Sweep 2: page 2 must be re-read because page 1 was running during sweep 1.
+    const readsBeforeNextPoll = reads.length;
+    run.page1Finished = true;
+    await poll();
+    await vi.waitFor(() =>
+      expect(grid.rows.get("call-1")?.status).toBe("completed"),
+    );
+    await settle();
+
+    expect(reads.slice(readsBeforeNextPoll)).toEqual([1, 2]);
+  });
+
+  it("skips overlapping poll sweeps while a sweep is still in flight and resumes once it settles", async () => {
+    const inFlightPage1 = deferred<RunPage>();
+    let holdPoll = false;
+    server.runPage.mockImplementation(() => {
+      if (holdPoll) return inFlightPage1.promise;
+      return Promise.resolve(runPage("running"));
+    });
+    openRunPage({ cachedPages: 1 });
+    await vi.waitFor(() =>
+      expect(useTestExecutionStore.getState().status).toBe("running"),
+    );
+    await settle();
+    expect(server.runPage).toHaveBeenCalledTimes(1);
+
+    // Start a poll whose page-1 read stays pending; a second interval tick must not overlap.
+    holdPoll = true;
+    await poll();
+    await vi.waitFor(() => expect(server.runPage).toHaveBeenCalledTimes(2));
+    await poll();
+    await settle();
+    expect(server.runPage).toHaveBeenCalledTimes(2);
+
+    // Once the in-flight sweep settles, the next poll starts a new sweep.
+    holdPoll = false;
+    await act(async () => {
+      inFlightPage1.resolve(runPage("running"));
+    });
+    await settle();
+
+    await poll();
+    await vi.waitFor(() => expect(server.runPage).toHaveBeenCalledTimes(3));
   });
 });

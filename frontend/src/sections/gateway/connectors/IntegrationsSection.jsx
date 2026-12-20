@@ -45,6 +45,7 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { snippetBaseUrl } from "../utils/snippetBaseUrl";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
+import { useMCPOAuthServerMetadata } from "../mcp/hooks/useMCPOAuthServerMetadata";
 import { usePendingApprovalCount } from "../mcp/hooks/usePendingApprovalCount";
 import {
   InnerPillSwitch,
@@ -67,6 +68,7 @@ import {
   isHostedClosed,
   isHostedDeployment,
 } from "../mcp/hooks/hostedAvailability";
+import { useApiKeys } from "../keys/hooks/useApiKeys";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import {
@@ -150,10 +152,10 @@ const UnifiedMcpHubPanels = lazy(() => import("./UnifiedMcpHubPanels"));
 
 const HUB_TABS = [
   { id: "connectors", icon: "integrations" },
-  { id: "mcp", label: "MCP Servers & Bundles", icon: "mcp" },
-  { id: "try", label: "Try a Tool", icon: "cache" },
-  { id: "security", label: "Security & Approvals", icon: "guardrails" },
-  { id: "calls", label: "Analytics & Tool Calls", icon: "logs" },
+  { id: "mcp", label: "MCP servers & bundles", icon: "mcp" },
+  { id: "try", label: "Try a tool", icon: "cache" },
+  { id: "security", label: "Security & approvals", icon: "guardrails" },
+  { id: "calls", label: "Analytics & tool calls", icon: "logs" },
 ];
 
 function HubTabLabel({ icon, labelText, badgeCount }) {
@@ -194,9 +196,12 @@ HubTabLabel.propTypes = {
   badgeCount: PropTypes.number,
 };
 
-const formatHubSubtitle = (catalogCounts) => {
+const formatHubSubtitle = (catalogCounts, { complete = true } = {}) => {
   if (!catalogCounts || catalogCounts.total <= 0) {
     return "Connect SaaS apps and custom MCP servers to your gateway.";
+  }
+  if (!complete) {
+    return "Loading full connector catalog — showing apps loaded so far.";
   }
   const unique = catalogCounts.uniqueApps || catalogCounts.total;
   const appNoun = unique === 1 ? "unique app" : "unique apps";
@@ -361,8 +366,16 @@ function catalogCorrection(apps, filters, readiness) {
     catalogResults(apps, { ...filters, search: name }, readiness).length
   )
     return name;
-  const query = filters.search.trim().toLowerCase();
-  if (!/^[\p{L}\p{M}\p{N}]{4,}$/u.test(query)) return null;
+  const rawQuery = filters.search.trim().toLowerCase();
+  const compactQuery = (rawQuery.match(/[\p{L}\p{M}\p{N}]+/gu) || []).join(
+    "",
+  );
+  const query = /^[\p{L}\p{M}\p{N}]{4,}$/u.test(rawQuery)
+    ? rawQuery
+    : compactQuery.length >= 4 && /\s|-|_/.test(rawQuery)
+      ? compactQuery
+      : "";
+  if (!query) return null;
   const scope = filterApps(apps, { ...filters, search: "" }, readiness);
   const words = new Set();
   for (const app of scope) {
@@ -524,6 +537,22 @@ export default function IntegrationsSection() {
     isPending: statusPending,
     isError: statusError,
   } = statusRead;
+  // Client OAuth for MCP clients (the same flag the MCP > Clients tab reads).
+  // Unknown or unreadable status counts as off, so the dialog never offers an
+  // OAuth sign-in the gateway will refuse.
+  const universalMcpClientOAuth =
+    !statusError && mcpStatus?.features?.client_oauth === true;
+  const universalMcpOAuthMetadataQuery = useMCPOAuthServerMetadata({
+    enabled: universalMcpOpen && universalMcpClientOAuth,
+  });
+  const universalMcpConfigQuery = useGatewayConfig(gatewayId, {
+    enabled: Boolean(gatewayId) && universalMcpOpen,
+    meta: { errorHandled: true },
+  });
+  const universalMcpKeysQuery = useApiKeys(gatewayId, {
+    enabled: Boolean(gatewayId) && universalMcpOpen,
+    meta: { errorHandled: true },
+  });
   const pendingApprovals = usePendingApprovalCount(
     gatewayId,
     Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
@@ -700,7 +729,7 @@ export default function IntegrationsSection() {
   );
 
   const openConnectorCallLogs = useCallback(
-    ({ connectorId, userId, apiKeyId, callId } = {}) => {
+    ({ connectorId, userId, apiKeyId, callId, range, scope } = {}) => {
       setHubState({ hub: "calls", sub: "log" });
       const params = new URLSearchParams(searchParams);
       params.delete("tab");
@@ -715,6 +744,10 @@ export default function IntegrationsSection() {
       else params.delete("api_key_id");
       if (callId) params.set("call", String(callId));
       else params.delete("call");
+      if (range) params.set("range", String(range));
+      else params.delete("range");
+      if (scope && scope !== "all") params.set("scope", String(scope));
+      else params.delete("scope");
       navigate(
         { pathname: location.pathname, search: params.toString(), hash: location.hash },
         { replace: false, state: location.state },
@@ -1107,16 +1140,32 @@ export default function IntegrationsSection() {
     let workspaceCount = 0;
     let personalTools = 0;
     let workspaceTools = 0;
+    let hasUnknownTools = false;
+    const connectedApps = [];
     for (const app of apps) {
       if (!isAppConnected(app, readinessByApp)) continue;
       const appScope = resolveConnectionScope(app);
-      const count = appToolCount(app) || 12;
+      const rawCount = appToolCount(app);
+      const count =
+        typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount > 0
+          ? rawCount
+          : null;
+      if (count === null) hasUnknownTools = true;
+      connectedApps.push({
+        id: app.id,
+        name: app.name,
+        serverIds: (app.servers || [])
+          .map((srv) => srv?.server_id || srv?.id)
+          .filter(Boolean),
+        toolCount: count,
+        scope: appScope,
+      });
       if (appScope === CONNECTION_SCOPES.PERSONAL) {
         personalCount += 1;
-        personalTools += count;
+        if (count !== null) personalTools += count;
       } else {
         workspaceCount += 1;
-        workspaceTools += count;
+        if (count !== null) workspaceTools += count;
       }
     }
     return {
@@ -1125,6 +1174,8 @@ export default function IntegrationsSection() {
       workspaceCount,
       personalTools,
       workspaceTools,
+      hasUnknownTools,
+      connectedApps,
     };
   }, [apps, readinessByApp]);
   const visible = useMemo(() => {
@@ -1445,10 +1496,14 @@ export default function IntegrationsSection() {
     filters.category || filters.auth || filters.availability,
   );
   const showFilters = !isLoading && !failed && apps.length > 0;
+  const isCatalogComplete = Boolean(
+    catalogComplete && data?._partial !== true && !catalogLoadingMore,
+  );
   const countText = appCountText({
     total: apps.length,
     shown: visible.length,
     filtered: hasQuery || hasFacets || filters.view !== "all",
+    complete: isCatalogComplete,
   });
   // One shared tier claim only when every shown row is explicitly unreviewed
   // and no native catalog connectors (rest_openapi or current-release vendor
@@ -1860,7 +1915,9 @@ export default function IntegrationsSection() {
 
   const connectorCountSuffix =
     catalogCounts && catalogCounts.total > 0
-      ? ` (${catalogCounts.total.toLocaleString()})`
+      ? isCatalogComplete
+        ? ` (${catalogCounts.total.toLocaleString()})`
+        : ` (${catalogCounts.total.toLocaleString()}+)`
       : "";
   const connectorsInnerTab = activeSub === "workspace" ? "workspace" : "marketplace";
 
@@ -1868,7 +1925,9 @@ export default function IntegrationsSection() {
     <GatewayPageFrame
       adminNotice
       title="Connectors & MCP"
-      description={formatHubSubtitle(catalogCounts)}
+      description={formatHubSubtitle(catalogCounts, {
+        complete: isCatalogComplete,
+      })}
       testId="integrations-page"
       actions={
         <Box
@@ -2139,6 +2198,7 @@ export default function IntegrationsSection() {
           totalTools={totalTools}
           connectedCount={connectedCount}
           upstreamOAuth={upstreamOAuth}
+          isComplete={isCatalogComplete}
         />
       )}
       {showFilters &&
@@ -2266,6 +2326,24 @@ export default function IntegrationsSection() {
         workspaceCount={connectedSummary.workspaceCount}
         personalTools={connectedSummary.personalTools}
         workspaceTools={connectedSummary.workspaceTools}
+        hasUnknownInventoryTools={connectedSummary.hasUnknownTools}
+        mcpConfig={universalMcpConfigQuery.data?.mcp || null}
+        mcpConfigLoading={Boolean(universalMcpConfigQuery.isPending)}
+        mcpConfigError={Boolean(universalMcpConfigQuery.isError)}
+        gatewayKeys={universalMcpKeysQuery.data || []}
+        connectedApps={connectedSummary.connectedApps}
+        virtualServersEnabled={
+          !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
+        }
+        onCreateVirtualServer={() => {
+          setUniversalMcpOpen(false);
+          setRouterOpen(true);
+        }}
+        clientOAuthEnabled={universalMcpClientOAuth}
+        oauthMetadata={universalMcpOAuthMetadataQuery.data || null}
+        oauthMetadataLoading={
+          universalMcpClientOAuth && universalMcpOAuthMetadataQuery.isPending
+        }
       />
     </GatewayPageFrame>
   );

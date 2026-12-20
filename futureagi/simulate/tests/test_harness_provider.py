@@ -3917,6 +3917,33 @@ def test_source_upload_rejects_a_lone_archive(user):
     assert "archives are not supported" in response.json()["detail"]
 
 
+def test_source_upload_reports_the_request_limit_including_framing():
+    limit = (
+        harness_provider._SOURCE_UPLOAD_MAX_BYTES
+        + harness_provider._SOURCE_UPLOAD_FRAMING_BYTES
+    )
+    request = SimpleNamespace(META={"CONTENT_LENGTH": str(limit)})
+    assert harness_provider._oversized_upload(request) is None
+
+    request.META["CONTENT_LENGTH"] = str(limit + 1)
+    response = harness_provider._oversized_upload(request)
+    assert response is not None
+    assert response.status_code == 413
+    assert response.data["detail"] == (
+        f"source upload request may not exceed {limit // (1024 * 1024)} MiB"
+    )
+
+
+def test_source_upload_reports_the_configured_field_limit(rf, settings):
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 64
+    request = rf.post("/simulate/api/harness-jobs/sources/", {"paths": "x" * 65})
+
+    response = harness_provider._unparsable_upload(request)
+    assert response is not None
+    assert response.status_code == 413
+    assert response.data["detail"] == "source upload fields may not exceed 64 bytes"
+
+
 _SOURCE_STORES = [
     ("hosted", "simulate.services.hosted_harness_gateway.store_source_archive"),
     ("sandbox", "simulate.services.harness_sandbox.HarnessSandboxClient.upload_source"),
@@ -5268,6 +5295,36 @@ def test_the_creation_check_keeps_no_choice_its_given_key_satisfies(
     assert result.required_variable_choices is None
 
 
+def test_a_google_generative_ai_key_read_by_the_code_is_a_required_gemini_key():
+    from simulate.services.harness_provider import (
+        _connector_credential_readiness,
+        _required_credential_files,
+    )
+
+    name = "GOOGLE_GENERATIVE_AI_API_KEY"
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(secret_refs={}), source_api_keys=[name]
+    )
+
+    (row,) = [
+        item
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] == name
+    ]
+    assert (row["provider"], row["purpose"], row["required"]) == (
+        "Gemini",
+        "Gemini key for the agent's LLM",
+        True,
+    )
+    assert name in readiness["missing"]
+    assert (
+        _required_credential_files(
+            {"GOOGLE_APPLICATION_CREDENTIALS_JSON"}, [name], {name}
+        )
+        == set()
+    )
+
+
 def test_non_catalog_agent_service_api_keys_are_surfaced_as_required():
     from simulate.services.harness_provider import _connector_credential_readiness
 
@@ -5750,3 +5807,122 @@ def test_source_upload_empty_after_skip_dirs_uses_common_error_envelope():
     assert response.data["status"] is False
     assert response.data["code"] == "empty_source_upload"
     assert {"status", "type", "code", "detail", "message"} <= set(response.data)
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
+    from simulate.models import HarnessEnvironmentCredentials, HostedHarnessSecret
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    expected = {"job": {"job_id": "job-creds-1"}, "status": {"stage": "queued"}}
+    body = {
+        **_v1_payload(),
+        "credential_values": {"OPENAI_API_KEY": "sk-sandbox-test-key"},
+        "agent": {
+            "connector": "auto",
+            "secret_refs": {
+                "OPENAI_API_KEY": {
+                    "manager": "platform-vault",
+                    "key": "OPENAI_API_KEY",
+                    "purpose": "target_provider",
+                },
+                "OTHER_REF": {
+                    "manager": "platform-vault",
+                    "key": "OTHER_REF",
+                    "purpose": "target_provider",
+                },
+            },
+        },
+    }
+
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value=expected,
+    ) as submit:
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    forwarded = submit.call_args.args[0]
+    assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
+    assert set(forwarded["secret_refs"]) == {"OTHER_REF"}
+    assert set(forwarded["environment_values"]).isdisjoint(forwarded["secret_refs"])
+    assert forwarded["secret_refs"]["OTHER_REF"] == {
+        "manager": "platform-vault",
+        "key": "OTHER_REF",
+        "purpose": "target_provider",
+    }
+    assert not HostedHarnessSecret.all_objects.filter(
+        organization=user.organization
+    ).exists()
+    stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+        harness_job_id="job-creds-1"
+    )
+    assert stored.get_environment() == {"OPENAI_API_KEY": "sk-sandbox-test-key"}
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_drops_seeded_names_only_refs_without_overlap(user):
+    from simulate.models import HarnessEnvironmentCredentials, HostedHarnessSecret
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    expected = {"job": {"job_id": "job-creds-seeded"}, "status": {"stage": "queued"}}
+    body = {
+        **_v1_payload(),
+        "credential_values": {"OPENAI_API_KEY": "sk-seeded-only"},
+        "agent": {"connector": "auto"},
+    }
+
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value=expected,
+    ) as submit:
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    forwarded = submit.call_args.args[0]
+    assert forwarded["environment_values"] == {"OPENAI_API_KEY": "sk-seeded-only"}
+    assert forwarded["secret_refs"] == {}
+    assert set(forwarded["environment_values"]).isdisjoint(forwarded["secret_refs"])
+    assert not HostedHarnessSecret.all_objects.filter(
+        organization=user.organization
+    ).exists()
+    stored = HarnessEnvironmentCredentials.no_workspace_objects.get(
+        harness_job_id="job-creds-seeded"
+    )
+    assert stored.get_environment() == {"OPENAI_API_KEY": "sk-seeded-only"}
+
+
+def test_sandbox_flatten_source_excludes_env_aliases_from_secret_refs():
+    base = {
+        "source": {"kind": "github", "repository": "acme/agent"},
+        "agent": {
+            "connector": "auto",
+            "secret_refs": {
+                "OPENAI_API_KEY": {
+                    "manager": "platform-vault",
+                    "key": "OPENAI_API_KEY",
+                    "purpose": "target_provider",
+                },
+                "KEEP_REF": {
+                    "manager": "platform-vault",
+                    "key": "KEEP_REF",
+                    "purpose": "target_provider",
+                },
+            },
+        },
+    }
+
+    without_env = SandboxHarnessProvider._flatten_source(base)
+    assert "environment_values" not in without_env
+    assert set(without_env["secret_refs"]) == {"OPENAI_API_KEY", "KEEP_REF"}
+
+    with_env = SandboxHarnessProvider._flatten_source(
+        base, environment_values={"OPENAI_API_KEY": "sk-test"}
+    )
+    assert with_env["environment_values"] == {"OPENAI_API_KEY": "sk-test"}
+    assert set(with_env["secret_refs"]) == {"KEEP_REF"}
+    assert set(with_env["environment_values"]).isdisjoint(with_env["secret_refs"])

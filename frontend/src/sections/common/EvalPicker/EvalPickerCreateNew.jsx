@@ -1546,6 +1546,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
+                    evalType={evalType}
                   />
                 )}
                 {source === "tracing" && (
@@ -1562,6 +1563,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
+                    evalType={evalType}
                   />
                 )}
                 {(source === "simulation" ||
@@ -1576,8 +1578,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
-                    initialRunTestId={testId}
+                    initialRunTestId={sourceId || testId}
                     initialExecutionId={executionId}
+                    sourceColumns={sourceColumns}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
                   />

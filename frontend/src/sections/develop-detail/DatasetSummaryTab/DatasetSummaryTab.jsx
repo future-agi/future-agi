@@ -1,4 +1,6 @@
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import ClassicDatasetSummary from "./ClassicDatasetSummary";
 import React, { useEffect, useMemo, useState } from "react";
 import { Box, Button, Tab } from "@mui/material";
@@ -330,7 +332,10 @@ EnhancedDatasetSummaryTab.propTypes = {
 };
 
 export default function DatasetSummaryTab(props) {
-  return isSurfaceShown("dataset.tab.summary") ? (
+  const runCatalogOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRuns?.list,
+  );
+  return isSurfaceShown("dataset.tab.summary") && runCatalogOffered ? (
     <EnhancedDatasetSummaryTab {...props} />
   ) : (
     <ClassicDatasetSummary {...props} />

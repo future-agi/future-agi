@@ -13,8 +13,9 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem, ExperimentsTable
 
 args = json.loads(os.environ["SEED_ARGS"])
+suffix = args["suffix"]
 ds = Dataset.no_workspace_objects.create(
-    name=f"e2e-pw-{args[chr(34)+chr(115)+chr(117)+chr(102)+chr(102)+chr(105)+chr(120)+chr(34)]}",
+    name=f"e2e-pw-{suffix}",
     organization_id=args["organizationId"],
     workspace_id=args["workspaceId"],
     column_order=[],
@@ -29,7 +30,7 @@ ex = DatasetVersionItem.no_workspace_objects.create(dataset_version=ver, input={
 exp = ExperimentsTable.no_workspace_objects.create(
     dataset=ds,
     user_id=args["userId"],
-    name=f"e2e-pw-exp-{args[chr(34)+chr(115)+chr(117)+chr(102)+chr(102)+chr(105)+chr(120)+chr(34)]}",
+    name=f"e2e-pw-exp-{suffix}",
 )
 r1 = ExperimentRun.no_workspace_objects.create(
     dataset_version=ver,
@@ -96,8 +97,10 @@ test('DATA-E2E-009: record pairwise preference and verify workspace tenancy', {
   const postUrl = `/model-hub/experiments/v2/${seeded.experimentId}/pairwise/`;
   const sumUrl = `/model-hub/experiments/v2/${seeded.experimentId}/pairwise/summary/?run_a=${seeded.runA}&run_b=${seeded.runB}`;
   try {
-    const res = await scopes.send(scopes.ownerA, 'POST', postUrl, {
-      run_a: seeded.runA, run_b: seeded.runB, row_id: seeded.exampleId, winner: 'a',
+    // A saved preference answers 204 with no body, so read it through the ApiClient
+    // (scopes.send parses every body as JSON).
+    const res = await scopes.ownerA.api.request('post', postUrl, {
+      data: { run_a: seeded.runA, run_b: seeded.runB, row_id: seeded.exampleId, winner: 'a' },
     });
     expect(res.status).toBe(204);
 

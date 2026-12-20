@@ -784,8 +784,8 @@ def test_collect_scan_passes_through_estimates_required_envs_and_new_wire_fields
 @pytest.mark.parametrize(
     ("status", "kind"),
     [
-        (401, "provider_refused"),
-        (403, "provider_refused"),
+        (401, "gateway_denied"),
+        (403, "gateway_denied"),
         (429, "provider_busy"),
         (500, "provider_busy"),
         (501, "provider_busy"),
@@ -816,3 +816,27 @@ def test_a_status_has_a_kind_exactly_when_the_reading_stays_retryable(status):
     reading = collect_reading(_sandbox({FAILURE_FILE: _model_error(status)}))
 
     assert (gateway_failure_kind(status) is not None) is reading.failure["retryable"]
+
+
+@pytest.mark.parametrize(
+    ("status", "details", "kind"),
+    [
+        (403, {"code": "permission_denied"}, "gateway_denied"),
+        (401, {"code": "invalid_api_key", "dispatched": False}, "gateway_denied"),
+        (403, {"code": "provider_not_permitted"}, "gateway_denied"),
+        (403, {"code": "reading_model_not_allowed"}, "gateway_denied"),
+        (403, {"dispatched": False, "provider": ""}, "gateway_denied"),
+        (401, {"reason": "gateway_refused"}, "gateway_denied"),
+        (403, {"code": "provider_403"}, "provider_refused"),
+        (401, {"upstream_status": 401}, "provider_refused"),
+        (403, {"dispatched": True}, "provider_refused"),
+        (403, {"provider": "vertex_ai"}, "provider_refused"),
+        (403, {"reason": "upstream_denied"}, "provider_refused"),
+    ],
+)
+def test_gateway_failure_kind_separates_gateway_denials_from_provider_refusals(
+    status, details, kind
+):
+    from simulate.services.agent_reading import gateway_failure_kind
+
+    assert gateway_failure_kind(status, details=details) == kind

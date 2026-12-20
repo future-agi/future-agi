@@ -87,6 +87,8 @@ export type EpochSocketEvent =
 export interface UseEpochSocketOptions {
   enabled?: boolean;
   workspaceId?: string | null;
+  environmentId?: string | null;
+  fixRunId?: string | null;
   onEvent?: (event: EpochSocketEvent) => void;
 }
 
@@ -113,6 +115,8 @@ interface ConnectionEntry {
   fallbackToken: string;
   orgId: string;
   workspaceId: string;
+  environmentId: string;
+  fixRunId: string;
   socket: WebSocket | null;
   socketId: number;
   refreshingSocketId: number | null;
@@ -243,6 +247,8 @@ function openEntrySocket(entry: ConnectionEntry): void {
   const query: Record<string, string> = { scope: "epochs" };
   if (entry.workspaceId) query.workspace_id = entry.workspaceId;
   if (entry.orgId) query.organization_id = entry.orgId;
+  if (entry.environmentId) query.environment_id = entry.environmentId;
+  if (entry.fixRunId) query.fix_run_id = entry.fixRunId;
 
   const ws = openAuthenticatedSocket(
     "/ws/simulation-updates/",
@@ -393,6 +399,8 @@ export function usePageVisible(): boolean {
 export function useEpochSocket({
   enabled = true,
   workspaceId,
+  environmentId,
+  fixRunId,
   onEvent,
 }: UseEpochSocketOptions = {}): UseEpochSocketResult {
   const { user } = useSafeAuthContext();
@@ -407,6 +415,8 @@ export function useEpochSocket({
     workspaceId !== undefined
       ? workspaceId || ""
       : safeSessionGet(SS_KEY_WORKSPACE_ID);
+  const resolvedEnvironmentId = environmentId ? String(environmentId) : "";
+  const resolvedFixRunId = fixRunId ? String(fixRunId) : "";
 
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
@@ -419,7 +429,7 @@ export function useEpochSocket({
       return undefined;
     }
 
-    const key = `${fallbackToken}|${orgId}|${resolvedWorkspaceId}`;
+    const key = `${fallbackToken}|${orgId}|${resolvedWorkspaceId}|${resolvedEnvironmentId}|${resolvedFixRunId}`;
     let entry = connections.get(key);
     if (!entry) {
       entry = {
@@ -427,6 +437,8 @@ export function useEpochSocket({
         fallbackToken,
         orgId,
         workspaceId: resolvedWorkspaceId,
+        environmentId: resolvedEnvironmentId,
+        fixRunId: resolvedFixRunId,
         socket: null,
         socketId: 0,
         refreshingSocketId: null,
@@ -461,7 +473,14 @@ export function useEpochSocket({
       }
       setConnected(false);
     };
-  }, [enabled, fallbackToken, orgId, resolvedWorkspaceId]);
+  }, [
+    enabled,
+    fallbackToken,
+    orgId,
+    resolvedWorkspaceId,
+    resolvedEnvironmentId,
+    resolvedFixRunId,
+  ]);
 
   return {
     connected,

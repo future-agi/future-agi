@@ -1,4 +1,6 @@
 import React, { useMemo } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { useDatasetRuns } from "src/api/develop/runs";
 import ClassificationCard from "src/sections/common/DerivedMetrics/ClassificationCard";
@@ -9,7 +11,10 @@ import ClassificationCard from "src/sections/common/DerivedMetrics/Classificatio
  * a scored run or where the classification route is not offered.
  */
 export default function SummaryClassificationCard({ datasetId }) {
-  const runsQ = useDatasetRuns(datasetId, { include: "metrics" });
+  const runsQ = useDatasetRuns(datasetId, {
+    include: "metrics",
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list),
+  });
   const runs = useMemo(
     () =>
       (runsQ.data?.results ?? []).map((r) => ({

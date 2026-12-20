@@ -36,7 +36,7 @@ import {
   stageLabel,
   stageOf,
   stepRows,
-  resultRows,
+  verdictCards,
   worksOnNewCases,
   resultSentence,
   checksSummary,
@@ -389,20 +389,25 @@ describe("headline", () => {
 });
 
 describe("verdict", () => {
-  it("compares the live and proposed versions on tests it never saw and practised on", () => {
-    const rows = resultRows(byId("fix-ready-archive"));
-    expect(rows.map((r) => r.id)).toEqual(["held", "target"]);
-    expect(rows[0]).toMatchObject({
+  it("shows tests it never saw, tests it practised on and works on new cases", () => {
+    const cards = verdictCards(byId("fix-ready-archive"));
+    expect(cards.map((c) => c.id)).toEqual(["held", "target", "new-cases"]);
+    expect(cards[0]).toMatchObject({
       label: "Tests it never saw",
-      live: 17,
-      proposed: 83,
+      from: 17,
+      to: 83,
       delta: 66,
     });
-    expect(rows[1]).toMatchObject({
+    expect(cards[1]).toMatchObject({
       label: "Tests it practised on",
-      live: 33,
-      proposed: 100,
+      from: 33,
+      to: 100,
       delta: 67,
+    });
+    expect(cards[2]).toMatchObject({
+      label: "Works on new cases?",
+      value: "No",
+      ok: false,
     });
   });
 
@@ -433,12 +438,12 @@ describe("verdict", () => {
     fix.candidates.find(
       (c) => c.outcome === "winner",
     ).verdict.held_back_pass_rate = [0.6, 0.4];
-    expect(resultRows(fix)[0].delta).toBe(-20);
+    expect(verdictCards(fix)[0].delta).toBe(-20);
   });
 
-  it("shows only the practised-on row when nothing was held back", () => {
-    const rows = resultRows(byId("fix-ready-no-held"));
-    expect(rows.map((r) => r.id)).toEqual(["target"]);
+  it("shows only the practised-on card when nothing was held back", () => {
+    const cards = verdictCards(byId("fix-ready-no-held"));
+    expect(cards.map((c) => c.id)).toEqual(["target"]);
     expect(worksOnNewCases(byId("fix-ready-no-held"))).toBeNull();
   });
 
@@ -1398,7 +1403,7 @@ describe("verify-change candidate grouping and verdict cards", () => {
     expect(byGroup.finalist[0].result).toBe("Passed, not picked");
   });
 
-  it("shows both rows for a version check, with no works-on-new-cases answer", () => {
+  it("shows both rate cards for a version check, with no works-on-new-cases answer", () => {
     const base = structuredClone(byId("fix-ready-archive"));
     const fix = {
       ...base,
@@ -1407,8 +1412,10 @@ describe("verify-change candidate grouping and verdict cards", () => {
         verify_change: { candidate_agent_version_id: "ver-3", number: 1 },
       },
     };
-    const rows = resultRows(fix);
-    expect(rows.map((r) => r.id)).toEqual(["held", "target"]);
+    const cards = verdictCards(fix);
+    expect(cards.map((c) => c.id)).toEqual(["held", "target"]);
+    expect(cards[0].note).toBe("unseen tests on this version");
+    expect(cards[1].note).toBe("the baseline's failing tests");
     expect(worksOnNewCases(fix)).toBeNull();
   });
 

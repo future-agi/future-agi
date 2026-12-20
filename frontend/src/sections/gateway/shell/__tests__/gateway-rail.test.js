@@ -30,7 +30,7 @@ describe("gateway rail", () => {
   it("puts Integrations next to Providers, then MCP tools", () => {
     const providers = groups.find((group) => group.id === "providers");
     expect(providers.items.map((item) => [item.title, item.path])).toEqual([
-      ["Connected Accounts", gw.accounts],
+      ["Connected accounts", gw.accounts],
       ["Providers", gw.providers],
       ["Connectors & MCP", gw.integrations],
       ["Gateway keys", gw.keys],

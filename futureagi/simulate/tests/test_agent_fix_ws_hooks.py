@@ -58,10 +58,15 @@ _EPOCH_EVENT_TYPES = frozenset(
 
 
 def _captured_events(mock_layer: MagicMock) -> list[dict]:
+    # Dual-emit publishes each environment-scoped event to both the
+    # environment group (``epoch_updates_<org>_env_<env>``) and the legacy
+    # org group (``epoch_updates_<org>``); count once per logical broadcast.
+    # Environment status updates share the layer, so keep Epoch events only.
     return [
         call.args[1]["payload"]
         for call in mock_layer.group_send.call_args_list
-        if call.args[1]["payload"].get("type") in _EPOCH_EVENT_TYPES
+        if "_env_" not in call.args[0]
+        and call.args[1]["payload"].get("type") in _EPOCH_EVENT_TYPES
     ]
 
 

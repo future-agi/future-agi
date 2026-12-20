@@ -10,7 +10,6 @@ import { useLLMTracingStoreShallow } from "src/sections/projects/LLMTracing/stat
 import LLMTracingTraceDetailDrawer from "src/sections/projects/LLMTracing/LLMTracingTraceDetailDrawer";
 import EmptyState from "../../../components/EmptyState";
 import { CALL_TRACES_COPY } from "./callTraces.constants";
-import { linkSx } from "./participants/sequenceLayout";
 import { usePageVisible } from "src/hooks/useEpochSocket";
 import {
   MIN_FALLBACK_POLL_MS,
@@ -242,14 +241,14 @@ function RefreshFailed({ onRetry }) {
         {CALL_TRACES_COPY.refreshError}
       </Typography>
       {onRetry ? (
-        <Typography
-          component="button"
-          type="button"
+        <Button
+          variant="outlined"
+          color="inherit"
+          size="small"
           onClick={onRetry}
-          sx={linkSx}
         >
           {CALL_TRACES_COPY.retry}
-        </Typography>
+        </Button>
       ) : null}
     </Stack>
   );

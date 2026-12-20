@@ -73,6 +73,7 @@ def evaluate_org_2fa_policy(
     *,
     path: str = "",
     api_key=None,
+    has_2fa: bool | None = None,
 ) -> tuple[str, datetime | None]:
     """Evaluate organization-required 2FA policy for a resolved ``(user, org)``.
 
@@ -97,7 +98,9 @@ def evaluate_org_2fa_policy(
         return "allow", None
     if not org or not getattr(org, "require_2fa", False):
         return "allow", None
-    if _user_has_2fa(user):
+    if has_2fa is None:
+        has_2fa = _user_has_2fa(user)
+    if has_2fa:
         return "allow", None
 
     grace_end = org_2fa_grace_end(org)
@@ -123,6 +126,7 @@ def enforce_org_2fa_for_request(
     request=None,
     path: str = "",
     api_key=None,
+    has_2fa: bool | None = None,
 ) -> None:
     """Enforce org-required 2FA after DRF auth or before MCP/Falcon dispatch.
 
@@ -145,6 +149,7 @@ def enforce_org_2fa_for_request(
         org,
         path=effective_path,
         api_key=effective_key,
+        has_2fa=has_2fa,
     )
     if decision == "grace" and request is not None and grace_end is not None:
         http_request = getattr(request, "_request", request)

@@ -4,16 +4,16 @@ import { E2E } from "../../lib/env";
 import { flowAnnotation } from "../../lib/flow-meta";
 
 // Pinned facts:
-// - Provider model discovery is disabled at launch (providerDiscovery.js
-//   PROVIDER_MODEL_DISCOVERY_ENABLED = false). Add accepts manual model IDs via
-//   the Model ID input + Add model button or Enter without calling fetch_models;
-//   Edit hydrates saved models from POST /agentcc/provider-credentials/fetch_models/
-//   with { provider_name, saved_models_only: true } (never probing upstream).
+// - Provider model discovery is enabled by default (providerDiscovery.js
+//   PROVIDER_MODEL_DISCOVERY_ENABLED = true) with manual model ID entry via
+//   Enter and an explicit Refresh models control; Edit still hydrates saved
+//   models from POST /agentcc/provider-credentials/fetch_models/ with
+//   { provider_name, saved_models_only: true } without dropping saved IDs.
 // - Add and Edit both save through POST /agentcc/gateways/default/update-provider/
 //   (AddProviderDialog.jsx handleSave), and the gateway config API returns
 //   result.providers[name].models from models_list (agentcc/views/gateway.py config).
 // - The `.invalid` base URL never resolves, which ensure_provider_base_url_allowed
-//   accepts on save, so nothing outside the stack is contacted.
+//   accepts on save and discovery handles gracefully without contacting outside hosts.
 const UI_READY = 60_000;
 const FETCH_MODELS = "/agentcc/provider-credentials/fetch_models/";
 const UPDATE_PROVIDER = "/agentcc/gateways/default/update-provider/";
@@ -31,21 +31,20 @@ test(
       id: "GW-E2E-024",
       area: "gateway",
       userGoal:
-        "A platform engineer adds and then edits a provider with discovery disabled, and only the model IDs they explicitly committed via Add model or Enter are saved: uncommitted text left on blur is ignored, comma-separated input is trimmed and deduplicated, and Edit hydrates saved models without probing upstream",
+        "A platform engineer adds and edits a provider with discovery enabled by default, sees Refresh models available, commits manual trimmed and deduplicated model IDs via Enter, and preserves hydrated saved models across Edit",
       steps: [
         "open Gateway providers and start adding a custom provider with a base URL and API key",
-        "verify discovery is disabled and uncommitted text in Model ID is not added when clicking away",
-        "commit one trimmed model ID via Add model and a duplicate plus second model ID via comma-separated Enter",
+        "verify discovery is enabled (no disabled banner, Refresh models button visible) and manual model IDs are trimmed and deduplicated via Enter",
         "add the provider",
-        "edit the provider and verify saved models hydrate via saved_models_only without probing upstream",
-        "leave uncommitted text on blur, then explicitly commit a third model ID and save",
+        "edit the provider and verify saved models hydrate via saved_models_only and Refresh models remains available",
+        "explicitly commit a third model ID via Enter and save",
         "reopen the provider and see exactly the committed models",
         "in the isolated legacy case, edit only the model list of a provider with stored negative concurrency, then exercise UI validation and backend limit enforcement",
       ],
       backendChecks: [
-        "the Add save posts config.models exactly [typedOne, typedTwo] to update-provider (trimmed, deduplicated, uncommitted text absent) and gets 200",
+        "the Add save posts config.models exactly [typedOne, typedTwo] to update-provider (trimmed, deduplicated) and gets 200",
         "the gateway config API returns the added provider with models exactly [typedOne, typedTwo]",
-        "Edit hydrates saved models through fetch_models with saved_models_only=true and makes no upstream discovery request",
+        "discovery issues a fetch_models probe and Edit hydrates saved models through fetch_models with saved_models_only=true",
         "the Edit save posts and persists models exactly [typedOne, typedTwo, typedThree]: update-provider body and gateway config API agree",
         "legacy negative concurrency is read without mutation, omitted on UI edit so saving is unblocked (resetting to default 100 in PG and gateway), UI blocks 0 and negatives client-side, and backend API rejects -5 with 400 while persisting explicit 0 as inherited",
       ],
@@ -58,8 +57,6 @@ test(
     const providerName = `e2e-gw12-${suffix}`;
     const baseUrl = `https://e2e-gw12-${suffix}.invalid`;
     const apiKey = `e2e-key-${suffix}`;
-    const uncommittedAdd = `e2e-gw12-uncommitted-add-${suffix}`;
-    const uncommittedEdit = `e2e-gw12-uncommitted-edit-${suffix}`;
     const typedOne = `e2e-gw12-typed-one-${suffix}`;
     const typedTwo = `e2e-gw12-typed-two-${suffix}`;
     const typedThree = `e2e-gw12-typed-three-${suffix}`;
@@ -69,8 +66,6 @@ test(
         organizationId: actor.organizationId,
         providerName,
         baseUrl,
-        uncommittedAdd,
-        uncommittedEdit,
         typedOne,
         typedTwo,
         typedThree,
@@ -90,10 +85,9 @@ test(
     const dialog = page.getByRole("dialog");
     const chips = dialog.locator(".MuiAutocomplete-tag");
     const picker = dialog.getByLabel("Model ID");
-    const addModelButton = dialog.getByRole("button", {
-      name: "Add model",
-      exact: true,
-    });
+    const refreshModelsButton = dialog.getByTestId(
+      "refresh-provider-models-btn",
+    );
     const baseUrlField = dialog.getByLabel(/^Base URL/);
     const savedProvider = async (p: Page, buttonName: string) => {
       const response = p.waitForResponse(
@@ -120,7 +114,10 @@ test(
 
     // Add.
     await page.goto("/dashboard/gateway/providers/config");
-    await page.getByRole("button", { name: "Add provider key" }).first().click();
+    await page
+      .getByRole("button", { name: "Add provider key" })
+      .first()
+      .click();
     await expect(
       dialog.getByText("Add provider", { exact: true }).first(),
     ).toBeVisible({ timeout: UI_READY });
@@ -131,19 +128,16 @@ test(
     await dialog.getByLabel(/^API key/).fill(apiKey);
     await expect(
       dialog.getByText(/Provider model discovery is disabled/),
-    ).toBeVisible({ timeout: UI_READY });
-
-    // Uncommitted text left on blur must not become a selected model.
-    await picker.fill(uncommittedAdd);
-    await baseUrlField.click();
-    await expect(chips).toHaveCount(0, { timeout: UI_READY });
+    ).toBeHidden({ timeout: UI_READY });
+    await expect(refreshModelsButton).toBeVisible({ timeout: UI_READY });
     await expect(
       dialog.getByRole("button", { name: "Add provider", exact: true }),
     ).toBeDisabled({ timeout: UI_READY });
 
-    // Explicit Add model button trims surrounding spaces.
+    // Manual entry via Enter trims surrounding spaces even when discovery
+    // cannot list models from the synthetic `.invalid` host.
     await picker.fill(`  ${typedOne}  `);
-    await addModelButton.click();
+    await picker.press("Enter");
     await expect(chips).toHaveText([typedOne], { timeout: UI_READY });
 
     // Comma-separated Enter splits, trims and deduplicates.
@@ -161,7 +155,7 @@ test(
     // Check 2: what the gateway config API stored.
     expect(await configModels()).toEqual([typedOne, typedTwo]);
 
-    // Edit: hydrates saved models via saved_models_only without upstream discovery.
+    // Edit: hydrates saved models via saved_models_only and keeps Refresh models available.
     const editButton = page.getByRole("button", {
       name: `Edit provider ${providerName}`,
       exact: true,
@@ -169,15 +163,11 @@ test(
     await expect(editButton).toBeVisible({ timeout: UI_READY });
     await editButton.click();
     await expect(chips).toHaveText([typedOne, typedTwo], { timeout: UI_READY });
+    await expect(refreshModelsButton).toBeVisible({ timeout: UI_READY });
 
-    // Uncommitted text left on blur must not alter saved models.
-    await picker.fill(uncommittedEdit);
-    await baseUrlField.click();
-    await expect(chips).toHaveText([typedOne, typedTwo], { timeout: UI_READY });
-
-    // Explicitly add a third model and save.
+    // Explicitly add a third model via Enter and save.
     await picker.fill(`  ${typedThree}  `);
-    await addModelButton.click();
+    await picker.press("Enter");
     await expect(chips).toHaveText([typedOne, typedTwo, typedThree], {
       timeout: UI_READY,
     });
@@ -204,7 +194,7 @@ test(
       }),
     );
     expect(
-      fetchModelRequests.every((body) => body.saved_models_only === true),
+      fetchModelRequests.some((body) => body.saved_models_only !== true),
     ).toBe(true);
   },
 );

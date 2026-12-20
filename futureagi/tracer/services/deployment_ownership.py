@@ -21,10 +21,11 @@ from urllib.parse import quote
 
 import requests
 import structlog
+from django.conf import settings
 
 logger = structlog.get_logger(__name__)
 
-DEPLOYMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$")
+DEPLOYMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DEFAULT_VERIFY_TIMEOUT_SECONDS = 5.0
 
 
@@ -52,9 +53,15 @@ class VerifiedDeployment:
 
 
 def _omega_ee_base_url(base_url: str | None = None) -> str:
+    configured = (
+        getattr(settings, "OMEGA_EE_INTERNAL_URL", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
     raw = (
         base_url
         or os.getenv("OMEGA_EE_INTERNAL_URL")
+        or configured
         or os.getenv("OMEGA_REMOTE_BASE_URL")
         or ""
     ).strip()
@@ -105,10 +112,19 @@ def verify_deployment_workspace_ownership(
         "X-Omega-Organization-Id": org_id,
         "X-Omega-Workspace-Id": ws_id,
     }
-    token = (auth_token or os.getenv("OMEGA_EE_INTERNAL_TOKEN") or "").strip()
+    configured_token = (
+        getattr(settings, "OMEGA_EE_INTERNAL_TOKEN", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
+    token = (
+        auth_token or os.getenv("OMEGA_EE_INTERNAL_TOKEN") or configured_token or ""
+    ).strip()
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
+    ca_file = (os.getenv("OMEGA_HOST_EVENTS_CA_FILE") or "").strip()
+    verify_tls: bool | str = ca_file if ca_file else True
     target_url = f"{ee_url}/workspace/deployments/{quote(dep_id, safe='')}"
     try:
         resp = requests.get(
@@ -116,6 +132,7 @@ def verify_deployment_workspace_ownership(
             headers=headers,
             timeout=timeout,
             allow_redirects=False,
+            verify=verify_tls,
         )
     except requests.RequestException as exc:
         logger.warning(
@@ -171,14 +188,32 @@ def verify_deployment_workspace_ownership(
             code="deployment_verification_unavailable",
         )
 
-    owner_org = str(
-        dep.get("organization_id")
-        or dep.get("organizationId")
-        or dep.get("org_id")
-        or dep.get("orgId")
-        or ""
-    ).strip()
-    owner_ws = str(dep.get("workspace_id") or dep.get("workspaceId") or "").strip()
+    org_candidates = {
+        str(v).strip()
+        for v in (
+            dep.get("organization_id"),
+            dep.get("organizationId"),
+            dep.get("org_id"),
+            dep.get("orgId"),
+            dep.get("futureAgiOrganizationId"),
+            dep.get("future_agi_organization_id"),
+            dep.get("externalOrganizationId"),
+            dep.get("external_organization_id"),
+        )
+        if v is not None and str(v).strip()
+    }
+    ws_candidates = {
+        str(v).strip()
+        for v in (
+            dep.get("workspace_id"),
+            dep.get("workspaceId"),
+            dep.get("futureAgiWorkspaceId"),
+            dep.get("future_agi_workspace_id"),
+            dep.get("externalWorkspaceId"),
+            dep.get("external_workspace_id"),
+        )
+        if v is not None and str(v).strip()
+    }
     returned_id = str(
         dep.get("id") or dep.get("deployment_id") or dep.get("deploymentId") or ""
     ).strip()
@@ -189,7 +224,7 @@ def verify_deployment_workspace_ownership(
             status_code=403,
             code="deployment_workspace_mismatch",
         )
-    if owner_org != org_id or owner_ws != ws_id:
+    if org_id not in org_candidates or ws_id not in ws_candidates:
         logger.warning(
             "omega_deployment_ownership_mismatch",
             deployment_id=dep_id,

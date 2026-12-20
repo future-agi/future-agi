@@ -522,11 +522,15 @@ func (f *fakeWeaviate) search(w http.ResponseWriter, q string) {
 	}
 	items := []map[string]any{}
 	if best != nil {
-		items = append(items, map[string]any{
+		item := map[string]any{
 			"cache_key":     best.payload["cache_key"],
 			"response_json": best.payload["response_json"],
 			"_additional":   map[string]any{"certainty": bestCert},
-		})
+		}
+		if sig, ok := best.payload["cache_entity_sig"]; ok {
+			item["cache_entity_sig"] = sig
+		}
+		items = append(items, item)
 	}
 	writeJSON(w, 200, map[string]any{"data": map[string]any{"Get": map[string]any{f.class: items}}})
 }

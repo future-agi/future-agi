@@ -26,7 +26,7 @@ own result row limit elsewhere; the span export's pages share the request's
 lookups. The trace lists and the voice-call list, and their CSV exports,
 decide each row's trace by every span of it too: a row whose trace links a
 withheld call only on a span other than its root is served in strict mode,
-with no URL at all.
+with no URL at all. No list row carries an attachment reference, on any trace.
 
 These tests seed the real ClickHouse ``spans`` table of the test database.
 """
@@ -62,8 +62,10 @@ from tracer.tests.test_simulation_call_recordings import (
     OTHER_KEY,
     RECORDING_URL,
     ROOT_ONLY_URL,
+    assert_no_attachment_reference,
     linked_attributes,
     linked_call,
+    with_attachment_references,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -301,6 +303,26 @@ def test_a_list_keeps_the_recording_where_kept(
     rows = LISTS[surface](auth_client, seeded)
 
     assert rows["linked"]["conversation.recording.stereo"] == STEREO_URL
+
+
+@pytest.mark.parametrize("surface", list(LISTS))
+@pytest.mark.parametrize("level", ["full", *NO_RECORDING_LEVELS])
+def test_a_list_serves_no_attachment_reference_on_any_trace(
+    auth_client, seeded, organization, workspace, level, surface
+):
+    # Attachments are served by the detail reads and the attachment routes
+    # only; a list row carries no reference, whatever its trace keeps.
+    call = linked_call(organization, workspace, level)
+    seeded.add("linked", with_attachment_references(linked_attributes(call.id)))
+    seeded.add("unlinked", with_attachment_references({"call.status": "ended"}))
+
+    rows = LISTS[surface](auth_client, seeded)
+
+    for name in ("linked", "unlinked"):
+        assert_no_attachment_reference(rows[name])
+        assert rows[name].get("call.status") == "ended"
+    if level == "full":
+        assert rows["linked"]["conversation.recording.stereo"] == STEREO_URL
 
 
 @pytest.mark.parametrize("surface", list(LISTS))
