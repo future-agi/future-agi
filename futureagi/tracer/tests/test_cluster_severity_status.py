@@ -12,6 +12,7 @@ floor. Fix 7 stops claiming a trend below a threshold where there is none.
 Neither invents a model. They make the existing labels defensible.
 """
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -47,6 +48,7 @@ def _cluster(project, *, traces=1, title="Queried the wrong period", **kwargs):
 _EMBEDDING = [0.1] * 8
 
 
+@contextmanager
 def _ch_stub():
     """ClickHouseVectorDB double whose reads return no rows.
 
@@ -55,16 +57,20 @@ def _ch_stub():
     """
     db = MagicMock()
     db.client.execute.return_value = []
-    return patch(
-        "tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db
-    )
+    db.execute_read.return_value = []
+    with patch("tracer.queries.scan_clustering.ClickHouseVectorDB", return_value=db):
+        yield
 
 
 def _issue(project, brief="Queried the wrong period"):
     """A real TraceScanIssue row plus the clustering view of it. Assignment
     writes to both, so a fabricated id would make the test pass without
     exercising the membership writes that sit beside the status field."""
-    from tracer.models.trace_scan import TraceScanIssue, TraceScanResult, TraceScanStatus
+    from tracer.models.trace_scan import (
+        TraceScanIssue,
+        TraceScanResult,
+        TraceScanStatus,
+    )
     from tracer.types.scan_types import ClusterableIssue
 
     trace_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -96,9 +102,7 @@ def _issue(project, brief="Queried the wrong period"):
 
 def _graded(severity):
     """Pin the cheap-LLM grade so only the volume floor is under test."""
-    return patch(
-        "tracer.queries.scan_clustering._seed_severity", return_value=severity
-    )
+    return patch("tracer.queries.scan_clustering._seed_severity", return_value=severity)
 
 
 @pytest.mark.django_db
@@ -222,31 +226,24 @@ class TestVolumeFloorBands:
 
 
 @pytest.mark.django_db
-class TestStatusIsEscalatingAndOtherwiseHuman:
-    """Status is escalating by default; every other value belongs to a person.
+class TestStatusStartsForReviewAndPreservesHumanSelection:
+    """Creation awaits deterministic escalation; attachment never changes triage."""
 
-    Automation briefly downgraded low-volume clusters to for_review. That is a
-    triage state a user sets through PATCH /tracer/feed/issues/{cluster_id}/, so
-    writing it by machine both invented a review nobody did and — because the
-    guard only covered acknowledged/resolved — flipped a user's own for_review
-    back to escalating the moment the cluster gained a fifth trace.
-    """
-
-    def test_a_new_cluster_is_escalating(self, project):
-        """Through create_cluster, not the model default — the downgrade this
-        replaces lived in create_cluster, so asserting the default would pass
-        with the downgrade restored."""
+    def test_a_new_cluster_is_for_review(self, project):
+        """Pin the explicit scanner creator as well as the model default."""
         from tracer.queries.scan_clustering import create_cluster
 
-        with _ch_stub(), \
-             patch("tracer.queries.scan_clustering.ensure_centroid_table"), \
-             _graded("medium"):
+        with (
+            _ch_stub(),
+            patch("tracer.queries.scan_clustering.ensure_centroid_table"),
+            _graded("medium"),
+        ):
             cluster_id = create_cluster(str(project.id), _issue(project), _EMBEDDING)
 
         created = TraceErrorGroup.objects.get(
             cluster_id=cluster_id, project_id=project.id
         )
-        assert created.status == FeedIssueStatus.ESCALATING
+        assert created.status == FeedIssueStatus.FOR_REVIEW
 
     @pytest.mark.parametrize(
         "human",
@@ -268,11 +265,8 @@ class TestStatusIsEscalatingAndOtherwiseHuman:
         cluster = _cluster(project, traces=50, status=human)
         issue = _issue(project)
 
-        with _ch_stub(), \
-             patch("tracer.queries.scan_clustering.ensure_centroid_table"):
-            assign_to_cluster(
-                cluster.cluster_id, str(project.id), issue, _EMBEDDING
-            )
+        with _ch_stub(), patch("tracer.queries.scan_clustering.ensure_centroid_table"):
+            assign_to_cluster(cluster.cluster_id, str(project.id), issue, _EMBEDDING)
 
         cluster.refresh_from_db()
         assert cluster.status == human, (

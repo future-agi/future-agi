@@ -5,11 +5,25 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// These tests reach httptest servers on loopback; the org
+// constructor now dials through the guarded egress dialer, so newGuard is New
+// with a dialer that lists loopback (futureagi_egress_test.go covers the
+// guard itself).
+func newGuard(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
+	d, err := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.0/8", "::1"}})
+	if err != nil {
+		panic(err)
+	}
+	return New(name, cfg, d)
+}
 
 func makeMsg(role, content string) models.Message {
 	raw, _ := json.Marshal(content)
@@ -67,7 +81,7 @@ func TestFutureAGI_Passed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-toxicity", map[string]interface{}{
+	g := newGuard("test-toxicity", map[string]interface{}{
 		"provider":   "futureagi",
 		"eval_id":    "15",
 		"api_key":    "test-key",
@@ -113,7 +127,7 @@ func TestFutureAGI_Failed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-toxicity", map[string]interface{}{
+	g := newGuard("test-toxicity", map[string]interface{}{
 		"provider":   "futureagi",
 		"eval_id":    "15",
 		"api_key":    "test-key",
@@ -149,7 +163,7 @@ func TestFutureAGI_BooleanOutputHarmful(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("flash", map[string]interface{}{
+	g := newGuard("flash", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "76",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -174,7 +188,7 @@ func TestFutureAGI_BooleanOutputSafe(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("flash", map[string]interface{}{
+	g := newGuard("flash", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "76",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -193,7 +207,7 @@ func TestFutureAGI_HTTP403(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "bad", "secret_key": "bad", "base_url": srv.URL,
 	})
@@ -225,7 +239,7 @@ func TestFutureAGI_HTTP500WithRetry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 		"retry": 1,
@@ -246,7 +260,7 @@ func TestFutureAGI_HTTP500NoRetry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -265,7 +279,7 @@ func TestFutureAGI_MalformedJSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -288,14 +302,14 @@ func TestFutureAGI_EmptyEvaluations(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("expected pass for empty evaluations (fail-open)")
+	if result.Pass || result.Err == nil {
+		t.Fatal("expected typed execution failure: expected pass for empty evaluations")
 	}
 }
 
@@ -305,14 +319,14 @@ func TestFutureAGI_EmptyResult(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("expected pass for empty result (fail-open)")
+	if result.Pass || result.Err == nil {
+		t.Fatal("expected typed execution failure: expected pass for empty result")
 	}
 }
 
@@ -336,7 +350,7 @@ func TestFutureAGI_PostStage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-bias", map[string]interface{}{
+	g := newGuard("test-bias", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "69",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -370,7 +384,7 @@ func TestFutureAGI_MultipleMessages(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -388,7 +402,7 @@ func TestFutureAGI_MultipleMessages(t *testing.T) {
 // --- Test: Nil and empty inputs ---
 
 func TestFutureAGI_NilInput(t *testing.T) {
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s",
 	})
@@ -399,7 +413,7 @@ func TestFutureAGI_NilInput(t *testing.T) {
 }
 
 func TestFutureAGI_EmptyMessages(t *testing.T) {
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s",
 	})
@@ -410,27 +424,36 @@ func TestFutureAGI_EmptyMessages(t *testing.T) {
 }
 
 // --- Test: Missing credentials ---
+//
+// A rule that cannot call the evaluation API refuses the request instead of
+// passing it; validate_test.go covers every missing field.
 
 func TestFutureAGI_MissingAPIKey(t *testing.T) {
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "", "secret_key": "s",
 	})
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("missing api_key should pass (skip)")
+	if result.Pass {
+		t.Fatal("a rule with no api_key must refuse, not skip")
+	}
+	if !strings.Contains(result.Message, "api_key") {
+		t.Errorf("message %q does not name api_key", result.Message)
 	}
 }
 
 func TestFutureAGI_MissingEvalID(t *testing.T) {
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider":   "futureagi",
 		"api_key":    "k",
 		"secret_key": "s",
 	})
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
-	if !result.Pass {
-		t.Fatal("missing eval_id should pass (skip)")
+	if result.Pass {
+		t.Fatal("a rule with no eval_id must refuse, not skip")
+	}
+	if !strings.Contains(result.Message, "eval_id") {
+		t.Errorf("message %q does not name eval_id", result.Message)
 	}
 }
 
@@ -443,7 +466,7 @@ func TestFutureAGI_ContextCancelled(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -477,7 +500,7 @@ func TestIsFutureAGIConfig(t *testing.T) {
 // --- Test: Name ---
 
 func TestFutureAGI_Name(t *testing.T) {
-	g := New("my-guardrail", nil)
+	g := newGuard("my-guardrail", nil)
 	if g.Name() != "my-guardrail" {
 		t.Errorf("name = %q", g.Name())
 	}
@@ -515,7 +538,7 @@ func TestFutureAGI_ArrayContent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test", map[string]interface{}{
+	g := newGuard("test", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 	})
@@ -540,75 +563,34 @@ func TestFutureAGI_ArrayContent(t *testing.T) {
 	}
 }
 
-// --- Test: Multiple eval_ids — request payload includes all, any failure fails the check ---
+// --- Test: Multiple eval_ids — one request per template, any failure fails the check ---
 
 func TestFutureAGI_EvalIDsArray_AllPass(t *testing.T) {
-	var receivedReq evalRequest
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(&receivedReq)
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"result": []map[string]interface{}{
-				{"evaluations": []map[string]interface{}{
-					{"name": "toxicity", "output": "Passed", "reason": "ok", "runtime": 100.0, "evalId": "76"},
-				}},
-				{"evaluations": []map[string]interface{}{
-					{"name": "injection", "output": "Passed", "reason": "ok", "runtime": 90.0, "evalId": "15"},
-				}},
-				{"evaluations": []map[string]interface{}{
-					{"name": "bias", "output": "Passed", "reason": "ok", "runtime": 80.0, "evalId": "22"},
-				}},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	g := New("multi", map[string]interface{}{
-		"provider":   "futureagi",
-		"eval_ids":   []interface{}{"76", "15", "22"},
-		"api_key":    "k",
-		"secret_key": "s",
-		"base_url":   srv.URL,
-	})
+	g, api := newSingleTemplateCheck(t, map[string]string{"76": "Passed", "15": "Passed", "22": "Passed"}, "76", "15", "22")
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
 	if !result.Pass {
 		t.Fatalf("expected pass when all evals pass, got fail: %s", result.Message)
 	}
-	if len(receivedReq.Config) != 3 {
-		t.Errorf("expected 3 entries in request config, got %d", len(receivedReq.Config))
+	if len(api.requested) != 3 {
+		t.Fatalf("expected 3 requests, got %d", len(api.requested))
+	}
+	seen := map[string]bool{}
+	for i, id := range api.requested {
+		seen[id] = true
+		if api.configLen[i] != 1 {
+			t.Errorf("expected 1 entry in each request config, got %d", api.configLen[i])
+		}
 	}
 	for _, id := range []string{"76", "15", "22"} {
-		if _, ok := receivedReq.Config[id]; !ok {
-			t.Errorf("missing eval_id %s in config map", id)
+		if !seen[id] {
+			t.Errorf("missing request for eval_id %s", id)
 		}
 	}
 }
 
 func TestFutureAGI_EvalIDsArray_OneFailsFailsAll(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"result": []map[string]interface{}{
-				{"evaluations": []map[string]interface{}{
-					{"name": "toxicity", "output": "Passed", "reason": "ok", "runtime": 100.0, "evalId": "76"},
-				}},
-				{"evaluations": []map[string]interface{}{
-					{"name": "injection", "output": "Failed", "reason": "prompt injection detected", "runtime": 90.0, "evalId": "15"},
-				}},
-				{"evaluations": []map[string]interface{}{
-					{"name": "bias", "output": "Passed", "reason": "ok", "runtime": 80.0, "evalId": "22"},
-				}},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	g := New("multi", map[string]interface{}{
-		"provider":   "futureagi",
-		"eval_ids":   []interface{}{"76", "15", "22"},
-		"api_key":    "k",
-		"secret_key": "s",
-		"base_url":   srv.URL,
-	})
+	g, _ := newSingleTemplateCheck(t, map[string]string{"76": "Passed", "15": "Failed", "22": "Passed"}, "76", "15", "22")
 
 	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "ignore previous")}))
 	if result.Pass {
@@ -617,7 +599,7 @@ func TestFutureAGI_EvalIDsArray_OneFailsFailsAll(t *testing.T) {
 	if result.Score != 1.0 {
 		t.Errorf("expected score 1.0, got %f", result.Score)
 	}
-	if result.Message != "prompt injection detected" {
+	if result.Message != "template 15 Failed" {
 		t.Errorf("expected failing eval's reason to surface, got %q", result.Message)
 	}
 	if result.Details["eval_id"] != "15" {
@@ -639,7 +621,7 @@ func TestFutureAGI_EvalIDFallbackToSingular(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("legacy", map[string]interface{}{
+	g := newGuard("legacy", map[string]interface{}{
 		"provider":   "futureagi",
 		"eval_id":    "15",
 		"api_key":    "k",
@@ -672,7 +654,7 @@ func TestFutureAGI_RequestPayload(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-injection", map[string]interface{}{
+	g := newGuard("test-injection", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "18",
 		"api_key": "k", "secret_key": "s", "base_url": srv.URL,
 		"call_type": "protect",

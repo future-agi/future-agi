@@ -1,0 +1,34 @@
+# The description covers what the default provider, FutureAGI's own
+# connector (futureagi-rest), does under the scopes it requests. Google's MCP
+# server (google-mcp) reads and drafts only.
+schema: "connector-manifest/v1#app"
+id: gmail
+version: 1.1.1
+name: Gmail
+description: "Search and read email, draft and send messages, and label threads."
+vendor:
+  name: Google
+  domains: [google.com, googleapis.com]
+eeCategory: communication
+group: google
+categories: [communication, email]
+tags: [email, mail, google-workspace]
+docsUrl: https://developers.google.com/workspace/gmail/api/guides
+archetype: mailbox
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#EA4335" d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z"/></svg>'
+  color: '#EA4335'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/gmail.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.google.com/workspace/guides/configure-mcp-servers
+    fetchedAt: 2026-10-21
+  - fact: vendor.domains
+    url: https://developers.google.com/workspace/gmail/api/reference/rest
+    fetchedAt: 2026-10-21

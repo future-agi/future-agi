@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.friendli.ai",
+    "sha256": "1107b05601473f7b5e9a6ef1d46118fec7995199c106237863f0929a68649274"
+  },
+  "tools": [
+    {
+      "name": "list_friendli_endpoints",
+      "title": "List FriendliAI friendli endpoints",
+      "description": "Retrieve a paginated list of friendli endpoints from FriendliAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum friendli endpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_friendli_endpoint",
+      "title": "Get FriendliAI friendli endpoint",
+      "description": "Fetch full details for one FriendliAI friendli endpoint by friendli_endpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/endpoints/{friendli_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_endpoint_id": {
+            "type": "string",
+            "description": "FriendliAI friendli endpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_friendli_endpoint",
+      "title": "Create FriendliAI friendli endpoint",
+      "description": "Create a new friendli endpoint record in FriendliAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dedicated/endpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Endpoint name"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Model checkpoint ID"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "GPU instance family"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "name",
+          "model_id",
+          "gpu_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_friendli_endpoint",
+      "title": "Update FriendliAI friendli endpoint",
+      "description": "Update fields on an existing FriendliAI friendli endpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/dedicated/endpoints/{friendli_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_endpoint_id": {
+            "type": "string",
+            "description": "FriendliAI friendli endpoint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Endpoint name"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Model checkpoint ID"
+          },
+          "gpu_type": {
+            "type": "string",
+            "description": "GPU instance family"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_friendli_endpoint",
+      "title": "Delete FriendliAI friendli endpoint",
+      "description": "Permanently delete a friendli endpoint from FriendliAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dedicated/endpoints/{friendli_endpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_endpoint_id": {
+            "type": "string",
+            "description": "FriendliAI friendli endpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_friendli_adapters",
+      "title": "List FriendliAI friendli adapters",
+      "description": "Retrieve a paginated list of friendli adapters from FriendliAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/adapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum friendli adapters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_friendli_adapter",
+      "title": "Get FriendliAI friendli adapter",
+      "description": "Fetch full details for one FriendliAI friendli adapter by friendli_adapter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/adapters/{friendli_adapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_adapter_id": {
+            "type": "string",
+            "description": "FriendliAI friendli adapter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_adapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_friendli_adapter",
+      "title": "Create FriendliAI friendli adapter",
+      "description": "Create a new friendli adapter record in FriendliAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dedicated/adapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "LoRA adapter name"
+          },
+          "endpoint_id": {
+            "type": "string",
+            "description": "Parent endpoint ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "name",
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_friendli_adapter",
+      "title": "Delete FriendliAI friendli adapter",
+      "description": "Permanently delete a friendli adapter from FriendliAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/dedicated/adapters/{friendli_adapter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_adapter_id": {
+            "type": "string",
+            "description": "FriendliAI friendli adapter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_adapter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_friendli_projects",
+      "title": "List FriendliAI friendli projects",
+      "description": "Retrieve a paginated list of friendli projects from FriendliAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum friendli projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_friendli_project",
+      "title": "Get FriendliAI friendli project",
+      "description": "Fetch full details for one FriendliAI friendli project by friendli_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{friendli_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_project_id": {
+            "type": "string",
+            "description": "FriendliAI friendli project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_friendli_project",
+      "title": "Create FriendliAI friendli project",
+      "description": "Create a new friendli project record in FriendliAI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_friendli_project",
+      "title": "Update FriendliAI friendli project",
+      "description": "Update fields on an existing FriendliAI friendli project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{friendli_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "friendli_project_id": {
+            "type": "string",
+            "description": "FriendliAI friendli project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Project workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "friendli_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_endpoint_metrics",
+      "title": "List FriendliAI endpoint metrics",
+      "description": "Retrieve a paginated list of endpoint metrics from FriendliAI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/endpoints/{endpoint_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Endpoint ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum endpoint metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_endpoint_metric",
+      "title": "Get FriendliAI endpoint metric",
+      "description": "Fetch full details for one FriendliAI endpoint metric by endpoint_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/endpoints/{endpoint_id}/metrics/{endpoint_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Endpoint ID"
+          },
+          "endpoint_metric_id": {
+            "type": "string",
+            "description": "FriendliAI endpoint metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "endpoint_id",
+          "endpoint_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_endpoint_metrics",
+      "title": "Search FriendliAI endpoint metrics",
+      "description": "Search and filter FriendliAI endpoint metrics by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/dedicated/endpoints/{endpoint_id}/metrics/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Endpoint ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for endpoint metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "endpoint_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_friendli_chat",
+      "title": "Run FriendliAI chat inference",
+      "description": "Generate chat completions on Friendli Serverless or Dedicated engines.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/serverless/v1/chat/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Model ID or endpoint ID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Chat messages",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "model",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sleep_friendli_endpoint",
+      "title": "Sleep FriendliAI endpoint",
+      "description": "Scale a dedicated Friendli GPU endpoint down to zero replicas.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/dedicated/endpoints/{endpoint_id}/sleep"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "description": "Endpoint ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.friendli.ai",
+        "required": [
+          "endpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

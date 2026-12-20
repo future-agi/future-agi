@@ -5,6 +5,25 @@ import {
   resolveResponseFormatForApi,
 } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
 
+function isValidNodePosition(position) {
+  return (
+    position !== null &&
+    typeof position === "object" &&
+    !Array.isArray(position) &&
+    typeof position.x === "number" &&
+    Number.isFinite(position.x) &&
+    typeof position.y === "number" &&
+    Number.isFinite(position.y)
+  );
+}
+
+/**
+ * Coerce non-conforming legacy or transient node positions to a safe fallback.
+ */
+export function sanitizeNodePosition(position, fallback = {}) {
+  return isValidNodePosition(position) ? position : fallback;
+}
+
 /**
  * Transform backend prompt_template (API schema) → form config (Zustand).
  * API shape:   { model: "gpt-4", messages: [{ role, content: "string" }], responseFormat: "string", ... }
@@ -69,7 +88,7 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       id: node.id,
       type: isSubgraph ? API_NODE_TYPES.SUBGRAPH : API_NODE_TYPES.ATOMIC,
       name: node.data?.label || node.id,
-      position: node.position,
+      position: sanitizeNodePosition(node.position, {}),
     };
 
     if (isSubgraph) {
@@ -96,12 +115,17 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       }
     } else {
       apiNode.node_template_id = node.data?.node_template_id || null;
-      // Merge transient _initialConfig (imported prompt data) over saved config
-      // so the full prompt content is included in the API payload.
-      const effectiveConfig = node.data?._initialConfig
-        ? { ...node.data?.config, ...node.data._initialConfig }
-        : node.data?.config;
-      apiNode.prompt_template = buildPromptTemplateForApi(effectiveConfig);
+      if (node.type === NODE_TYPES.HTTP_REQUEST) {
+        // HTTP request nodes keep their settings in config, not in a prompt.
+        apiNode.config = node.data?.config || {};
+      } else {
+        // Merge transient _initialConfig (imported prompt data) over saved config
+        // so the full prompt content is included in the API payload.
+        const effectiveConfig = node.data?._initialConfig
+          ? { ...node.data?.config, ...node.data._initialConfig }
+          : node.data?.config;
+        apiNode.prompt_template = buildPromptTemplateForApi(effectiveConfig);
+      }
 
       const atomicOutputPorts = (node.data?.ports || []).filter(
         (p) => p.direction === "output",
@@ -183,6 +207,11 @@ function buildPromptTemplateForApi(formConfig) {
       configuration?.tool_choice ||
       formConfig.modelConfig?.toolChoice ||
       "",
+    template_format:
+      configuration?.templateFormat ||
+      configuration?.template_format ||
+      formConfig.templateFormat ||
+      "mustache",
     save_prompt_version: false,
   };
 }
@@ -255,7 +284,7 @@ export function parseVersionResponse(apiData) {
     return {
       id: node.id,
       type: nodeType,
-      position: node.position || { x: 0, y: 0 },
+      position: sanitizeNodePosition(node.position, { x: 0, y: 0 }),
       data: {
         label: node.name || node.id,
         ...(!isSubgraph && {

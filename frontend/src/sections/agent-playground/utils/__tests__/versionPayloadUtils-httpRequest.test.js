@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { parseVersionResponse } from "../versionPayloadUtils";
+import {
+  buildVersionPayload,
+  parseVersionResponse,
+} from "../versionPayloadUtils";
 import { API_NODE_TYPES, NODE_TYPES } from "../constants";
 
 function createApiHttpNode(overrides = {}) {
@@ -102,5 +105,65 @@ describe("parseVersionResponse — http_request nodes", () => {
     delete apiNode.node_template_name;
     const { nodes } = parseVersionResponse({ nodes: [apiNode] });
     expect(nodes[0].type).toBe(NODE_TYPES.HTTP_REQUEST);
+  });
+});
+
+describe("buildVersionPayload — http_request nodes", () => {
+  const httpConfig = {
+    method: "GET",
+    url: "https://api.example.com/users/{{user_id}}",
+    headers: { Authorization: "{{auth_header}}" },
+    body: null,
+    auth: { type: "none" },
+    timeout: 10,
+    retries: 1,
+  };
+
+  function storeHttpNode() {
+    return {
+      id: "http-1",
+      type: NODE_TYPES.HTTP_REQUEST,
+      position: { x: 1, y: 2 },
+      data: {
+        label: "fetch_user",
+        node_template_id: "tpl-http",
+        config: httpConfig,
+        ports: [
+          {
+            id: "port-out-1",
+            key: "response",
+            display_name: "response",
+            direction: "output",
+            data_schema: {},
+          },
+        ],
+      },
+    };
+  }
+
+  it("sends the node config and no prompt template", () => {
+    const payload = buildVersionPayload([storeHttpNode()], []);
+    const [apiNode] = payload.nodes;
+    expect(apiNode.type).toBe(API_NODE_TYPES.ATOMIC);
+    expect(apiNode.node_template_id).toBe("tpl-http");
+    expect(apiNode.config).toEqual(httpConfig);
+    expect(apiNode.prompt_template).toBeUndefined();
+    expect(apiNode.ports.map((p) => p.display_name)).toEqual(["response"]);
+  });
+
+  it("round-trips config through parseVersionResponse", () => {
+    const payload = buildVersionPayload([storeHttpNode()], []);
+    const parsed = parseVersionResponse({
+      nodes: [
+        {
+          ...payload.nodes[0],
+          node_template_name: "http_request",
+          ports: [],
+        },
+      ],
+      node_connections: [],
+    });
+    expect(parsed.nodes[0].type).toBe(NODE_TYPES.HTTP_REQUEST);
+    expect(parsed.nodes[0].data.config).toEqual(httpConfig);
   });
 });

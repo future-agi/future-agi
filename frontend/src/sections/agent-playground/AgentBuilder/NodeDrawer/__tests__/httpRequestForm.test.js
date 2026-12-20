@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   httpRequestNodeFormSchema,
   getNodeFormSchema,
+  literalCredentialHeaders,
 } from "../forms/nodeFormSchemas";
 import { getDefaultValues } from "../nodeFormUtils";
 import { NODE_TYPES } from "../../../utils/constants";
@@ -120,7 +121,7 @@ describe("getDefaultValues — http_request", () => {
           url: "https://api.example.com/users/{{user_id}}",
           headers: { "X-Api-Key": "{{api_key}}" },
           body: '{"name": "test"}',
-          auth: { type: "bearer", token: "secret" },
+          auth: { type: "bearer", token: "{{token}}" },
           timeout: 15,
           retries: 2,
         },
@@ -131,7 +132,7 @@ describe("getDefaultValues — http_request", () => {
     expect(values.headers).toEqual({ "X-Api-Key": "{{api_key}}" });
     expect(values.body).toBe('{"name": "test"}');
     expect(values.authType).toBe("bearer");
-    expect(values.authToken).toBe("secret");
+    expect(values.authToken).toBe("{{token}}");
     expect(values.timeout).toBe(15);
     expect(values.retries).toBe(2);
   });
@@ -142,12 +143,62 @@ describe("getDefaultValues — http_request", () => {
       data: {
         label: "fetch_users",
         config: {
-          auth: { type: "basic", username: "admin", password: "pw" },
+          auth: { type: "basic", username: "admin", password: "{{pw}}" },
         },
       },
     });
     expect(values.authType).toBe("basic");
     expect(values.authUsername).toBe("admin");
-    expect(values.authPassword).toBe("pw");
+    expect(values.authPassword).toBe("{{pw}}");
+  });
+});
+
+describe("credentials are references, never stored values", () => {
+  it("accepts a {{variable}} bearer token", () => {
+    const result = httpRequestNodeFormSchema.safeParse({
+      ...validForm,
+      authType: "bearer",
+      authToken: "{{api_token}}",
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects a literal bearer token", () => {
+    const result = httpRequestNodeFormSchema.safeParse({
+      ...validForm,
+      authType: "bearer",
+      authToken: "sk-literal-value",
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects a literal basic-auth password", () => {
+    const result = httpRequestNodeFormSchema.safeParse({
+      ...validForm,
+      authType: "basic",
+      authUsername: "admin",
+      authPassword: "hunter2",
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects a token that mixes text with a reference", () => {
+    const result = httpRequestNodeFormSchema.safeParse({
+      ...validForm,
+      authType: "bearer",
+      authToken: "prefix-{{api_token}}",
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("names credential headers with literal values", () => {
+    expect(
+      literalCredentialHeaders({
+        Authorization: "Bearer abc",
+        "x-api-key": "{{key}}",
+        Accept: "application/json",
+        Cookie: "",
+      }),
+    ).toEqual(["Authorization"]);
   });
 });

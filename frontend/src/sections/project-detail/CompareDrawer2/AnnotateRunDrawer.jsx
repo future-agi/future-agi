@@ -1,5 +1,6 @@
 import React from "react";
-import { Drawer, Box, Typography, Button, IconButton } from "@mui/material";
+import { Box, Typography, Button, IconButton } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import AnnotationFieldWrapper from "src/sections/develop-detail/Annotations/CreateEditLabel/AnnotationFieldWrapper";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
@@ -16,8 +17,8 @@ const AnnotateRunDrawer = ({
   onSubmit,
 }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
       BackdropProps={{ invisible: true }}
@@ -51,7 +52,7 @@ const AnnotateRunDrawer = ({
           >
             <Typography variant="h6">Annotate - {runName}</Typography>
             <IconButton onClick={onClose}>
-              <Iconify icon="mingcute:close-line" width={20} />
+              <Iconify icon="solar:close-linear" width={20} />
             </IconButton>
           </Box>
 
@@ -121,7 +122,7 @@ const AnnotateRunDrawer = ({
           </Button>
         </Box>
       </form>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

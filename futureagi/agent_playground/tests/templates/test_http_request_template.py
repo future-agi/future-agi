@@ -64,9 +64,9 @@ class TestHttpRequestConfigSchema:
             {
                 "method": "POST",
                 "url": "https://api.example.com/users",
-                "headers": {"X-Api-Key": "abc"},
+                "headers": {"X-Api-Key": "{{api_key}}"},
                 "body": {"name": "Ada"},
-                "auth": {"type": "bearer", "token": "t"},
+                "auth": {"type": "bearer", "token": "{{token}}"},
                 "timeout": 10,
                 "retries": 2,
             }

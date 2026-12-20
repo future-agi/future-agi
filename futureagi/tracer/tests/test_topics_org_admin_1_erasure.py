@@ -1,0 +1,292 @@
+"""Erasing Topics data for a customer's request (CONTRACT §2.2.15).
+
+``erase_for_request`` removes for good the Topics readings of the listed
+units, tombstoned ones included, with their assignments and map points, and
+drops the quotes and root-cause evidence citing them, under every spelling
+of their ids. The ``topics_erase`` command runs it for one project of an
+organization from a private subjects file and never echoes an id.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.utils import timezone
+
+from accounts.models.organization import Organization
+from tracer.models.project import Project
+from tracer.models.topics import Topic, TopicReviewItem
+from tracer.services import analysis_retention
+from tracer.services.topics import erasure
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def same_ids(monkeypatch):
+    # Only the remote session remap is replaced.
+    monkeypatch.setattr(
+        analysis_retention,
+        "_session_aliases",
+        lambda ids: {value: value for value in analysis_retention._uuids(ids)},
+    )
+
+
+def _fact(project, unit_id, *, user_id="", deleted=False):
+    from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
+
+    now = timezone.now()
+    fact = TopicSessionFact.objects.create(
+        project=project,
+        unit="sessions",
+        unit_id=unit_id,
+        user_id=user_id,
+        started_at=now,
+        last_seen_at=now,
+        summary="Asked for a refund",
+        lens_readings={},
+        outcome="unresolved",
+        failure_present=True,
+        signals={},
+        no_tool=False,
+        silent_failure=False,
+        quotes=[{"quote": "where is my money", "turn": 1}],
+        metrics={},
+        attrs={},
+        evals={},
+        embeddings={},
+        embed_model="hash-v1",
+        reading_mode="model",
+        read_at=now,
+    )
+    TopicAssignment.objects.create(
+        project=project,
+        lens="want",
+        fact=fact,
+        unit_id=unit_id,
+        started_at=now,
+        topic=None,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    TopicMapPoint.objects.create(
+        project=project,
+        lens="want",
+        fact=fact,
+        unit_id=unit_id,
+        x=0.0,
+        y=0.0,
+        z=0.0,
+        placed=False,
+        layout_version="v1",
+    )
+    if deleted:
+        TopicSessionFact._base_manager.filter(pk=fact.pk).update(deleted=True)
+    return fact
+
+
+def _exists(model, **filters) -> bool:
+    return model._base_manager.filter(**filters).exists()
+
+
+def test_erasure_removes_readings_for_good_and_their_quotes(observe_project):
+    from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
+
+    session = uuid.uuid4()
+    kept = str(uuid.uuid4())
+    live_fact = _fact(observe_project, str(session))
+    tombstoned = _fact(observe_project, session.hex, deleted=True)
+    other = _fact(observe_project, kept)
+    item = TopicReviewItem.objects.create(
+        project=observe_project,
+        lens="want",
+        proposed_name="Price match",
+        quotes=[
+            {"quote": "erase me", "session_id": str(session)},
+            {"quote": "keep me", "session_id": kept},
+        ],
+    )
+    cause = Topic.objects.create(
+        project=observe_project,
+        lens="want",
+        name="Refund status",
+        root_cause={
+            "text": "Refunds look done while pending",
+            "evidence": [{"quote": "erase me", "unit_id": session.hex}],
+            "fix": None,
+            "as_of": "2026-12-01T00:00:00Z",
+        },
+    )
+
+    erased = erasure.erase_for_request(str(observe_project.id), [str(session)])
+
+    assert erased >= 2
+    for fact in (live_fact, tombstoned):
+        assert not _exists(TopicSessionFact, pk=fact.pk)
+        assert not _exists(TopicAssignment, fact_id=fact.pk)
+        assert not _exists(TopicMapPoint, fact_id=fact.pk)
+    assert _exists(TopicSessionFact, pk=other.pk)
+    item.refresh_from_db()
+    cause.refresh_from_db()
+    assert item.quotes == [{"quote": "keep me", "session_id": kept}]
+    assert cause.root_cause["evidence"] == []
+
+
+def test_merged_session_ids_are_erased_too(observe_project, monkeypatch):
+    from tracer.models.topics import TopicSessionFact
+
+    asked, survivor = uuid.uuid4(), uuid.uuid4()
+    merged = _fact(observe_project, str(survivor))
+    monkeypatch.setattr(
+        analysis_retention,
+        "_session_aliases",
+        lambda ids: {str(asked): str(asked), str(survivor): str(asked)},
+    )
+
+    erasure.erase_for_request(str(observe_project.id), [str(asked)])
+
+    assert not _exists(TopicSessionFact, pk=merged.pk)
+
+
+def test_an_identity_outage_still_erases_the_given_spellings(
+    observe_project, monkeypatch
+):
+    from tracer.models.topics import TopicSessionFact
+
+    session = uuid.uuid4()
+    by_hex = _fact(observe_project, session.hex)
+
+    def unreachable(ids):
+        raise ConnectionError("clickhouse down")
+
+    monkeypatch.setattr(analysis_retention, "_session_aliases", unreachable)
+    erasure.erase_for_request(str(observe_project.id), [str(session)])
+
+    assert not _exists(TopicSessionFact, pk=by_hex.pk)
+
+
+def test_end_users_map_to_their_units(observe_project):
+    first = _fact(observe_project, str(uuid.uuid4()), user_id="user-1")
+    gone = _fact(observe_project, str(uuid.uuid4()), user_id="user-1", deleted=True)
+    _fact(observe_project, str(uuid.uuid4()), user_id="user-2")
+
+    units = erasure.unit_ids_for_users(str(observe_project.id), ["user-1"])
+
+    assert set(units) == {first.unit_id, gone.unit_id}
+    assert erasure.unit_ids_for_users(str(observe_project.id), []) == []
+
+
+def test_scrubbing_a_deleted_project_is_a_no_op(observe_project):
+    TopicReviewItem.objects.create(
+        project=observe_project,
+        lens="want",
+        proposed_name="Price match",
+        quotes=[{"quote": "erase me", "session_id": "s-1"}],
+    )
+    Project._base_manager.filter(pk=observe_project.pk).update(deleted=True)
+
+    assert erasure.scrub_quotes(observe_project.id, ["s-1"]) == 0
+
+
+# ─── The command ─────────────────────────────────────────────────────────────
+def _subjects(tmp_path, ids) -> str:
+    path = tmp_path / "subjects.json"
+    path.write_text(json.dumps(ids))
+    return str(path)
+
+
+def test_the_command_erases_from_a_subjects_file(observe_project, tmp_path):
+    from tracer.models.topics import TopicSessionFact
+
+    session = str(uuid.uuid4())
+    fact = _fact(observe_project, session)
+    out = StringIO()
+
+    call_command(
+        "topics_erase",
+        "--organization",
+        str(observe_project.organization_id),
+        "--project",
+        str(observe_project.id),
+        "--scope",
+        "sessions",
+        "--subjects-file",
+        _subjects(tmp_path, [session]),
+        stdout=out,
+    )
+
+    assert not _exists(TopicSessionFact, pk=fact.pk)
+    assert out.getvalue().startswith("Erased ")
+    assert out.getvalue().strip().endswith("Topics rows.")
+    assert session not in out.getvalue()
+
+
+def test_the_command_erases_an_end_users_units(observe_project, tmp_path):
+    from tracer.models.topics import TopicSessionFact
+
+    fact = _fact(observe_project, str(uuid.uuid4()), user_id="end-user-9")
+    call_command(
+        "topics_erase",
+        "--organization",
+        str(observe_project.organization_id),
+        "--project",
+        str(observe_project.id),
+        "--scope",
+        "users",
+        "--subjects-file",
+        _subjects(tmp_path, ["end-user-9"]),
+        stdout=StringIO(),
+    )
+    assert not _exists(TopicSessionFact, pk=fact.pk)
+
+
+def test_the_command_refuses_a_project_of_another_organization(
+    observe_project, tmp_path
+):
+    other = Organization.objects.create(name="Someone else")
+    with pytest.raises(CommandError, match="Project is not in the organization."):
+        call_command(
+            "topics_erase",
+            "--organization",
+            str(other.id),
+            "--project",
+            str(observe_project.id),
+            "--scope",
+            "sessions",
+            "--subjects-file",
+            _subjects(tmp_path, ["x"]),
+        )
+
+
+def test_the_command_never_echoes_ids_on_failure(observe_project, tmp_path):
+    secret = "subject-4f1d"
+    path = tmp_path / "subjects.json"
+    path.write_text(json.dumps({"not": secret}))
+    with pytest.raises(CommandError) as refused:
+        call_command(
+            "topics_erase",
+            "--organization",
+            str(observe_project.organization_id),
+            "--project",
+            str(observe_project.id),
+            "--scope",
+            "sessions",
+            "--subjects-file",
+            str(path),
+        )
+    assert (
+        str(refused.value)
+        == "Erasure did not run. Check the project and the subjects file."
+    )
+    assert secret not in str(refused.value)
+
+
+def test_topics_erase_is_an_operator_command():
+    from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
+
+    assert "topics_erase" in OPERATOR_STARTUP_MUTATION_COMMANDS

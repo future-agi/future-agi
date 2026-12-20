@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: beehiiv
+version: 1.0.0
+name: beehiiv
+description: "Read and manage newsletter publications, posts and subscribers in beehiiv."
+vendor:
+  name: beehiiv
+  domains: [beehiiv.com]
+eeCategory: communication
+group: other
+categories: [marketing, email]
+tags: [email, newsletters]
+docsUrl: https://www.beehiiv.com/features/mcp/getting-started
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.beehiiv.com/features/mcp/getting-started
+    fetchedAt: 2026-11-21

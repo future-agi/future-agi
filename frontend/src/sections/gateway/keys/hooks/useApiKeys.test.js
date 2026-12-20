@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { normalizeApiKey } from "./useApiKeys";
 
 describe("normalizeApiKey", () => {
+  it("preserves a partial-revocation warning for the mutation caller", () => {
+    const warning = "Key revoked locally but the gateway could not be reached.";
+    expect(normalizeApiKey({ status: "revoked", warning })).toMatchObject({
+      status: "revoked",
+      warning,
+    });
+  });
+
   it("maps canonical snake_case API key fields to UI field names", () => {
     const normalized = normalizeApiKey({
       id: "key-id",
@@ -12,7 +20,7 @@ describe("normalizeApiKey", () => {
       created_at: "2026-05-25T01:02:03Z",
       updated_at: "2026-05-25T02:03:04Z",
       last_used_at: "2026-05-25T03:04:05Z",
-      expires_at: "2026-06-25T01:02:03Z",
+      expires_at: "2099-06-25T01:02:03Z",
       status: "active",
     });
 
@@ -25,7 +33,7 @@ describe("normalizeApiKey", () => {
       createdAt: "2026-05-25T01:02:03Z",
       updatedAt: "2026-05-25T02:03:04Z",
       lastUsedAt: "2026-05-25T03:04:05Z",
-      expiresAt: "2026-06-25T01:02:03Z",
+      expiresAt: "2099-06-25T01:02:03Z",
       status: "active",
     });
     expect(normalized.gateway_key_id).toBe("gateway-key-id");

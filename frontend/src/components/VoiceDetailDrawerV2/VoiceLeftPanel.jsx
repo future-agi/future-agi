@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { Fragment, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import CompactTabs from "./CompactTabs";
@@ -8,12 +8,18 @@ import { getLoadingStateWithRespectiveStatus } from "src/sections/test-detail/co
 import PathAnalysisView from "./PathAnalysisView";
 import TranscriptView from "./TranscriptView";
 import VoiceAudioBridge from "./VoiceAudioBridge";
+import useVoiceAudioStore from "./voiceAudioStore";
+import { hasCallRecording } from "src/sections/test-detail/TestDetailDrawer/callRecording";
+import { ACTIVITY_SHAPE, ActivityGroup } from "./ActivityRow";
+import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 
 const TABS = {
   TRANSCRIPT: "transcript",
   CHECKLIST: "checklist",
   GRAPH: "graph",
 };
+
+const NO_EXTRA_TABS = [];
 
 const PATH_VIEW_MODE = {
   [TABS.CHECKLIST]: "checklist",
@@ -34,9 +40,28 @@ const PATH_VIEW_MODE = {
  * a hidden container on non-transcript tabs) so seeking via click from
  * a path view keeps the audio player hydrated.
  */
-const VoiceLeftPanel = ({ data, scenarioId, embedded = false }) => {
+const VoiceLeftPanel = ({
+  data,
+  scenarioId,
+  embedded = false,
+  hidePathTabs = false,
+  extraTabs = NO_EXTRA_TABS,
+  tab,
+  onTabChange,
+  errorTurns = null,
+  onOpenLogLine = null,
+  recordingVariant,
+  // Tool calls that ran during a traced call; other hosts pass nothing.
+  activity,
+  onSelectActivity,
+}) => {
   const isSimulate = data?.module === "simulate";
-  const [currentTab, setCurrentTab] = useState(TABS.TRANSCRIPT);
+  const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+  useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
+  const [ownTab, setOwnTab] = useState(TABS.TRANSCRIPT);
+  // A host that outlives this panel can hold the chosen tab itself.
+  const currentTab = tab ?? ownTab;
+  const setCurrentTab = onTabChange ?? setOwnTab;
 
   const { isCallInProgress, message: loadingMessage } =
     getLoadingStateWithRespectiveStatus(
@@ -48,37 +73,50 @@ const VoiceLeftPanel = ({ data, scenarioId, embedded = false }) => {
     const transcript = data?.transcript;
     return transcript?.filter((item) => item.speaker_role !== "system");
   }, [data]);
+  const hasTranscript = !!filteredTranscript?.length;
+  const hasRecording = hasCallRecording(data);
 
   const callExecutionId =
     data?.call_execution_id || (data?.id !== data?.trace_id ? data?.id : null);
+  // A host whose calls have no checklist/graph data yet can hide the tabs.
   const showPathTabs =
-    isSimulate && (!!callExecutionId || !!data?.scenario_graph?.nodes?.length);
+    !hidePathTabs &&
+    isSimulate &&
+    (!!callExecutionId || !!data?.scenario_graph?.nodes?.length);
 
   const tabs = useMemo(() => {
     const t = [
       {
         label: "Transcript",
         value: TABS.TRANSCRIPT,
-        icon: "mdi:file-document-outline",
+        icon: "solar:document-text-linear",
       },
     ];
     if (showPathTabs) {
       t.push({
         label: "Checklist",
         value: TABS.CHECKLIST,
-        icon: "mdi:format-list-checks",
+        icon: "solar:list-check-linear",
       });
       t.push({
         label: "Graph",
         value: TABS.GRAPH,
-        icon: "mdi:graph-outline",
+        icon: "solar:graph-linear",
       });
     }
+    extraTabs.forEach(({ label, value, icon }) =>
+      t.push({ label, value, icon }),
+    );
     return t;
-  }, [showPathTabs]);
+  }, [showPathTabs, extraTabs]);
 
-  const isTranscriptTab = currentTab === TABS.TRANSCRIPT;
-  const isPathTab = currentTab === TABS.CHECKLIST || currentTab === TABS.GRAPH;
+  const selectedTab = tabs.some((tab) => tab.value === currentTab)
+    ? currentTab
+    : TABS.TRANSCRIPT;
+  const isTranscriptTab = selectedTab === TABS.TRANSCRIPT;
+  const activeExtraTab = extraTabs.find((tab) => tab.value === selectedTab);
+  const isPathTab =
+    selectedTab === TABS.CHECKLIST || selectedTab === TABS.GRAPH;
 
   return (
     <Stack
@@ -95,7 +133,7 @@ const VoiceLeftPanel = ({ data, scenarioId, embedded = false }) => {
       {!embedded && (
         <Box sx={{ px: 1.25, flexShrink: 0 }}>
           <CompactTabs
-            value={currentTab}
+            value={selectedTab}
             onChange={(_, value) => setCurrentTab(value)}
             tabs={tabs}
           />
@@ -130,14 +168,12 @@ const VoiceLeftPanel = ({ data, scenarioId, embedded = false }) => {
                     voiceAudioStore queues pending seeks for the next
                     mount — see store.seekTo().
 
-                    When there is no transcript the Recording block grows
-                    to fill the panel so its centered empty-state message
-                    ("No recording found …") sits in the middle instead
-                    of being pinned to the top. */}
+                    With neither a recording nor a transcript the block
+                    grows so "No recording found …" sits in the middle. */}
                 <Box
                   sx={{
                     flexShrink: 0,
-                    ...(filteredTranscript?.length
+                    ...(hasTranscript || hasRecording || activity?.length
                       ? {}
                       : {
                           flex: 1,
@@ -149,28 +185,62 @@ const VoiceLeftPanel = ({ data, scenarioId, embedded = false }) => {
                   }}
                 >
                   <ShowComponent
-                    condition={!!filteredTranscript?.length && !embedded}
+                    condition={
+                      (hasTranscript || hasRecording || !!activity?.length) &&
+                      !embedded
+                    }
                   >
                     <Typography
                       sx={{
-                        fontSize: 10,
+                        fontSize: 12,
                         fontWeight: 600,
                         color: "text.secondary",
-                        textTransform: "uppercase",
-                        letterSpacing: "0.04em",
+                        textTransform: "none",
+                        letterSpacing: 0,
                         mb: 0.5,
                       }}
                     >
                       Recording
                     </Typography>
                   </ShowComponent>
-                  <VoiceAudioBridge data={data} />
+                  <VoiceAudioBridge
+                    data={data}
+                    recordingVariant={recordingVariant}
+                  />
                 </Box>
-                <ShowComponent condition={!!filteredTranscript?.length}>
+                {/* Embedded hosts say this themselves, under their own layout. */}
+                <ShowComponent
+                  condition={!hasTranscript && hasRecording && !embedded}
+                >
+                  <Typography
+                    sx={{ typography: "s2", color: "text.secondary", mt: 1 }}
+                  >
+                    No transcript was recorded for this call.
+                  </Typography>
+                </ShowComponent>
+                <ShowComponent condition={hasTranscript}>
                   <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
                     <TranscriptView
                       transcript={filteredTranscript}
+                      customerName={data?.persona}
+                      participants={data?.participants}
+                      hasCustomer={data?.has_customer}
                       embedded={embedded}
+                      errorTurns={errorTurns}
+                      onOpenLogLine={onOpenLogLine}
+                      activity={activity}
+                      onSelectActivity={onSelectActivity}
+                    />
+                  </Box>
+                </ShowComponent>
+                {/* No transcript, but the trace still says what ran. */}
+                <ShowComponent
+                  condition={!filteredTranscript?.length && !!activity?.length}
+                >
+                  <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+                    <ActivityGroup
+                      items={activity}
+                      onSelect={onSelectActivity}
                     />
                   </Box>
                 </ShowComponent>
@@ -183,10 +253,23 @@ const VoiceLeftPanel = ({ data, scenarioId, embedded = false }) => {
                 openedExecutionId={callExecutionId}
                 testExecutionId={data?.test_execution_id}
                 enabled={isPathTab}
-                viewMode={PATH_VIEW_MODE[currentTab]}
+                viewMode={PATH_VIEW_MODE[selectedTab]}
                 onRequestTranscript={() => setCurrentTab(TABS.TRANSCRIPT)}
               />
             </ShowComponent>
+            {/* A tab that asks to keep its state stays mounted, hidden, while another tab shows. */}
+            {extraTabs.map((tab) =>
+              tab.keepMounted ? (
+                <Box
+                  key={tab.value}
+                  sx={{ display: tab === activeExtraTab ? "contents" : "none" }}
+                >
+                  {tab.content}
+                </Box>
+              ) : tab === activeExtraTab ? (
+                <Fragment key={tab.value}>{tab.content}</Fragment>
+              ) : null,
+            )}
           </>
         </ShowComponent>
       </Box>
@@ -198,6 +281,17 @@ VoiceLeftPanel.propTypes = {
   data: PropTypes.object.isRequired,
   scenarioId: PropTypes.string,
   embedded: PropTypes.bool,
+  hidePathTabs: PropTypes.bool,
+  extraTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
+  tab: PropTypes.string,
+  onTabChange: PropTypes.func,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
+  // Which player an attachment recording uses; Voice Observability keeps the
+  // default one.
+  recordingVariant: PropTypes.oneOf(["voice", "trace"]),
+  activity: PropTypes.arrayOf(ACTIVITY_SHAPE),
+  onSelectActivity: PropTypes.func,
 };
 
 export default VoiceLeftPanel;

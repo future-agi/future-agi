@@ -16,6 +16,7 @@ import (
 	agentcca2a "github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -415,10 +416,20 @@ func startMockAnthropicNative(t *testing.T) *httptest.Server {
 	}))
 }
 
+// routingFixtureConfig is the base config for routing-only fixtures. They
+// state that request authentication is off instead of inheriting it from
+// config.DefaultConfig, so a change to that default cannot change what they
+// exercise. Authentication tests below turn it on and install their own keys.
+func routingFixtureConfig() *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = false
+	return cfg
+}
+
 func createTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mockURL,
 		APIFormat: "openai",
@@ -432,6 +443,7 @@ func createTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true) // Mark ready for tests (normally set by Start).
 	return srv
 }
@@ -440,7 +452,7 @@ func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Admin.Token = "admin-secret"
 	cfg.Auth.Enabled = false
 	cfg.Providers["openai"] = config.ProviderConfig{
@@ -471,7 +483,7 @@ func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {
 func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -496,6 +508,7 @@ func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -503,7 +516,7 @@ func createAnthropicAuthTestServer(t *testing.T, mockURL string) *Server {
 func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "org-user",
@@ -542,6 +555,7 @@ func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), tenantStore, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -549,7 +563,7 @@ func createOrgScopedAnthropicTestServer(t *testing.T, mockURL string) *Server {
 func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeline.Plugin) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mockURL,
 		APIFormat: "openai",
@@ -563,6 +577,7 @@ func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeli
 
 	engine := pipeline.NewEngine(plugins...)
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true) // Mark ready for tests (normally set by Start).
 	return srv
 }
@@ -570,7 +585,7 @@ func createTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeli
 func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugins ...pipeline.Plugin) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -591,6 +606,7 @@ func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugi
 
 	engine := pipeline.NewEngine(plugins...)
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -598,7 +614,7 @@ func createAuthRequiredTestServerWithPlugins(t *testing.T, mockURL string, plugi
 func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -621,6 +637,7 @@ func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 	// Intentionally pass nil keyStore to verify the server wires auth defensively
 	// from cfg.Auth when auth is enabled.
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -628,7 +645,7 @@ func createAuthRequiredTestServer(t *testing.T, mockURL string) *Server {
 func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "test-service",
@@ -655,6 +672,7 @@ func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -662,7 +680,7 @@ func createAuthRequiredA2ATestServer(t *testing.T, mockURL string) *Server {
 func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "byok-user",
@@ -683,6 +701,7 @@ func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -690,7 +709,7 @@ func createByokAuthTestServer(t *testing.T, mockURL string) *Server {
 func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{
@@ -748,6 +767,7 @@ func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), tenantStore, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -755,7 +775,7 @@ func createOrgScopedModelsTestServer(t *testing.T, mockURL string) *Server {
 func createByokA2ATestServer(t *testing.T, mockURL string) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:    "byok-user",
@@ -782,6 +802,7 @@ func createByokA2ATestServer(t *testing.T, mockURL string) *Server {
 
 	engine := pipeline.NewEngine()
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	return srv
 }
@@ -791,6 +812,7 @@ func TestHealthEndpoints(t *testing.T) {
 	defer mock.Close()
 
 	srv := createTestServer(t, mock.URL)
+	readyEpoch733(srv)
 
 	tests := []struct {
 		path       string
@@ -879,8 +901,8 @@ func TestChatCompletionMissingAPIKeyReturnsUnauthorized(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parsing error response: %v", err)
 	}
-	if resp.Error.Message != "Invalid or missing API key" {
-		t.Fatalf("error.message = %q, want %q", resp.Error.Message, "Invalid or missing API key")
+	if want := middleware.ErrUnauthorizedKey("").Message; resp.Error.Message != want {
+		t.Fatalf("error.message = %q, want %q", resp.Error.Message, want)
 	}
 	if resp.Error.Type != models.ErrTypeAuthentication {
 		t.Fatalf("error.type = %q, want %q", resp.Error.Type, models.ErrTypeAuthentication)
@@ -912,8 +934,8 @@ func TestChatCompletionInvalidAPIKeyReturnsUnauthorized(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parsing error response: %v", err)
 	}
-	if resp.Error.Message != "Invalid or missing API key" {
-		t.Fatalf("error.message = %q, want %q", resp.Error.Message, "Invalid or missing API key")
+	if want := middleware.ErrUnauthorizedKey("NOTAKEY").Message; resp.Error.Message != want {
+		t.Fatalf("error.message = %q, want %q", resp.Error.Message, want)
 	}
 	if resp.Error.Type != models.ErrTypeAuthentication {
 		t.Fatalf("error.type = %q, want %q", resp.Error.Type, models.ErrTypeAuthentication)
@@ -1408,7 +1430,10 @@ func TestChatCompletionStreaming_WritesFinalMetadataChunkBeforeDone(t *testing.T
 
 	srv := createAuthRequiredTestServerWithPlugins(t, mock.URL, &metadataPostPlugin{})
 
-	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true}`
+	// The spec case: a client that asked for usage (stream_options) and for
+	// the gateway's metadata gets one final chunk with empty choices that
+	// carries both, right before [DONE] (OpenAI's include_usage contract).
+	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}`
 	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer sk-test-key-001")
@@ -1476,7 +1501,9 @@ func TestChatCompletionStreaming_OmitsFinalMetadataByDefault(t *testing.T) {
 
 	srv := createAuthRequiredTestServerWithPlugins(t, mock.URL, &metadataPostPlugin{})
 
-	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true}`
+	// The client asks for usage, so the stream has its final chunk; without
+	// x-agentcc-include-metadata that chunk carries no agentcc_metadata.
+	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}`
 	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer sk-test-key-001")
@@ -1499,6 +1526,9 @@ func TestChatCompletionStreaming_OmitsFinalMetadataByDefault(t *testing.T) {
 
 	if len(dataLines) < 3 {
 		t.Fatalf("expected at least 3 data lines, got %d: %s", len(dataLines), body)
+	}
+	if !strings.Contains(dataLines[len(dataLines)-2], `"usage"`) {
+		t.Fatalf("the line before [DONE] is not the final usage chunk: %s", dataLines[len(dataLines)-2])
 	}
 	if strings.Contains(dataLines[len(dataLines)-2], `"agentcc_metadata"`) {
 		t.Fatalf("final chunk unexpectedly included agentcc_metadata: %s", dataLines[len(dataLines)-2])
@@ -1631,7 +1661,10 @@ func TestShouldApplyOrgProviderOverride(t *testing.T) {
 	}
 }
 
-func TestListModels_MergesGlobalAndOrgModelsForRequestingOrg(t *testing.T) {
+// An org's customer key lists only what it can call: its org's own
+// provider models and "auto". The operator's gpt-4o-mini is not listed:
+// chat refuses it to this key.
+func TestListModels_ListsOnlyTheRequestingOrgsModels(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
@@ -1651,6 +1684,7 @@ func TestListModels_MergesGlobalAndOrgModelsForRequestingOrg(t *testing.T) {
 		t.Fatalf("parsing response: %v", err)
 	}
 
+	// The org's two models plus "auto", which the gateway routes itself.
 	if len(resp.Data) != 3 {
 		t.Fatalf("model count = %d, want 3; body=%s", len(resp.Data), w.Body.String())
 	}
@@ -1658,12 +1692,14 @@ func TestListModels_MergesGlobalAndOrgModelsForRequestingOrg(t *testing.T) {
 	for _, m := range resp.Data {
 		ids[m.ID] = true
 	}
-	if !ids["gpt-4o"] || !ids["claude-sonnet-4-6"] || !ids["gpt-4o-mini"] {
-		t.Fatalf("returned model ids = %#v, want gpt-4o, gpt-4o-mini, and claude-sonnet-4-6", ids)
+	if !ids["gpt-4o"] || !ids["claude-sonnet-4-6"] || ids["gpt-4o-mini"] || !ids["auto"] {
+		t.Fatalf("returned model ids = %#v, want gpt-4o, claude-sonnet-4-6 and auto, and not the operator's gpt-4o-mini", ids)
 	}
 }
 
-func TestListModels_FallsBackToGlobalModelsForKeyWithoutOrg(t *testing.T) {
+// A customer key without an org can call none of the operator's models, so
+// it lists only "auto".
+func TestListModels_KeyWithoutOrgListsNoOperatorModels(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
@@ -1682,24 +1718,119 @@ func TestListModels_FallsBackToGlobalModelsForKeyWithoutOrg(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("parsing response: %v", err)
 	}
-	if len(resp.Data) != 2 {
-		t.Fatalf("model count = %d, want 2 global models; body=%s", len(resp.Data), w.Body.String())
+	if len(resp.Data) != 1 || resp.Data[0].ID != "auto" {
+		t.Fatalf("models = %s, want only auto", w.Body.String())
 	}
 }
 
-func TestGetModel_ReturnsGlobalModelForOrgRequest(t *testing.T) {
+// GET /v1/models/{id} answers an org key only for a model it can call:
+// the operator's gpt-4o-mini is 404, the org's gpt-4o is 200.
+func TestGetModel_OrgRequestGetsOnlyItsOrgsModels(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
 	srv := createOrgScopedModelsTestServer(t, mock.URL)
 
-	req := httptest.NewRequest("GET", "/v1/models/gpt-4o-mini", nil)
-	req.Header.Set("Authorization", "Bearer sk-agentcc-org-test")
+	for model, want := range map[string]int{"gpt-4o-mini": http.StatusNotFound, "gpt-4o": http.StatusOK} {
+		req := httptest.NewRequest("GET", "/v1/models/"+model, nil)
+		req.Header.Set("Authorization", "Bearer sk-agentcc-org-test")
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+
+		if w.Code != want {
+			t.Fatalf("GET %s: status = %d, want %d; body=%s", model, w.Code, want, w.Body.String())
+		}
+	}
+}
+
+func listModelIDs(t *testing.T, srv *Server, path, key string) (int, map[string]bool) {
+	t.Helper()
+	req := httptest.NewRequest("GET", path, nil)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, req)
+	ids := map[string]bool{}
+	if w.Code == http.StatusOK && path == "/v1/models" {
+		var resp models.ModelListResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("parsing response: %v", err)
+		}
+		for _, m := range resp.Data {
+			ids[m.ID] = true
+		}
+	}
+	return w.Code, ids
+}
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusOK, w.Body.String())
+// providerModelIDs is ids without "auto", which the gateway routes itself
+// and lists to every key: what is left are provider models.
+func providerModelIDs(ids map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for id := range ids {
+		if id != "auto" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func TestListModels_TenantKeyListsOnlyOrgModels(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	code, ids := listModelIDs(t, srv, "/v1/models", "sk-agentcc-org-test")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if ids := providerModelIDs(ids); len(ids) != 2 || !ids["gpt-4o"] || !ids["claude-sonnet-4-6"] {
+		t.Fatalf("ids = %#v, want only the org models gpt-4o and claude-sonnet-4-6", ids)
+	}
+	if ids["gpt-4o-mini"] {
+		t.Fatal("global-only model gpt-4o-mini is listed for a key that cannot call it")
+	}
+}
+
+func TestListModels_TenantKeyWithoutOrgListsNothing(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	code, ids := listModelIDs(t, srv, "/v1/models", "sk-agentcc-no-org-test")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if ids := providerModelIDs(ids); len(ids) != 0 {
+		t.Fatalf("ids = %#v, want no provider model for a tenant key with no org models", ids)
+	}
+}
+
+func TestListModels_InternalKeyListsGlobalAndOrgModels(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	_, ids := listModelIDs(t, srv, "/v1/models", "sk-agentcc-org-internal-test")
+	if ids := providerModelIDs(ids); len(ids) != 3 || !ids["gpt-4o"] || !ids["gpt-4o-mini"] || !ids["claude-sonnet-4-6"] {
+		t.Fatalf("ids = %#v, want gpt-4o, gpt-4o-mini and claude-sonnet-4-6", ids)
+	}
+}
+
+func TestGetModel_GlobalModelHiddenFromTenantKey(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	srv := createOrgScopedModelsTestServer(t, mock.URL)
+
+	if code, _ := listModelIDs(t, srv, "/v1/models/gpt-4o-mini", "sk-agentcc-org-test"); code != http.StatusNotFound {
+		t.Fatalf("tenant key status = %d, want 404", code)
+	}
+	if code, _ := listModelIDs(t, srv, "/v1/models/gpt-4o", "sk-agentcc-org-test"); code != http.StatusOK {
+		t.Fatalf("tenant key own-model status = %d, want 200", code)
+	}
+	if code, _ := listModelIDs(t, srv, "/v1/models/gpt-4o-mini", "sk-agentcc-org-internal-test"); code != http.StatusOK {
+		t.Fatalf("internal key status = %d, want 200", code)
 	}
 }
 
@@ -1841,6 +1972,70 @@ func TestCreateResponse_ComputesCostFromResponsesUsage(t *testing.T) {
 	}
 	if got := w.Header().Get("x-agentcc-cost"); got != "0.000075" {
 		t.Fatalf("x-agentcc-cost = %q, want %q", got, "0.000075")
+	}
+}
+
+func TestAnthropicStreamReturnsWhenAllProviderChannelsClose(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":1,"totalTokenCount":6}}`+"\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer mock.Close()
+
+	cfg := routingFixtureConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{{
+		Name:    "test-service",
+		Key:     "test-api-key",
+		Owner:   "test-org",
+		KeyType: "internal",
+	}}
+	cfg.Providers["vertex"] = config.ProviderConfig{
+		BaseURL:        mock.URL,
+		APIKey:         "unused",
+		APIFormat:      "gemini",
+		DefaultTimeout: time.Second,
+		Models:         []string{"gemini-3.7-flash"},
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	srv := New(
+		cfg,
+		"",
+		registry,
+		pipeline.NewEngine(),
+		nil,
+		nil,
+		nil,
+		nil,
+		testModelDBPtr(),
+		nil,
+		nil,
+	)
+	srv.ready.Store(true)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	reqBody := `{"model":"gemini-3.7-flash","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"Say done"}]}`
+	req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(reqBody)).WithContext(ctx)
+	req.Header.Set("x-api-key", "test-api-key")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	started := time.Now()
+
+	srv.httpServer.Handler.ServeHTTP(recorder, req)
+
+	if elapsed := time.Since(started); elapsed > 200*time.Millisecond {
+		t.Fatalf("stream handler waited %v after all provider channels closed", elapsed)
+	}
+	if !strings.Contains(recorder.Body.String(), "message_stop") {
+		t.Fatalf("body = %s, want message_stop event", recorder.Body.String())
 	}
 }
 
@@ -1996,7 +2191,7 @@ func TestUnknownModel(t *testing.T) {
 	defer mock.Close()
 
 	// Create config with explicit model map (no default provider).
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mock.URL,
 		APIFormat: "openai",
@@ -2234,7 +2429,7 @@ func TestChatCompletion_TimeoutMetadataHeader(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Providers["openai"] = config.ProviderConfig{
 		BaseURL:   mock.URL,
 		APIFormat: "openai",
@@ -2283,5 +2478,205 @@ func TestProviderPrefixRouting(t *testing.T) {
 	if w.Code != 200 {
 		body, _ := io.ReadAll(w.Result().Body)
 		t.Fatalf("status = %d, want 200. Body: %s", w.Code, string(body))
+	}
+}
+
+// A routing target's model_override is the model the provider receives. An
+// alias has one target, and is often listed as a model too so that
+// /v1/models shows it; neither may drop the override.
+func TestChatCompletionSendsTargetModelOverrideUpstream(t *testing.T) {
+	const alias, upstreamModel = "openrouter/deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash"
+
+	for _, tc := range []struct {
+		name      string
+		listAlias bool
+		stream    bool
+	}{
+		{name: "alias listed as a model", listAlias: true},
+		{name: "alias not listed", listAlias: false},
+		{name: "alias listed, streamed", listAlias: true, stream: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent atomic.Value
+			mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req models.ChatCompletionRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				sent.Store(req.Model)
+				if req.Stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", req.Model)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`, req.Model)
+			}))
+			defer mock.Close()
+
+			cfg := routingFixtureConfig()
+			providerModels := []string{upstreamModel}
+			if tc.listAlias {
+				providerModels = append(providerModels, alias)
+			}
+			cfg.Providers["openrouter"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "openai", Models: providerModels}
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+				alias: {{Provider: "openrouter", ModelOverride: upstreamModel}},
+			}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 5}
+
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			srv.ready.Store(true)
+
+			reqBody := fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"Hello"}]}`, alias, tc.stream)
+			req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200. Body: %s", w.Code, w.Body.String())
+			}
+			if got, _ := sent.Load().(string); got != upstreamModel {
+				t.Fatalf("upstream model = %q, want the target's model_override %q", got, upstreamModel)
+			}
+		})
+	}
+}
+
+// A model_fallbacks chain is configured under the name the caller asks for.
+// Applying a target's model_override rewrites the request model before the
+// failover path reads it, so the chain was looked up by the upstream name and
+// never found — the request failed instead of falling back.
+func TestChatCompletionFallbackChainIsKeyedByTheRequestedAlias(t *testing.T) {
+	const alias, upstreamModel, fallbackModel = "alias/primary-v1", "vendor/primary-v1", "vendor/fallback-v1"
+
+	for _, tc := range []struct {
+		name    string
+		targets int
+		stream  bool
+	}{
+		{name: "single target", targets: 1},
+		{name: "single target, streamed", targets: 1, stream: true},
+		{name: "multiple targets", targets: 2},
+		{name: "multiple targets, streamed", targets: 2, stream: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The primary always refuses, so only the fallback can answer.
+			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				w.Write([]byte(`{"error":{"message":"unavailable"}}`))
+			}))
+			defer primary.Close()
+
+			var served atomic.Value
+			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req models.ChatCompletionRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				served.Store(req.Model)
+				if req.Stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", req.Model)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"id":"c","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`, req.Model)
+			}))
+			defer fallback.Close()
+
+			cfg := routingFixtureConfig()
+			cfg.Providers["primary"] = config.ProviderConfig{BaseURL: primary.URL, APIFormat: "openai", Models: []string{upstreamModel}}
+			cfg.Providers["spare"] = config.ProviderConfig{BaseURL: fallback.URL, APIFormat: "openai", Models: []string{fallbackModel}}
+
+			targets := []config.RoutingTargetConfig{{Provider: "primary", ModelOverride: upstreamModel}}
+			if tc.targets == 2 {
+				targets = append(targets, config.RoutingTargetConfig{Provider: "primary", ModelOverride: upstreamModel})
+			}
+			cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{alias: targets}
+			cfg.Routing.ModelFallbacks = map[string][]string{alias: {fallbackModel}}
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 3}
+
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			srv.ready.Store(true)
+
+			reqBody := fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"Hello"}]}`, alias, tc.stream)
+			req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 via the fallback chain. Body: %s", w.Code, w.Body.String())
+			}
+			if got, _ := served.Load().(string); got != fallbackModel {
+				t.Errorf("the fallback provider received %q, want %q", got, fallbackModel)
+			}
+		})
+	}
+}
+
+// A single-target alias whose only provider is unhealthy has nowhere to go.
+// Routing a single target is what this change enables, so the unhealthy case
+// needs pinning: it must refuse rather than send the alias upstream as if it
+// were a model the provider knows.
+func TestChatCompletionSingleTargetAliasWithNoHealthyProviderRefuses(t *testing.T) {
+	const alias, upstreamModel = "alias/only-v1", "vendor/only-v1"
+
+	var completions atomic.Int32
+	var sentModel atomic.Value
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only a completion counts; the stack may probe other paths.
+		if strings.Contains(r.URL.Path, "/chat/completions") {
+			completions.Add(1)
+			var req models.ChatCompletionRequest
+			json.NewDecoder(r.Body).Decode(&req)
+			sentModel.Store(req.Model)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer mock.Close()
+
+	cfg := routingFixtureConfig()
+	cfg.Providers["only"] = config.ProviderConfig{BaseURL: mock.URL, APIFormat: "openai", Models: []string{upstreamModel}}
+	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+		alias: {{Provider: "only", ModelOverride: upstreamModel}},
+	}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	// The only target is down.
+	if router := registry.Router(); router != nil {
+		router.SetHealthy("only", false)
+	}
+
+	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv.ready.Store(true)
+
+	reqBody := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"Hello"}]}`, alias)
+	req := httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewBufferString(reqBody))
+	w := httptest.NewRecorder()
+	srv.httpServer.Handler.ServeHTTP(w, req)
+
+	if w.Code == http.StatusOK {
+		t.Fatalf("status = 200 with no healthy provider. Body: %s", w.Body.String())
+	}
+	if w.Code != http.StatusServiceUnavailable {
+		t.Logf("status = %d (not 503, but a refusal): %s", w.Code, w.Body.String())
+	}
+	if n := completions.Load(); n != 0 {
+		got, _ := sentModel.Load().(string)
+		t.Errorf("the upstream was called %d times with no healthy target, sending model %q", n, got)
 	}
 }

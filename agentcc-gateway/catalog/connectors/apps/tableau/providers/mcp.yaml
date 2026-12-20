@@ -1,0 +1,71 @@
+# Tableau's hosted MCP server, one URL for every Tableau Cloud pod (routed by
+# the OAuth token). Each person signs in with their own Tableau Cloud identity
+# and is tied to the one site approved at sign-in. Tableau's authorization
+# server supports client ID metadata documents and publishes no dynamic
+# registration endpoint, so FA signs in by CIMD only; EE and OSS need a
+# pre-registered client and get none. Some tools need Tableau+ or Data
+# Management entitlements.
+schema: "connector-manifest/v1#provider"
+app: tableau
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.tableau.com
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://sso.online.tableau.com/oauth2/authorize
+    tokenUrl: https://sso.online.tableau.com/oauth2/token
+    scopes: [tableau:mcp:datasource:read, tableau:mcp:workbook:read, tableau:mcp:workbook:create, tableau:mcp:workbook:write, tableau:mcp:view:read, tableau:mcp:view:download, tableau:mcp:pulse:read, tableau:mcp:insight:create, tableau:mcp:content:read, tableau:mcp:knowledge:read, tableau:mcp:knowledge:write, tableau:content:read, tableau:workbooks:create, tableau:workbooks:download, tableau:workbooks:update, tableau:file_uploads:create, tableau:packages:read, tableau:projects:read, tableau:mcp_site_settings:read, tableau:viz_data_service:read, tableau:views:download, tableau:views:embed, tableau:insight_definitions_metrics:read, tableau:insight_metrics:read, tableau:metric_subscriptions:read, tableau:insights:read, tableau:insight_brief:create, tableau:knowledge:read, tableau:knowledge:write, tableau:entitlements:read, tableau:permissions:read]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://sso.online.tableau.com/oauth2/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd]
+  help: "Tableau Cloud only. A connection is tied to the one site chosen at sign-in; use another site by disconnecting and signing in again."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp
+    fetchedAt: 2026-11-19
+  - fact: transport.url
+    url: https://mcp.tableau.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://sso.online.tableau.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://sso.online.tableau.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.tableau.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://sso.online.tableau.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://sso.online.tableau.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://sso.online.tableau.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

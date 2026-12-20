@@ -3,88 +3,76 @@ HTTP Request Runner for Graph Execution Engine.
 
 This runner executes http_request nodes by making an HTTP call to an external
 API using the node's config (method, url, headers, body, auth, timeout,
-retries). Template variables in the URL, headers, and body are resolved from
-input ports using the same {{variable}} / dot-notation resolution as the
+retries). Template variables in the URL, headers, auth and body are resolved
+from input ports using the same {{variable}} / dot-notation resolution as the
 llm_prompt runner.
 
 Security:
-    - SSRF protection: requests to private, loopback, link-local, and
-      reserved IP ranges are rejected. DNS resolution is checked before
-      the request is made.
+    - The request goes through ``tfc.utils.ssrf_guard.safe_fetch``: the
+      address that is checked is the address connected to, so a host name
+      that answers a public address and then an internal one cannot reach
+      the internal one. Private, loopback, link-local, reserved and cloud
+      metadata addresses and internal host names are refused.
+    - Redirects are not followed; a 3xx comes back as the response.
+    - The response body is read as a stream and cut at 5 MiB, so a large
+      response never sits in memory whole.
+    - The config is checked against the template schema before the request,
+      and timeout/retries are clamped to the schema bounds.
 
 Output:
     - response: dict with keys:
         - status_code: int
         - headers: dict
         - body: parsed JSON (dict/list) when the response is JSON,
-                otherwise the raw text string
+                otherwise the raw text string. Only 2xx responses carry a
+                body; other statuses return an empty body.
 """
 
-import ipaddress
+import base64
 import json
 import re
-import socket
+import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
-import requests
+from django.core.exceptions import ValidationError
 
 from agent_playground.services.engine.node_runner import BaseNodeRunner, register_runner
 from agent_playground.services.engine.utils.json_path import resolve_variable
+from agent_playground.services.http_request_config import (
+    validate_http_request_config,
+)
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+from tfc.utils.ssrf_httpx import refuse_internal_name
 
 _PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*(?P<placeholder>.*?)\s*\}\}")
 
 _MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
 _ALLOWED_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+# Only requests that are safe to send twice are retried.
+_RETRYABLE_METHODS = {"GET", "PUT", "DELETE"}
+
+_DEFAULT_TIMEOUT_SECONDS = 30
+_MIN_TIMEOUT_SECONDS = 1
+_MAX_TIMEOUT_SECONDS = 300
+_MAX_RETRIES = 5
+_RETRY_BACKOFF_SECONDS = 0.5
+_MAX_RETRY_BACKOFF_SECONDS = 4.0
+
+# Set by the transport for the address that is connected to; a user value
+# would override the pinned Host or desync the body framing.
+_TRANSPORT_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection"}
+)
+
+_BLOCKED_MESSAGE = (
+    "Blocked request: the URL must be an http(s) URL on a public address."
+)
 
 
 class SSRFError(ValueError):
     """Raised when a request targets a blocked network address."""
-
-
-def _is_blocked_ip(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return True
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    )
-
-
-def validate_url(url: str) -> None:
-    """
-    Validate that a URL is safe to request.
-
-    Raises:
-        SSRFError: If the URL scheme is not http/https or the host resolves
-                   to a blocked IP address.
-    """
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise SSRFError(f"Blocked URL scheme '{parsed.scheme}': only http/https allowed")
-
-    hostname = parsed.hostname
-    if not hostname:
-        raise SSRFError("URL has no hostname")
-
-    try:
-        addr_info = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
-    except socket.gaierror as e:
-        raise SSRFError(f"Cannot resolve hostname '{hostname}': {e}") from e
-
-    for _family, _, _, _, sockaddr in addr_info:
-        ip_str = str(sockaddr[0])
-        if _is_blocked_ip(ip_str):
-            raise SSRFError(
-                f"Blocked request to '{hostname}': resolves to private/reserved address {ip_str}"
-            )
 
 
 def interpolate_template(text: str, inputs: dict[str, Any]) -> str:
@@ -122,13 +110,31 @@ def interpolate_structure(value: Any, inputs: dict[str, Any]) -> Any:
     return value
 
 
+def _clamp_int(value: Any, low: int, high: int, default: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(low, min(high, value))
+
+
+def _encode_body(
+    body: Any, headers: dict[str, str]
+) -> bytes | None:
+    if body is None or body == "":
+        return None
+    if isinstance(body, (dict, list)):
+        if not any(k.lower() == "content-type" for k in headers):
+            headers["Content-Type"] = "application/json"
+        return json.dumps(body).encode("utf-8")
+    return str(body).encode("utf-8")
+
+
 class HttpRequestRunner(BaseNodeRunner):
     """
     Runner for http_request template nodes.
 
     Reads method/url/headers/body/auth/timeout/retries from node config,
-    interpolates input variables, performs the request with SSRF protection,
-    and returns the parsed response.
+    interpolates input variables, performs the request through the pinned
+    SSRF guard, and returns the parsed response.
     """
 
     def run(
@@ -152,26 +158,27 @@ class HttpRequestRunner(BaseNodeRunner):
         Raises:
             ValueError: If config is invalid or a variable cannot be resolved.
             SSRFError: If the URL targets a blocked address.
-            requests.RequestException: If the request fails after retries.
+            RuntimeError: If the request fails after its retries.
         """
-        method = (config.get("method") or "GET").upper()
+        try:
+            validate_http_request_config(config, complete=True)
+        except ValidationError as e:
+            raise ValueError("; ".join(e.messages)) from None
+
+        method = config["method"].upper()
         if method not in _ALLOWED_METHODS:
             raise ValueError(f"Unsupported HTTP method '{method}'")
 
-        url = config.get("url")
-        if not url:
-            raise ValueError("HTTP request config missing 'url'")
+        url = interpolate_template(config["url"], inputs)
 
-        url = interpolate_template(url, inputs)
-
-        headers = {}
-        raw_headers = config.get("headers") or {}
-        for key, value in raw_headers.items():
+        headers: dict[str, str] = {}
+        for key, value in (config.get("headers") or {}).items():
+            if str(key).strip().lower() in _TRANSPORT_HEADERS:
+                continue
             headers[key] = interpolate_template(str(value), inputs)
 
         auth = config.get("auth") or {}
         auth_type = auth.get("type", "none")
-        request_auth = None
         if auth_type == "bearer":
             token = interpolate_template(auth.get("token", ""), inputs)
             if token:
@@ -179,43 +186,63 @@ class HttpRequestRunner(BaseNodeRunner):
         elif auth_type == "basic":
             username = interpolate_template(auth.get("username", ""), inputs)
             password = interpolate_template(auth.get("password", ""), inputs)
-            request_auth = (username, password)
+            credentials = base64.b64encode(
+                f"{username}:{password}".encode()
+            ).decode("ascii")
+            headers["Authorization"] = f"Basic {credentials}"
 
         body = config.get("body")
         request_body = None
         if body is not None:
-            request_body = interpolate_structure(body, inputs)
+            request_body = _encode_body(interpolate_structure(body, inputs), headers)
 
-        timeout = config.get("timeout") or 30
-        retries = config.get("retries") or 0
+        timeout = _clamp_int(
+            config.get("timeout"),
+            _MIN_TIMEOUT_SECONDS,
+            _MAX_TIMEOUT_SECONDS,
+            _DEFAULT_TIMEOUT_SECONDS,
+        )
+        retries = _clamp_int(config.get("retries"), 0, _MAX_RETRIES, 0)
+        if method not in _RETRYABLE_METHODS:
+            retries = 0
 
-        validate_url(url)
+        try:
+            refuse_internal_name(urlsplit(url).hostname or "")
+        except (SsrfBlocked, ValueError):
+            raise SSRFError(_BLOCKED_MESSAGE) from None
 
-        last_error: Exception | None = None
+        last_error = "request failed"
         for attempt in range(retries + 1):
             try:
-                response = requests.request(
+                response = safe_fetch(
+                    url,
                     method=method,
-                    url=url,
                     headers=headers,
-                    json=request_body if isinstance(request_body, (dict, list)) else None,
-                    data=request_body if isinstance(request_body, str) else None,
-                    auth=request_auth,
+                    body=request_body,
                     timeout=timeout,
-                    allow_redirects=False,
+                    total_timeout=timeout,
+                    max_bytes=_MAX_RESPONSE_BYTES,
+                    truncate_at_max_bytes=True,
+                    follow_redirects=False,
                 )
                 return self._build_response(response)
-            except SSRFError:
-                raise
-            except requests.RequestException as e:
-                last_error = e
-                if attempt < retries:
-                    continue
-                raise
+            except SsrfBlocked:
+                raise SSRFError(_BLOCKED_MESSAGE) from None
+            except TimeoutError:
+                last_error = f"timed out after {timeout}s"
+            except ValueError as e:
+                last_error = str(e) or "request failed"
+            if attempt < retries:
+                time.sleep(
+                    min(
+                        _RETRY_BACKOFF_SECONDS * (2**attempt),
+                        _MAX_RETRY_BACKOFF_SECONDS,
+                    )
+                )
 
-        raise RuntimeError("HTTP request failed") from last_error
+        raise RuntimeError(f"HTTP request failed: {last_error}")
 
-    def _build_response(self, response: requests.Response) -> dict[str, Any]:
+    def _build_response(self, response: Any) -> dict[str, Any]:
         content = response.content[:_MAX_RESPONSE_BYTES]
         content_type = response.headers.get("Content-Type", "")
 

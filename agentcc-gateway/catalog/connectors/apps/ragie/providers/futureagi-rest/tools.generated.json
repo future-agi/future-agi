@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ragie.ai",
+    "sha256": "f21735a4074dd81db9c444ddacca652418f5462a0ee43b92a8658eb0b9afb699"
+  },
+  "tools": [
+    {
+      "name": "list_ragie_documents",
+      "title": "List Ragie ragie documents",
+      "description": "Retrieve a paginated list of ragie documents from Ragie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ragie documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ragie_document",
+      "title": "Get Ragie ragie document",
+      "description": "Fetch full details for one Ragie ragie document by ragie_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents/{ragie_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_document_id": {
+            "type": "string",
+            "description": "Ragie ragie document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ragie_document",
+      "title": "Create Ragie ragie document",
+      "description": "Create a new ragie document record in Ragie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "Raw text or document URL"
+          },
+          "partition": {
+            "type": "string",
+            "description": "Tenant partition key"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Custom filter metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ragie_document",
+      "title": "Update Ragie ragie document",
+      "description": "Update fields on an existing Ragie ragie document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/documents/{ragie_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_document_id": {
+            "type": "string",
+            "description": "Ragie ragie document identifier"
+          },
+          "data": {
+            "type": "string",
+            "description": "Raw text or document URL"
+          },
+          "partition": {
+            "type": "string",
+            "description": "Tenant partition key"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Custom filter metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ragie_document",
+      "title": "Delete Ragie ragie document",
+      "description": "Permanently delete a ragie document from Ragie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/documents/{ragie_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_document_id": {
+            "type": "string",
+            "description": "Ragie ragie document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ragie_partitions",
+      "title": "List Ragie ragie partitions",
+      "description": "Retrieve a paginated list of ragie partitions from Ragie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ragie partitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ragie_partition",
+      "title": "Get Ragie ragie partition",
+      "description": "Fetch full details for one Ragie ragie partition by ragie_partition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/partitions/{ragie_partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_partition_id": {
+            "type": "string",
+            "description": "Ragie ragie partition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ragie_partition",
+      "title": "Create Ragie ragie partition",
+      "description": "Create a new ragie partition record in Ragie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/partitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Partition key"
+          },
+          "context_aware": {
+            "type": "boolean",
+            "description": "Enable context-aware chunking"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ragie_partition",
+      "title": "Update Ragie ragie partition",
+      "description": "Update fields on an existing Ragie ragie partition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/partitions/{ragie_partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_partition_id": {
+            "type": "string",
+            "description": "Ragie ragie partition identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Partition key"
+          },
+          "context_aware": {
+            "type": "boolean",
+            "description": "Enable context-aware chunking"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ragie_partition",
+      "title": "Delete Ragie ragie partition",
+      "description": "Permanently delete a ragie partition from Ragie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/partitions/{ragie_partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_partition_id": {
+            "type": "string",
+            "description": "Ragie ragie partition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ragie_connections",
+      "title": "List Ragie ragie connections",
+      "description": "Retrieve a paginated list of ragie connections from Ragie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ragie connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ragie_connection",
+      "title": "Get Ragie ragie connection",
+      "description": "Fetch full details for one Ragie ragie connection by ragie_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/connections/{ragie_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_connection_id": {
+            "type": "string",
+            "description": "Ragie ragie connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ragie_connection",
+      "title": "Create Ragie ragie connection",
+      "description": "Create a new ragie connection record in Ragie.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_type": {
+            "type": "string",
+            "description": "google_drive, notion, or confluence"
+          },
+          "partition": {
+            "type": "string",
+            "description": "Target partition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "source_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ragie_connection",
+      "title": "Update Ragie ragie connection",
+      "description": "Update fields on an existing Ragie ragie connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/connections/{ragie_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ragie_connection_id": {
+            "type": "string",
+            "description": "Ragie ragie connection identifier"
+          },
+          "source_type": {
+            "type": "string",
+            "description": "google_drive, notion, or confluence"
+          },
+          "partition": {
+            "type": "string",
+            "description": "Target partition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "ragie_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_document_chunks",
+      "title": "List Ragie document chunks",
+      "description": "Retrieve a paginated list of document chunks from Ragie.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents/{document_id}/chunks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum document chunks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_document_chunk",
+      "title": "Get Ragie document chunk",
+      "description": "Fetch full details for one Ragie document chunk by document_chunk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents/{document_id}/chunks/{document_chunk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "document_chunk_id": {
+            "type": "string",
+            "description": "Ragie document chunk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "document_id",
+          "document_chunk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_document_chunks",
+      "title": "Search Ragie document chunks",
+      "description": "Search and filter Ragie document chunks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/documents/{document_id}/chunks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for document chunks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "document_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "retrieve_ragie_chunks",
+      "title": "Retrieve Ragie RAG chunks",
+      "description": "Run hybrid semantic retrieval with reranking over a Ragie partition.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/retrievals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "User search query"
+          },
+          "partition": {
+            "type": "string",
+            "description": "Tenant partition"
+          },
+          "rerank": {
+            "type": "boolean",
+            "description": "Apply cross-encoder rerank"
+          },
+          "top_k": {
+            "type": "integer",
+            "description": "Chunk count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_ragie_connection",
+      "title": "Trigger Ragie connector sync",
+      "description": "Force an immediate incremental sync on a Ragie external source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/connections/{connection_id}/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "Connection UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ragie.ai",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

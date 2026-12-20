@@ -25,15 +25,28 @@ import os
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
+
+from tfc.settings.xdist_isolation import worker_scoped_name
 
 # ---------------------------------------------------------------------------
 # Session-scoped fixtures
 # ---------------------------------------------------------------------------
 
-_TEST_DATABASE = "test_futureagi"
+_TEST_DATABASE = worker_scoped_name("test_futureagi")
 _EVAL_TABLE = f"{_TEST_DATABASE}.usage_apicalllog"
+_EVAL_TRACE_TABLE = f"{_TEST_DATABASE}.eval_score_test_traces"
+
+
+def _rewrite_eval_dashboard_tables(sql: str) -> str:
+    """Point an eval dashboard query at this suite's isolated CH fixtures."""
+    return sql.replace("usage_apicalllog", _EVAL_TABLE).replace(
+        "FROM traces AS trace_project_scan",
+        f"FROM {_EVAL_TRACE_TABLE} AS trace_project_scan",
+    )
+
 
 # (label, config payload, the eval_score it must materialize, holds a real number)
 EVAL_OUTPUT_SHAPES: tuple[tuple[str, dict, float, bool], ...] = (
@@ -166,11 +179,15 @@ def _bench_output_fragment(label: str) -> str:
 
 
 def _bench_reason_sql() -> str:
-    pool = "multiIf(" + ", ".join(
-        f"modulo(number, {len(BENCH_REASON_SENTENCES)}) = {i}, "
-        f"{_bench_sql_literal(sentence)}"
-        for i, sentence in enumerate(BENCH_REASON_SENTENCES[:-1])
-    ) + f", {_bench_sql_literal(BENCH_REASON_SENTENCES[-1])})"
+    pool = (
+        "multiIf("
+        + ", ".join(
+            f"modulo(number, {len(BENCH_REASON_SENTENCES)}) = {i}, "
+            f"{_bench_sql_literal(sentence)}"
+            for i, sentence in enumerate(BENCH_REASON_SENTENCES[:-1])
+        )
+        + f", {_bench_sql_literal(BENCH_REASON_SENTENCES[-1])})"
+    )
     return (
         f"concat(repeat(concat({pool}, ' '), {BENCH_REASON_REPEATS}), "
         f"hex(randomString({BENCH_REASON_RANDOM_BYTES})))"
@@ -346,6 +363,7 @@ def ch_schema(ch_client):
             err_msg = str(exc)
             if "already exists" not in err_msg.lower():
                 import warnings
+
                 warnings.warn(f"CH schema DDL failed for {name}: {err_msg[:200]}")
 
     db_client.close()
@@ -458,12 +476,15 @@ def ch_eval_output_rows(ch_schema):
         CDC_USAGE_APICALLLOG,
         _to_single_node_engine,
     )
+    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
 
     client = ch_schema
     organization_id = str(uuid.uuid4())
     workspace_id = str(uuid.uuid4())
+    project_id = str(uuid.uuid4())
     all_shapes_source_id = str(uuid.uuid4())
     scored_shapes_source_id = str(uuid.uuid4())
+    trace_ids = {label: str(uuid.uuid4()) for label, *_unused in EVAL_OUTPUT_SHAPES}
 
     ddl = _to_single_node_engine(CDC_USAGE_APICALLLOG).replace(
         "CREATE TABLE IF NOT EXISTS usage_apicalllog",
@@ -471,15 +492,39 @@ def ch_eval_output_rows(ch_schema):
     )
     client.command(f"DROP TABLE IF EXISTS {_EVAL_TABLE}")
     client.command(ddl)
+    client.command(f"DROP TABLE IF EXISTS {_EVAL_TRACE_TABLE}")
+    trace_schema_path = (
+        Path(__file__).resolve().parents[1]
+        / "services/clickhouse/v2/schema/015_traces_and_trace_dict.sql"
+    )
+    trace_ddl = next(
+        statement
+        for statement in split_statements(trace_schema_path.read_text())
+        if "CREATE TABLE IF NOT EXISTS traces" in statement
+    ).replace(
+        "CREATE TABLE IF NOT EXISTS traces",
+        f"CREATE TABLE {_EVAL_TRACE_TABLE}",
+    )
+    client.command(trace_ddl)
+    # Keep all attempts in one in-window bucket, including later reruns.
+    seeded_at = client.command("SELECT toUnixTimestamp(now() - INTERVAL 1 HOUR)")
+    trace_values = ", ".join(
+        f"(toUUID('{trace_id}'), toUUID('{project_id}'), "
+        f"toDateTime(%(seeded_at)s), 0, {offset + 1})"
+        for offset, trace_id in enumerate(trace_ids.values())
+    )
+    client.command(
+        f"INSERT INTO {_EVAL_TRACE_TABLE} "
+        f"(id, project_id, created_at, is_deleted, _version) VALUES {trace_values}",
+        parameters={"seeded_at": seeded_at},
+    )
 
-    # Backdated so clock skew against the CH container can't push rows past "now".
-    seeded_at = "now64(6) - toIntervalHour(1)"
-
-    def _seed(source_id, shapes, first_id):
+    def _seed(source_id, shapes, first_id, recorded_project=project_id):
         for offset, (label, payload, _score, _has_number) in enumerate(shapes):
-            # trace_id: eval filters select on eval_trace_id, so it names the row.
-            # config is double-encoded (a JSON string holding JSON) in CH.
-            config = dict(payload, trace_id=label)
+            # Config is double-encoded (a JSON string holding JSON) in CH.
+            config = dict(payload, trace_id=trace_ids[label])
+            if recorded_project is not None:
+                config["project_id"] = recorded_project
             literal = json.dumps(config).replace("\\", "\\\\").replace("'", "\\'")
             client.command(
                 f"""
@@ -488,12 +533,13 @@ def ch_eval_output_rows(ch_schema):
                      reference_id, config, source, source_id,
                      created_at, updated_at,
                      _peerdb_synced_at, _peerdb_is_deleted, _peerdb_version)
+                WITH toDateTime(%(seeded_at)s) AS seed_time
                 SELECT {first_id + offset}, generateUUIDv4(),
                        toUUID('{organization_id}'), toUUID('{workspace_id}'),
                        'success', '{label}', toJSONString('{literal}'),
-                       'tracer', '{source_id}',
-                       {seeded_at}, {seeded_at}, {seeded_at}, 0, 1
-                """
+                       'tracer', '{source_id}', seed_time, seed_time, seed_time, 0, 1
+                """,
+                parameters={"seeded_at": seeded_at},
             )
 
     _seed(all_shapes_source_id, EVAL_OUTPUT_SHAPES, 1)
@@ -503,12 +549,17 @@ def ch_eval_output_rows(ch_schema):
         "client": client,
         "organization_id": organization_id,
         "workspace_id": workspace_id,
+        "project_id": project_id,
+        "trace_ids": trace_ids,
+        "seeded_at": seeded_at,
+        "seed": _seed,
         "all_shapes_source_id": all_shapes_source_id,
         "scored_shapes_source_id": scored_shapes_source_id,
     }
 
     try:
         client.command(f"TRUNCATE TABLE {_EVAL_TABLE}")
+        client.command(f"DROP TABLE IF EXISTS {_EVAL_TRACE_TABLE}")
     except Exception:
         pass
 
@@ -809,6 +860,7 @@ class TestEvalScoreMaterialization:
         config = {
             "organization_id": ch_eval_output_rows["organization_id"],
             "workspace_id": ch_eval_output_rows["workspace_id"],
+            "project_ids": [ch_eval_output_rows["project_id"]],
             "granularity": "day",
             "time_range": {"preset": "7D"},
             "metrics": [
@@ -822,7 +874,7 @@ class TestEvalScoreMaterialization:
             ],
         }
         sql, params, _ = DashboardQueryBuilder(config).build_all_queries()[0]
-        sql_test = sql.replace("usage_apicalllog", _EVAL_TABLE)
+        sql_test = _rewrite_eval_dashboard_tables(sql)
 
         result = ch_eval_output_rows["client"].query(sql_test, parameters=params)
 
@@ -849,6 +901,7 @@ class TestEvalScoreMaterialization:
         config = {
             "organization_id": ch_eval_output_rows["organization_id"],
             "workspace_id": ch_eval_output_rows["workspace_id"],
+            "project_ids": [ch_eval_output_rows["project_id"]],
             "granularity": "day",
             "time_range": {"preset": "7D"},
             "metrics": [metric],
@@ -857,7 +910,7 @@ class TestEvalScoreMaterialization:
 
         def _run(sql, params=None):
             return client.query(
-                sql.replace("usage_apicalllog", _EVAL_TABLE), parameters=params
+                _rewrite_eval_dashboard_tables(sql), parameters=params
             ).result_rows
 
         builder = DashboardQueryBuilder(config)
@@ -866,13 +919,18 @@ class TestEvalScoreMaterialization:
         time_series_passes = sum(row[1] for row in _run(sql, params))
 
         label_expr = builder._resolve_all_breakdowns({})[0]["expr"]
+        # The breakdown joins eval rows through a subquery that names its
+        # columns (the score columns are materialized, so SELECT * omits them)
+        # and marks each row matched (eval_matched = 1); read them the same way.
         breakdown_passes = {
             label
             for label, verdict in _run(
-                f"SELECT reference_id, {label_expr} FROM usage_apicalllog AS ev0 "
-                f"WHERE source_id = '{source_id}'"
+                f"SELECT reference_id, {label_expr} FROM "
+                "(SELECT reference_id, source_id, eval_score, eval_output_str, "
+                "toUInt8(1) AS eval_matched FROM usage_apicalllog) "
+                f"AS ev0 WHERE source_id = '{source_id}'"
             )
-            if verdict == "Pass"
+            if verdict == "Passed"
         }
 
         clauses, filter_params = builder._build_subquery_filters(
@@ -888,8 +946,18 @@ class TestEvalScoreMaterialization:
             {},
             "f_",
         )
-        subquery = clauses[0][clauses[0].index("(") + 1 : clauses[0].rindex(")")]
-        filter_passes = {row[0] for row in _run(subquery, filter_params)}
+        label_by_trace_id = {
+            trace_id: label
+            for label, trace_id in ch_eval_output_rows["trace_ids"].items()
+        }
+        filter_passes = {
+            label_by_trace_id[trace_id]
+            for (trace_id,) in _run(
+                f"SELECT toString(id) AS trace_id FROM {_EVAL_TRACE_TABLE} "
+                f"WHERE {clauses[0]}",
+                {**params, **filter_params},
+            )
+        }
 
         assert breakdown_passes == filter_passes == set(EVAL_PASSING_SHAPES), (
             "the breakdown label and the eval filter disagree on which rows "
@@ -900,6 +968,88 @@ class TestEvalScoreMaterialization:
             "the time series counts a different number of passes than the "
             f"breakdown and the filter do: {time_series_passes}"
         )
+
+    def test_dashboard_cross_eval_groups_by_recorded_project(self, ch_eval_output_rows):
+        from tracer.services.clickhouse.query_builders.dashboard import (
+            DashboardQueryBuilder,
+        )
+
+        fixture = ch_eval_output_rows
+        client = fixture["client"]
+        first = fixture["project_id"]
+        second = str(uuid.uuid4())
+        main, companion = str(uuid.uuid4()), str(uuid.uuid4())
+        shared, legacy = EVAL_OUTPUT_SHAPES[:1], EVAL_OUTPUT_SHAPES[1:2]
+        shared_trace = fixture["trace_ids"][shared[0][0]]
+        client.command(
+            f"INSERT INTO {_EVAL_TRACE_TABLE} "
+            "(id, project_id, created_at, is_deleted, _version) "
+            f"VALUES (toUUID('{shared_trace}'), toUUID('{second}'), "
+            "toDateTime(%(seeded_at)s), 0, 1)",
+            parameters={"seeded_at": fixture["seeded_at"]},
+        )
+        seed = fixture["seed"]
+        seed(main, shared, 201, first)
+        seed(main, shared, 202, second)
+        seed(companion, shared, 203, first)
+        seed(companion, shared, 204, None)
+        seed(main, legacy, 205, None)
+        seed(companion, legacy, 206, first)
+        seed(companion, legacy, 207, None)
+        seed(main, legacy, 209, second)
+
+        metric = {"name": main, "type": "eval_metric", "aggregation": "count"}
+        builder = DashboardQueryBuilder(
+            {
+                "organization_id": fixture["organization_id"],
+                "workspace_id": fixture["workspace_id"],
+                "project_ids": [first, second],
+                "time_range": {"preset": "7D"},
+                "granularity": "day",
+                "metrics": [metric],
+                "breakdowns": [
+                    {"name": "project", "type": "system_metric"},
+                    {
+                        "name": companion,
+                        "type": "eval_metric",
+                        "output_type": "PASS_FAIL",
+                    },
+                ],
+            }
+        )
+        sql, params = builder.build_metric_query(metric)
+
+        def assert_buckets(legacy_bucket):
+            expected = [
+                (f"{first} / Passed", 1),
+                (f"{second} / (not set)", 1),
+                (legacy_bucket, 1),
+            ]
+            for join_use_nulls in (0, 1):
+                rows = client.query(
+                    _rewrite_eval_dashboard_tables(sql),
+                    parameters=params,
+                    settings={"join_use_nulls": join_use_nulls},
+                ).result_rows
+                assert sorted((label, count) for _, count, label in rows) == sorted(
+                    expected
+                )
+
+        assert_buckets("(not set) / (not set)")
+        seed(main, shared, 208, None)
+        assert_buckets("(not set) / (not set)")
+
+        # The stamped rerun replaces the sole-owner legacy attempt. The
+        # companion picks its latest attempt the same way: unstamped 207 is
+        # newer than stamped 206, so the label is not taken from 206.
+        seed(main, legacy, 210, first)
+        instants = client.command(
+            f"SELECT uniqExact(created_at) FROM {_EVAL_TABLE} "
+            "WHERE source_id IN %(sources)s",
+            parameters={"sources": (main, companion)},
+        )
+        assert instants == 1
+        assert_buckets(f"{first} / (not set)")
 
     def test_backfill_leaves_the_score_index_agreeing_with_the_rows(
         self, ch_eval_output_rows

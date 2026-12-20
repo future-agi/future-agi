@@ -147,6 +147,42 @@ export const evalNodeFormSchema = z.object({
   evaluators: z.array(z.any()).optional(),
 });
 
+// Credentials are not stored on the node: the auth token, the password and
+// credential header values may only be a single {{variable}} reference,
+// filled from an input when the node runs. The server applies the same rule.
+const CREDENTIAL_REFERENCE_RE = /^\s*\{\{\s*[^{}\s][^{}]*?\s*\}\}\s*$/;
+
+export const CREDENTIAL_HEADER_NAMES = [
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+  "x-api-key",
+  "api-key",
+  "x-auth-token",
+];
+
+export const CREDENTIAL_REFERENCE_MESSAGE =
+  "Use a {{variable}} and pass the value in as an input; credentials are not stored on the node";
+
+export function isCredentialReference(value) {
+  return !value || CREDENTIAL_REFERENCE_RE.test(value);
+}
+
+/**
+ * Header names whose value is a literal credential instead of a {{variable}}.
+ * @param {Object} headers - header name -> value
+ * @returns {string[]}
+ */
+export function literalCredentialHeaders(headers = {}) {
+  return Object.entries(headers)
+    .filter(
+      ([name, value]) =>
+        CREDENTIAL_HEADER_NAMES.includes(name.trim().toLowerCase()) &&
+        !isCredentialReference(value),
+    )
+    .map(([name]) => name);
+}
+
 /**
  * Schema for HTTP Request Node Form
  */
@@ -169,9 +205,17 @@ export const httpRequestNodeFormSchema = z.object({
   headers: z.record(z.string()).optional().default({}),
   body: z.union([z.string(), z.object({}).passthrough()]).optional(),
   authType: z.enum(["none", "bearer", "basic"]).optional().default("none"),
-  authToken: z.string().optional().default(""),
+  authToken: z
+    .string()
+    .refine(isCredentialReference, CREDENTIAL_REFERENCE_MESSAGE)
+    .optional()
+    .default(""),
   authUsername: z.string().optional().default(""),
-  authPassword: z.string().optional().default(""),
+  authPassword: z
+    .string()
+    .refine(isCredentialReference, CREDENTIAL_REFERENCE_MESSAGE)
+    .optional()
+    .default(""),
   timeout: z.number().min(1).max(300).optional().default(30),
   retries: z.number().min(0).max(5).optional().default(0),
 });

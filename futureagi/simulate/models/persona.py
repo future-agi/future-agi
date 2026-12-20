@@ -25,6 +25,7 @@ class Persona(BaseModel):
         FEMALE = "female", "Female"
 
     class AgeGroupChoices(models.TextChoices):
+        AGE_13_17 = "13-17", "13-17"
         AGE_18_25 = "18-25", "18-25"
         AGE_25_32 = "25-32", "25-32"
         AGE_32_40 = "32-40", "32-40"
@@ -377,7 +378,7 @@ class Persona(BaseModel):
         constraints = [
             # System personas should not have organization or workspace
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(
                         persona_type="system",
                         organization__isnull=True,
@@ -389,7 +390,7 @@ class Persona(BaseModel):
             ),
             # Workspace personas must have organization
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(persona_type="workspace", organization__isnull=False)
                     | models.Q(persona_type="system")
                 ),

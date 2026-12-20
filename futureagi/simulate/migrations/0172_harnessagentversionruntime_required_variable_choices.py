@@ -1,0 +1,15 @@
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+    dependencies = [
+        ("simulate", "0171_callexecution_surface_measurement_status"),
+    ]
+
+    operations = [
+        migrations.AddField(
+            model_name="harnessagentversionruntime",
+            name="required_variable_choices",
+            field=models.JSONField(blank=True, null=True),
+        ),
+    ]

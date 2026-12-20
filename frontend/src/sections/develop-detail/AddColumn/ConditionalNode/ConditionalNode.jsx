@@ -1,13 +1,13 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Typography,
   Select,
   MenuItem,
   FormHelperText,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useRef } from "react";
 import { useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
@@ -25,6 +25,7 @@ import { ExtractEntitiesChild } from "../ExtractEntities/ExtractEntities";
 import { ExtractJsonKeyChild } from "../ExtractJsonKey/ExtractJsonKey";
 import { RetrievalChild } from "../Retrieval/Retrieval";
 import { ExecuteCodeChild } from "../ExecuteCode/ExecuteCode";
+import { EXECUTE_CODE_COLUMN_OFFERED } from "../common";
 import { ClassificationChild } from "../Classification/Classification";
 import { AddColumnApiCallChild } from "../AddColumnApiCall/AddColumnApiCall";
 import ConditionalInput from "./ConditionalInput";
@@ -35,16 +36,19 @@ import { useConditionalNodeStore } from "../../states";
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import PropTypes from "prop-types";
-
-const COLUMN_TYPE_OPTIONS = [
+export const buildColumnTypeOptions = (executeCodeOffered) => [
   { label: "Run Prompt", value: "run_prompt" },
   { label: "Retrieval", value: "retrieval" },
   { label: "Extract Entities", value: "extract_entities" },
   { label: "Extract JSON Key", value: "extract_json" },
-  { label: "Execute Custom Code", value: "extract_code" },
+  ...(executeCodeOffered
+    ? [{ label: "Execute Custom Code", value: "extract_code" }]
+    : []),
   { label: "Classification", value: "classification" },
   { label: "API Calls", value: "api_call" },
 ];
+
+const COLUMN_TYPE_OPTIONS = buildColumnTypeOptions(EXECUTE_CODE_COLUMN_OFFERED);
 
 const FORM_COMPONENTS = {
   run_prompt: RunPromptForm,
@@ -377,18 +381,15 @@ const ConditionalNodeChild = ({ editId }) => {
     if (!FormComponent) return null;
     const branchData = fields[selectedBranchIndex]?.branch_node_config?.config;
     return (
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={Boolean(selectedFormType)}
         onClose={handleCloseDirty}
         PaperProps={{
           sx: {
-            width: "550px",
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "10px",
-            backgroundColor: "divider",
           },
         }}
         ModalProps={{
@@ -406,7 +407,7 @@ const ConditionalNodeChild = ({ editId }) => {
           setConfirmationModalOpen={setConfirmationModalOpen}
           ref={formRef}
         />
-      </Drawer>
+      </SideDrawer>
     );
   };
 
@@ -536,7 +537,10 @@ const ConditionalNodeChild = ({ editId }) => {
                 new_column_name: cfg.new_column_name,
                 concurrency: cfg.concurrency,
               };
-              if (branchType === "extract_entities" || branchType === "extract_json") {
+              if (
+                branchType === "extract_entities" ||
+                branchType === "extract_json"
+              ) {
                 config.column_id = cfg.column_id;
               }
               if (branchType === "extract_json") {
@@ -634,7 +638,7 @@ const ConditionalNodeChild = ({ editId }) => {
             alignItems: "center",
           }}
         >
-          <Typography fontWeight={700} color="text.secondary">
+          <Typography fontWeight={600} color="text.secondary">
             {editId ? "Edit Conditional Node" : "Conditional Node"}
           </Typography>
           <IconButton
@@ -644,7 +648,7 @@ const ConditionalNodeChild = ({ editId }) => {
             }}
             size="small"
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
         <Box
@@ -686,7 +690,7 @@ const ConditionalNodeChild = ({ editId }) => {
                 }}
               >
                 {index === 0 ? (
-                  <Typography fontSize="14px" fontWeight={600}>
+                  <Typography fontSize="12px" fontWeight={600}>
                     If
                   </Typography>
                 ) : (
@@ -805,19 +809,19 @@ const ConditionalNode = () => {
   const editId = openConditionalNode?.editId;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openConditionalNode}
       onClose={onClose}
       variant="persistent"
       PaperProps={{
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -827,7 +831,7 @@ const ConditionalNode = () => {
       }}
     >
       <ConditionalNodeChild editId={editId} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

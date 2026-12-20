@@ -1,0 +1,633 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.authorize.net/api/reference/index.html",
+    "sha256": "1be809513b1d0096e6011a74b54026d89e456088ea820c3a65c894d70c364737"
+  },
+  "tools": [
+    {
+      "name": "list_authnet_profiles",
+      "title": "List Authorize.Net authnet profiles",
+      "description": "Retrieve a paginated list of authnet profiles from Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/customer-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum authnet profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_authnet_profile",
+      "title": "Get Authorize.Net authnet profile",
+      "description": "Fetch full details for one Authorize.Net authnet profile by authnet_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/customer-profiles/{authnet_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "authnet_profile_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_authnet_profile",
+      "title": "Create Authorize.Net authnet profile",
+      "description": "Create a new authnet profile record in Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml/v1/customer-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_customer_id": {
+            "type": "string",
+            "description": "Merchant customer key"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "merchant_customer_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_authnet_profile",
+      "title": "Delete Authorize.Net authnet profile",
+      "description": "Permanently delete a authnet profile from Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xml/v1/customer-profiles/{authnet_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "authnet_profile_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_authnet_arb_subs",
+      "title": "List Authorize.Net authnet arb subs",
+      "description": "Retrieve a paginated list of authnet arb subs from Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/suspended/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum authnet arb subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_authnet_arb_sub",
+      "title": "Get Authorize.Net authnet arb sub",
+      "description": "Fetch full details for one Authorize.Net authnet arb sub by authnet_arb_sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/subscriptions/{authnet_arb_sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/suspended/canceled"
+          },
+          "authnet_arb_sub_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet arb sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_arb_sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_authnet_arb_sub",
+      "title": "Create Authorize.Net authnet arb sub",
+      "description": "Create a new authnet arb sub record in Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/suspended/canceled"
+          },
+          "name": {
+            "type": "string",
+            "description": "ARB subscription title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Recurring billing amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "name",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_authnet_arb_sub",
+      "title": "Delete Authorize.Net authnet arb sub",
+      "description": "Permanently delete a authnet arb sub from Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/xml/v1/subscriptions/{authnet_arb_sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "active/suspended/canceled"
+          },
+          "authnet_arb_sub_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet arb sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_arb_sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_authnet_batches",
+      "title": "List Authorize.Net authnet batches",
+      "description": "Retrieve a paginated list of authnet batches from Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/settled-batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_settlement_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum authnet batches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_authnet_batch",
+      "title": "Get Authorize.Net authnet batch",
+      "description": "Fetch full details for one Authorize.Net authnet batch by authnet_batch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/settled-batches/{authnet_batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_settlement_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "authnet_batch_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet batch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_batch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_authnet_batches",
+      "title": "Search Authorize.Net authnet batches",
+      "description": "Search and filter Authorize.Net authnet batches by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/settled-batches/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_settlement_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for authnet batches"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_authnet_txns",
+      "title": "List Authorize.Net authnet txns",
+      "description": "Retrieve a paginated list of authnet txns from Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Settled batch ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum authnet txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_authnet_txn",
+      "title": "Get Authorize.Net authnet txn",
+      "description": "Fetch full details for one Authorize.Net authnet txn by authnet_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/xml/v1/transactions/{authnet_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Settled batch ID"
+          },
+          "authnet_txn_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_authnet_txn",
+      "title": "Create Authorize.Net authnet txn",
+      "description": "Create a new authnet txn record in Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Settled batch ID"
+          },
+          "transaction_type": {
+            "type": "string",
+            "description": "authCaptureTransaction or authOnlyTransaction"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Dollar amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "transaction_type",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_authnet_txn",
+      "title": "Update Authorize.Net authnet txn",
+      "description": "Update fields on an existing Authorize.Net authnet txn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/xml/v1/transactions/{authnet_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Settled batch ID"
+          },
+          "authnet_txn_id": {
+            "type": "string",
+            "description": "Authorize.Net authnet txn identifier"
+          },
+          "transaction_type": {
+            "type": "string",
+            "description": "authCaptureTransaction or authOnlyTransaction"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Dollar amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "authnet_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "void_authnet_txn",
+      "title": "Void Authorize.Net Transaction",
+      "description": "Void an unsettled card authorization in Authorize.Net.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/xml/v1/transactions/{trans_id}/void"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trans_id": {
+            "type": "string",
+            "description": "Authorize.Net transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "trans_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_authnet_held",
+      "title": "Approve Held Authorize.Net Txn",
+      "description": "Release a fraud-filter held transaction for settlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/xml/v1/transactions/{trans_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trans_id": {
+            "type": "string",
+            "description": "Held transaction ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.authorize.net",
+        "required": [
+          "trans_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

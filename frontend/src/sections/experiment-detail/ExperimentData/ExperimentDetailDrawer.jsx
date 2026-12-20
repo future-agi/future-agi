@@ -1,4 +1,5 @@
-import { Drawer } from "@mui/material";
+import { Alert, Box, Button } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import ExperimentDetailDrawerContent from "./ExperimentDetailDrawerContent";
@@ -6,7 +7,8 @@ import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useParams } from "react-router";
 import { enqueueSnackbar } from "notistack";
-
+import { readLegacyExperimentRow } from "./legacy_experiment_row_read";
+import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
 // const ExperimentDetailSection = ({ col, individualCols, row, columnConfigs, index, refreshGrid }) => {
 //   const evalsData = useMemo(() => {
 //     return columnConfigs.filter((i) => i.originType == "evaluation");
@@ -65,7 +67,7 @@ import { enqueueSnackbar } from "notistack";
 //           padding: 2,
 //           textAlign: "center",
 //           color: "text.primary",
-//           fontSize: 14,
+//           fontSize: 12,
 //           fontWeight:400
 //         }}
 //       >
@@ -155,7 +157,7 @@ import { enqueueSnackbar } from "notistack";
 //           {String.fromCharCode(65 + index)}
 //           {/* E{index} */}
 //         </Box>
-//         <Typography fontWeight={600} fontSize={14} color="text.primary">
+//         <Typography fontWeight={600} fontSize={12} color="text.primary">
 //           {col?.group?.name}
 //         </Typography>
 //       </Box>
@@ -192,7 +194,7 @@ import { enqueueSnackbar } from "notistack";
 //                   width: "0px",
 //                 },
 //                 headerBackgroundColor: "background.paper",
-//                 fontSize:"14px"
+//                 fontSize:"12px"
 //               })}
 //               columnDefs={TabColumnDefs(setOpenDetailRow)}
 //               defaultColDef={defaultColDef}
@@ -227,7 +229,7 @@ import { enqueueSnackbar } from "notistack";
 //               component={"img"}
 //               src="/assets/icons/ic_dragger.svg"
 //             />
-//             {/* <Iconify icon="oui:grab" width={16} sx={{ color: "text.disabled" }} /> */}
+//             {/* <Iconify icon="solar:grip-vertical-linear" width={16} sx={{ color: "text.disabled" }} /> */}
 //           </Box>
 //         </Box>
 //         <Box
@@ -386,7 +388,7 @@ import { enqueueSnackbar } from "notistack";
 //             Prev
 //             <Iconify
 //               sx={{ marginLeft: theme.spacing(1.25) }}
-//               icon="material-symbols:expand-less-rounded"
+//               icon="solar:alt-arrow-up-linear"
 //             />
 //           </LoadingButton>
 //           <LoadingButton
@@ -406,11 +408,11 @@ import { enqueueSnackbar } from "notistack";
 //             Next
 //             <Iconify
 //               sx={{ marginLeft: theme.spacing(1.25) }}
-//               icon="material-symbols:expand-more-rounded"
+//               icon="solar:alt-arrow-down-linear"
 //             />
 //           </LoadingButton>
 //           <IconButton aria-label="close-experiment-detail" onClick={onClose} size="small">
-//             <Iconify icon="mingcute:close-line" color="text.primary" />
+//             <Iconify icon="solar:close-linear" color="text.primary" />
 //           </IconButton>
 //         </Box>
 //     </Box>
@@ -472,6 +474,43 @@ import { enqueueSnackbar } from "notistack";
 //   refreshGrid: PropTypes.func,
 // };
 
+// Grid rows carry row_id (the rows API); rowId is the older client-side key.
+const rowIdOf = (rowData) => rowData?.row_id ?? rowData?.rowId;
+
+const parseInfos = (value) => {
+  if (typeof value !== "string") return value ?? {};
+  try {
+    return JSON.parse(value) ?? {};
+  } catch {
+    return {};
+  }
+};
+
+// row-diff returns each cell's raw value_infos ({reason, metadata}); the rows
+// API, and every renderer and the eval detail modal here, read the processed
+// shape (metadata.cell_metadata, see _process_exp_dataset_cell). Without this
+// rows reached through row-diff showed "Unable to fetch explanation".
+const toGridCells = (cells = {}) =>
+  Object.fromEntries(
+    Object.entries(cells).map(([columnId, cell]) => {
+      const infos = parseInfos(cell?.value_infos);
+      const meta = parseInfos(infos?.metadata);
+      return [
+        columnId,
+        {
+          ...cell,
+          metadata: {
+            response_time_ms: meta?.response_time ?? 0,
+            token_count: meta?.usage?.total_tokens ?? 0,
+            cost: meta?.cost ?? {},
+            cell_metadata: meta,
+            reason: infos?.reason ?? null,
+          },
+        },
+      ];
+    }),
+  );
+
 const ExperimentDetailDrawer = ({
   open,
   onClose,
@@ -502,16 +541,16 @@ const ExperimentDetailDrawer = ({
   //   });
 
   const updateRowFromApiResult = (rowId, apiResult) => {
-    const apiDataForRow = apiResult[rowId];
-    if (!apiDataForRow) return;
+    if (!apiResult?.[rowId]) return;
+    const apiDataForRow = toGridCells(apiResult[rowId]);
 
     setAllRows((prev) =>
       prev.map((row) => {
-        if (row.data.rowId === rowId) {
+        if (rowIdOf(row.data) === rowId) {
           return {
             ...row,
             data: {
-              rowId: rowId,
+              row_id: rowId,
               ...apiDataForRow, // the actual cell objects
             },
           };
@@ -521,41 +560,37 @@ const ExperimentDetailDrawer = ({
     );
   };
 
-  const { mutate: setNextItem } = useMutation({
-    mutationFn: () => {
-      return axios.get(
-        endpoints.develop.experiment.rowDetail(experimentId, nextId),
-      );
-    },
-    onSuccess: (data) => {
-      if (data?.data?.result?.nextRowIds) {
-        const newIds = data?.data?.result?.nextRowIds;
-        setNextId(newIds?.length > 0 ? newIds[0] : null);
-        setAllRows((prev) => {
-          const mergedMap = new Map();
-
-          prev.forEach((row) => {
-            const id = row?.rowIndex;
-            if (id !== undefined) {
-              mergedMap.set(id, row);
-            }
-          });
-
-          const totalLength = allRows?.length;
-
-          newIds.forEach((row, index) => {
-            const id = row;
-            if (id !== undefined) {
-              mergedMap.set(row, {
-                rowIndex: totalLength + index,
-                data: { rowId: row },
-              });
-            }
-          });
-
-          return Array.from(mergedMap.values());
-        });
-      }
+  const {
+    mutate: setNextItem,
+    isPending: isLoadingNextRows,
+    isError: isNextRowsError,
+    error: nextRowsError,
+  } = useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (rowId) =>
+      readLegacyExperimentRow(
+        ({ signal, timeout }) =>
+          axios.get(
+            endpoints.develop.experiment.rowDetail(experimentId, rowId),
+            { signal, timeout },
+          ),
+        rowId,
+      ),
+    retry: false,
+    onSuccess: (newIds) => {
+      setNextId(newIds.length > 0 ? newIds[0] : null);
+      setAllRows((prev) => {
+        const seenIds = new Set(
+          prev.map((item) => String(rowIdOf(item?.data))),
+        );
+        const appended = newIds
+          .filter((rowId) => !seenIds.has(String(rowId)))
+          .map((rowId, index) => ({
+            rowIndex: prev.length + index,
+            data: { row_id: rowId },
+          }));
+        return [...prev, ...appended];
+      });
     },
   });
 
@@ -648,13 +683,13 @@ const ExperimentDetailDrawer = ({
 
       const next = data?.data?.result;
       const nextIndex = row?.index + 1;
-      setNextId(allRows[nextIndex + 1]?.data?.rowId);
-      if (next && row?.rowId) {
+      setNextId(rowIdOf(allRows[nextIndex + 1]?.data));
+      if (next && rowIdOf(row)) {
         setExpandRow((pre) => {
           return {
             ...pre,
-            ...data?.data?.result[variables.row_ids[0]],
-            rowId: variables.row_ids[0],
+            ...toGridCells(data?.data?.result[variables.row_ids[0]]),
+            row_id: variables.row_ids[0],
             index: nextIndex,
           };
         });
@@ -681,14 +716,15 @@ const ExperimentDetailDrawer = ({
       setExpandRow((pre) => {
         return {
           ...pre,
-          ...data?.data?.result[variables.row_ids[0]],
-          rowId: variables.row_ids[0],
+          ...toGridCells(data?.data?.result[variables.row_ids[0]]),
+          row_id: variables.row_ids[0],
         };
       });
       setIsApiLoading(false);
     },
   });
 
+  const currentRowId = rowIdOf(row);
   const handleToggleDiff = () => {
     setShowDiff((prev) => !prev);
   };
@@ -700,7 +736,7 @@ const ExperimentDetailDrawer = ({
         ([_, value]) =>
           typeof value === "object" &&
           value !== null &&
-          "cellDiffValue" in value,
+          ("cell_diff_value" in value || "cellDiffValue" in value),
       );
 
     if (hasDiffValues) {
@@ -710,35 +746,35 @@ const ExperimentDetailDrawer = ({
       setIsApiLoading(true);
       //@ts-ignore
       updateDiffData({
-        experiment_id: `{{${experimentId}}}`,
+        experiment_id: experimentId,
         column_ids: columnConfig.map((i) => i.id),
         compare_column_ids: columnConfig
-          ?.filter((i) => i?.originType == "experiment")
+          ?.filter((i) => (i?.origin_type ?? i?.originType) === "experiment")
           .map((i) => i?.id),
-        row_ids: [row?.rowId],
+        row_ids: [rowIdOf(row)],
       });
     }
-  }, [showDiff, row?.rowId, diffMode]);
+  }, [showDiff, currentRowId, diffMode]);
 
   const handleFetchNextRow = () => {
     const nextIndex = row?.index + 1;
     const nextData = allRows.find((i) => i.rowIndex == nextIndex)?.data;
-    if (!nextId) {
-      setNextId(allRows[allRows?.length - 1]?.data?.rowId);
+    const continuationRowId =
+      nextId || rowIdOf(allRows[allRows?.length - 1]?.data);
+    if (!nextId && continuationRowId) setNextId(continuationRowId);
+    if (nextIndex >= allRows.length - 1 && continuationRowId) {
+      setNextItem(continuationRowId);
     }
-    if (nextIndex == allRows.length - 1) {
-      setNextItem(experimentId);
-    }
-    if (Object.entries(nextData).length == 1) {
+    if (nextData && Object.entries(nextData).length == 1) {
       // getCellData(payload);
       setIsApiLoading(true);
       getDiffData({
-        experiment_id: `{{${experimentId}}}`,
+        experiment_id: experimentId,
         column_ids: columnConfig.map((i) => i.id),
         compare_column_ids: columnConfig
-          ?.filter((i) => i?.originType == "experiment")
+          ?.filter((i) => (i?.origin_type ?? i?.originType) === "experiment")
           .map((i) => i?.id),
-        row_ids: [nextId],
+        row_ids: [continuationRowId],
       });
       return;
     }
@@ -793,17 +829,17 @@ const ExperimentDetailDrawer = ({
   const prevRowId = row?.index <= 0;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
           overflowX: "hidden",
         },
       }}
@@ -813,6 +849,33 @@ const ExperimentDetailDrawer = ({
         },
       }}
     >
+      {isNextRowsError && (
+        <Box sx={{ px: 2, pt: 2 }}>
+          <Alert
+            severity="error"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  const retryRowId =
+                    nextId || rowIdOf(allRows[allRows?.length - 1]?.data);
+                  if (retryRowId) setNextItem(retryRowId);
+                }}
+                disabled={isLoadingNextRows}
+              >
+                Retry
+              </Button>
+            }
+          >
+            {getInlineLoadErrorMessage(
+              nextRowsError,
+              "More experiment rows could not be loaded.",
+            )}{" "}
+            The current row is still shown.
+          </Alert>
+        </Box>
+      )}
       <ExperimentDetailDrawerContent
         onClose={onClose}
         row={row}
@@ -825,12 +888,12 @@ const ExperimentDetailDrawer = ({
         prevRowId={prevRowId}
         handleFetchNextRow={handleFetchNextRow}
         handleFetchPrevRow={handleFetchPrevRow}
-        isPending={isApiLoading}
+        isPending={isApiLoading || isLoadingNextRows}
         // handleRefetchRowData={refetch}
         refreshGrid={refreshGrid}
         showDiffModeButton={showDiffModeButton}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

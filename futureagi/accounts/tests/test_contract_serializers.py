@@ -32,7 +32,6 @@ def test_accounts_error_serializer_accepts_structured_login_result():
             "result": {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": 4,
             },
         }
     )
@@ -41,7 +40,7 @@ def test_accounts_error_serializer_accepts_structured_login_result():
     assert serializer.validated_data["result"]["error_code"] == (
         "LOGIN_INVALID_CREDENTIALS"
     )
-    assert serializer.validated_data["result"]["remaining_attempts"] == 4
+    assert "remaining_attempts" not in serializer.validated_data["result"]
 
 
 def test_accounts_empty_request_serializer_rejects_non_empty_body():

@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gladia.io",
+    "sha256": "944ef4e02c90465ee54a12178fef46e27c5ca68aa5b4f0a4bab32ded6286080a"
+  },
+  "tools": [
+    {
+      "name": "list_pre_recorded_jobs",
+      "title": "List Gladia pre recorded jobs",
+      "description": "Retrieve a paginated list of pre recorded jobs from Gladia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pre-recorded"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pre recorded jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pre_recorded_job",
+      "title": "Get Gladia pre recorded job",
+      "description": "Fetch full details for one Gladia pre recorded job by pre_recorded_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/pre-recorded/{pre_recorded_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pre_recorded_job_id": {
+            "type": "string",
+            "description": "Gladia pre recorded job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "pre_recorded_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pre_recorded_job",
+      "title": "Create Gladia pre recorded job",
+      "description": "Create a new pre recorded job record in Gladia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/pre-recorded"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audio_url": {
+            "type": "string",
+            "description": "Public audio or video URL"
+          },
+          "diarization": {
+            "type": "boolean",
+            "description": "Enable speaker diarization"
+          },
+          "detect_language": {
+            "type": "boolean",
+            "description": "Auto-detect language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "audio_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pre_recorded_job",
+      "title": "Update Gladia pre recorded job",
+      "description": "Update fields on an existing Gladia pre recorded job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/pre-recorded/{pre_recorded_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pre_recorded_job_id": {
+            "type": "string",
+            "description": "Gladia pre recorded job identifier"
+          },
+          "audio_url": {
+            "type": "string",
+            "description": "Public audio or video URL"
+          },
+          "diarization": {
+            "type": "boolean",
+            "description": "Enable speaker diarization"
+          },
+          "detect_language": {
+            "type": "boolean",
+            "description": "Auto-detect language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "pre_recorded_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pre_recorded_job",
+      "title": "Delete Gladia pre recorded job",
+      "description": "Permanently delete a pre recorded job from Gladia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/pre-recorded/{pre_recorded_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pre_recorded_job_id": {
+            "type": "string",
+            "description": "Gladia pre recorded job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "pre_recorded_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_live_sessions",
+      "title": "List Gladia live sessions",
+      "description": "Retrieve a paginated list of live sessions from Gladia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/live"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum live sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_live_session",
+      "title": "Get Gladia live session",
+      "description": "Fetch full details for one Gladia live session by live_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/live/{live_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "live_session_id": {
+            "type": "string",
+            "description": "Gladia live session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "live_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_live_session",
+      "title": "Create Gladia live session",
+      "description": "Create a new live session record in Gladia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/live"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "encoding": {
+            "type": "string",
+            "description": "wav/pcm or opus"
+          },
+          "sample_rate": {
+            "type": "integer",
+            "description": "Audio sample rate Hz"
+          },
+          "language_config": {
+            "type": "object",
+            "description": "Target languages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "encoding",
+          "sample_rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_audio_uploads",
+      "title": "List Gladia audio uploads",
+      "description": "Retrieve a paginated list of audio uploads from Gladia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum audio uploads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_audio_upload",
+      "title": "Get Gladia audio upload",
+      "description": "Fetch full details for one Gladia audio upload by audio_upload_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/upload/{audio_upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audio_upload_id": {
+            "type": "string",
+            "description": "Gladia audio upload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "audio_upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_audio_upload",
+      "title": "Create Gladia audio upload",
+      "description": "Create a new audio upload record in Gladia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "Audio filename"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_audio_upload",
+      "title": "Delete Gladia audio upload",
+      "description": "Permanently delete a audio upload from Gladia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/upload/{audio_upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audio_upload_id": {
+            "type": "string",
+            "description": "Gladia audio upload identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "audio_upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_vocabularies",
+      "title": "List Gladia custom vocabularies",
+      "description": "Retrieve a paginated list of custom vocabularies from Gladia.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/vocabularies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom vocabularies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_vocabulary",
+      "title": "Get Gladia custom vocabulary",
+      "description": "Fetch full details for one Gladia custom vocabulary by custom_vocabulary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/vocabularies/{custom_vocabulary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_vocabulary_id": {
+            "type": "string",
+            "description": "Gladia custom vocabulary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "custom_vocabulary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_vocabulary",
+      "title": "Create Gladia custom vocabulary",
+      "description": "Create a new custom vocabulary record in Gladia.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/vocabularies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Vocabulary name"
+          },
+          "terms": {
+            "type": "array",
+            "description": "Domain-specific terms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "name",
+          "terms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_vocabulary",
+      "title": "Update Gladia custom vocabulary",
+      "description": "Update fields on an existing Gladia custom vocabulary.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/vocabularies/{custom_vocabulary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_vocabulary_id": {
+            "type": "string",
+            "description": "Gladia custom vocabulary identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vocabulary name"
+          },
+          "terms": {
+            "type": "array",
+            "description": "Domain-specific terms",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "custom_vocabulary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_audio_chapters",
+      "title": "Extract Gladia audio chapters",
+      "description": "Generate automatic chapter timestamps and summaries for a transcript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/pre-recorded/{job_id}/chapters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Transcription job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "translate_transcript",
+      "title": "Translate Gladia transcript",
+      "description": "Translate a completed Gladia transcription into target languages.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/pre-recorded/{job_id}/translate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Transcription job ID"
+          },
+          "target_languages": {
+            "type": "array",
+            "description": "ISO language codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gladia.io",
+        "required": [
+          "job_id",
+          "target_languages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

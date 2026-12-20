@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.kombo.dev",
+    "sha256": "0e8c973657c9701e94859e23ddfcdd4edd456944eb11b4fb7e3a336c90cd48d1"
+  },
+  "tools": [
+    {
+      "name": "list_kombo_integrations",
+      "title": "List Kombo kombo integrations",
+      "description": "Retrieve a paginated list of kombo integrations from Kombo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kombo integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kombo_integration",
+      "title": "Get Kombo kombo integration",
+      "description": "Fetch full details for one Kombo kombo integration by kombo_integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations/{kombo_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kombo_integration_id": {
+            "type": "string",
+            "description": "Kombo kombo integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "kombo_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kombo_integration",
+      "title": "Create Kombo kombo integration",
+      "description": "Create a new kombo integration record in Kombo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_user_email": {
+            "type": "string",
+            "description": "Customer admin email"
+          },
+          "end_user_organization_name": {
+            "type": "string",
+            "description": "Customer org name"
+          },
+          "integration_category": {
+            "type": "string",
+            "description": "HRIS, ATS, or ASSESSMENT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "end_user_email",
+          "end_user_organization_name",
+          "integration_category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kombo_integration",
+      "title": "Update Kombo kombo integration",
+      "description": "Update fields on an existing Kombo kombo integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/integrations/{kombo_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kombo_integration_id": {
+            "type": "string",
+            "description": "Kombo kombo integration identifier"
+          },
+          "end_user_email": {
+            "type": "string",
+            "description": "Customer admin email"
+          },
+          "end_user_organization_name": {
+            "type": "string",
+            "description": "Customer org name"
+          },
+          "integration_category": {
+            "type": "string",
+            "description": "HRIS, ATS, or ASSESSMENT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "kombo_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kombo_integration",
+      "title": "Delete Kombo kombo integration",
+      "description": "Permanently delete a kombo integration from Kombo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/integrations/{kombo_integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kombo_integration_id": {
+            "type": "string",
+            "description": "Kombo kombo integration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "kombo_integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_field_mappings",
+      "title": "List Kombo field mappings",
+      "description": "Retrieve a paginated list of field mappings from Kombo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations/{integration_id}/custom-fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum field mappings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_field_mapping",
+      "title": "Get Kombo field mapping",
+      "description": "Fetch full details for one Kombo field mapping by field_mapping_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations/{integration_id}/custom-fields/{field_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "field_mapping_id": {
+            "type": "string",
+            "description": "Kombo field mapping identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id",
+          "field_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_field_mapping",
+      "title": "Create Kombo field mapping",
+      "description": "Create a new field mapping record in Kombo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/integrations/{integration_id}/custom-fields"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "remote_field_id": {
+            "type": "string",
+            "description": "Source field ID"
+          },
+          "target_key": {
+            "type": "string",
+            "description": "Normalized key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id",
+          "remote_field_id",
+          "target_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_field_mapping",
+      "title": "Update Kombo field mapping",
+      "description": "Update fields on an existing Kombo field mapping.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/integrations/{integration_id}/custom-fields/{field_mapping_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "field_mapping_id": {
+            "type": "string",
+            "description": "Kombo field mapping identifier"
+          },
+          "remote_field_id": {
+            "type": "string",
+            "description": "Source field ID"
+          },
+          "target_key": {
+            "type": "string",
+            "description": "Normalized key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id",
+          "field_mapping_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sync_check_logs",
+      "title": "List Kombo sync check logs",
+      "description": "Retrieve a paginated list of sync check logs from Kombo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations/{integration_id}/sync-logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sync check logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sync_check_log",
+      "title": "Get Kombo sync check log",
+      "description": "Fetch full details for one Kombo sync check log by sync_check_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations/{integration_id}/sync-logs/{sync_check_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "sync_check_log_id": {
+            "type": "string",
+            "description": "Kombo sync check log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id",
+          "sync_check_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sync_check_logs",
+      "title": "Search Kombo sync check logs",
+      "description": "Search and filter Kombo sync check logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/integrations/{integration_id}/sync-logs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sync check logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kombo_tools",
+      "title": "List Kombo kombo tools",
+      "description": "Retrieve a paginated list of kombo tools from Kombo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tools/{category}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "hris, ats, or assessment"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kombo tools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kombo_tool",
+      "title": "Get Kombo kombo tool",
+      "description": "Fetch full details for one Kombo kombo tool by kombo_tool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tools/{category}/{kombo_tool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "hris, ats, or assessment"
+          },
+          "kombo_tool_id": {
+            "type": "string",
+            "description": "Kombo kombo tool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "category",
+          "kombo_tool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kombo_tools",
+      "title": "Search Kombo kombo tools",
+      "description": "Search and filter Kombo kombo tools by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tools/{category}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "hris, ats, or assessment"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for kombo tools"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "category",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_kombo_sync",
+      "title": "Trigger Kombo integration sync",
+      "description": "Force an immediate incremental or full data sync on an integration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/integrations/{integration_id}/relink"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string",
+            "description": "Integration ID"
+          },
+          "sync_type": {
+            "type": "string",
+            "description": "DELTA or FULL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kombo_link",
+      "title": "Create Kombo Connect link",
+      "description": "Generate a magic onboarding URL for a customer to link their tool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/connect/create-link"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "end_user_email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "end_user_organization_name": {
+            "type": "string",
+            "description": "Org name"
+          },
+          "integration_category": {
+            "type": "string",
+            "description": "HRIS or ATS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kombo.dev",
+        "required": [
+          "end_user_email",
+          "end_user_organization_name",
+          "integration_category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

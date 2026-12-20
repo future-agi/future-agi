@@ -22,6 +22,10 @@ import {
 import usePartialNodeUpdate from "../../hooks/usePartialNodeUpdate";
 import { useSaveDraftContext } from "../../saveDraftContext";
 import VariableAccessInfo from "../../../components/VariableAccessInfo";
+import {
+  CREDENTIAL_REFERENCE_MESSAGE,
+  literalCredentialHeaders,
+} from "./nodeFormSchemas";
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const AUTH_TYPES = [
@@ -127,10 +131,17 @@ export default function HttpRequestNodeForm({ nodeId }) {
       return;
     }
 
-    const config = buildHttpConfig({
-      ...data,
-      headers: rowsToHeaders(headerRows),
-    });
+    const headers = rowsToHeaders(headerRows);
+    const literalHeaders = literalCredentialHeaders(headers);
+    if (literalHeaders.length > 0) {
+      enqueueSnackbar(
+        `${literalHeaders.join(", ")}: ${CREDENTIAL_REFERENCE_MESSAGE}`,
+        { variant: "error" },
+      );
+      return;
+    }
+
+    const config = buildHttpConfig({ ...data, headers });
 
     const draftResult = await ensureDraft();
     if (draftResult === false) return;
@@ -288,7 +299,8 @@ export default function HttpRequestNodeForm({ nodeId }) {
               control={control}
               fieldName="authToken"
               label="Bearer Token"
-              placeholder="Token or {{variable}}"
+              placeholder="{{api_token}}"
+              helperText="Pass the token in as an input; it is not stored on the node"
             />
           )}
 
@@ -307,7 +319,8 @@ export default function HttpRequestNodeForm({ nodeId }) {
                 control={control}
                 fieldName="authPassword"
                 label="Password"
-                fieldType="password"
+                placeholder="{{api_password}}"
+                helperText="Pass the password in as an input; it is not stored on the node"
               />
             </>
           )}

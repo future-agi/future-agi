@@ -1,0 +1,64 @@
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { render, screen, fireEvent } from "src/utils/test-utils";
+import BudgetsConfigTab from "../BudgetsConfigTab";
+
+vi.mock("../../hooks/useAvailableModels", () => ({
+  useAvailableModels: () => ["gpt-4o-mini"],
+}));
+vi.mock("../../keys/hooks/useApiKeys", () => ({
+  useApiKeys: () => ({
+    data: [
+      {
+        id: "key-uuid-1",
+        gateway_key_id: "gw_prod_1",
+        name: "Production Key",
+        keyPrefix: "sk-agentcc-prod",
+        status: "active",
+      },
+    ],
+  }),
+}));
+
+describe("BudgetsConfigTab key budget match indicators", () => {
+  it("shows 'matches key <name>' for matched keys and 'No key matches' for unmatched entries", () => {
+    render(
+      <BudgetsConfigTab
+        budgets={{
+          enabled: true,
+          keys: {
+            gw_prod_1: { limit: 100, period: "monthly", hard: true },
+            "Production Key": { limit: 50, period: "monthly", hard: true },
+            "key-uuid-1": { limit: 10, period: "daily", hard: true },
+            "sk-agentcc-prod": { limit: 10, period: "daily", hard: true },
+            "ghost-key-id": { limit: 25, period: "daily", hard: true },
+          },
+        }}
+        costTracking={{}}
+        onBudgetsChange={vi.fn()}
+        onCostTrackingChange={vi.fn()}
+      />,
+    );
+
+    // Expand Key budgets section
+    fireEvent.click(screen.getByText("Key budgets"));
+
+    expect(screen.getByTestId("budget-key-match-gw_prod_1")).toHaveTextContent(
+      "matches key Production Key",
+    );
+    expect(
+      screen.getByTestId("budget-key-match-Production Key"),
+    ).toHaveTextContent("matches key Production Key");
+    // The Django key UUID and the key prefix are never enforced by the
+    // gateway, so they must not show as matched.
+    expect(
+      screen.getByTestId("budget-key-nomatch-key-uuid-1"),
+    ).toHaveTextContent("No key matches");
+    expect(
+      screen.getByTestId("budget-key-nomatch-sk-agentcc-prod"),
+    ).toHaveTextContent("No key matches");
+    expect(
+      screen.getByTestId("budget-key-nomatch-ghost-key-id"),
+    ).toHaveTextContent("No key matches");
+  });
+});

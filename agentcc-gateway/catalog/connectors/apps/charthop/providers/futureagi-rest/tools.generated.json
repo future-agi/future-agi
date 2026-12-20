@@ -1,0 +1,759 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.charthop.com/swagger",
+    "sha256": "985ceed6ca9a73472dca672b978ddaee56e765aad7d4ea680b9a36967fd805b5"
+  },
+  "tools": [
+    {
+      "name": "list_ch_persons",
+      "title": "List ChartHop ch persons",
+      "description": "Retrieve a paginated list of ch persons from ChartHop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/person"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch persons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_person",
+      "title": "Get ChartHop ch person",
+      "description": "Fetch full details for one ChartHop ch person by ch_person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/person/{ch_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "ch_person_id": {
+            "type": "string",
+            "description": "ChartHop ch person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "ch_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_person",
+      "title": "Create ChartHop ch person",
+      "description": "Create a new ch person record in ChartHop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/org/{org_id}/person"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "name": {
+            "type": "object",
+            "description": "First and last name object"
+          },
+          "contacts": {
+            "type": "array",
+            "description": "Work email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "name",
+          "contacts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_person",
+      "title": "Update ChartHop ch person",
+      "description": "Update fields on an existing ChartHop ch person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/org/{org_id}/person/{ch_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "ch_person_id": {
+            "type": "string",
+            "description": "ChartHop ch person identifier"
+          },
+          "name": {
+            "type": "object",
+            "description": "First and last name object"
+          },
+          "contacts": {
+            "type": "array",
+            "description": "Work email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "ch_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ch_person",
+      "title": "Delete ChartHop ch person",
+      "description": "Permanently delete a ch person from ChartHop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/org/{org_id}/person/{ch_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "ch_person_id": {
+            "type": "string",
+            "description": "ChartHop ch person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "ch_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_jobs",
+      "title": "List ChartHop ch jobs",
+      "description": "Retrieve a paginated list of ch jobs from ChartHop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_job",
+      "title": "Get ChartHop ch job",
+      "description": "Fetch full details for one ChartHop ch job by ch_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/job/{ch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "ch_job_id": {
+            "type": "string",
+            "description": "ChartHop ch job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "ch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_job",
+      "title": "Create ChartHop ch job",
+      "description": "Create a new ch job record in ChartHop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/org/{org_id}/job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Position title"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Department group ID"
+          },
+          "comp": {
+            "type": "object",
+            "description": "Planned salary and equity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_job",
+      "title": "Update ChartHop ch job",
+      "description": "Update fields on an existing ChartHop ch job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/org/{org_id}/job/{ch_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "ch_job_id": {
+            "type": "string",
+            "description": "ChartHop ch job identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Position title"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Department group ID"
+          },
+          "comp": {
+            "type": "object",
+            "description": "Planned salary and equity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "ch_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_headcount_scenarios",
+      "title": "List ChartHop headcount scenarios",
+      "description": "Retrieve a paginated list of headcount scenarios from ChartHop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/scenario"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum headcount scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_headcount_scenario",
+      "title": "Get ChartHop headcount scenario",
+      "description": "Fetch full details for one ChartHop headcount scenario by headcount_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/scenario/{headcount_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "headcount_scenario_id": {
+            "type": "string",
+            "description": "ChartHop headcount scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "headcount_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_headcount_scenario",
+      "title": "Create ChartHop headcount scenario",
+      "description": "Create a new headcount scenario record in ChartHop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/org/{org_id}/scenario"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Headcount planning scenario name"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "name",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_headcount_scenario",
+      "title": "Update ChartHop headcount scenario",
+      "description": "Update fields on an existing ChartHop headcount scenario.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/org/{org_id}/scenario/{headcount_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "headcount_scenario_id": {
+            "type": "string",
+            "description": "ChartHop headcount scenario identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Headcount planning scenario name"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "headcount_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_changes",
+      "title": "List ChartHop ch changes",
+      "description": "Retrieve a paginated list of ch changes from ChartHop.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/change"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch changes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_change",
+      "title": "Get ChartHop ch change",
+      "description": "Fetch full details for one ChartHop ch change by ch_change_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/org/{org_id}/change/{ch_change_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "ch_change_id": {
+            "type": "string",
+            "description": "ChartHop ch change identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "ch_change_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_change",
+      "title": "Create ChartHop ch change",
+      "description": "Create a new ch change record in ChartHop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/org/{org_id}/change"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "HIRE, MOVE, COMP, or DEPART"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Affected job ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Effective date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "type",
+          "job_id",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_charthop_scenario",
+      "title": "Merge ChartHop headcount scenario",
+      "description": "Promote an approved headcount planning scenario into the primary org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/org/{org_id}/scenario/{scenario_id}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_charthop_carrot",
+      "title": "Query ChartHop people metrics",
+      "description": "Evaluate a ChartHop Carrot expression for headcount or comp rollups.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/org/{org_id}/data-view/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Carrot formula expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.charthop.com",
+        "required": [
+          "org_id",
+          "expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

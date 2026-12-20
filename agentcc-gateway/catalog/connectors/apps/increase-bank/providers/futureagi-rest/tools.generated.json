@@ -1,0 +1,765 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://increase.com/documentation/api",
+    "sha256": "0f0c40c5cf32c84744a42d22861c703419f6becb4b4fafd01dc9b15f52f4e0a7"
+  },
+  "tools": [
+    {
+      "name": "list_inc_accounts",
+      "title": "List Increase inc accounts",
+      "description": "Retrieve a paginated list of inc accounts from Increase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inc accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inc_account",
+      "title": "Get Increase inc account",
+      "description": "Fetch full details for one Increase inc account by inc_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{inc_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed"
+          },
+          "inc_account_id": {
+            "type": "string",
+            "description": "Increase inc account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inc_account",
+      "title": "Create Increase inc account",
+      "description": "Create a new inc account record in Increase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed"
+          },
+          "name": {
+            "type": "string",
+            "description": "Commercial bank account label"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "name",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inc_account",
+      "title": "Update Increase inc account",
+      "description": "Update fields on an existing Increase inc account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{inc_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/closed"
+          },
+          "inc_account_id": {
+            "type": "string",
+            "description": "Increase inc account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Commercial bank account label"
+          },
+          "entity_id": {
+            "type": "string",
+            "description": "Legal entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inc_ach_transfers",
+      "title": "List Increase inc ach transfers",
+      "description": "Retrieve a paginated list of inc ach transfers from Increase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ach_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/submitted/returned"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inc ach transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inc_ach_transfer",
+      "title": "Get Increase inc ach transfer",
+      "description": "Fetch full details for one Increase inc ach transfer by inc_ach_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ach_transfers/{inc_ach_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/submitted/returned"
+          },
+          "inc_ach_transfer_id": {
+            "type": "string",
+            "description": "Increase inc ach transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_ach_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inc_ach_transfer",
+      "title": "Create Increase inc ach transfer",
+      "description": "Create a new inc ach transfer record in Increase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ach_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/submitted/returned"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Increase account ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Signed cents amount"
+          },
+          "routing_number": {
+            "type": "string",
+            "description": "ABA routing number"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "External account number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "account_id",
+          "amount",
+          "routing_number",
+          "account_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inc_ach_transfer",
+      "title": "Update Increase inc ach transfer",
+      "description": "Update fields on an existing Increase inc ach transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/ach_transfers/{inc_ach_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/submitted/returned"
+          },
+          "inc_ach_transfer_id": {
+            "type": "string",
+            "description": "Increase inc ach transfer identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Increase account ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Signed cents amount"
+          },
+          "routing_number": {
+            "type": "string",
+            "description": "ABA routing number"
+          },
+          "account_number": {
+            "type": "string",
+            "description": "External account number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_ach_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inc_wire_transfers",
+      "title": "List Increase inc wire transfers",
+      "description": "Retrieve a paginated list of inc wire transfers from Increase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wire_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/complete/reversed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inc wire transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inc_wire_transfer",
+      "title": "Get Increase inc wire transfer",
+      "description": "Fetch full details for one Increase inc wire transfer by inc_wire_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wire_transfers/{inc_wire_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/complete/reversed"
+          },
+          "inc_wire_transfer_id": {
+            "type": "string",
+            "description": "Increase inc wire transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_wire_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inc_wire_transfer",
+      "title": "Create Increase inc wire transfer",
+      "description": "Create a new inc wire transfer record in Increase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wire_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/complete/reversed"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Increase account ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Cents amount"
+          },
+          "routing_number": {
+            "type": "string",
+            "description": "Fedwire ABA"
+          },
+          "beneficiary_name": {
+            "type": "string",
+            "description": "Recipient legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "account_id",
+          "amount",
+          "routing_number",
+          "beneficiary_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inc_wire_transfer",
+      "title": "Update Increase inc wire transfer",
+      "description": "Update fields on an existing Increase inc wire transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/wire_transfers/{inc_wire_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending_approval/complete/reversed"
+          },
+          "inc_wire_transfer_id": {
+            "type": "string",
+            "description": "Increase inc wire transfer identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Increase account ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Cents amount"
+          },
+          "routing_number": {
+            "type": "string",
+            "description": "Fedwire ABA"
+          },
+          "beneficiary_name": {
+            "type": "string",
+            "description": "Recipient legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_wire_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inc_check_transfers",
+      "title": "List Increase inc check transfers",
+      "description": "Retrieve a paginated list of inc check transfers from Increase.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/check_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "mailed/deposited/stopped"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inc check transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inc_check_transfer",
+      "title": "Get Increase inc check transfer",
+      "description": "Fetch full details for one Increase inc check transfer by inc_check_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/check_transfers/{inc_check_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "mailed/deposited/stopped"
+          },
+          "inc_check_transfer_id": {
+            "type": "string",
+            "description": "Increase inc check transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_check_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inc_check_transfer",
+      "title": "Create Increase inc check transfer",
+      "description": "Create a new inc check transfer record in Increase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/check_transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "mailed/deposited/stopped"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Increase account ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Check amount cents"
+          },
+          "fulfillment_method": {
+            "type": "string",
+            "description": "physical_check or third_party"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "account_id",
+          "amount",
+          "fulfillment_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inc_check_transfer",
+      "title": "Update Increase inc check transfer",
+      "description": "Update fields on an existing Increase inc check transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/check_transfers/{inc_check_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "mailed/deposited/stopped"
+          },
+          "inc_check_transfer_id": {
+            "type": "string",
+            "description": "Increase inc check transfer identifier"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Increase account ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Check amount cents"
+          },
+          "fulfillment_method": {
+            "type": "string",
+            "description": "physical_check or third_party"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "inc_check_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_inc_wire",
+      "title": "Approve Increase Wire Transfer",
+      "description": "Approve a dual-control pending Fedwire transfer in Increase.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wire_transfers/{wire_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wire_id": {
+            "type": "string",
+            "description": "Increase wire transfer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "wire_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_inc_check",
+      "title": "Stop Increase Check Payment",
+      "description": "Place an immediate stop-payment instruction on a mailed check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/check_transfers/{check_id}/stop_payment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Check transfer ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "mail_delivery_failed or duplicate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.increase.com",
+        "required": [
+          "check_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

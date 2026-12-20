@@ -15,6 +15,7 @@ import {
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
+import { enqueueSnackbar } from "src/components/snackbar";
 import { RerunTestOptions } from "./common";
 import { useRerunTest } from "src/api/tests/testDetails";
 import { AGENT_TYPES } from "../agents/constants";
@@ -37,14 +38,26 @@ const RerunModal = ({
   const { mutate: rerunTest, isPending: isRerunPending } = useRerunTest(
     executionId,
     {
-      onSuccess: () => {
+      onSuccess: (response) => {
+        const dispatchError = response?.data?.dispatch_error;
+        if (dispatchError) {
+          enqueueSnackbar(response?.data?.message || dispatchError, {
+            variant: "error",
+          });
+        }
         onClose();
       },
     },
   );
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 560 } }}
+      fullWidth
+    >
       <DialogTitle
         sx={{
           padding: 2,
@@ -65,7 +78,7 @@ const RerunModal = ({
           }}
           size="small"
         >
-          <Iconify icon="akar-icons:cross" width={16} height={16} />
+          <Iconify icon="solar:close-linear" width={16} height={16} />
         </IconButton>
       </DialogTitle>
       <DialogContent

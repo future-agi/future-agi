@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.dailymotion.com/api/",
+    "sha256": "0a13553a1622fd68bfc91123a8ecac42c4719e1de904fcc90943ed9e96f2a921"
+  },
+  "tools": [
+    {
+      "name": "list_dm_videos",
+      "title": "List Dailymotion dm videos",
+      "description": "Retrieve a paginated list of dm videos from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dm videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dm_video",
+      "title": "Get Dailymotion dm video",
+      "description": "Fetch full details for one Dailymotion dm video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion dm video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dm_video",
+      "title": "Create Dailymotion dm video",
+      "description": "Create a new dm video record in Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/me/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Video headline"
+          },
+          "url": {
+            "type": "string",
+            "description": "Uploaded video URL"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Category channel slug"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Publish live flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "title",
+          "url",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dm_video",
+      "title": "Update Dailymotion dm video",
+      "description": "Update fields on an existing Dailymotion dm video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/me/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion dm video identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Video headline"
+          },
+          "url": {
+            "type": "string",
+            "description": "Uploaded video URL"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Category channel slug"
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Publish live flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dm_video",
+      "title": "Delete Dailymotion dm video",
+      "description": "Permanently delete a dm video from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/me/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion dm video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dm_playlists",
+      "title": "List Dailymotion dm playlists",
+      "description": "Retrieve a paginated list of dm playlists from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dm playlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dm_playlist",
+      "title": "Get Dailymotion dm playlist",
+      "description": "Fetch full details for one Dailymotion dm playlist by playlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/me/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "Dailymotion dm playlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dm_playlist",
+      "title": "Create Dailymotion dm playlist",
+      "description": "Create a new dm playlist record in Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/me/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playlist title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Playlist description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dm_playlist",
+      "title": "Update Dailymotion dm playlist",
+      "description": "Update fields on an existing Dailymotion dm playlist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/me/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "Dailymotion dm playlist identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Playlist title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Playlist description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dm_playlist",
+      "title": "Delete Dailymotion dm playlist",
+      "description": "Permanently delete a dm playlist from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/me/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "Dailymotion dm playlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dm_subtitles",
+      "title": "List Dailymotion dm subtitles",
+      "description": "Retrieve a paginated list of dm subtitles from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/video/{video_id}/subtitles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion video id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dm subtitles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dm_subtitle",
+      "title": "Get Dailymotion dm subtitle",
+      "description": "Fetch full details for one Dailymotion dm subtitle by subtitle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/video/{video_id}/subtitles/{subtitle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion video id parameter"
+          },
+          "subtitle_id": {
+            "type": "string",
+            "description": "Dailymotion dm subtitle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id",
+          "subtitle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dm_subtitle",
+      "title": "Create Dailymotion dm subtitle",
+      "description": "Create a new dm subtitle record in Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/video/{video_id}/subtitles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion video id parameter"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          },
+          "url": {
+            "type": "string",
+            "description": "SRT subtitle file URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id",
+          "language",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dm_subtitle",
+      "title": "Delete Dailymotion dm subtitle",
+      "description": "Permanently delete a dm subtitle from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/video/{video_id}/subtitles/{subtitle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "description": "Dailymotion video id parameter"
+          },
+          "subtitle_id": {
+            "type": "string",
+            "description": "Dailymotion dm subtitle identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "video_id",
+          "subtitle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dm_players",
+      "title": "List Dailymotion dm players",
+      "description": "Retrieve a paginated list of dm players from Dailymotion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/players"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dm players per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dm_player",
+      "title": "Get Dailymotion dm player",
+      "description": "Fetch full details for one Dailymotion dm player by player_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/players/{player_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Dailymotion dm player identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dm_player",
+      "title": "Create Dailymotion dm player",
+      "description": "Create a new dm player record in Dailymotion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/players"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Custom embed player title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dm_player",
+      "title": "Update Dailymotion dm player",
+      "description": "Update fields on an existing Dailymotion dm player.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/players/{player_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "player_id": {
+            "type": "string",
+            "description": "Dailymotion dm player identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Custom embed player title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "player_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dailymotion_upload_url",
+      "title": "Request Dailymotion upload endpoint",
+      "description": "Generate a temporary authenticated file upload endpoint for video ingestion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/file/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_dailymotion_playlist_video",
+      "title": "Add video to Dailymotion playlist",
+      "description": "Append a published video ID to an editorial Dailymotion playlist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/playlist/{playlist_id}/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "Playlist ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Video ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dailymotion.com",
+        "required": [
+          "playlist_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -5,11 +5,11 @@ import BaseNode from "./BaseNode";
 import { NODE_TYPES } from "../../utils/constants";
 
 const METHOD_COLORS = {
-  GET: "green.600",
-  POST: "blue.600",
-  PUT: "orange.600",
-  PATCH: "purple.600",
-  DELETE: "red.600",
+  GET: "status.success.fg",
+  POST: "status.info.fg",
+  PUT: "status.warning.fg",
+  PATCH: "status.warning.fg",
+  DELETE: "status.danger.fg",
 };
 
 function truncateUrl(url, maxLength = 32) {
@@ -38,8 +38,10 @@ const HttpRequestNode = ({ id, data, isConnectable, selected }) => {
           height: 18,
           fontSize: 10,
           fontWeight: "fontWeightBold",
-          bgcolor: (theme) => theme.palette[METHOD_COLORS[method]] || "grey.600",
-          color: "common.white",
+          bgcolor: "transparent",
+          border: 1,
+          borderColor: "currentColor",
+          color: METHOD_COLORS[method] || "text.secondary",
           "& .MuiChip-label": { px: 0.75 },
         }}
       />

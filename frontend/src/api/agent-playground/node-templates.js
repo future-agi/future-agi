@@ -39,10 +39,15 @@ export const useGetNodeTemplates = (options = {}) =>
       (res.data?.result?.node_templates ?? [])
         .filter((t) => PALETTE_TEMPLATE_NAMES.includes(t.name))
         .map((t) => {
-          const typeConfig = NODE_TYPE_CONFIG[t.name] || {
-            iconSrc: "/assets/icons/ic_chat_single.svg",
-            color: "orange.500",
-          };
+          // The prompt card keeps its existing look; other templates take
+          // their icon and color from NODE_TYPE_CONFIG.
+          const typeConfig =
+            t.name === NODE_TYPES.LLM_PROMPT
+              ? {
+                  iconSrc: "/assets/icons/ic_chat_single.svg",
+                  color: "text.secondary",
+                }
+              : NODE_TYPE_CONFIG[t.name];
           return {
             id: t.name,
             node_template_id: t.id,
