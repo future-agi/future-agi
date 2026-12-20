@@ -52,6 +52,7 @@ GOOGLE_HOST = "google.provider.invalid"
 GITHUB_HOST = "github.provider.invalid"
 GITHUB_API = "https://api.github.provider.invalid"
 MICROSOFT_HOST = "microsoft.provider.invalid"
+MICROSOFT_GRAPH = "https://graph.provider.invalid"
 GOOGLE_KEYS_URL = "https://keys.google.provider.invalid/certs"
 MICROSOFT_KEYS_URL = "https://keys.microsoft.provider.invalid/keys"
 KID = "synthetic-state-key"
@@ -195,6 +196,15 @@ class _Providers:
                 200,
                 [{"email": self.email, "primary": True, "verified": True}],
             )
+        if url == f"{MICROSOFT_GRAPH}/me":
+            return _Reply(
+                200,
+                {
+                    "mail": self.email,
+                    "userPrincipalName": self.email,
+                    "displayName": "Synthetic Microsoft",
+                },
+            )
         return _Reply(404, {})
 
 
@@ -213,7 +223,7 @@ def providers(signing_key, settings, monkeypatch):
     monkeypatch.setattr(views, "GITHUB_API_ENDPOINT", GITHUB_API)
     monkeypatch.setattr(views, "MICROSOFT_OAUTH_URL", f"https://{MICROSOFT_HOST}")
     monkeypatch.setattr(views, "MICROSOFT_CLIENT_ID", MICROSOFT_CLIENT)
-    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", "https://graph.provider.invalid")
+    monkeypatch.setattr(views, "MICROSOFT_GRAPH_API", MICROSOFT_GRAPH)
     settings.GOOGLE_OAUTH_JWKS_URL = GOOGLE_KEYS_URL
     settings.MICROSOFT_OAUTH_JWKS_URL = MICROSOFT_KEYS_URL
     cache.clear()
