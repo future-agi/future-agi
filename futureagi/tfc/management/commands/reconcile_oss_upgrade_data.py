@@ -29,10 +29,13 @@ import uuid
 from io import StringIO
 from typing import Any
 
+import structlog
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS, transaction
+
+logger = structlog.get_logger(__name__)
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 BATCH_SIZE = 500
@@ -710,14 +713,44 @@ def reconcile_v2_dataset_experiment_state(
     return normalized
 
 
+def _guardrail_secret_blob_count(using: str) -> int | None:
+    """Count guardrail policies that hold an encrypted credential blob.
+
+    Read only. Returns None when the table cannot be read (for example on a
+    partial migrate), so the caller never fails because of this check.
+    """
+    try:
+        gp_mod = importlib.import_module("agentcc.models.guardrail_policy")
+        Policy = getattr(gp_mod, "AgentccGuardrailPolicy", None)
+        if Policy is None:
+            return None
+        with transaction.atomic(using=using):
+            return (
+                Policy._base_manager.using(using)
+                .filter(encrypted_check_configs__isnull=False)
+                .exclude(encrypted_check_configs=b"")
+                .count()
+            )
+    except Exception:
+        logger.warning("guardrail_secret_blob_count_unavailable", exc_info=True)
+        return None
+
+
 def reconcile_all(
     *,
     phase: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
 ) -> dict[str, Any]:
-    """Run all requested reconciliation steps idempotently and return a structured summary."""
+    """Run all requested reconciliation steps idempotently and return a structured summary.
+
+    No step may change guardrail credential blobs. Their count is read before
+    and after the steps and reported in the summary; a drop is logged as a
+    warning. It is not raised: during a rolling deploy, live traffic can
+    legitimately change the count, and the post_migrate hook re-raises.
+    """
     effective_phase = phase or default_reconcile_phase()
     summary: dict[str, Any] = {"phase": effective_phase}
+    blobs_before = _guardrail_secret_blob_count(using)
 
     if effective_phase in ("all", "expand"):
         summary["datasets"] = reconcile_datasets(using=using)
@@ -733,6 +766,23 @@ def reconcile_all(
         summary["model_hub_credentials"] = reconcile_model_hub_credentials(using=using)
         summary["org_api_keys"] = reconcile_org_api_keys(using=using)
         summary["mcp_usage"] = reconcile_mcp_usage(using=using)
+
+    blobs_after = _guardrail_secret_blob_count(using)
+    summary["guardrail_secret_blobs"] = {
+        "before": blobs_before,
+        "after": blobs_after,
+    }
+    if (
+        blobs_before is not None
+        and blobs_after is not None
+        and blobs_after < blobs_before
+    ):
+        logger.warning(
+            "guardrail_secret_blobs_dropped_during_reconcile",
+            phase=effective_phase,
+            before=blobs_before,
+            after=blobs_after,
+        )
 
     return summary
 
