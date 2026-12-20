@@ -4439,6 +4439,16 @@ function WidgetEditorBody() {
     () => previewSeries.some((s) => s.breakdownName !== "total"),
     [previewSeries],
   );
+  const hasCombinedTotalSeriesData = useMemo(
+    () =>
+      previewSeries.some(
+        (s) =>
+          s.breakdownName === "total" &&
+          Array.isArray(s.data) &&
+          s.data.some((pt) => pt?.y !== null && pt?.y !== undefined),
+      ),
+    [previewSeries],
+  );
   // From previewSeries, not the top-10-filtered chartSeries: a global cap can
   // starve one metric of every slice, and groupPieSeries caps per metric.
   const pieGroups = useMemo(
@@ -8257,17 +8267,6 @@ function WidgetEditorBody() {
                           <Iconify icon="solar:close-linear" width={14} />
                         </IconButton>
                       </Stack>
-                      {!b.id && (
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          role="note"
-                          sx={{ display: "block", mt: 0.75 }}
-                        >
-                          Select a breakdown attribute to split the chart into
-                          separate series.
-                        </Typography>
-                      )}
                       {skillTracesEnabled &&
                         isSkillLoadAttributeBreakdown(b) && (
                           <Typography
@@ -8283,20 +8282,18 @@ function WidgetEditorBody() {
                   ))}
                   {hasBreakdown &&
                     !queryMutation.isPending &&
-                    previewSeries.length > 0 &&
+                    hasCombinedTotalSeriesData &&
                     !pieHasBreakdown && (
-                      <Box
+                      <Alert
+                        severity="info"
+                        variant="outlined"
                         role="note"
+                        aria-live="polite"
                         sx={{
                           mt: 1,
+                          py: 0.5,
                           px: 1.25,
-                          py: 0.75,
-                          borderRadius: 1,
-                          bgcolor: alpha(
-                            theme.palette.info.main,
-                            isDark ? 0.12 : 0.08,
-                          ),
-                          border: `1px solid ${alpha(theme.palette.info.main, isDark ? 0.3 : 0.2)}`,
+                          "& .MuiAlert-message": { py: 0.25 },
                         }}
                       >
                         <Typography
@@ -8307,7 +8304,7 @@ function WidgetEditorBody() {
                           No distinct breakdown values found for the current
                           query; the chart shows a single combined series.
                         </Typography>
-                      </Box>
+                      </Alert>
                     )}
                 </Box>
               </Box>
@@ -8427,39 +8424,6 @@ function WidgetEditorBody() {
                         >
                           Add metrics to see axis assignments
                         </Typography>
-                      )}
-                      {breakdowns.some((b) => !b.id) && (
-                        <Box
-                          role="note"
-                          sx={{
-                            mt: 1.5,
-                            px: 1.25,
-                            py: 1,
-                            borderRadius: 1,
-                            bgcolor: alpha(
-                              theme.palette.info.main,
-                              isDark ? 0.12 : 0.08,
-                            ),
-                            border: `1px solid ${alpha(theme.palette.info.main, isDark ? 0.3 : 0.2)}`,
-                          }}
-                        >
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={{ display: "block", lineHeight: 1.4 }}
-                          >
-                            Finish selecting a Breakdown attribute in the Query
-                            tab to split this chart into multiple series.
-                          </Typography>
-                          <Button
-                            size="small"
-                            variant="text"
-                            onClick={() => setRightTab(0)}
-                            sx={{ mt: 0.5, px: 0, minWidth: 0 }}
-                          >
-                            Go to Query
-                          </Button>
-                        </Box>
                       )}
                     </Box>
 
