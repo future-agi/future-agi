@@ -4,26 +4,75 @@ import Alert from "@mui/material/Alert";
 import Link from "@mui/material/Link";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import {
+  isRequestLoggingExplicitlyOn,
+  isRequestLoggingOff,
+} from "../onboarding/requestCounter";
 
 /**
- * Shown on Gateway Logs, Analytics, Monitoring, and Overview when the gateway
- * explicitly reports request logging disabled so buyers immediately know why
- * new requests are not stored and where to inspect or change the setting.
+ * Shown on Gateway Logs, Analytics, Monitoring, and Overview when:
+ * 1. The gateway explicitly reports request logging disabled ("Request logging
+ *    is off"), OR
+ * 2. Request logging is enabled and gateway traffic has been observed via
+ *    counters or API key activity, yet no request logs have arrived ("Logs not
+ *    arriving").
  */
-export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
-  const isOff =
-    logging?.request_logging === false ||
-    logging?.storage_mode === "off" ||
-    storageMode === "off";
-  if (!isOff) return null;
+export default function RequestLoggingOffBanner({
+  logging,
+  storageMode,
+  logCount,
+  gatewayRequestCount = 0,
+  hasKeyActivity = false,
+  logsNotArriving,
+  sx,
+}) {
+  const isOff = isRequestLoggingOff(logging, storageMode);
+  if (isOff) {
+    return (
+      <Alert
+        severity="info"
+        data-testid="request-logging-off-banner"
+        sx={sx}
+      >
+        Request logging is off, so new requests aren&apos;t stored. Check{" "}
+        <Link
+          component={RouterLink}
+          href={paths.dashboard.gateway.settings}
+          underline="hover"
+          fontWeight="fontWeightMedium"
+        >
+          Gateway settings
+        </Link>
+        .
+      </Alert>
+    );
+  }
+
+  const observedCount =
+    Number.isSafeInteger(Number(gatewayRequestCount)) &&
+    Number(gatewayRequestCount) > 0
+      ? Number(gatewayRequestCount)
+      : 0;
+  const shouldWarnNotArriving =
+    logsNotArriving === true ||
+    (isRequestLoggingExplicitlyOn(logging, storageMode) &&
+      logCount === 0 &&
+      (observedCount > 0 || Boolean(hasKeyActivity)));
+
+  if (!shouldWarnNotArriving) return null;
+
+  const trafficDetail =
+    observedCount > 0
+      ? `the gateway has counted ${observedCount.toLocaleString()} ${observedCount === 1 ? "request" : "requests"}, but no request logs have arrived yet.`
+      : "gateway API key activity was detected, but no request logs have arrived yet.";
 
   return (
     <Alert
-      severity="info"
-      data-testid="request-logging-off-banner"
+      severity="warning"
+      data-testid="logs-not-arriving-banner"
       sx={sx}
     >
-      Request logging is off, so new requests aren&apos;t stored. Check{" "}
+      Logs not arriving: {trafficDetail} Check{" "}
       <Link
         component={RouterLink}
         href={paths.dashboard.gateway.settings}
@@ -31,6 +80,15 @@ export default function RequestLoggingOffBanner({ logging, storageMode, sx }) {
         fontWeight="fontWeightMedium"
       >
         Gateway settings
+      </Link>{" "}
+      or{" "}
+      <Link
+        component={RouterLink}
+        href={paths.dashboard.settings.deploymentHealth}
+        underline="hover"
+        fontWeight="fontWeightMedium"
+      >
+        Deployment health
       </Link>
       .
     </Alert>
@@ -43,5 +101,9 @@ RequestLoggingOffBanner.propTypes = {
     storage_mode: PropTypes.string,
   }),
   storageMode: PropTypes.string,
+  logCount: PropTypes.number,
+  gatewayRequestCount: PropTypes.number,
+  hasKeyActivity: PropTypes.bool,
+  logsNotArriving: PropTypes.bool,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array]),
 };

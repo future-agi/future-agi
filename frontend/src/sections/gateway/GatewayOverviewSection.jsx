@@ -32,6 +32,7 @@ import MetricStrip from "src/components/metric-strip";
 import Section from "src/components/section";
 import PageErrorState from "./components/PageErrorState";
 import RequestLoggingOffBanner from "./components/RequestLoggingOffBanner";
+import { resolveGatewayRequestCounter } from "./onboarding/requestCounter";
 import GettingStartedCard from "./components/GettingStartedCard";
 import { useApiKeys } from "./keys/hooks/useApiKeys";
 import SvgColor from "src/components/svg-color";
@@ -107,14 +108,38 @@ const GatewayOverviewSection = () => {
   });
   const { data: apiKeys } = useApiKeys(gatewayId);
 
+  const requestCounter = useMemo(
+    () =>
+      resolveGatewayRequestCounter({
+        logCount:
+          overview && val(overview?.total_requests) != null
+            ? Number(val(overview.total_requests))
+            : null,
+        overviewTotalRequests: val(overview?.total_requests),
+        providerData: providerHealth,
+        apiKeys,
+        logging: gatewayConfig?.data?.logging,
+        storageMode: gatewayConfig?.data?.gateway_log_storage_mode,
+      }),
+    [
+      overview,
+      providerHealth,
+      apiKeys,
+      gatewayConfig?.data?.logging,
+      gatewayConfig?.data?.gateway_log_storage_mode,
+    ],
+  );
+
   const completionState = useMemo(
     () => ({
       gatewayConnected: Boolean(gateway),
       hasProviders: (gateway?.providerCount ?? 0) > 0,
       hasKeys: Array.isArray(apiKeys) && apiKeys.length > 0,
-      hasRequests: Number(val(overview?.total_requests) ?? 0) > 0,
+      hasRequests:
+        requestCounter.effectiveRequestCount > 0 ||
+        requestCounter.hasKeyActivity,
     }),
-    [gateway, apiKeys, overview],
+    [gateway, apiKeys, requestCounter],
   );
 
   const healthCheckMutation = useGatewayHealthCheck();
@@ -223,6 +248,10 @@ const GatewayOverviewSection = () => {
       <RequestLoggingOffBanner
         logging={gatewayConfig?.data?.logging}
         storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        logCount={requestCounter.logCount}
+        gatewayRequestCount={requestCounter.observedRequestCount}
+        hasKeyActivity={requestCounter.hasKeyActivity}
+        logsNotArriving={requestCounter.logsNotArriving}
         sx={{ mb: 3 }}
       />
 

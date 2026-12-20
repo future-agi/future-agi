@@ -26,6 +26,9 @@ export function onboardingSteps({
   providerCount = 0,
   keyCount = 0,
   requestCount,
+  gatewayRequestCount = 0,
+  hasKeyActivity = false,
+  loggingOff = false,
   managedOn = false,
   managedOffered = false,
   readiness,
@@ -48,7 +51,7 @@ export function onboardingSteps({
   const key = readiness
     ? representedStatus(readiness.key)
     : countStatus(keyCount);
-  const request = requestQuery
+  const baseRequest = requestQuery
     ? requestQuery.isError ||
       requestQuery.error ||
       requestQuery.isPending ||
@@ -56,6 +59,13 @@ export function onboardingSteps({
       ? "unknown"
       : countStatus(requestQuery.data)
     : countStatus(requestCount);
+  const counterObserved =
+    (Number.isSafeInteger(gatewayRequestCount) && gatewayRequestCount > 0) ||
+    Boolean(hasKeyActivity);
+  const request =
+    baseRequest === "not-ready" && loggingOff && counterObserved
+      ? "ready"
+      : baseRequest;
   const creditsReady = readiness?.managed === "ready";
   const consoleTry = canRunConsole && tryModelHref && tryItAvailable;
   const requestGuide = consoleTry

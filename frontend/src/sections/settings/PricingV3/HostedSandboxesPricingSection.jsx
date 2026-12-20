@@ -22,12 +22,14 @@ import {
   GATEWAY_RATE_ROWS,
   HOSTED_SANDBOX_DIMENSIONS,
   HOSTED_SANDBOX_EXTRA_DIMENSIONS,
+  HOSTED_SANDBOX_RATES,
   MCP_RATE_ROWS,
   MEMORY_COMPETITOR_COLUMNS,
   MEMORY_COMPETITOR_GRID,
   MEMORY_RATE_ROWS,
   OBSERVE_RATE_ROWS,
   RATE_CARD_TABS,
+  resolveCatalogPlans,
   SANDBOX_GPU_TIERS,
 } from "./hostedSandboxPricing";
 
@@ -83,11 +85,85 @@ RateTable.propTypes = {
   nameHeader: PropTypes.string,
 };
 
-function SandboxesAndGpusTab() {
+function firstPaidPrice(pricing, dimKey, fallback) {
+  const tiers = pricing?.[dimKey]?.tiers;
+  if (!Array.isArray(tiers)) return fallback;
+  const paid = tiers.find((t) => Number(t?.price_per_unit || 0) > 0);
+  const price = Number(paid?.price_per_unit);
+  return Number.isFinite(price) && price > 0 ? price : fallback;
+}
+
+function formatUsdRate(value, minDecimals = 3) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "$0.00";
+  const str = num.toFixed(Math.max(minDecimals, 2));
+  return `$${str.replace(/(\.\d{2,}?)0+$/, "$1")}`;
+}
+
+function formatPerSecondRate(perHour) {
+  const perSec = Number(perHour) / 3600;
+  return `$${perSec.toFixed(8)}`;
+}
+
+function resolveCatalogConcurrencyLadder(pricingV2) {
+  if (!Array.isArray(pricingV2?.plans) || pricingV2.plans.length === 0) {
+    return CONCURRENCY_LADDER;
+  }
+  const { plansByKey } = resolveCatalogPlans(pricingV2);
+  return CONCURRENCY_LADDER.map((tier) => {
+    const plan = plansByKey[tier.key];
+    if (!plan) return tier;
+    const concurrent =
+      plan.maxConcurrentSandboxes < 0
+        ? "Unlimited"
+        : plan.burstConcurrentSandboxes > plan.maxConcurrentSandboxes
+          ? `${plan.maxConcurrentSandboxes.toLocaleString("en-US")} (burst ${plan.burstConcurrentSandboxes.toLocaleString("en-US")})`
+          : plan.maxConcurrentSandboxes.toLocaleString("en-US");
+    const session =
+      plan.maxSessionHours < 0 ? "Custom" : `${plan.maxSessionHours}h`;
+    return { ...tier, concurrent, session };
+  });
+}
+
+function SandboxesAndGpusTab({ pricing, pricingV2 }) {
+  const cpuHour = firstPaidPrice(
+    pricing,
+    "sandbox_vcpu_hours",
+    HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour,
+  );
+  const ramHour = firstPaidPrice(
+    pricing,
+    "sandbox_ram_gib_hours",
+    HOSTED_SANDBOX_RATES.ramUsdPerGibHour,
+  );
+  const egressGb = firstPaidPrice(
+    pricing,
+    "sandbox_egress_gb",
+    HOSTED_SANDBOX_RATES.egressUsdPerGb,
+  );
+  const refContainerHour =
+    cpuHour * HOSTED_SANDBOX_RATES.referenceContainerVcpus +
+    ramHour * HOSTED_SANDBOX_RATES.referenceContainerRamGib;
+
   const allSandboxDimensions = [
-    ...HOSTED_SANDBOX_DIMENSIONS,
+    ...HOSTED_SANDBOX_DIMENSIONS.map((dim) => {
+      if (dim.key === "compute_cpu") {
+        return { ...dim, rateDisplay: `${formatUsdRate(cpuHour, 3)} / vCPU-hour` };
+      }
+      if (dim.key === "compute_ram") {
+        return { ...dim, rateDisplay: `${formatUsdRate(ramHour, 3)} / GiB-hour` };
+      }
+      if (dim.key === "egress") {
+        return {
+          ...dim,
+          rateDisplay: `${formatUsdRate(egressGb, 2)} / GB (${formatUsdRate(HOSTED_SANDBOX_RATES.egressPremiumUsdPerGb, 2)} premium)`,
+        };
+      }
+      return dim;
+    }),
     ...HOSTED_SANDBOX_EXTRA_DIMENSIONS,
   ];
+  const concurrencyLadder = resolveCatalogConcurrencyLadder(pricingV2);
 
   return (
     <Stack spacing={2.5} data-testid="rate-tab-panel-sandboxes">
@@ -107,7 +183,10 @@ function SandboxesAndGpusTab() {
       >
         <Box>
           <Typography variant="subtitle2" fontWeight={600} sx={TABULAR}>
-            $0.048 / vCPU-hr + $0.015 / GiB-hr = $0.156 / hr (2 vCPU · 4 GiB)
+            {formatUsdRate(cpuHour, 3)} / vCPU-hr + {formatUsdRate(ramHour, 3)}{" "}
+            / GiB-hr = {formatUsdRate(refContainerHour, 3)} / hr (
+            {HOSTED_SANDBOX_RATES.referenceContainerVcpus} vCPU ·{" "}
+            {HOSTED_SANDBOX_RATES.referenceContainerRamGib} GiB)
           </Typography>
           <Typography variant="caption" color="text.secondary">
             Billed strictly per active second. Paused, hibernated, and
@@ -115,8 +194,18 @@ function SandboxesAndGpusTab() {
           </Typography>
         </Box>
         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          <Chip size="small" label="$0.00001333 / vCPU-s" variant="outlined" sx={TABULAR} />
-          <Chip size="small" label="$0.00000417 / GiB-s" variant="outlined" sx={TABULAR} />
+          <Chip
+            size="small"
+            label={`${formatPerSecondRate(cpuHour)} / vCPU-s`}
+            variant="outlined"
+            sx={TABULAR}
+          />
+          <Chip
+            size="small"
+            label={`${formatPerSecondRate(ramHour)} / GiB-s`}
+            variant="outlined"
+            sx={TABULAR}
+          />
         </Stack>
       </Stack>
 
@@ -135,7 +224,7 @@ function SandboxesAndGpusTab() {
             gap: 1.25,
           }}
         >
-          {CONCURRENCY_LADDER.map((tier) => (
+          {concurrencyLadder.map((tier) => (
             <Box
               key={tier.key}
               sx={{
@@ -383,7 +472,10 @@ function ObserveEvalsVoiceTab() {
   );
 }
 
-export default function HostedSandboxesPricingSection() {
+export default function HostedSandboxesPricingSection({
+  pricing,
+  pricingV2,
+} = {}) {
   const [activeTab, setActiveTab] = useState(RATE_CARD_TABS[0].key);
 
   return (
@@ -444,7 +536,9 @@ export default function HostedSandboxesPricingSection() {
           minHeight: 460,
         }}
       >
-        {activeTab === "sandboxes" && <SandboxesAndGpusTab />}
+        {activeTab === "sandboxes" && (
+          <SandboxesAndGpusTab pricing={pricing} pricingV2={pricingV2} />
+        )}
         {activeTab === "gateway" && <GatewayAndMcpTab />}
         {activeTab === "memory" && <LivingMemoryTab />}
         {activeTab === "observe" && <ObserveEvalsVoiceTab />}
@@ -452,3 +546,13 @@ export default function HostedSandboxesPricingSection() {
     </Section>
   );
 }
+
+SandboxesAndGpusTab.propTypes = {
+  pricing: PropTypes.object,
+  pricingV2: PropTypes.object,
+};
+
+HostedSandboxesPricingSection.propTypes = {
+  pricing: PropTypes.object,
+  pricingV2: PropTypes.object,
+};

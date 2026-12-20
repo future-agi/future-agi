@@ -1457,5 +1457,47 @@ describe("GatewayOverviewPage request logging banner", () => {
     renderPage();
 
     expect(screen.queryByTestId("request-logging-off-banner")).toBeNull();
+    expect(screen.queryByTestId("logs-not-arriving-banner")).toBeNull();
+  });
+
+  it("shows Logs not arriving banner and request counter when logging is on, logs are empty, and gateway traffic was counted", () => {
+    state.config = {
+      gateway_log_storage_mode: "raw_050",
+      logging: { request_logging: true, storage_mode: "raw_050" },
+    };
+    state.logCount = 0;
+    state.overview = { total_requests: { value: 9 } };
+    renderPage();
+
+    const banner = screen.getByTestId("logs-not-arriving-banner");
+    expect(banner).toHaveTextContent(/Logs not arriving/i);
+    expect(banner).toHaveTextContent(/9 requests/i);
+    expect(
+      within(banner).getByRole("link", { name: "Deployment health" }),
+    ).toHaveAttribute("href", "/dashboard/settings/deployment-health");
+    expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
+      "9 requests observed",
+    );
+  });
+
+  it("completes First successful request from gateway counter when request logging is off", () => {
+    state.config = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false, storage_mode: "off" },
+    };
+    state.providers = [{ ...PROVIDERS[0], request_count: 0 }];
+    state.keys = [{ id: "k1", status: "active", lastUsedAt: "2026-12-20T00:00:00Z" }];
+    state.logCount = 0;
+    state.overview = { total_requests: { value: 4 } };
+    renderPage();
+
+    expect(screen.getByTestId("request-logging-off-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("gateway-request-counter")).toHaveTextContent(
+      "4 requests observed",
+    );
+    // All 3 onboarding steps (provider, key, request) complete so GettingStarted collapses to "Show setup".
+    expect(
+      screen.getByRole("button", { name: "Show setup" }),
+    ).toBeInTheDocument();
   });
 });

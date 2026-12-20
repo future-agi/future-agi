@@ -837,6 +837,12 @@ const RequestExplorerSection = () => {
       <RequestLoggingOffBanner
         logging={gatewayConfig?.data?.logging}
         storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        logCount={pageReady && listEmpty ? 0 : undefined}
+        gatewayRequestCount={
+          gatewayConfig?.data?.gateway?.total_requests ??
+          gatewayConfig?.data?.logging?.total_requests ??
+          0
+        }
         sx={{ mb: 2 }}
       />
       {phone && (
