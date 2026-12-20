@@ -19,6 +19,7 @@ from unittest.mock import patch
 import pytest
 import requests
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from structlog.testing import capture_logs
@@ -1998,6 +1999,26 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
         self.assertEqual(self.cost("pricing-cache-model"), 0)
+
+    def test_adding_price_effective_now_clears_cached_pricing(self):
+        model = self.create_custom_model(
+            user_model_id="pricing-cache-model", input_token_cost=0.5
+        )
+        self.assertEqual(self.cost("pricing-cache-model"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/{model.id}/prices/",
+                {
+                    "effective_from": timezone.now().isoformat(),
+                    "input_token_cost": 0.75,
+                    "output_token_cost": 0.1,
+                },
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        self.assertEqual(self.cost("pricing-cache-model"), 0.75)
 
 
 # =============================================================================
