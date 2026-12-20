@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
@@ -20,12 +21,14 @@ type categoryChecker struct {
 type ContentModerationGuardrail struct {
 	categories     []categoryChecker
 	categoryThresh int // matches per category to reach score 1.0
+	configErr      error
 }
 
 // New creates a ContentModerationGuardrail from rule config.
 func New(cfg map[string]interface{}) *ContentModerationGuardrail {
 	g := &ContentModerationGuardrail{
 		categoryThresh: 3,
+		configErr:      validateConfig(cfg),
 	}
 
 	if cfg != nil {
@@ -88,10 +91,110 @@ func New(cfg map[string]interface{}) *ContentModerationGuardrail {
 		})
 	}
 
+	if g.configErr == nil {
+		selected := g.SelectedPolicyGuardrail().(*ContentModerationGuardrail)
+		var totalWeight float64
+		for _, cat := range selected.categories {
+			totalWeight += cat.weight
+		}
+		if math.IsInf(totalWeight, 0) || math.IsNaN(totalWeight) {
+			g.configErr = fmt.Errorf("content-moderation effective weights must have a finite sum")
+		}
+	}
 	return g
 }
 
-func (g *ContentModerationGuardrail) Name() string           { return "content-moderation" }
+// SelectedPolicyGuardrail returns a separately owned deterministic evaluator.
+func (g *ContentModerationGuardrail) SelectedPolicyGuardrail() guardrails.Guardrail {
+	selected := *g
+	selected.categories = make([]categoryChecker, 0, len(g.categories))
+	for _, name := range []string{"toxicity", "hate_speech", "violence", "sexual", "self_harm"} {
+		for _, cat := range g.categories {
+			if cat.name == name {
+				selected.categories = append(selected.categories, cat)
+			}
+		}
+	}
+	return &selected
+}
+
+// ValidateConfig reports constructor-time configuration errors for selected policies.
+func (g *ContentModerationGuardrail) ValidateConfig() error { return g.configErr }
+
+func validateConfig(cfg map[string]interface{}) error {
+	catalog := defaultCategories()
+	if value, present := cfg["categories"]; present {
+		list, ok := value.([]interface{})
+		if !ok {
+			return fmt.Errorf("content-moderation categories must be an array of supported category names")
+		}
+		for _, item := range list {
+			name, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("content-moderation categories must contain only supported category names")
+			}
+			if _, supported := catalog[name]; !supported {
+				return fmt.Errorf("content-moderation categories contains an unsupported category name")
+			}
+		}
+	}
+	if value, present := cfg["category_threshold"]; present {
+		valid := false
+		switch n := value.(type) {
+		case int:
+			valid = n > 0
+		case float64:
+			valid = !math.IsNaN(n) && !math.IsInf(n, 0) && n > 0 &&
+				math.Trunc(n) == n && n < math.Ldexp(1, strconv.IntSize-1)
+		}
+		if !valid {
+			return fmt.Errorf("content-moderation category_threshold must be a positive integral count representable as an int")
+		}
+	}
+	if value, present := cfg["weights"]; present {
+		weights, ok := value.(map[string]interface{})
+		if !ok {
+			return fmt.Errorf("content-moderation weights must be an object")
+		}
+		for name, value := range weights {
+			if _, known := catalog[name]; !known {
+				continue
+			}
+			weight, ok := value.(float64)
+			if !ok || math.IsNaN(weight) || math.IsInf(weight, 0) {
+				return fmt.Errorf("content-moderation known category weights must be finite numbers")
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateSelectedThreshold checks reachability against the selected caller's confidence threshold.
+func (g *ContentModerationGuardrail) ValidateSelectedThreshold(threshold float64) error {
+	if g.configErr != nil {
+		return g.configErr
+	}
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold < 0 || threshold > 1 {
+		return fmt.Errorf("content-moderation confidence threshold must be between zero and one")
+	}
+	var weightedSum, totalWeight, maxScore float64
+	for _, cat := range g.categories {
+		score := math.Min(1, float64(len(cat.phrases))/float64(g.categoryThresh))
+		weightedSum += score * cat.weight
+		totalWeight += cat.weight
+		maxScore = math.Max(maxScore, score)
+	}
+	aggregate := weightedSum / totalWeight
+	if maxScore >= 0.9 && aggregate < maxScore {
+		aggregate = maxScore
+	}
+	if math.IsNaN(aggregate) || math.IsInf(aggregate, 0) || aggregate <= threshold {
+		return fmt.Errorf("content-moderation configuration cannot exceed the selected confidence threshold")
+	}
+	return nil
+}
+
+func (g *ContentModerationGuardrail) Name() string            { return "content-moderation" }
 func (g *ContentModerationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
 // Check evaluates messages for harmful content.
@@ -100,7 +203,7 @@ func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrail
 		return &guardrails.CheckResult{Pass: true}
 	}
 
-	text := g.extractAllText(input)
+	text := g.extractAllText(ctx, input)
 	if text == "" {
 		return &guardrails.CheckResult{Pass: true}
 	}
@@ -183,11 +286,13 @@ func (g *ContentModerationGuardrail) Check(ctx context.Context, input *guardrail
 	}
 }
 
-func (g *ContentModerationGuardrail) extractAllText(input *guardrails.CheckInput) string {
+func (g *ContentModerationGuardrail) extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
+		// Each message's text and its tool calls' arguments
+		// (guardrails.MessageText).
+		for i := range input.Request.Messages {
+			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
 				parts = append(parts, t)
 			}
 		}

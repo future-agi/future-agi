@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "railway-mcp"
+version: "1.0.0"
+name: "Railway MCP Server"
+description: "Remote MCP server for provisioning Railway projects, services, variables, and container logs."
+vendor:
+  name: "Railway"
+  domains:
+    - "railway.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "containers"
+  - "mcp"
+tags:
+  - "railway"
+  - "services"
+  - "deployments"
+  - "mcp"
+docsUrl: "https://docs.railway.com/reference/mcp"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.railway.com/reference/mcp"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

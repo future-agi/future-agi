@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.evisort.com/",
+    "sha256": "fdf88eedd03e36b4ea122c47be60d1c077aedbae8ecb89b901ee9bcf0d35ad13"
+  },
+  "tools": [
+    {
+      "name": "list_evi_documents",
+      "title": "List Workday Evisort evi documents",
+      "description": "Retrieve a paginated list of evi documents from Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "description": "MSA/NDA/Lease/Employment"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum evi documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_evi_document",
+      "title": "Get Workday Evisort evi document",
+      "description": "Fetch full details for one Workday Evisort evi document by evi_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{evi_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "description": "MSA/NDA/Lease/Employment"
+          },
+          "evi_document_id": {
+            "type": "string",
+            "description": "Workday Evisort evi document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_evi_documents",
+      "title": "Search Workday Evisort evi documents",
+      "description": "Search and filter Workday Evisort evi documents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "description": "MSA/NDA/Lease/Employment"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for evi documents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_evi_document",
+      "title": "Create Workday Evisort evi document",
+      "description": "Create a new evi document record in Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "description": "MSA/NDA/Lease/Employment"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contract file title"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Source PDF/DOCX URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "name",
+          "file_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_evi_document",
+      "title": "Update Workday Evisort evi document",
+      "description": "Update fields on an existing Workday Evisort evi document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/documents/{evi_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_type": {
+            "type": "string",
+            "description": "MSA/NDA/Lease/Employment"
+          },
+          "evi_document_id": {
+            "type": "string",
+            "description": "Workday Evisort evi document identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contract file title"
+          },
+          "file_url": {
+            "type": "string",
+            "description": "Source PDF/DOCX URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_evi_tickets",
+      "title": "List Workday Evisort evi tickets",
+      "description": "Retrieve a paginated list of evi tickets from Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Intake/Review/Signature/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum evi tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_evi_ticket",
+      "title": "Get Workday Evisort evi ticket",
+      "description": "Fetch full details for one Workday Evisort evi ticket by evi_ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/tickets/{evi_ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Intake/Review/Signature/Completed"
+          },
+          "evi_ticket_id": {
+            "type": "string",
+            "description": "Workday Evisort evi ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_evi_ticket",
+      "title": "Create Workday Evisort evi ticket",
+      "description": "Create a new evi ticket record in Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Intake/Review/Signature/Completed"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Intake workflow UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Contract request title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Intake field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "workflow_id",
+          "title",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_evi_ticket",
+      "title": "Update Workday Evisort evi ticket",
+      "description": "Update fields on an existing Workday Evisort evi ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workflows/tickets/{evi_ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "Intake/Review/Signature/Completed"
+          },
+          "evi_ticket_id": {
+            "type": "string",
+            "description": "Workday Evisort evi ticket identifier"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Intake workflow UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Contract request title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Intake field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_evi_clauses",
+      "title": "List Workday Evisort evi clauses",
+      "description": "Retrieve a paginated list of evi clauses from Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clauses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Filter by document UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum evi clauses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_evi_clause",
+      "title": "Get Workday Evisort evi clause",
+      "description": "Fetch full details for one Workday Evisort evi clause by evi_clause_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clauses/{evi_clause_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Filter by document UUID"
+          },
+          "evi_clause_id": {
+            "type": "string",
+            "description": "Workday Evisort evi clause identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_clause_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_evi_clauses",
+      "title": "Search Workday Evisort evi clauses",
+      "description": "Search and filter Workday Evisort evi clauses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clauses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Filter by document UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for evi clauses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_evi_playbooks",
+      "title": "List Workday Evisort evi playbooks",
+      "description": "Retrieve a paginated list of evi playbooks from Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active playbooks"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum evi playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_evi_playbook",
+      "title": "Get Workday Evisort evi playbook",
+      "description": "Fetch full details for one Workday Evisort evi playbook by evi_playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks/{evi_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active playbooks"
+          },
+          "evi_playbook_id": {
+            "type": "string",
+            "description": "Workday Evisort evi playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_evi_playbook",
+      "title": "Create Workday Evisort evi playbook",
+      "description": "Create a new evi playbook record in Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active playbooks"
+          },
+          "name": {
+            "type": "string",
+            "description": "AI review playbook name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Fallback clause policies",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_evi_playbook",
+      "title": "Delete Workday Evisort evi playbook",
+      "description": "Permanently delete a evi playbook from Workday Evisort.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/playbooks/{evi_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active playbooks"
+          },
+          "evi_playbook_id": {
+            "type": "string",
+            "description": "Workday Evisort evi playbook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "evi_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_evi_provisions",
+      "title": "Query Evisort Extracted Provisions",
+      "description": "Search extracted legal clauses and risk flags across the contract repo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provision_types": {
+            "type": "array",
+            "description": "Provision names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "counterparty": {
+            "type": "string",
+            "description": "Optional party filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "provision_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "archive_evi_document",
+      "title": "Archive Evisort Contract Record",
+      "description": "Archive an expired or superseded contract from active reporting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents/{doc_id}/archive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Evisort document UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.evisort.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

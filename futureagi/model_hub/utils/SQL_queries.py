@@ -81,6 +81,19 @@ MODEL_COST_CALCULATION_SQL = """
 """
 
 
+# Sort column ids the Evaluations > Usage grid sends, mapped to the fixed
+# expression ``get_all_templates`` orders by. No other value reaches its SQL.
+EVAL_TEMPLATE_SORT_COLUMNS = {
+    "last_30_run": "last30run",
+    "updated_at": "updated_at",
+    "eval_template_name": "template_name",
+    # Legacy camelCase support
+    "last30Run": "last30run",
+    "updatedAt": "updated_at",
+    "evalTemplateName": "template_name",
+}
+
+
 def build_sql_filters(filters=[], column_map={}):
     filter_clauses = []
     params = []
@@ -326,22 +339,13 @@ class SQLQueryHandler:
         offset,
         workspace_id=None,
     ):
-        sort_dict = {
-            "last_30_run": "last30run",
-            "updated_at": "updated_at",
-            "eval_template_name": "template_name",
-            # Legacy camelCase support
-            "last30Run": "last30run",
-            "updatedAt": "updated_at",
-            "evalTemplateName": "template_name",
-        }
-
         sort_order = sort_order if sort_order else "DESC"
-        sort_by = (
-            sort_dict.get(sort_by, sort_by)
-            if sort_dict.get(sort_by, sort_by)
-            else "last30run"
-        )
+        if sort_order not in ("ASC", "DESC"):
+            raise ValueError("Unsupported eval template sort order")
+        sort_by = sort_by if sort_by else "last_30_run"
+        if sort_by not in EVAL_TEMPLATE_SORT_COLUMNS:
+            raise ValueError("Unsupported eval template sort column")
+        sort_by = EVAL_TEMPLATE_SORT_COLUMNS[sort_by]
         limit = limit if limit else 10
         offset = offset if offset else 0
         query = f"""
@@ -365,6 +369,7 @@ class SQLQueryHandler:
                 OR (%s::boolean = TRUE AND workspace_id IS NULL)
             )
             AND created_at >= (CURRENT_DATE - INTERVAL '30 days')
+            AND status = 'success'
         ),
         joined AS (
             SELECT
@@ -620,11 +625,12 @@ class SQLQueryHandler:
             {user_eval_metrics_condition}
         ),
         relevant_cells AS (
-            -- Step 2: Fetch all cells whose dataset_id matches and column.source_id
-            -- either equals user_eval_metric_id or contains eval_metric_id
+            -- Step 2: Fetch all active cells for matching evaluation metrics
+            -- (including error and unknown/empty states so failures are never omitted)
             SELECT
                 c.id as cell_id,
                 c.value,
+                c.status,
                 c.column_id,
                 col.name as column_name,
                 col.source_id as column_source_id,
@@ -632,34 +638,65 @@ class SQLQueryHandler:
                 uem.metric_name
             FROM model_hub_cell c
             INNER JOIN model_hub_column col ON c.column_id = col.id
+            INNER JOIN model_hub_row r ON c.row_id = r.id
             INNER JOIN user_eval_metrics uem ON (
                 col.source_id = uem.user_eval_metric_id::text
                 OR col.source_id LIKE '%%' || uem.user_eval_metric_id::text || '%%'
             )
             WHERE c.dataset_id = %s
-            AND c.value IS NOT NULL
-            AND c.status = 'pass'
-            AND c.value != ''
+            AND c.deleted = FALSE
+            AND col.deleted = FALSE
+            AND r.deleted = FALSE
             AND col.source != 'evaluation_reason'
             AND col.source != 'experiment_evaluation'
             AND col.source != 'experiment'
             {row_ids_condition}
         ),
         pass_fail_counts AS (
-            -- Step 3: Group by column and calculate pass/fail counts
+            -- Step 3: Group by column and distinguish pass, fail, error, and unknown states
             SELECT
                 column_id,
                 column_name,
                 user_eval_metric_id,
                 metric_name,
                 COUNT(*) as total_cells,
-                COUNT(CASE WHEN LOWER(TRIM(value)) = 'passed' THEN 1 END) as passed_count,
-                COUNT(CASE WHEN LOWER(TRIM(value)) != 'passed' THEN 1 END) as failed_count
+                COUNT(
+                    CASE
+                        WHEN LOWER(COALESCE(status, '')) = 'pass'
+                        AND LOWER(TRIM(COALESCE(value, ''))) = 'passed'
+                        THEN 1
+                    END
+                ) as passed_count,
+                COUNT(
+                    CASE
+                        WHEN LOWER(COALESCE(status, '')) = 'pass'
+                        AND LOWER(TRIM(COALESCE(value, ''))) = 'failed'
+                        THEN 1
+                    END
+                ) as failed_count,
+                COUNT(
+                    CASE
+                        WHEN LOWER(COALESCE(status, '')) = 'error'
+                        THEN 1
+                    END
+                ) as error_count,
+                COUNT(
+                    CASE
+                        WHEN NOT (
+                            LOWER(COALESCE(status, '')) = 'error'
+                            OR (
+                                LOWER(COALESCE(status, '')) = 'pass'
+                                AND LOWER(TRIM(COALESCE(value, ''))) IN ('passed', 'failed')
+                            )
+                        )
+                        THEN 1
+                    END
+                ) as unknown_count
             FROM relevant_cells
             GROUP BY column_id, column_name, user_eval_metric_id, metric_name
         ),
         column_rates AS (
-            -- Calculate pass and fail rates
+            -- Calculate pass, fail, error, and unknown rates
             SELECT
                 column_id,
                 column_name,
@@ -668,6 +705,8 @@ class SQLQueryHandler:
                 total_cells,
                 passed_count,
                 failed_count,
+                error_count,
+                unknown_count,
                 CASE
                     WHEN total_cells > 0 THEN ROUND((passed_count::NUMERIC / total_cells::NUMERIC) * 100, 2)
                     ELSE 0
@@ -675,19 +714,41 @@ class SQLQueryHandler:
                 CASE
                     WHEN total_cells > 0 THEN ROUND((failed_count::NUMERIC / total_cells::NUMERIC) * 100, 2)
                     ELSE 0
-                END as fail_rate
+                END as fail_rate,
+                CASE
+                    WHEN total_cells > 0 THEN ROUND((error_count::NUMERIC / total_cells::NUMERIC) * 100, 2)
+                    ELSE 0
+                END as error_rate,
+                CASE
+                    WHEN total_cells > 0 THEN ROUND((unknown_count::NUMERIC / total_cells::NUMERIC) * 100, 2)
+                    ELSE 0
+                END as unknown_rate
             FROM pass_fail_counts
         ),
         overall_stats AS (
-            -- Calculate overall pass rate across all groups
+            -- Calculate overall rates across all groups
             SELECT
                 SUM(total_cells) as total_cells_overall,
                 SUM(passed_count) as total_passed_overall,
                 SUM(failed_count) as total_failed_overall,
+                SUM(error_count) as total_error_overall,
+                SUM(unknown_count) as total_unknown_overall,
                 CASE
                     WHEN SUM(total_cells) > 0 THEN ROUND((SUM(passed_count)::NUMERIC / SUM(total_cells)::NUMERIC) * 100, 2)
                     ELSE 0
-                END as overall_pass_rate
+                END as overall_pass_rate,
+                CASE
+                    WHEN SUM(total_cells) > 0 THEN ROUND((SUM(failed_count)::NUMERIC / SUM(total_cells)::NUMERIC) * 100, 2)
+                    ELSE 0
+                END as overall_fail_rate,
+                CASE
+                    WHEN SUM(total_cells) > 0 THEN ROUND((SUM(error_count)::NUMERIC / SUM(total_cells)::NUMERIC) * 100, 2)
+                    ELSE 0
+                END as overall_error_rate,
+                CASE
+                    WHEN SUM(total_cells) > 0 THEN ROUND((SUM(unknown_count)::NUMERIC / SUM(total_cells)::NUMERIC) * 100, 2)
+                    ELSE 0
+                END as overall_unknown_rate
             FROM pass_fail_counts
         )
         SELECT
@@ -698,12 +759,21 @@ class SQLQueryHandler:
             cr.total_cells,
             cr.passed_count,
             cr.failed_count,
+            cr.error_count,
+            cr.unknown_count,
             cr.pass_rate,
             cr.fail_rate,
+            cr.error_rate,
+            cr.unknown_rate,
             os.total_cells_overall,
             os.total_passed_overall,
             os.total_failed_overall,
-            os.overall_pass_rate
+            os.total_error_overall,
+            os.total_unknown_overall,
+            os.overall_pass_rate,
+            os.overall_fail_rate,
+            os.overall_error_rate,
+            os.overall_unknown_rate
         FROM column_rates cr
         CROSS JOIN overall_stats os
         ORDER BY cr.column_name, cr.metric_name;
@@ -746,8 +816,9 @@ class SQLQueryHandler:
             row_ids_condition = "AND c.row_id = ANY(%s)"
             params.append(row_ids)
 
-        # Convert choices list to SQL array format
-        choices_array = "ARRAY[" + ",".join([f"'{choice}'" for choice in choices]) + "]"
+        # Choices are template-authored text: bind them for the unnest() below,
+        # each as its text, as the query compared them before it bound them.
+        params.append([str(choice) for choice in choices])
 
         # Check if the function exists first
         check_function_sql = """
@@ -878,7 +949,7 @@ class SQLQueryHandler:
                     ELSE 0
                 END as choice_present
             FROM valid_json_cells
-            CROSS JOIN unnest({choices_array}::text[]) as choice
+            CROSS JOIN unnest(%s::text[]) as choice
             WHERE json_array IS NOT NULL
         ),
         column_choice_stats AS (

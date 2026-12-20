@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.google.com/classroom/reference/rest",
+    "sha256": "8c74552b28352dc5a728b8a45fadfdc0d8c06ecea5505028f06412d1cd9bfb28"
+  },
+  "tools": [
+    {
+      "name": "list_gc_courses",
+      "title": "List Google Classroom gc courses",
+      "description": "Retrieve a paginated list of gc courses from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gc courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gc_course",
+      "title": "Get Google Classroom gc course",
+      "description": "Fetch full details for one Google Classroom gc course by course_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Google Classroom gc course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gc_course",
+      "title": "Create Google Classroom gc course",
+      "description": "Create a new gc course record in Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Classroom course title"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Teacher email or me"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "name",
+          "owner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gc_course",
+      "title": "Delete Google Classroom gc course",
+      "description": "Permanently delete a gc course from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/courses/{course_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Google Classroom gc course identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gc_coursework",
+      "title": "List Google Classroom gc coursework",
+      "description": "Retrieve a paginated list of gc coursework from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/courseWork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gc coursework per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gc_coursework_item",
+      "title": "Get Google Classroom gc coursework item",
+      "description": "Fetch full details for one Google Classroom gc coursework item by cw_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/courseWork/{cw_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "cw_id": {
+            "type": "string",
+            "description": "Google Classroom gc coursework item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "cw_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gc_coursework_item",
+      "title": "Create Google Classroom gc coursework item",
+      "description": "Create a new gc coursework item record in Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/courses/{course_id}/courseWork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Assignment title"
+          },
+          "work_type": {
+            "type": "string",
+            "description": "ASSIGNMENT or SHORT_ANSWER_QUESTION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "title",
+          "work_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gc_coursework_item",
+      "title": "Update Google Classroom gc coursework item",
+      "description": "Update fields on an existing Google Classroom gc coursework item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/courses/{course_id}/courseWork/{cw_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "cw_id": {
+            "type": "string",
+            "description": "Google Classroom gc coursework item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Assignment title"
+          },
+          "work_type": {
+            "type": "string",
+            "description": "ASSIGNMENT or SHORT_ANSWER_QUESTION"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "cw_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gc_coursework_item",
+      "title": "Delete Google Classroom gc coursework item",
+      "description": "Permanently delete a gc coursework item from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/courses/{course_id}/courseWork/{cw_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "cw_id": {
+            "type": "string",
+            "description": "Google Classroom gc coursework item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "cw_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gc_topics",
+      "title": "List Google Classroom gc topics",
+      "description": "Retrieve a paginated list of gc topics from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gc topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gc_topic",
+      "title": "Get Google Classroom gc topic",
+      "description": "Fetch full details for one Google Classroom gc topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/courses/{course_id}/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Google Classroom gc topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gc_topic",
+      "title": "Create Google Classroom gc topic",
+      "description": "Create a new gc topic record in Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/courses/{course_id}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curriculum unit topic name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gc_topic",
+      "title": "Update Google Classroom gc topic",
+      "description": "Update fields on an existing Google Classroom gc topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/courses/{course_id}/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Google Classroom gc topic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Curriculum unit topic name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gc_topic",
+      "title": "Delete Google Classroom gc topic",
+      "description": "Permanently delete a gc topic from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/courses/{course_id}/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Classroom course ID"
+          },
+          "topic_id": {
+            "type": "string",
+            "description": "Google Classroom gc topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gc_invitations",
+      "title": "List Google Classroom gc invitations",
+      "description": "Retrieve a paginated list of gc invitations from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gc invitations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gc_invitation",
+      "title": "Get Google Classroom gc invitation",
+      "description": "Fetch full details for one Google Classroom gc invitation by invitation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invitations/{invitation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invitation_id": {
+            "type": "string",
+            "description": "Google Classroom gc invitation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "invitation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gc_invitation",
+      "title": "Create Google Classroom gc invitation",
+      "description": "Create a new gc invitation record in Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invitations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Target course ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Invitee email address"
+          },
+          "role": {
+            "type": "string",
+            "description": "STUDENT or TEACHER"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "user_id",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gc_invitation",
+      "title": "Delete Google Classroom gc invitation",
+      "description": "Permanently delete a gc invitation from Google Classroom.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/invitations/{invitation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invitation_id": {
+            "type": "string",
+            "description": "Google Classroom gc invitation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "invitation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "return_student_work",
+      "title": "Return graded Classroom submission",
+      "description": "Return a graded student coursework submission with teacher feedback.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/courses/{course_id}/courseWork/{cw_id}/studentSubmissions/{sub_id}:return"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Course ID"
+          },
+          "cw_id": {
+            "type": "string",
+            "description": "CourseWork ID"
+          },
+          "sub_id": {
+            "type": "string",
+            "description": "Submission ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "course_id",
+          "cw_id",
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_student_guardians",
+      "title": "List Google Classroom guardians",
+      "description": "Retrieve verified parent/guardian emails linked to a K-12 student.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/userProfiles/{student_id}/guardians"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "student_id": {
+            "type": "string",
+            "description": "Student email or profile ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://classroom.googleapis.com",
+        "required": [
+          "student_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

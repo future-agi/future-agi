@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from agentcc.models.routing_policy import AgentccRoutingPolicy
+from agentcc.services.routing_policy_merge import RoutingPolicyRejected, policy_fields
 
 
 class AgentccRoutingPolicySerializer(serializers.ModelSerializer):
@@ -30,4 +31,8 @@ class AgentccRoutingPolicySerializer(serializers.ModelSerializer):
     def validate_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("config must be a JSON object")
+        try:
+            policy_fields(value)
+        except RoutingPolicyRejected as e:
+            raise serializers.ValidationError(str(e)) from e
         return value

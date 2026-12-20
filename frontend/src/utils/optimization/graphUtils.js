@@ -1,3 +1,5 @@
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
+
 /**
  * Shared graph utilities for optimization results.
  *
@@ -52,7 +54,7 @@ export const getGraphTooltipComponent = (
         color: var(--text-primary);
         margin-bottom: 8px;
       ">
-        ${trialName}
+        ${escapeHtml(trialName)}
       </div>
       <div style="
         display: flex;
@@ -63,13 +65,13 @@ export const getGraphTooltipComponent = (
           width: 12px;
           height: 12px;
           border-radius: 50%;
-          background-color: ${color};
+          background-color: ${escapeHtml(color)};
           flex-shrink: 0;
         "></div>
         <div style="font-size: 12px; color: var(--text-muted);">
-          <span style="font-weight: 500;">${seriesName}:</span>
+          <span style="font-weight: 500;">${escapeHtml(seriesName)}:</span>
           <span style="font-weight: 600; color: var(--text-primary); margin-left: 4px;">
-            ${typeof value === "number" ? Math.round(value) : value}%
+            ${escapeHtml(typeof value === "number" ? Math.round(value) : value)}%
           </span>
         </div>
       </div>

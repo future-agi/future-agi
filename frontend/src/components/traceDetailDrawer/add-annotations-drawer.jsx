@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  Drawer,
   Button,
   Box,
   List,
@@ -8,9 +7,11 @@ import {
   Typography,
   IconButton,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "../iconify";
 import CreateEditLabel from "src/sections/develop-detail/Annotations/CreateEditLabel/CreateEditLabel";
+import { annotationLabelEventFields } from "src/sections/develop-detail/Annotations/CreateEditLabel/annotationLabelEventFields";
 import AnnotationFieldWrapper from "src/sections/develop-detail/Annotations/CreateEditLabel/AnnotationFieldWrapper";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDeleteAnnotationLabel } from "./useDeleteAnnotationLabel";
@@ -71,7 +72,7 @@ const AddAnnotationsDrawerChild = ({
             queryKey: ["project-annotations-labels-paginated", projectId],
           });
           trackEvent(Events.projectAnnotation[variables.type], {
-            [PropertyName.click]: variables,
+            [PropertyName.click]: annotationLabelEventFields(variables),
           });
           onAnnotationChanges?.();
         }}
@@ -89,7 +90,7 @@ const AddAnnotationsDrawerChild = ({
         </Typography>
         <Box>
           <IconButton onClick={onClose}>
-            <Iconify icon="mingcute:close-line" width={20} />
+            <Iconify icon="solar:close-linear" width={20} />
           </IconButton>
         </Box>
       </Box>
@@ -106,7 +107,7 @@ const AddAnnotationsDrawerChild = ({
             border: "1px solid",
             borderColor: "divider",
             padding: 2,
-            borderRadius: "10px",
+            borderRadius: "8px",
             flex: 1,
             overflowY: "hidden",
             display: "flex",
@@ -236,8 +237,9 @@ const AddAnnotationsDrawer = ({
   onAnnotationChanges,
 }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
       BackdropProps={{ invisible: true }}
@@ -254,7 +256,7 @@ const AddAnnotationsDrawer = ({
         projectId={projectId}
         onAnnotationChanges={onAnnotationChanges}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

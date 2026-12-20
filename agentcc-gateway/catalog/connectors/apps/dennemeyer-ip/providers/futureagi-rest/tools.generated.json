@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.dennemeyer.com/ip-software/",
+    "sha256": "3765a32e3f6a93c1a9225267f3e996b3988c2ec6448877ee6d2831d970e945a4"
+  },
+  "tools": [
+    {
+      "name": "list_ip_patents",
+      "title": "List Dennemeyer ip patents",
+      "description": "Retrieve a paginated list of ip patents from Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/patents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ip patents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ip_patent",
+      "title": "Get Dennemeyer ip patent",
+      "description": "Fetch full details for one Dennemeyer ip patent by matter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/patents/{matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "description": "Dennemeyer ip patent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ip_patents",
+      "title": "Search Dennemeyer ip patents",
+      "description": "Search and filter Dennemeyer ip patents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/patents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ip patents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ip_patent",
+      "title": "Create Dennemeyer ip patent",
+      "description": "Create a new ip patent record in Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/diams/v1/patents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Invention patent title"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Filing jurisdiction ISO code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "title",
+          "country_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ip_patent",
+      "title": "Update Dennemeyer ip patent",
+      "description": "Update fields on an existing Dennemeyer ip patent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/diams/v1/patents/{matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "description": "Dennemeyer ip patent identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Invention patent title"
+          },
+          "country_code": {
+            "type": "string",
+            "description": "Filing jurisdiction ISO code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ip_trademarks",
+      "title": "List Dennemeyer ip trademarks",
+      "description": "Retrieve a paginated list of ip trademarks from Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/trademarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ip trademarks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ip_trademark",
+      "title": "Get Dennemeyer ip trademark",
+      "description": "Fetch full details for one Dennemeyer ip trademark by tm_matter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/trademarks/{tm_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tm_matter_id": {
+            "type": "string",
+            "description": "Dennemeyer ip trademark identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "tm_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ip_trademarks",
+      "title": "Search Dennemeyer ip trademarks",
+      "description": "Search and filter Dennemeyer ip trademarks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/trademarks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ip trademarks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ip_trademark",
+      "title": "Create Dennemeyer ip trademark",
+      "description": "Create a new ip trademark record in Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/diams/v1/trademarks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mark_text": {
+            "type": "string",
+            "description": "Registered trademark text"
+          },
+          "nice_classes": {
+            "type": "array",
+            "description": "Nice classification numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "mark_text",
+          "nice_classes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ip_trademark",
+      "title": "Update Dennemeyer ip trademark",
+      "description": "Update fields on an existing Dennemeyer ip trademark.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/diams/v1/trademarks/{tm_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tm_matter_id": {
+            "type": "string",
+            "description": "Dennemeyer ip trademark identifier"
+          },
+          "mark_text": {
+            "type": "string",
+            "description": "Registered trademark text"
+          },
+          "nice_classes": {
+            "type": "array",
+            "description": "Nice classification numbers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "tm_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_annuity_renewals",
+      "title": "List Dennemeyer annuity renewals",
+      "description": "Retrieve a paginated list of annuity renewals from Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/renewals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum annuity renewals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_annuity_renewal",
+      "title": "Get Dennemeyer annuity renewal",
+      "description": "Fetch full details for one Dennemeyer annuity renewal by renewal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/renewals/{renewal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "renewal_id": {
+            "type": "string",
+            "description": "Dennemeyer annuity renewal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "renewal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_annuity_renewals",
+      "title": "Search Dennemeyer annuity renewals",
+      "description": "Search and filter Dennemeyer annuity renewals by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/renewals/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for annuity renewals"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_annuity_renewal",
+      "title": "Update Dennemeyer annuity renewal",
+      "description": "Update fields on an existing Dennemeyer annuity renewal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/diams/v1/renewals/{renewal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "renewal_id": {
+            "type": "string",
+            "description": "Dennemeyer annuity renewal identifier"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "PAY, ABANDON, or HOLD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "renewal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_docket_deadlines",
+      "title": "List Dennemeyer docket deadlines",
+      "description": "Retrieve a paginated list of docket deadlines from Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/deadlines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum docket deadlines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_docket_deadline",
+      "title": "Get Dennemeyer docket deadline",
+      "description": "Fetch full details for one Dennemeyer docket deadline by deadline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/deadlines/{deadline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deadline_id": {
+            "type": "string",
+            "description": "Dennemeyer docket deadline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "deadline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_docket_deadline",
+      "title": "Create Dennemeyer docket deadline",
+      "description": "Create a new docket deadline record in Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/diams/v1/deadlines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "description": "Linked IP matter UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD statutory office action date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "matter_id",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_docket_deadline",
+      "title": "Delete Dennemeyer docket deadline",
+      "description": "Permanently delete a docket deadline from Dennemeyer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/diams/v1/deadlines/{deadline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deadline_id": {
+            "type": "string",
+            "description": "Dennemeyer docket deadline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "deadline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "instruct_patent_renewal",
+      "title": "Instruct patent annuity payment",
+      "description": "Authorize official patent office maintenance fee payment for a due renewal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/diams/v1/renewals/{renewal_id}/instruct"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "renewal_id": {
+            "type": "string",
+            "description": "Renewal invoice UUID"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "PAY or ABANDON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "renewal_id",
+          "instruction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "forecast_ip_budget",
+      "title": "Forecast multi-year IP annuity cost",
+      "description": "Project 5-year official fees and agent charges across an IP portfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/diams/v1/analytics/budget-forecast"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "years": {
+            "type": "integer",
+            "description": "Forecast horizon years 1-5"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dennemeyer.com",
+        "required": [
+          "years"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

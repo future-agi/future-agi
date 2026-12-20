@@ -259,6 +259,16 @@ class TestTranscriptsView:
 
 
 class TestPhoneResolutionView:
+    @pytest.fixture(autouse=True)
+    def _no_stored_call(self):
+        """These resolved calls have no stored row, so no call token is minted."""
+        with patch(
+            "simulate.views.livekit_api.CallExecutionRepository.get_call_binding",
+            new_callable=AsyncMock,
+            return_value=None,
+        ):
+            yield
+
     @pytest.mark.unit
     @override_settings(INTERNAL_API_SECRET=INTERNAL_SECRET)
     def test_resolves_phone(self):

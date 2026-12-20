@@ -200,9 +200,7 @@ class TestOrgConfigActivate:
         old_active = _make_config(user.organization, version=1, is_active=True)
         new_version = _make_config(user.organization, version=2, is_active=False)
 
-        response = auth_client.post(
-            f"/agentcc/org-configs/{new_version.id}/activate/"
-        )
+        response = auth_client.post(f"/agentcc/org-configs/{new_version.id}/activate/")
 
         assert response.status_code == 200, response.json()
         old_active.refresh_from_db()
@@ -254,3 +252,103 @@ class TestOrgConfigActive:
     def test_active_unauthenticated(self, api_client):
         response = api_client.get("/agentcc/org-configs/active/")
         assert response.status_code in (401, 403)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestOrgConfigGuardrailChecks:
+    @pytest.mark.parametrize("include_legacy_top_level_provider", [False, True])
+    @patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    )
+    def test_save_and_activate_tool_permissions_mcp_security_and_lakera_pass_contract(
+        self,
+        mock_push,
+        auth_client,
+        user,
+        include_legacy_top_level_provider,
+    ):
+        from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
+        from agentcc.services.config_push import _build_payload
+
+        checks = {
+            "tool-permissions": {
+                "enabled": True,
+                "action": "block",
+                "confidence_threshold": 0.8,
+                "config": {
+                    "mode": "denylist",
+                    "tools": "file_*, db_write",
+                    "apply_to": "both",
+                },
+            },
+            "mcp-security": {
+                "enabled": True,
+                "action": "block",
+                "confidence_threshold": 0.8,
+                "config": {
+                    "allowed_servers": "trusted-mcp",
+                    "validate_inputs": "true",
+                    "validate_outputs": "true",
+                    "max_calls_per_request": 10,
+                },
+            },
+            "lakera-guard": {
+                "enabled": True,
+                "action": "warn",
+                "confidence_threshold": 0.75,
+                "config": {
+                    "api_key": "synthetic-lakera-test-key",
+                },
+            },
+        }
+        if include_legacy_top_level_provider:
+            checks["tool-permissions"]["provider"] = "tool_permission"
+            checks["mcp-security"]["provider"] = "mcp_security"
+            checks["lakera-guard"]["provider"] = "lakera"
+
+        response = auth_client.post(
+            "/agentcc/org-configs/",
+            {
+                "guardrails": {
+                    "pipeline_mode": "parallel",
+                    "fail_open": False,
+                    "checks": checks,
+                }
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+
+        saved = AgentccOrgConfig.no_workspace_objects.get(
+            organization=user.organization, is_active=True, deleted=False
+        )
+        for check_id in ("tool-permissions", "mcp-security", "lakera-guard"):
+            assert check_id in saved.guardrails["checks"]
+            assert "provider" not in saved.guardrails["checks"][check_id]
+
+        # Build the exact gateway push payload and confirm strict contract + Go provider keys.
+        with patch("agentcc.services.config_push._assemble_providers", return_value={}):
+            payload = _build_payload(str(user.organization.id), saved)
+        GatewayOrgConfig.model_validate(payload)
+
+        pushed_checks = payload["guardrails"]["checks"]
+        assert (
+            pushed_checks["tool-permissions"]["config"]["provider"] == "tool_permission"
+        )
+        assert pushed_checks["mcp-security"]["config"]["provider"] == "mcp_security"
+        assert pushed_checks["lakera-guard"]["config"]["provider"] == "lakera"
+        assert (
+            pushed_checks["lakera-guard"]["config"]["api_key"]
+            == "synthetic-lakera-test-key"
+        )
+
+        # Reload via /active/ and verify configured checks stay enabled.
+        active_resp = auth_client.get("/agentcc/org-configs/active/")
+        assert active_resp.status_code == 200
+        active_checks = active_resp.json()["result"]["guardrails"]["checks"]
+        assert active_checks["tool-permissions"]["enabled"] is True
+        assert active_checks["mcp-security"]["enabled"] is True
+        assert active_checks["lakera-guard"]["enabled"] is True
+        mock_push.assert_called_once()

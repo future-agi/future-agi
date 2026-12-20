@@ -1,19 +1,17 @@
 import { LoadingButton } from "@mui/lab";
-import {
-  Box,
-  Dialog,
-  DialogActions,
-  DialogTitle,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, DialogActions, DialogTitle, Typography } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
 
 const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm">
+    <ClosableDialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+    >
       <Box sx={{ padding: "16px", width: "480px" }}>
         <DialogTitle sx={{ padding: 0, margin: 0 }}>
           <Box
@@ -24,7 +22,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
             }}
           >
             <Typography
-              fontWeight={700}
+              fontWeight={600}
               color="text.primary"
               fontSize="16px"
               lineHeight={"24px"}
@@ -32,9 +30,6 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
             >
               Reasons for Unable to Process File
             </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="akar-icons:cross" color="text.primary" />
-            </IconButton>
           </Box>
 
           <Box
@@ -64,7 +59,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
                   key={index}
                   variant="body2"
                   color="text.secondary"
-                  fontSize={"14px"}
+                  fontSize={"12px"}
                   sx={{
                     margin: 0,
                     padding: 0,
@@ -82,6 +77,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
         <Box>
           <DialogActions sx={{ padding: 0, marginTop: "28px" }}>
             <LoadingButton
+              size="small"
               variant="contained"
               //   loading={isPending}
               color="primary"
@@ -89,8 +85,6 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
               sx={{
                 minWidth: "90px",
                 mx: "auto",
-                height: "30px",
-                borderRadius: "8px",
                 p: "6px 24px",
               }}
             >
@@ -106,7 +100,7 @@ const DevelopDataNotificationModal = ({ open, onClose, onClick, data }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

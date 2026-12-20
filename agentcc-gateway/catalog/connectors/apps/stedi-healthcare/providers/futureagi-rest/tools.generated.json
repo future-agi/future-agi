@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.stedi.com/docs/healthcare",
+    "sha256": "13edcce8d3e22d633fc8bc9c9ab721b738dcdb59844a01ae3387e623ddb2cabd"
+  },
+  "tools": [
+    {
+      "name": "list_eligibility_checks",
+      "title": "List Stedi Healthcare eligibility checks",
+      "description": "Retrieve a paginated list of eligibility checks from Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/eligibility/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eligibility checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eligibility_check",
+      "title": "Get Stedi Healthcare eligibility check",
+      "description": "Fetch full details for one Stedi Healthcare eligibility check by check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/eligibility/v3/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Stedi Healthcare eligibility check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eligibility_check",
+      "title": "Create Stedi Healthcare eligibility check",
+      "description": "Create a new eligibility check record in Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-04-01/change/medicalnetwork/eligibility/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trading_partner_id": {
+            "type": "string",
+            "description": "Stedi payer trading partner ID"
+          },
+          "subscriber_member_id": {
+            "type": "string",
+            "description": "Insurance member ID"
+          },
+          "service_type_codes": {
+            "type": "array",
+            "description": "X12 service type codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "trading_partner_id",
+          "subscriber_member_id",
+          "service_type_codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_professional_claims",
+      "title": "List Stedi Healthcare professional claims",
+      "description": "Retrieve a paginated list of professional claims from Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/professionalclaims/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum professional claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_professional_claim",
+      "title": "Get Stedi Healthcare professional claim",
+      "description": "Fetch full details for one Stedi Healthcare professional claim by claim_control_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/professionalclaims/v3/{claim_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_control_id": {
+            "type": "string",
+            "description": "Stedi Healthcare professional claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "claim_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_professional_claim",
+      "title": "Create Stedi Healthcare professional claim",
+      "description": "Create a new professional claim record in Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-04-01/change/medicalnetwork/professionalclaims/v3"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "billing_npi": {
+            "type": "string",
+            "description": "Billing provider NPI"
+          },
+          "claim_lines": {
+            "type": "array",
+            "description": "CPT service line array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "billing_npi",
+          "claim_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_professional_claim",
+      "title": "Update Stedi Healthcare professional claim",
+      "description": "Update fields on an existing Stedi Healthcare professional claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-04-01/change/medicalnetwork/professionalclaims/v3/{claim_control_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_control_id": {
+            "type": "string",
+            "description": "Stedi Healthcare professional claim identifier"
+          },
+          "billing_npi": {
+            "type": "string",
+            "description": "Billing provider NPI"
+          },
+          "claim_lines": {
+            "type": "array",
+            "description": "CPT service line array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "claim_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_era_remittances",
+      "title": "List Stedi Healthcare era remittances",
+      "description": "Retrieve a paginated list of era remittances from Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/reports/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum era remittances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_era_remittance",
+      "title": "Get Stedi Healthcare era remittance",
+      "description": "Fetch full details for one Stedi Healthcare era remittance by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/reports/v2/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Stedi Healthcare era remittance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_era_remittances",
+      "title": "Search Stedi Healthcare era remittances",
+      "description": "Search and filter Stedi Healthcare era remittances by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/change/medicalnetwork/reports/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for era remittances"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_payer_enrollments",
+      "title": "List Stedi Healthcare payer enrollments",
+      "description": "Retrieve a paginated list of payer enrollments from Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum payer enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_payer_enrollment",
+      "title": "Get Stedi Healthcare payer enrollment",
+      "description": "Fetch full details for one Stedi Healthcare payer enrollment by enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Stedi Healthcare payer enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_payer_enrollment",
+      "title": "Create Stedi Healthcare payer enrollment",
+      "description": "Create a new payer enrollment record in Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-04-01/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payer_id": {
+            "type": "string",
+            "description": "Target payer ID"
+          },
+          "transaction_types": {
+            "type": "array",
+            "description": "837P, 835, or 270 codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "payer_id",
+          "transaction_types"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_payer_enrollment",
+      "title": "Update Stedi Healthcare payer enrollment",
+      "description": "Update fields on an existing Stedi Healthcare payer enrollment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/2024-04-01/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Stedi Healthcare payer enrollment identifier"
+          },
+          "payer_id": {
+            "type": "string",
+            "description": "Target payer ID"
+          },
+          "transaction_types": {
+            "type": "array",
+            "description": "837P, 835, or 270 codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_payer_enrollment",
+      "title": "Delete Stedi Healthcare payer enrollment",
+      "description": "Permanently delete a payer enrollment from Stedi Healthcare.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/2024-04-01/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Stedi Healthcare payer enrollment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_claim_status_276",
+      "title": "Check X12 276/277 claim status",
+      "description": "Query real-time payer adjudication status for a submitted healthcare claim.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-04-01/change/medicalnetwork/claimstatus/v2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trading_partner_id": {
+            "type": "string",
+            "description": "Payer ID"
+          },
+          "claim_control_id": {
+            "type": "string",
+            "description": "Submitted claim control number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "trading_partner_id",
+          "claim_control_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_stedi_payer",
+      "title": "Search Stedi payer directory",
+      "description": "Search supported X12 clearinghouse payer IDs and enrollment requirements.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2024-04-01/payers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Payer name or EDI code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_institutional_837i",
+      "title": "Submit 837I institutional claim",
+      "description": "Transmit a facility institutional UB-04 claim to a health plan payer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2024-04-01/change/medicalnetwork/institutionalclaims/v1"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trading_partner_id": {
+            "type": "string",
+            "description": "Payer ID"
+          },
+          "bill_type_code": {
+            "type": "string",
+            "description": "3-digit UB-04 bill type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://healthcare.us.stedi.com",
+        "required": [
+          "trading_partner_id",
+          "bill_type_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# Staging only: a mock connector with an API key, served by the staging
+# connector-mock service. Never in the repository's catalog or its bundle:
+# scripts/connector-catalog/build-staging-mock.sh renders this into a staging
+# catalog directory at deploy time. Lifecycle status test: a gateway or Django
+# loads it only with the staging flag set. Not a vendor, never a real call.
+schema: "connector-manifest/v1#app"
+id: staging-mock-key
+version: 1.0.0
+name: Mock key app (staging)
+description: "Staging mock: no real vendor. Test key: e2e-mcp-upstream-bearer-not-a-secret"
+vendor:
+  name: Staging mock
+  domains: [staging.example.test]
+eeCategory: productivity
+group: other
+categories: [productivity]
+tags: [test]
+docsUrl: https://staging.example.test/_mock-connectors/mcp-key
+defaultProvider: key
+lifecycle: { status: test }
+sources:
+  - fact: vendor.domains
+    url: https://staging.example.test/_mock-connectors/mcp-key
+    fetchedAt: 2026-11-24

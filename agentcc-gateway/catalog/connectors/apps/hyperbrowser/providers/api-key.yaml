@@ -1,0 +1,40 @@
+# Hyperbrowser's hosted MCP server (streamable HTTP) with an API key in the
+# x-api-key header.
+schema: "connector-manifest/v1#provider"
+app: hyperbrowser
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.hyperbrowser.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-api-key
+      secret: true
+      label: Hyperbrowser API key
+      help: "A Hyperbrowser API key from the Hyperbrowser dashboard, sent in the x-api-key header."
+      helpUrl: https://hyperbrowser.ai/docs/integrations/model-context-protocol
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://hyperbrowser.ai/docs/integrations/model-context-protocol.md
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://hyperbrowser.ai/docs/integrations/model-context-protocol.md
+    fetchedAt: 2026-11-20
+  - fact: auth.credentialParts
+    url: https://hyperbrowser.ai/docs/integrations/model-context-protocol.md
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

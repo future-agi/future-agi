@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.workato.com",
+    "sha256": "60ee83a860f1f96fe981c5a7458f1260b5b87d44917060717d4635e3950d425b"
+  },
+  "tools": [
+    {
+      "name": "list_workato_recipes",
+      "title": "List Workato workato recipes",
+      "description": "Retrieve a paginated list of workato recipes from Workato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workato recipes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workato_recipe",
+      "title": "Get Workato workato recipe",
+      "description": "Fetch full details for one Workato workato recipe by workato_recipe_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recipes/{workato_recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workato_recipe_id": {
+            "type": "string",
+            "description": "Workato workato recipe identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "workato_recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_workato_recipe",
+      "title": "Create Workato workato recipe",
+      "description": "Create a new workato recipe record in Workato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/recipes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recipe name"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Recipe JSON definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "name",
+          "folder_id",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_workato_recipe",
+      "title": "Update Workato workato recipe",
+      "description": "Update fields on an existing Workato workato recipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/recipes/{workato_recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workato_recipe_id": {
+            "type": "string",
+            "description": "Workato workato recipe identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recipe name"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Recipe JSON definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "workato_recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_workato_recipe",
+      "title": "Delete Workato workato recipe",
+      "description": "Permanently delete a workato recipe from Workato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/recipes/{workato_recipe_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workato_recipe_id": {
+            "type": "string",
+            "description": "Workato workato recipe identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "workato_recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_workato_connections",
+      "title": "List Workato workato connections",
+      "description": "Retrieve a paginated list of workato connections from Workato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workato connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workato_connection",
+      "title": "Get Workato workato connection",
+      "description": "Fetch full details for one Workato workato connection by workato_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connections/{workato_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workato_connection_id": {
+            "type": "string",
+            "description": "Workato workato connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "workato_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_workato_connection",
+      "title": "Create Workato workato connection",
+      "description": "Create a new workato connection record in Workato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connection name"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Adapter provider slug"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "name",
+          "provider",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_workato_connection",
+      "title": "Update Workato workato connection",
+      "description": "Update fields on an existing Workato workato connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/connections/{workato_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workato_connection_id": {
+            "type": "string",
+            "description": "Workato workato connection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connection name"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Adapter provider slug"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "workato_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lookup_entries",
+      "title": "List Workato lookup entries",
+      "description": "Retrieve a paginated list of lookup entries from Workato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/lookup_tables/{table_id}/rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Lookup table ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lookup entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lookup_entry",
+      "title": "Get Workato lookup entry",
+      "description": "Fetch full details for one Workato lookup entry by lookup_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/lookup_tables/{table_id}/rows/{lookup_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Lookup table ID"
+          },
+          "lookup_entry_id": {
+            "type": "string",
+            "description": "Workato lookup entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "table_id",
+          "lookup_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lookup_entry",
+      "title": "Create Workato lookup entry",
+      "description": "Create a new lookup entry record in Workato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/lookup_tables/{table_id}/rows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Lookup table ID"
+          },
+          "values": {
+            "type": "object",
+            "description": "Lookup column values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "table_id",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lookup_entry",
+      "title": "Update Workato lookup entry",
+      "description": "Update fields on an existing Workato lookup entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/lookup_tables/{table_id}/rows/{lookup_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Lookup table ID"
+          },
+          "lookup_entry_id": {
+            "type": "string",
+            "description": "Workato lookup entry identifier"
+          },
+          "values": {
+            "type": "object",
+            "description": "Lookup column values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "table_id",
+          "lookup_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lookup_entry",
+      "title": "Delete Workato lookup entry",
+      "description": "Permanently delete a lookup entry from Workato.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/lookup_tables/{table_id}/rows/{lookup_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Lookup table ID"
+          },
+          "lookup_entry_id": {
+            "type": "string",
+            "description": "Workato lookup entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "table_id",
+          "lookup_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_recipe_jobs",
+      "title": "List Workato recipe jobs",
+      "description": "Retrieve a paginated list of recipe jobs from Workato.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recipes/{recipe_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "integer",
+            "description": "Recipe ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum recipe jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_recipe_job",
+      "title": "Get Workato recipe job",
+      "description": "Fetch full details for one Workato recipe job by recipe_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recipes/{recipe_id}/jobs/{recipe_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "integer",
+            "description": "Recipe ID"
+          },
+          "recipe_job_id": {
+            "type": "string",
+            "description": "Workato recipe job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "recipe_id",
+          "recipe_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_recipe_jobs",
+      "title": "Search Workato recipe jobs",
+      "description": "Search and filter Workato recipe jobs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recipes/{recipe_id}/jobs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "integer",
+            "description": "Recipe ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for recipe jobs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "recipe_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_workato_recipe",
+      "title": "Start Workato recipe",
+      "description": "Activate an automated Workato integration recipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/recipes/{recipe_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "integer",
+            "description": "Recipe ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_workato_recipe",
+      "title": "Stop Workato recipe",
+      "description": "Gracefully stop a running Workato integration recipe.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/recipes/{recipe_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipe_id": {
+            "type": "integer",
+            "description": "Recipe ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.workato.com",
+        "required": [
+          "recipe_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

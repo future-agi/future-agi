@@ -23,7 +23,6 @@ from agentic_eval.core.utils.functions import (
     eval_instruction_process_data_format,
     get_qualitative_eval_parameter_prompt_v2,
 )
-from agentic_eval.core.utils.model_config import ModelConfigs
 from model_hub.models.ai_model import AIModel, CriteriaCache
 from model_hub.models.conversations import Conversation, Node
 from model_hub.models.metric import Metric, add_unique_tags
@@ -41,7 +40,9 @@ EVAL_PROCESS_WORKER_COUNT = 10
 # from ee.agenthub.prompt_template_agent.eval_prompt_template import EvalPromptTemplateLLM
 
 
-def create_criteria_text_prompt(text_prompt, llm=None):
+def create_criteria_text_prompt(
+    text_prompt, llm=None, *, organization=None, workspace=None
+):
     # Check if the criteria_breakdown is already cached
     try:
         cached_criteria = CriteriaCache.objects.filter(text_prompt=text_prompt).first()
@@ -49,13 +50,19 @@ def create_criteria_text_prompt(text_prompt, llm=None):
     except Exception as e:
         logger.error(f"{e} *****e*****")
 
-    _cfg = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
-    llm = LLM(
-        model_name=_cfg.model_name,
-        temperature=_cfg.temperature,
-        max_tokens=_cfg.max_tokens,
-        provider=_cfg.provider,
-    )
+    # A caller that already holds its run's client (the Prompt Template
+    # optimizer) passes it as ``llm``, and the call runs on that client's
+    # route. Without one, the criteria helper's own platform model, as before.
+    if llm is None:
+        from agentic_eval.core.llm.platform_model import PlatformFeature
+        from model_hub.services.model_route import platform_llm
+
+        llm = platform_llm(
+            PlatformFeature.CRITERIA_HELPER,
+            organization=organization,
+            workspace=workspace,
+            llm_class=LLM,
+        )
     try:
         output_eval_prompt = get_qualitative_eval_parameter_prompt_v2(llm, text_prompt)
         output_eval_prompt = json.loads(output_eval_prompt)
@@ -75,7 +82,14 @@ def create_criteria_text_prompt(text_prompt, llm=None):
 
 
 def create_criteria(metric):
-    criteria_breakdown = create_criteria_text_prompt(metric.text_prompt)
+    # One key: the criteria helper's LLM runs for the metric's organization
+    # and workspace (Metric.model is an AIModel, which carries both).
+    ai_model = metric.model
+    criteria_breakdown = create_criteria_text_prompt(
+        metric.text_prompt,
+        organization=ai_model.organization if ai_model is not None else None,
+        workspace=ai_model.workspace if ai_model is not None else None,
+    )
 
     metric.criteria_breakdown = criteria_breakdown
     metric.save()
@@ -106,17 +120,32 @@ def gather_data_for_eval():
         if len(metric.criteria_breakdown) == 0:
             create_criteria(metric)
         datasets = metric.datasets
-        if datasets and len(datasets) == 0:
+        if not datasets or not isinstance(datasets, list):
             continue
 
+        # Every value reaches ClickHouse as a bound parameter; the SQL text
+        # only carries placeholders whose names are derived from list indexes.
+        query_params = {
+            "model_id": str(metric.model.id),
+            "org_id": str(metric.model.organization_id),
+            "status_key": f"metric_{metric.id}_status",
+        }
         dataset_filter_query = []
-        for dataset in datasets:
-            dataset_filter_query.append(
-                f"""
-                ( Environment = {AIModel.EnvTypes.get_env_num_types(dataset["environment"])}
-                AND ModelVersion = '{dataset["model_version"]}' )
-            """
+        for index, dataset in enumerate(datasets):
+            if not isinstance(dataset, dict):
+                continue
+            env_key = f"env_{index}"
+            version_key = f"version_{index}"
+            query_params[env_key] = AIModel.EnvTypes.get_env_num_types(
+                dataset.get("environment")
             )
+            query_params[version_key] = str(dataset.get("model_version"))
+            dataset_filter_query.append(
+                f"( Environment = %({env_key})s AND ModelVersion = %({version_key})s )"
+            )
+
+        if not dataset_filter_query:
+            continue
 
         dataset_filter_query = " OR ".join(dataset_filter_query)
 
@@ -126,13 +155,14 @@ def gather_data_for_eval():
             filter_query = f"""
                 SELECT DISTINCT arrayElement(Features.Value, indexOf(Features.Key, 'node_id')) AS FeatureValue, original_uuid
                 FROM events
-                WHERE AIModel = '{metric.model.id}'
+                WHERE AIModel = %(model_id)s
+                AND OrgID = %(org_id)s
                 {dataset_filter_query}
                 AND (
-                    NOT has(EvalResults.Key, 'metric_{metric.id}_status')
+                    NOT has(EvalResults.Key, %(status_key)s)
                     OR (
-                        has(EvalResults.Key, 'metric_{metric.id}_status')
-                        AND arrayElement(EvalResults.Value, indexOf(EvalResults.Key, 'metric_{metric.id}_status')) = 'not_processed'
+                        has(EvalResults.Key, %(status_key)s)
+                        AND arrayElement(EvalResults.Value, indexOf(EvalResults.Key, %(status_key)s)) = 'not_processed'
                     )
                 )
                 AND has(Features.Key, 'node_id')
@@ -142,7 +172,7 @@ def gather_data_for_eval():
 
             """
 
-            clickhouse_data = client.execute(filter_query)
+            clickhouse_data = client.execute_read(filter_query, query_params)
 
             node_ids = [d[0] for d in clickhouse_data]
             uuids = [d[1] for d in clickhouse_data]

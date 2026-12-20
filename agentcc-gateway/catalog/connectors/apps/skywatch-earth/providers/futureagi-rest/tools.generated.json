@@ -1,0 +1,612 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.skywatch.com/",
+    "sha256": "3ffa6f9389b50ae20cbedceada07f850eea334c66886a4ddcb5b9470e7195239"
+  },
+  "tools": [
+    {
+      "name": "list_ec_pipelines",
+      "title": "List SkyWatch EarthCache ec pipelines",
+      "description": "Retrieve a paginated list of ec pipelines from SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_pipeline",
+      "title": "Get SkyWatch EarthCache ec pipeline",
+      "description": "Fetch full details for one SkyWatch EarthCache ec pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache ec pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_pipeline",
+      "title": "Create SkyWatch EarthCache ec pipeline",
+      "description": "Create a new ec pipeline record in SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/earthcache/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recurring AOI monitoring pipeline"
+          },
+          "aoi": {
+            "type": "object",
+            "description": "GeoJSON Polygon AOI"
+          },
+          "resolution_low": {
+            "type": "number",
+            "description": "Min GSD resolution meters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "name",
+          "aoi",
+          "resolution_low"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ec_pipeline",
+      "title": "Update SkyWatch EarthCache ec pipeline",
+      "description": "Update fields on an existing SkyWatch EarthCache ec pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/earthcache/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache ec pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recurring AOI monitoring pipeline"
+          },
+          "aoi": {
+            "type": "object",
+            "description": "GeoJSON Polygon AOI"
+          },
+          "resolution_low": {
+            "type": "number",
+            "description": "Min GSD resolution meters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_pipeline",
+      "title": "Delete SkyWatch EarthCache ec pipeline",
+      "description": "Permanently delete a ec pipeline from SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/earthcache/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache ec pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_archive_searches",
+      "title": "List SkyWatch EarthCache archive searches",
+      "description": "Retrieve a paginated list of archive searches from SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/archive/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum archive searches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_archive_search",
+      "title": "Get SkyWatch EarthCache archive search",
+      "description": "Fetch full details for one SkyWatch EarthCache archive search by search_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/archive/search/{search_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache archive search identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "search_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_archive_search",
+      "title": "Create SkyWatch EarthCache archive search",
+      "description": "Create a new archive search record in SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/earthcache/archive/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "object",
+            "description": "GeoJSON search polygon"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "location",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_outputs",
+      "title": "List SkyWatch EarthCache pipeline outputs",
+      "description": "Retrieve a paginated list of pipeline outputs from SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/pipelines/{pipeline_id}/interval_results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "EarthCache pipeline UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline outputs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_output",
+      "title": "Get SkyWatch EarthCache pipeline output",
+      "description": "Fetch full details for one SkyWatch EarthCache pipeline output by result_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/pipelines/{pipeline_id}/interval_results/{result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "EarthCache pipeline UUID"
+          },
+          "result_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache pipeline output identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "pipeline_id",
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ec_tags",
+      "title": "List SkyWatch EarthCache ec tags",
+      "description": "Retrieve a paginated list of ec tags from SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ec tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ec_tag",
+      "title": "Get SkyWatch EarthCache ec tag",
+      "description": "Fetch full details for one SkyWatch EarthCache ec tag by tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache ec tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ec_tag",
+      "title": "Create SkyWatch EarthCache ec tag",
+      "description": "Create a new ec tag record in SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/earthcache/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "AOI tag name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ec_tag",
+      "title": "Delete SkyWatch EarthCache ec tag",
+      "description": "Permanently delete a ec tag from SkyWatch EarthCache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/earthcache/tags/{tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag_id": {
+            "type": "string",
+            "description": "SkyWatch EarthCache ec tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_pipeline_cost",
+      "title": "Estimate EarthCache pipeline cost",
+      "description": "Compute projected credit spend for recurring high-res imagery collection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/earthcache/pipelines/price"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoi": {
+            "type": "object",
+            "description": "GeoJSON AOI"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "high, medium, or low"
+          },
+          "interval": {
+            "type": "string",
+            "description": "7d or 14d revisit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "aoi",
+          "resolution",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ec_balance",
+      "title": "Check SkyWatch account balance",
+      "description": "Inspect available USD imagery credits and active pipeline count.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/earthcache/account/balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_ec_pipeline",
+      "title": "Pause SkyWatch imagery pipeline",
+      "description": "Temporarily suspend recurring satellite data deliveries for an AOI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/earthcache/pipelines/{pipeline_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skywatch.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

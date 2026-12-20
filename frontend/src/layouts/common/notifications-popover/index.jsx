@@ -18,8 +18,6 @@ import Typography from "@mui/material/Typography";
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
 
-// import { _notifications } from "src/_mock";
-
 import Label from "src/components/label";
 import Iconify from "src/components/iconify";
 import Scrollbar from "src/components/scrollbar";
@@ -88,14 +86,14 @@ export default function NotificationsPopover() {
       {!!totalUnRead && (
         <Tooltip title="Mark all as read">
           <IconButton color="primary" onClick={handleMarkAllAsRead}>
-            <Iconify icon="eva:done-all-fill" />
+            <Iconify icon="solar:check-read-linear" />
           </IconButton>
         </Tooltip>
       )}
 
       {!smUp && (
         <IconButton onClick={drawer.onFalse}>
-          <Iconify icon="mingcute:close-line" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       )}
     </Stack>
@@ -168,7 +166,7 @@ export default function NotificationsPopover() {
           backdrop: { invisible: true },
         }}
         PaperProps={{
-          sx: { width: 1, maxWidth: 420 },
+          sx: { width: 1, maxWidth: 480 },
         }}
       >
         {renderHead}

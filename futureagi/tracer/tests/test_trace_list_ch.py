@@ -8,8 +8,15 @@ not e2e API tests — the CH infrastructure is already tested elsewhere.
 import uuid
 
 import pytest
+from django.test import override_settings
 
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+    ObserveTraceListQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
 
 
 @pytest.fixture
@@ -18,14 +25,16 @@ def project_id():
 
 
 class TestSearch:
-    def test_search_adds_ilike_filter(self, project_id):
+    def test_search_uses_bounded_latest_state_filter(self, project_id):
         builder = TraceListQueryBuilder(
             project_id=project_id,
             search="hello world",
         )
-        query, params = builder.build()
-        assert "ILIKE %(search)s" in query
-        assert params["search"] == "%hello world%"
+        query, params = builder.build_filter_match_query(["trace-a"])
+        assert builder.supports_bounded_filter_scan() is True
+        assert "latest_column_value_0" in query
+        assert "positionUTF8(lowerUTF8" in query
+        assert params["latest_filter_param_0"] == "hello world"
 
     def test_search_none_omits_filter(self, project_id):
         builder = TraceListQueryBuilder(project_id=project_id)
@@ -38,15 +47,13 @@ class TestSearch:
         query, params = builder.build()
         assert "ILIKE" not in query
 
-    def test_search_included_in_count_query(self, project_id):
+    def test_search_count_does_not_use_legacy_scan(self, project_id):
         builder = TraceListQueryBuilder(
             project_id=project_id,
             search="test",
         )
-        # Must call build() first to set start_date/end_date
-        builder.build()
-        count_query, count_params = builder.build_count_query()
-        assert "ILIKE %(search)s" in count_query
+        with pytest.raises(ValueError, match="bounded_search_required"):
+            builder.build_count_query()
 
 
 class TestConfigurableColumns:
@@ -126,20 +133,20 @@ class TestSpanCount:
 
 
 class TestSearchAndColumns:
-    def test_search_with_columns_both_applied(self, project_id):
+    def test_search_with_columns_still_uses_bounded_filter(self, project_id):
         builder = TraceListQueryBuilder(
             project_id=project_id,
             search="error",
             columns=["status", "latency_ms"],
         )
-        query, params = builder.build()
-        # Search applied
-        assert "ILIKE %(search)s" in query
-        assert params["search"] == "%error%"
-        # Columns limited
+        query, params = builder.build_filter_match_query(["trace-a"])
+        assert "positionUTF8(lowerUTF8" in query
+        assert params["latest_filter_param_0"] == "error"
+        # Column selection remains presentation metadata; the finite candidate
+        # classifier may safely return a superset of light fields.
+        assert builder.columns == ["status", "latency_ms"]
         assert "status" in query
         assert "latency_ms" in query
-        assert "provider" not in query
 
 
 class TestExistingBehaviorPreserved:
@@ -148,7 +155,28 @@ class TestExistingBehaviorPreserved:
     def test_default_sort_is_start_time_desc(self, project_id):
         builder = TraceListQueryBuilder(project_id=project_id)
         query, _ = builder.build()
-        assert "ORDER BY start_time DESC" in query
+        assert "ORDER BY start_time DESC, trace_id DESC" in query
+        assert "project_id DESC" not in query
+
+    def test_multi_project_default_sort(self, project_id):
+        builder = TraceListQueryBuilder(project_ids=[project_id, str(uuid.uuid4())])
+        query, _ = builder.build()
+        assert "ORDER BY start_time DESC, trace_id DESC, project_id DESC" in query
+
+    def test_custom_sort_remains_unsupported(self, project_id):
+        builder = TraceListQueryBuilder(
+            project_id=project_id,
+            sort_params=[{"column_id": "latency", "direction": "desc"}],
+        )
+        with pytest.raises(ValueError, match="unsupported_filter_modifiers"):
+            builder.build()
+
+    @pytest.mark.parametrize(
+        "builder_cls", [TraceListQueryBuilderV2, ObserveTraceListQueryBuilderV2]
+    )
+    def test_v2_default_sort(self, project_id, builder_cls):
+        query, _ = builder_cls(project_id=project_id).build()
+        assert "ORDER BY start_time DESC, trace_id DESC" in query
 
     def test_pagination_params(self, project_id):
         builder = TraceListQueryBuilder(
@@ -219,7 +247,7 @@ class TestEvalAveragingAcrossSpans:
     ]
 
     def _row(self, **kw):
-        base = {c: None for c in self._COLS}
+        base = dict.fromkeys(self._COLS)
         base.update(
             trace_id="t1",
             eval_config_id="c1",
@@ -281,29 +309,83 @@ class TestPerfQueryShapes:
         assert "LIMIT 1 BY trace_id" not in query
         assert "LIMIT %(limit)s" in query
 
-    def test_eval_query_dedups_page_slice_without_table_final(self, project_id):
+    @pytest.mark.parametrize(
+        ("eval_table", "version_column", "live_projection", "live_predicate"),
+        [
+            (
+                "tracer_eval_logger",
+                "_peerdb_version",
+                "_peerdb_is_deleted AS latest_state_0",
+                "latest_state_0 = 0 AND (latest_state_1 = 0 OR latest_state_1 IS NULL)",
+            ),
+            (
+                "tracer_eval_logger_v2",
+                "_version",
+                "is_deleted AS latest_state_0",
+                "latest_state_0 = 0",
+            ),
+        ],
+    )
+    def test_eval_query_dedups_page_slice_without_table_final(
+        self,
+        project_id,
+        eval_table,
+        version_column,
+        live_projection,
+        live_predicate,
+    ):
         """Phase-2 must not run table-level FINAL (it merged the WHOLE eval
         table for a ~50-trace page). Dedup happens on the page-scoped slice via
-        `ORDER BY _peerdb_version DESC LIMIT 1 BY id` — verified identical
-        output to FINAL on live data and on multi-version fixtures."""
-        builder = TraceListQueryBuilder(project_id=project_id, eval_config_ids=["ec1"])
-        builder.build()  # binds start_date so the created_at prune is emitted
-        query, params = builder.build_eval_query(["t1"])
-        assert "tracer_eval_logger FINAL" not in query
-        assert "ORDER BY _peerdb_version DESC" in query
-        assert "LIMIT 1 BY id" in query
-        # The partition-pruning lower bound must survive inside the subquery.
-        assert "created_at >= %(start_date)s - INTERVAL 1 DAY" in query
-        assert "start_date" in params
+        each table's physical version column, then applies its tombstone guard
+        outside `LIMIT 1 BY id` so a deleted latest row cannot resurrect an
+        older live version."""
+        with override_settings(CH25_EVAL_LOGGER_TABLE=eval_table):
+            builder = TraceListQueryBuilder(
+                project_id=project_id,
+                eval_config_ids=["ec1"],
+            )
+            builder.build()
+            query, params = builder.build_eval_query(["t1"])
 
-    def test_membership_filter_subqueries_are_time_bounded(self, project_id):
+        assert f"{eval_table} FINAL" not in query
+        assert f"FROM {eval_table}" in query
+        assert f"ORDER BY {version_column} DESC" in query
+        assert live_projection in query
+        assert "LIMIT 1 BY id" in query
+        assert f"WHERE {live_predicate}" in query
+        assert query.index("LIMIT 1 BY id") < query.index(f"WHERE {live_predicate}")
+        # Eval rows may arrive days or months after their trace. Page trace ids
+        # plus config ids are the exact identity scope; applying the trace
+        # window to eval.created_at silently drops legitimate late results.
+        assert "created_at >= %(start_date)s - INTERVAL 1 DAY" not in query
+        assert "start_date" not in params
+
+    @pytest.mark.parametrize("fractional", [False, True], ids=["whole", "subsecond"])
+    def test_membership_filter_subqueries_are_time_bounded(
+        self, project_id, fractional
+    ):
         """Trace-membership wraps (`trace_id IN (SELECT … FROM spans …)`) for
         system-metric/attr filters must carry the window's created_at lower
         bound — without it every filtered request scanned the project's entire
-        span history."""
+        span history. A whole-second bound keeps its historical text; a
+        sub-second bound renders exactly via epoch microseconds."""
+        from datetime import UTC, datetime, timedelta
+
+        start = datetime(2026, 10, 20, 12, tzinfo=UTC)
+        if fractional:
+            start += timedelta(microseconds=500_001)
+        end = start + timedelta(hours=1)
         builder = TraceListQueryBuilder(
             project_id=project_id,
             filters=[
+                {
+                    "column_id": "created_at",
+                    "filter_config": {
+                        "filter_type": "datetime",
+                        "filter_op": "between",
+                        "filter_value": [start.isoformat(), end.isoformat()],
+                    },
+                },
                 {
                     "column_id": "model",
                     "filter_config": {
@@ -312,12 +394,25 @@ class TestPerfQueryShapes:
                         "filter_op": "equals",
                         "filter_value": "gpt-4o",
                     },
-                }
+                },
             ],
         )
-        query, _ = builder.build()
+        query, params = builder.build()
         sub = query.split("trace_id IN (")[1]
-        assert "created_at >= %(start_date)s - INTERVAL 1 DAY" in sub
+        historical = "created_at >= %(start_date)s - INTERVAL 1 DAY"
+        exact = (
+            "created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')"
+            " - INTERVAL 1 DAY"
+        )
+        if fractional:
+            assert exact in sub and historical not in sub
+            epoch = datetime(1970, 1, 1, tzinfo=UTC)
+            assert params["start_date_exact_us"] == (start - epoch) // timedelta(
+                microseconds=1
+            )
+        else:
+            assert historical in sub and exact not in sub
+            assert "start_date_exact_us" not in params
 
     def test_span_date_scope_defaults_off_for_other_builders(self, project_id):
         """The membership time bound is opt-in: a compiler constructed without
@@ -342,3 +437,180 @@ class TestPerfQueryShapes:
             ]
         )
         assert "created_at >= %(start_date)s" not in where
+
+
+class TestUsageSortedSingleQuery:
+    """Usage-sorted trace reads compute page rows and exact total in one scan."""
+
+    def test_include_total_adds_window_count_while_default_is_unchanged(
+        self, project_id
+    ):
+        builder = ObserveTraceListQueryBuilderV2(
+            project_id=project_id,
+            page_number=0,
+            page_size=10,
+        )
+        sort = [{"column_id": "cost", "direction": "asc"}]
+
+        plain_sql, _ = builder.build_usage_sorted_query(sort)
+        assert "count() OVER () AS _total_rows" not in plain_sql
+
+        with_total_sql, _ = builder.build_usage_sorted_query(sort, include_total=True)
+        assert "SELECT *, count() OVER () AS _total_rows FROM (" in with_total_sql
+
+        count_sql, _ = builder.build_usage_sorted_query(sort, count_only=True)
+        assert count_sql.startswith("SELECT count() AS total FROM (")
+
+    def test_view_uses_single_query_for_nonempty_and_empty_page0_and_falls_back_past_end(
+        self, project_id
+    ):
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from tracer.services.clickhouse.query_service import QueryResult
+        from tracer.views.trace import TraceView
+
+        def run_case(
+            *,
+            page_number: int,
+            page_rows: list[dict],
+            content_rows: list[dict] | None = None,
+            fallback_total: int = 0,
+        ):
+            view = TraceView.__new__(TraceView)
+            view._gm = SimpleNamespace(
+                success_response=lambda payload: ("ok", payload),
+                custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+            )
+            org = SimpleNamespace(id="org-a")
+            request = SimpleNamespace(
+                organization=org,
+                user=SimpleNamespace(organization=org),
+                query_params={},
+            )
+            calls = []
+
+            def fake_execute(sql, params, **kwargs):
+                calls.append(sql)
+                if sql.startswith("SELECT count() AS total FROM ("):
+                    return QueryResult(
+                        [{"total": fallback_total}], 1, "clickhouse", 1.0
+                    )
+                if "count() OVER () AS _total_rows" in sql:
+                    return QueryResult(
+                        [dict(r) for r in page_rows], len(page_rows), "clickhouse", 1.0
+                    )
+                if content_rows is not None and "attrs_string" in sql:
+                    return QueryResult(
+                        [dict(r) for r in content_rows],
+                        len(content_rows),
+                        "clickhouse",
+                        1.0,
+                    )
+                return QueryResult([], 0, "clickhouse", 1.0)
+
+            analytics = mock.MagicMock()
+            analytics.execute_ch_query.side_effect = fake_execute
+            with (
+                mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+                mock.patch(
+                    "tracer.views.trace.get_annotation_labels_for_project",
+                    return_value=[],
+                ),
+                mock.patch(
+                    "tracer.views.trace._build_annotation_map_from_scores",
+                    return_value={},
+                ),
+                mock.patch(
+                    "tracer.services.simulation_recordings.spans_may_link_a_call",
+                    return_value=False,
+                ),
+            ):
+                eval_config.objects.filter.return_value.select_related.return_value = []
+                resp = view._list_traces_of_session_clickhouse(
+                    request,
+                    project_id=project_id,
+                    validated_data={
+                        "filters": [],
+                        "sort_params": [{"column_id": "cost", "direction": "asc"}],
+                        "page_number": page_number,
+                        "page_size": 10,
+                    },
+                    analytics=analytics,
+                    org_project_ids=None,
+                    org=org,
+                )
+            return resp, calls
+
+        # Case 1: empty page 0 -> single ClickHouse query, total_rows == 0.
+        resp0, calls0 = run_case(page_number=0, page_rows=[])
+        assert resp0[0] == "ok"
+        assert resp0[1]["metadata"]["total_rows"] == 0
+        assert len(calls0) == 1
+        assert "count() OVER () AS _total_rows" in calls0[0]
+
+        # Case 2: empty page past end (page_number > 0) -> falls back to count_only=True.
+        resp_past, calls_past = run_case(page_number=2, page_rows=[], fallback_total=13)
+        assert resp_past[0] == "ok"
+        assert resp_past[1]["metadata"]["total_rows"] == 13
+        assert len(calls_past) == 2
+        assert calls_past[1].startswith("SELECT count() AS total FROM (")
+
+        # Case 3: non-empty page -> reads _total_rows from Phase 1 without a
+        # second count_only scan and strips _total_rows before serialization.
+        start_time = datetime(2026, 12, 11, 10, 15, 0, tzinfo=UTC)
+        start_hour = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
+        root_identity = {
+            "project_id": project_id,
+            "trace_id": "trace-cost-1",
+            "root_span_id": "span-root-1",
+            "start_time": start_time,
+            "_root_observation_type": "AGENT",
+            "_root_service_name": "svc",
+            "_root_start_hour": start_hour,
+            "_root_version": 1,
+        }
+        page_row = {
+            **root_identity,
+            "observation_type": "AGENT",
+            "trace_name": "cost-trace",
+            "span_name": "cost-trace",
+            "status": "OK",
+            "end_time": start_time,
+            "latency_ms": 120.0,
+            "model": "gpt-4o",
+            "provider": "openai",
+            "trace_session_id": "",
+            "cost": 0.042,
+            "total_tokens": 100,
+            "prompt_tokens": 60,
+            "completion_tokens": 40,
+            "_total_rows": 13,
+        }
+        content_row = {
+            **root_identity,
+            "input": "hi",
+            "output": "hello",
+            "attrs_string": {},
+            "attrs_number": {},
+            "attrs_bool": {},
+            "attributes_extra": "{}",
+            "trace_tags": [],
+            "has_resource_mark": 0,
+            "metadata": "{}",
+        }
+        resp_nonempty, calls_nonempty = run_case(
+            page_number=0, page_rows=[page_row], content_rows=[content_row]
+        )
+        assert resp_nonempty[0] == "ok"
+        assert resp_nonempty[1]["metadata"]["total_rows"] == 13
+        assert not any(
+            sql.startswith("SELECT count() AS total FROM (") for sql in calls_nonempty
+        )
+        assert (
+            sum("count() OVER () AS _total_rows" in sql for sql in calls_nonempty) == 1
+        )
+        table_rows = resp_nonempty[1]["table"]
+        assert len(table_rows) == 1
+        assert "_total_rows" not in table_rows[0]

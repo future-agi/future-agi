@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.datocms.com/docs/content-management-api",
+    "sha256": "edacadda49012e24fd1f89698b198521920ac330bb2832e452540f7e9fd513c2"
+  },
+  "tools": [
+    {
+      "name": "list_dato_items",
+      "title": "List DatoCMS dato items",
+      "description": "Retrieve a paginated list of dato items from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dato items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dato_item",
+      "title": "Get DatoCMS dato item",
+      "description": "Fetch full details for one DatoCMS dato item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "DatoCMS dato item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dato_item",
+      "title": "Create DatoCMS dato item",
+      "description": "Create a new dato item record in DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Record field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_type",
+          "attributes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dato_item",
+      "title": "Update DatoCMS dato item",
+      "description": "Update fields on an existing DatoCMS dato item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "DatoCMS dato item identifier"
+          },
+          "item_type": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Record field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dato_item",
+      "title": "Delete DatoCMS dato item",
+      "description": "Permanently delete a dato item from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "DatoCMS dato item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_item_types",
+      "title": "List DatoCMS item types",
+      "description": "Retrieve a paginated list of item types from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/item-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum item types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_item_type",
+      "title": "Get DatoCMS item type",
+      "description": "Fetch full details for one DatoCMS item type by item_type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/item-types/{item_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type_id": {
+            "type": "string",
+            "description": "DatoCMS item type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_item_type",
+      "title": "Create DatoCMS item type",
+      "description": "Create a new item type record in DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/item-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Content model name"
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Model API key"
+          },
+          "modular_block": {
+            "type": "boolean",
+            "description": "Modular block flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "name",
+          "api_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_item_type",
+      "title": "Update DatoCMS item type",
+      "description": "Update fields on an existing DatoCMS item type.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/item-types/{item_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_type_id": {
+            "type": "string",
+            "description": "DatoCMS item type identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Content model name"
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Model API key"
+          },
+          "modular_block": {
+            "type": "boolean",
+            "description": "Modular block flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dato_uploads",
+      "title": "List DatoCMS dato uploads",
+      "description": "Retrieve a paginated list of dato uploads from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/uploads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dato uploads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dato_upload",
+      "title": "Get DatoCMS dato upload",
+      "description": "Fetch full details for one DatoCMS dato upload by upload_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/uploads/{upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "description": "DatoCMS dato upload identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dato_upload",
+      "title": "Create DatoCMS dato upload",
+      "description": "Create a new dato upload record in DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/uploads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Uploaded media path"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Media search tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dato_upload",
+      "title": "Delete DatoCMS dato upload",
+      "description": "Permanently delete a dato upload from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/uploads/{upload_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "description": "DatoCMS dato upload identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "upload_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_build_triggers",
+      "title": "List DatoCMS build triggers",
+      "description": "Retrieve a paginated list of build triggers from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build-triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum build triggers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_build_trigger",
+      "title": "Get DatoCMS build trigger",
+      "description": "Fetch full details for one DatoCMS build trigger by trigger_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/build-triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "DatoCMS build trigger identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_build_trigger",
+      "title": "Create DatoCMS build trigger",
+      "description": "Create a new build trigger record in DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build-triggers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Static site deploy hook title"
+          },
+          "adapter": {
+            "type": "string",
+            "description": "vercel, netlify, or custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "name",
+          "adapter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_build_trigger",
+      "title": "Update DatoCMS build trigger",
+      "description": "Update fields on an existing DatoCMS build trigger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/build-triggers/{trigger_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "DatoCMS build trigger identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Static site deploy hook title"
+          },
+          "adapter": {
+            "type": "string",
+            "description": "vercel, netlify, or custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_datocms_record",
+      "title": "Publish DatoCMS content record",
+      "description": "Publish the latest draft changes of a DatoCMS record to the Content Delivery API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/items/{item_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Record ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fire_datocms_build_trigger",
+      "title": "Trigger DatoCMS site rebuild",
+      "description": "Invoke a configured frontend CI/CD build trigger from DatoCMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/build-triggers/{trigger_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "trigger_id": {
+            "type": "string",
+            "description": "Build trigger ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://site-api.datocms.com",
+        "required": [
+          "trigger_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,781 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://sendbird.com/docs/chat/platform-api/v3/overview",
+    "sha256": "29218328000aba0a920e3546e8ec4e04f30bd8ee88e7065a9438aff3da536e7d"
+  },
+  "tools": [
+    {
+      "name": "list_sb_users",
+      "title": "List Sendbird sb users",
+      "description": "Retrieve a paginated list of sb users from Sendbird.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_user",
+      "title": "Get Sendbird sb user",
+      "description": "Fetch full details for one Sendbird sb user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Sendbird sb user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_user",
+      "title": "Create Sendbird sb user",
+      "description": "Create a new sb user record in Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "App user ID"
+          },
+          "nickname": {
+            "type": "string",
+            "description": "Chat display name"
+          },
+          "profile_url": {
+            "type": "string",
+            "description": "Avatar image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "user_id",
+          "nickname",
+          "profile_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sb_user",
+      "title": "Update Sendbird sb user",
+      "description": "Update fields on an existing Sendbird sb user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "App user ID"
+          },
+          "nickname": {
+            "type": "string",
+            "description": "Chat display name"
+          },
+          "profile_url": {
+            "type": "string",
+            "description": "Avatar image URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sb_user",
+      "title": "Delete Sendbird sb user",
+      "description": "Permanently delete a sb user from Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Sendbird sb user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_group_channels",
+      "title": "List Sendbird group channels",
+      "description": "Retrieve a paginated list of group channels from Sendbird.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/group_channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum group channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_group_channel",
+      "title": "Get Sendbird group channel",
+      "description": "Fetch full details for one Sendbird group channel by channel_url.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/group_channels/{channel_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Sendbird group channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_group_channel",
+      "title": "Create Sendbird group channel",
+      "description": "Create a new group channel record in Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/group_channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Group chat title"
+          },
+          "user_ids": {
+            "type": "array",
+            "description": "Initial member user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "is_distinct": {
+            "type": "boolean",
+            "description": "Reuse 1-to-1 channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "name",
+          "user_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_group_channel",
+      "title": "Update Sendbird group channel",
+      "description": "Update fields on an existing Sendbird group channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/group_channels/{channel_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Sendbird group channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Group chat title"
+          },
+          "user_ids": {
+            "type": "array",
+            "description": "Initial member user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "is_distinct": {
+            "type": "boolean",
+            "description": "Reuse 1-to-1 channel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_group_channel",
+      "title": "Delete Sendbird group channel",
+      "description": "Permanently delete a group channel from Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/group_channels/{channel_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Sendbird group channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_open_channels",
+      "title": "List Sendbird open channels",
+      "description": "Retrieve a paginated list of open channels from Sendbird.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/open_channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum open channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_open_channel",
+      "title": "Get Sendbird open channel",
+      "description": "Fetch full details for one Sendbird open channel by channel_url.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/open_channels/{channel_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Sendbird open channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_open_channel",
+      "title": "Create Sendbird open channel",
+      "description": "Create a new open channel record in Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/open_channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Public live chat room title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_open_channel",
+      "title": "Update Sendbird open channel",
+      "description": "Update fields on an existing Sendbird open channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/open_channels/{channel_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Sendbird open channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Public live chat room title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_open_channel",
+      "title": "Delete Sendbird open channel",
+      "description": "Permanently delete a open channel from Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/open_channels/{channel_url}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Sendbird open channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sb_bots",
+      "title": "List Sendbird sb bots",
+      "description": "Retrieve a paginated list of sb bots from Sendbird.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sb bots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sb_bot",
+      "title": "Get Sendbird sb bot",
+      "description": "Fetch full details for one Sendbird sb bot by bot_userid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bots/{bot_userid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_userid": {
+            "type": "string",
+            "description": "Sendbird sb bot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "bot_userid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sb_bot",
+      "title": "Create Sendbird sb bot",
+      "description": "Create a new sb bot record in Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/bots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_userid": {
+            "type": "string",
+            "description": "Bot user ID"
+          },
+          "bot_nickname": {
+            "type": "string",
+            "description": "Bot display name"
+          },
+          "bot_callback_url": {
+            "type": "string",
+            "description": "Webhook URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "bot_userid",
+          "bot_nickname",
+          "bot_callback_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sb_bot",
+      "title": "Delete Sendbird sb bot",
+      "description": "Permanently delete a sb bot from Sendbird.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/bots/{bot_userid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_userid": {
+            "type": "string",
+            "description": "Sendbird sb bot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "bot_userid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_sendbird_channel_msg",
+      "title": "Send Sendbird channel message",
+      "description": "Post a text, file, or admin message into an in-app Sendbird group channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/group_channels/{channel_url}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Channel URL"
+          },
+          "message_type": {
+            "type": "string",
+            "description": "MESG or ADMM"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Sender user ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Message text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url",
+          "message_type",
+          "user_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ban_sendbird_channel_user",
+      "title": "Ban user from Sendbird channel",
+      "description": "Moderate and ban a disruptive user from an in-app Sendbird chat channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/group_channels/{channel_url}/ban"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_url": {
+            "type": "string",
+            "description": "Channel URL"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Target user ID"
+          },
+          "seconds": {
+            "type": "integer",
+            "description": "Ban duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendbird.com",
+        "required": [
+          "channel_url",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
