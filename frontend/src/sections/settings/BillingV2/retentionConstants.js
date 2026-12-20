@@ -1,4 +1,5 @@
 import { endpoints } from "src/utils/axios";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
 import { formatUsdCents } from "src/sections/common/format/money";
 
 // Pending OpenAPI paths for endpoints whose backends land in ee#319, ee#320,
@@ -168,5 +169,19 @@ export function resolveGatewayLogStorageOptions(serverModes) {
 }
 
 export function getHttpStatus(error) {
-  return error?.response?.status ?? error?.status ?? error?.statusCode ?? null;
+  // The shared axios interceptor rejects with ``{...body, statusCode}``; a raw
+  // Axios error carries ``response.status``. API bodies often include a
+  // boolean ``status`` envelope flag, so only numeric values count.
+  for (const value of [
+    error?.statusCode,
+    error?.response?.status,
+    error?.status,
+  ]) {
+    if (typeof value === "number") return value;
+  }
+  return null;
+}
+
+export function hasBillingV2DetailsWriteSupport() {
+  return !isRealBackend() || Boolean(endpoints?.settings?.v2?.spendLimit);
 }

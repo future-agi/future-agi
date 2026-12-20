@@ -570,6 +570,14 @@ class Command(BaseCommand):
                 workers.append(Worker(**worker_kwargs))
                 log.info("worker_created", queue=queue_name)
 
+            # Freeze long-lived Django/activity-registry objects out of cyclic GC
+            # so worker generation-2 collections do not stall the GIL.
+            import gc as _gc
+
+            if hasattr(_gc, "freeze"):
+                _gc.collect()
+                _gc.freeze()
+
             log.info(
                 "starting_workers",
                 worker_count=len(workers),

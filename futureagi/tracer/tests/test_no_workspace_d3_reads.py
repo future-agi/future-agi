@@ -10,6 +10,7 @@ from rest_framework import status
 
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import WorkspaceMembership
+from model_hub.models.evals_metric import EvalTemplate
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -18,7 +19,13 @@ from tfc.tests.no_workspace_layout import dispatch_get, request_for
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.insights import InsightConfig, InsightRun
-from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+from tracer.models.monitor import (
+    AlertTypeChoices,
+    ComparisonOperatorChoices,
+    MonitorMetricTypeChoices,
+    UserAlertMonitor,
+    UserAlertMonitorLog,
+)
 from tracer.selectors.eval_tasks.scope import (
     eval_tasks_in_scope,
     project_workspace_scope_q,
@@ -33,7 +40,7 @@ from tracer.views.feed._permissions import (
     resolve_requested_project_ids,
 )
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
-from tracer.views.project_version import ProjectVersionViewSet
+from tracer.views.project_version import ProjectVersionView
 
 pytest_plugins = ["tfc.tests.no_workspace_layout"]
 
@@ -50,11 +57,17 @@ def _make_eval_task(project, name: str) -> EvalTask:
 
 
 def _make_custom_eval_config(project, name: str) -> CustomEvalConfig:
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"tpl-{name}",
+        organization=project.organization,
+        workspace=project.workspace,
+        config={},
+    )
     return CustomEvalConfig.no_workspace_objects.create(
         project=project,
+        eval_template=template,
         name=name,
         config={},
-        eval_id=1,
     )
 
 
@@ -204,6 +217,7 @@ class TestEvalTaskSelectorsAndView:
         self, no_workspace_layout
     ):
         layout = no_workspace_layout
+        t0 = _make_eval_task(layout.p0, "auth-task-p0")
         t1 = _make_eval_task(layout.p1, "auth-task-p1")
         t2 = _make_eval_task(layout.p2, "auth-task-p2")
         _make_eval_task(layout.pb, "auth-task-pb")
@@ -256,18 +270,15 @@ class TestEvalTaskSelectorsAndView:
                 HTTP_X_SECRET_KEY=admin_key.secret_key,
             )
 
-        assert member_resp.status_code == status.HTTP_200_OK, member_resp.content
+        assert member_resp.status_code == status.HTTP_403_FORBIDDEN, member_resp.content
+        assert member_resp.json().get("code") == "no_workspace_access"
         assert admin_resp.status_code == status.HTTP_200_OK, admin_resp.content
-        assert observed == [
-            (layout.member_a.id, layout.org_a.id, None),
-            (layout.admin_a.id, layout.org_a.id, None),
-        ]
+        assert observed == [(layout.admin_a.id, layout.org_a.id, layout.w1)]
 
-        member_items = member_resp.json()["result"]["table"]
-        admin_items = admin_resp.json()["result"]["table"]
-        assert member_items == []
+        admin_items = admin_resp.json()["results"]
         admin_ids = {row["id"] for row in admin_items}
-        assert {str(t1.id), str(t2.id)} <= admin_ids
+        assert {str(t0.id), str(t1.id)} <= admin_ids
+        assert str(t2.id) not in admin_ids
         assert str(layout.pb.id) not in {row.get("project") for row in admin_items}
 
 
@@ -293,8 +304,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
                     workspace=None,
                     query={"project_id": str(layout.p1.id)},
                 )
-            assert resp.status_code == status.HTTP_400_BAD_REQUEST
-            assert resp.json()["result"] == "Project not found"
+            assert resp.status_code == status.HTTP_403_FORBIDDEN
             analytics_cls.assert_not_called()
 
         with (
@@ -329,7 +339,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
                 query={"project_id": str(layout.pb.id)},
             )
             assert foreign_resp.status_code == status.HTTP_400_BAD_REQUEST
-            assert foreign_resp.json()["result"] == "Project not found"
+            assert foreign_resp.data["result"] == "Project not found"
             analytics_cls.assert_not_called()
 
     def test_error_feed_permissions_explicit_org_matrix(self, no_workspace_layout):
@@ -472,34 +482,34 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             workspace=layout.w1,
             project=layout.p1,
             name="Monitor W1",
-            alert_name="Alert W1",
-            metric="latency",
-            threshold=1.0,
-            time_window=60,
+            metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+            threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
         )
         m2 = UserAlertMonitor.no_workspace_objects.create(
             organization=layout.org_a,
             workspace=layout.w2,
             project=layout.p2,
             name="Monitor W2",
-            alert_name="Alert W2",
-            metric="latency",
-            threshold=1.0,
-            time_window=60,
+            metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+            threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
         )
         mb = UserAlertMonitor.no_workspace_objects.create(
             organization=layout.org_b,
             workspace=layout.w3,
             project=layout.pb,
             name="Monitor B",
-            alert_name="Alert B",
-            metric="latency",
-            threshold=1.0,
-            time_window=60,
+            metric_type=MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
+            threshold_operator=ComparisonOperatorChoices.GREATER_THAN,
         )
-        l1 = UserAlertMonitorLog.objects.create(alert=m1, metric_value=2.0)
-        l2 = UserAlertMonitorLog.objects.create(alert=m2, metric_value=3.0)
-        UserAlertMonitorLog.objects.create(alert=mb, metric_value=4.0)
+        l1 = UserAlertMonitorLog.objects.create(
+            alert=m1, type=AlertTypeChoices.CRITICAL, message="Alert triggered"
+        )
+        l2 = UserAlertMonitorLog.objects.create(
+            alert=m2, type=AlertTypeChoices.CRITICAL, message="Alert triggered"
+        )
+        UserAlertMonitorLog.objects.create(
+            alert=mb, type=AlertTypeChoices.CRITICAL, message="Alert triggered"
+        )
 
         for denied_user, denied_org in (
             (layout.member_a, layout.org_a),
@@ -540,7 +550,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
         def _version_ids(user, org, ws):
             req = request_for(user, org, ws)
             req.query_params = {}
-            view = ProjectVersionViewSet()
+            view = ProjectVersionView()
             view.request = req
             view.kwargs = {}
             set_workspace_context(workspace=ws, organization=org, user=user)
@@ -557,5 +567,6 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             layout.v0.id,
             layout.v1.id,
             layout.v2.id,
+            layout.v_deleted.id,
         }
         assert _version_ids(layout.w2_member, layout.org_a, layout.w2) == {layout.v2.id}

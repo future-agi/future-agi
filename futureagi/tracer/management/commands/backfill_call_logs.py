@@ -9,10 +9,15 @@ Usage:
     python manage.py backfill_call_logs --project-id <uuid>
 """
 
+from typing import Any
+
 from django.core.management.base import BaseCommand
 
 from tracer.models.observation_span import ObservationSpan
 from tracer.selectors import get_agent_api_key
+from tracer.services.clickhouse.v2 import span_writer
+from tracer.utils.create_otel_span import scrub_pii_in_span_rows
+from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.vapi import _extract_call_logs
 
 
@@ -58,9 +63,9 @@ class Command(BaseCommand):
 
         # CH25-TODO: KEEP-PG. Backfill management command — both reads
         # and writes operate on PG by design (PG is the dual-write
-        # source of truth; CH receives the updated span_attributes via
-        # PeerDB CDC after span.save()). Migrating the read leg to CH
-        # would require a parallel CH-write path which doesn't exist.
+        # source of truth). CH receives the updated span_attributes via
+        # PeerDB CDC where the legacy span chain runs, and from
+        # span_writer after each save where it is dropped.
         qs = ObservationSpan.objects.filter(observation_type="conversation")
 
         if project_id:
@@ -68,7 +73,20 @@ class Command(BaseCommand):
 
         # Fetch all, then filter in Python since JSONField lookups for nested
         # keys with __isnull can be unreliable across DB backends.
-        spans = qs.only("id", "span_attributes").iterator(chunk_size=100)
+        spans = (
+            qs.select_related("project")
+            .only(
+                "id",
+                "span_attributes",
+                "project_id",
+                "project__id",
+                "project__name",
+                "project__metadata",
+                "project__organization_id",
+                "project__workspace_id",
+            )
+            .iterator(chunk_size=100)
+        )
 
         candidates = []
         total_scanned = 0
@@ -110,8 +128,26 @@ class Command(BaseCommand):
             _extract_call_logs(raw_log, attrs, api_key=api_key)
 
             if "call_logs" in attrs:
+                row: dict[str, Any] = {
+                    "project": span.project,
+                    "span_attributes": {"call_logs": attrs["call_logs"]},
+                }
+                try:
+                    scrub_pii_in_span_rows([row])
+                except PIIScrubError as exc:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"  -> Skipped span {span.id}: PII redaction failed "
+                            f"({type(exc).__name__})"
+                        )
+                    )
+                    failed += 1
+                    continue
+                attrs["call_logs"] = row["span_attributes"]["call_logs"]
                 span.span_attributes = attrs
-                span.save(update_fields=["span_attributes"])
+                # updated_at versions the ClickHouse copy of the edit.
+                span.save(update_fields=["span_attributes", "updated_at"])
+                span_writer.mirror_stored_spans_on_commit([span.id])
                 log_count = len(attrs["call_logs"])
                 self.stdout.write(
                     self.style.SUCCESS(f"  -> Stored {log_count} log entries")

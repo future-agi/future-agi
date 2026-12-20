@@ -65,7 +65,7 @@ const RunBarChip = ({
         menu={[
           {
             label: "Remove from comparison",
-            icon: "mdi:close",
+            icon: "solar:close-linear",
             onClick: onRemove,
             disabled: !canRemove,
           },
@@ -78,7 +78,7 @@ const RunBarChip = ({
       label: isBaseline
         ? "Baseline run for this view"
         : "Use as baseline run for this view",
-      icon: "mdi:flag-outline",
+      icon: "solar:flag-linear",
       onClick: onUseAsBaseline,
       disabled: isBaseline,
     },
@@ -87,13 +87,13 @@ const RunBarChip = ({
           run.is_dataset_baseline
             ? {
                 label: "Unpin dataset baseline",
-                icon: "mdi:pin-off-outline",
+                icon: "solar:close-circle-linear",
                 onClick: () => unpin.mutate(),
                 disabled: readOnly || !actions.can.edit,
               }
             : {
                 label: "Pin as dataset baseline",
-                icon: "mdi:pin-outline",
+                icon: "solar:book-bookmark-linear",
                 onClick: () => pin.mutate(run.run_id),
                 disabled: readOnly || !actions.can.edit,
               },
@@ -101,7 +101,7 @@ const RunBarChip = ({
       : []),
     {
       label: "Show run details",
-      icon: "mdi:information-outline",
+      icon: "solar:info-circle-linear",
       onClick: () => onShowDetails(boxRef.current),
       // dataset integration FE-0: `How to run` (generated runners, connect commands)
       // is removed from the chip menu until the SDK command is real (FE-1).
@@ -113,7 +113,7 @@ const RunBarChip = ({
       ? [
           {
             label: "Test a fix on this run…",
-            icon: "mdi:source-branch",
+            icon: "solar:branching-paths-up-linear",
             onClick: () =>
               navigate(
                 `${pathname}${iterateHref(search, { runId: run.run_id, scope: "all" })}`,
@@ -127,7 +127,7 @@ const RunBarChip = ({
       ? [
           {
             label: "Compare configs…",
-            icon: "mdi:file-compare",
+            icon: "solar:transfer-horizontal-linear",
             onClick: () =>
               navigate(
                 `${compareSummaryHref({
@@ -141,7 +141,7 @@ const RunBarChip = ({
       : []),
     {
       label: "Same config on other datasets",
-      icon: "mdi:database-search-outline",
+      icon: "solar:database-linear",
       onClick: () =>
         navigate(
           byDatasetHref({
@@ -157,7 +157,7 @@ const RunBarChip = ({
       ? [
           {
             label: openExperimentLabel(run),
-            icon: "mdi:arrow-top-right",
+            icon: "solar:arrow-right-up-linear",
             onClick: () =>
               navigate(
                 `/dashboard/develop/experiment/${run.experiment_id}/data`,
@@ -171,7 +171,7 @@ const RunBarChip = ({
       ? [
           {
             label: `Stop ${run.label}`,
-            icon: "mdi:stop-circle-outline",
+            icon: "solar:stop-circle-linear",
             onClick: () => actions.stop(),
             danger: true,
             ...(actions.runControlOff
@@ -192,7 +192,7 @@ const RunBarChip = ({
               "Resume",
               `Resume ${run.label}`,
             ),
-            icon: "mdi:play-circle-outline",
+            icon: "solar:play-circle-linear",
             onClick: () => actions.resume(),
             ...(actions.runControlOff
               ? {
@@ -215,8 +215,8 @@ const RunBarChip = ({
               label: stand?.label ?? "Simulate the upload",
               icon:
                 stand && stand.label !== "Simulate the upload"
-                  ? "mdi:play-outline"
-                  : "mdi:upload-outline",
+                  ? "solar:play-linear"
+                  : "solar:upload-linear",
               onClick: () =>
                 stand && stand.label !== "Simulate the upload"
                   ? axios
@@ -234,7 +234,7 @@ const RunBarChip = ({
       ? [
           {
             label: "Remove from comparison",
-            icon: "mdi:close",
+            icon: "solar:close-linear",
             onClick: onRemove,
             disabled: !canRemove,
             divider: true,
@@ -243,7 +243,7 @@ const RunBarChip = ({
       : []),
     {
       label: "Copy run ID",
-      icon: "basil:copy-outline",
+      icon: "solar:copy-linear",
       onClick: () => {
         copyToClipboard(run.run_id);
         enqueueSnackbar(`${run.label} run ID copied`, { variant: "success" });

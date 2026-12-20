@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "playht"
-version: "1.0.0"
+version: "1.0.1"
 name: "PlayHT"
 description: "Real-time expressive text-to-speech synthesis and instant voice cloning API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.play.ht"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.play.ht"

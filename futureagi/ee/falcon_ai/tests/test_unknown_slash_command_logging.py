@@ -33,6 +33,7 @@ def _falcon_ws_environment(settings):
     settings.CHANNEL_LAYERS = {
         "default": {"BACKEND": "tfc.channel_layers.ThreadSafeInMemoryChannelLayer"}
     }
+    settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     with patch("ee.falcon_ai.consumers.check_ee_feature"):
         yield
 
@@ -45,7 +46,8 @@ async def _open_falcon_socket(user, workspace) -> WebsocketCommunicator:
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
         APPLICATION,
-        f"/ws/falcon-ai/?token={token}&workspace_id={workspace.pk}",
+        f"/ws/falcon-ai/?workspace_id={workspace.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{token}"],
     )
     connected, detail = await socket.connect(timeout=10)
     assert connected, detail

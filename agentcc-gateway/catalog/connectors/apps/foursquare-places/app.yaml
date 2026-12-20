@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "foursquare-places"
-version: "1.0.0"
+version: "1.0.1"
 name: "Foursquare Places"
 description: "Search 100M+ verified global POIs, venue hours, tips, and place matching via Foursquare Places."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.foursquare.com/developer/reference/places-api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.foursquare.com/developer/reference/places-api-overview"

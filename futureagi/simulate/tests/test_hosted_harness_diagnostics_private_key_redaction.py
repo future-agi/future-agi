@@ -31,6 +31,10 @@ _END_IN_BEGIN = "-----BEGIN A PRIVATE KEY-----END A PRIVATE KEY-----\nk\n" + _EN
 _BEGIN_IN_END = "-----BEGIN A PRIVATE KEY-----\nk\n-----END A PRIVATE KEY" + _RSA
 # Base64 lines, then text whose first word is base64 characters too.
 _UNCLOSED_THEN_TEXT = f"{_BEGIN}\nMIIE\nKq9Z+/==\nbye, see you"
+# The log redaction judges unclosed key bodies by line shape, so its cases use a
+# full-width base64 line; a short all-caps line such as MIIE reads as a word.
+_WIDE_BODY_LINE = "MIIE" + "Kq9Z+/Ab" * 7 + "Kq9Z"
+_UNCLOSED_WIDE_THEN_TEXT = f"{_BEGIN}\n{_WIDE_BODY_LINE}\nKq9Z+/==\nbye, see you"
 # Joined in every order, these pieces also make headers that share dashes.
 _PIECES = (
     "-----BEGIN RSA PRIVATE KEY-----",
@@ -58,7 +62,8 @@ def test_many_private_key_headers_without_an_end_are_redacted_in_linear_time():
     redacted = diagnostics.redact_log_text(text)
 
     assert time.perf_counter() - started < 5
-    assert redacted == _MASK * 5000
+    assert _BEGIN not in redacted
+    assert redacted == "\n".join([_MASK] * 5000)
 
 
 @pytest.mark.parametrize(
@@ -67,15 +72,21 @@ def test_many_private_key_headers_without_an_end_are_redacted_in_linear_time():
         pytest.param(f"a\n{_RSA}\nb", f"a\n{_MASK}\nb", id="matched-pair"),
         pytest.param(f"a\n{_BEGIN}\nMIIE", f"a\n{_MASK}", id="unclosed"),
         pytest.param(
-            f"a\n{_UNCLOSED_THEN_TEXT}", f"a\n{_MASK}, see you", id="unclosed-then-text"
+            f"a\n{_UNCLOSED_WIDE_THEN_TEXT}",
+            f"a\n{_MASK}\nbye, see you",
+            id="unclosed-then-text",
         ),
         pytest.param(f"a {_BEGIN}, b", f"a {_MASK}, b", id="unclosed-empty-body"),
-        pytest.param(f"{_BEGIN}, {_BEGIN}\nk", f"{_MASK}, {_MASK}", id="two-unclosed"),
-        pytest.param(f"{_BEGIN}\n{_RSA}\n{_END}", f"{_MASK}\n{_END}", id="nested"),
-        pytest.param(f"{_END}\n{_EC}", f"{_END}\n{_MASK}", id="end-before-begin"),
+        pytest.param(
+            f"{_BEGIN}, {_BEGIN}\n{_WIDE_BODY_LINE}",
+            f"{_MASK}, {_MASK}",
+            id="two-unclosed",
+        ),
+        pytest.param(f"{_BEGIN}\n{_RSA}\n{_END}", f"{_MASK}\n{_MASK}", id="nested"),
+        pytest.param(f"{_END}\n{_EC}", f"{_MASK}\n{_MASK}", id="end-before-begin"),
         pytest.param(_BEGIN + _END, _MASK, id="empty-body"),
         pytest.param(_ODD, _MASK, id="any-label"),
-        pytest.param(_DASH_LABEL + _END, _DASH_LABEL + _END, id="dash-in-label"),
+        pytest.param(_DASH_LABEL + _END, _DASH_LABEL + _MASK, id="dash-in-label"),
         pytest.param(_END_IN_BEGIN, _MASK, id="end-in-begin-dashes"),
     ],
 )

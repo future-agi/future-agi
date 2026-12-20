@@ -71,11 +71,44 @@ const sessions = new Map();
 // The gateway reads back the entrypoint's command id to poll it (hosted_harness_gateway.py);
 // keep only that small file, never uploaded bundles.
 const COMMAND_ID_FILE = '/run/futureagi/entrypoint-command-id';
+const SOURCE_REQUEST_FILE = '/work/source-request.json';
+const SOURCE_RESPONSE_FILE = '/work/source-response.json';
+const SOURCE_RESPONSE_VERSION = 'environment-sources.response.v1';
 const uploads = new Map();
 // Sandboxes whose /work/job.json is an uploaded-bundle job. Every other launch, except the
 // pinned benchmark job below, keeps failing at create_session (404), which SIM-E2E-067's
 // parity check relies on.
 const bundleSandboxes = new Set();
+// A reading sandbox's model material (agent_reading_sandbox.py SIMULATOR_SECRETS_PATH): the
+// platform's model endpoint and the run's token. Kept in memory for the reading session's
+// one model call below, never journaled or served.
+const SIMULATOR_FILE = '/run/futureagi/simulator-secrets.json';
+const modelGrants = new Map();
+// Each reading sandbox's model call, by sandbox: its labels, the kind of key it was handed,
+// the HTTP status and the start of the reply (GET /model-calls, loopback only).
+const modelCalls = [];
+// The backend as the compose network reaches it; the material names the public base URL.
+const PLATFORM_URL = process.env.PLATFORM_URL || '';
+const MODEL_PROBE = 'e2e reading sandbox model probe';
+
+// One Anthropic Messages call on the run's token, as the reading harness makes. Never throws.
+async function callModel(grant) {
+  const result = { status: null, reply: '' };
+  try {
+    const endpoint = new URL(grant.url).pathname.replace(/\/$/, '');
+    const response = await fetch(`${PLATFORM_URL}${endpoint}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${grant.token}`, 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: grant.model, max_tokens: 16, messages: [{ role: 'user', content: MODEL_PROBE }] }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    result.status = response.status;
+    result.reply = (await response.text()).slice(0, 400);
+  } catch (error) {
+    result.error = error?.name || 'error';
+  }
+  return result;
+}
 
 function reply(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -183,6 +216,91 @@ function benchmarkOutput(action) {
   });
 }
 
+function buildSourceResponse(request) {
+  if (!request || typeof request !== 'object') return null;
+  if (request.operation === 'prepare' && Array.isArray(request.sources)) {
+    const draftSources = request.sources.map((src) => {
+      const rawBytes = Buffer.from(String(src.content_base64 || ''), 'base64');
+      const sourceSha = 'sha256:' + createHash('sha256').update(rawBytes).digest('hex');
+      const decoded = rawBytes.toString('utf8').replace(/\s+/g, ' ').trim();
+      const text = (decoded && !decoded.includes('\uFFFD')
+        ? decoded
+        : `Source guidance from ${src.filename || src.source_id}`).slice(0, 240);
+      return {
+        pin: {
+          source_id: String(src.source_id || ''),
+          source_sha256: sourceSha,
+          parser_revision: 'e2e-mock-v1',
+          role: String(src.role || 'policy'),
+        },
+        filename: String(src.filename || ''),
+        media_type: String(src.media_type || 'application/octet-stream'),
+        statements: [{ statement_id: `stmt-${src.source_id}-1`, text }],
+      };
+    });
+    const schema = request.destination_schema && typeof request.destination_schema === 'object'
+      ? request.destination_schema : null;
+    const draftDigest = 'sha256:' + createHash('sha256')
+      .update(canonical({ sources: draftSources, destination_schema: schema }))
+      .digest('hex');
+    return {
+      version: SOURCE_RESPONSE_VERSION,
+      ok: true,
+      operation: 'prepare',
+      result: {
+        draft: {
+          draft_digest: draftDigest,
+          sources: draftSources,
+          proposals: { policy_rules: [] },
+          diagnostics: [],
+          ...(schema ? { destination_schema: schema } : {}),
+        },
+      },
+    };
+  }
+  if (request.operation === 'accept' && request.draft && typeof request.draft === 'object') {
+    const draftSources = Array.isArray(request.draft.sources) ? request.draft.sources : [];
+    const snapshotDigest = 'sha256:' + createHash('sha256')
+      .update(canonical({ draft_digest: request.draft.draft_digest || '', sources: draftSources }))
+      .digest('hex');
+    const schema = request.draft.destination_schema;
+    const simulationSchemaDigest = schema && typeof schema === 'object' && schema.origin === 'simulation'
+      ? 'sha256:' + createHash('sha256').update(canonical(schema)).digest('hex')
+      : null;
+    return {
+      version: SOURCE_RESPONSE_VERSION,
+      ok: true,
+      operation: 'accept',
+      result: {
+        snapshot: {
+          version: 'environment-inputs.snapshot.v2',
+          digest: snapshotDigest,
+          data: {
+            snapshot_digest: snapshotDigest,
+            snapshot_id: `snapshot-${snapshotDigest.slice(7, 19)}`,
+            sources: draftSources.map((src) => ({ pin: src.pin })),
+            diagnostics: [],
+            ...(simulationSchemaDigest ? { simulation_schema_digest: simulationSchemaDigest } : {}),
+          },
+        },
+        compiled: {
+          agent_environments: [],
+          evaluator_inputs: {
+            policies: [],
+            records: [],
+            references: draftSources.map((src) => ({
+              source_id: src.pin?.source_id || '',
+              documents: (src.statements || []).map((st) => st.text),
+            })),
+            rules: [],
+          },
+        },
+      },
+    };
+  }
+  return null;
+}
+
 function lookupFile(sandboxId, path) {
   const files = sandboxes.get(sandboxId)?.files;
   const kept = uploads.get(`${sandboxId}:${path}`);
@@ -234,6 +352,14 @@ const server = http.createServer(async (req, res) => {
   // Published only on loopback by docker-compose.e2e.yml.
   if (path === '/journal' && req.method === 'GET') return reply(res, 200, { journal });
   if (path === '/calls' && req.method === 'GET') return reply(res, 200, { calls });
+  if (path === '/model-calls' && req.method === 'GET') return reply(res, 200, { modelCalls });
+  // The same call again on a reading sandbox's token, e.g. after its run ended.
+  if (path === '/model-calls/replay' && req.method === 'POST') {
+    const { sandboxId } = JSON.parse((await readBody(req)).toString() || '{}');
+    const grant = modelGrants.get(sandboxId);
+    if (!grant) return reply(res, 404, { message: 'no model call for that sandbox' });
+    return reply(res, 200, await callModel(grant));
+  }
 
   if (path === '/api/sandbox' && req.method === 'POST') {
     const body = JSON.parse((await readBody(req)).toString() || '{}');
@@ -284,6 +410,17 @@ const server = http.createServer(async (req, res) => {
         record(body);
         const cmdId = randomUUID();
         const isReading = sessionId === READING_SESSION;
+        // The reading harness reaches its model on the run's token; make one such call
+        // before the command reports done, while the run (and so the token) is live.
+        const grant = isReading && PLATFORM_URL ? modelGrants.get(sandboxId) : undefined;
+        if (grant && !grant.called) {
+          grant.called = true;
+          modelCalls.push({
+            sandboxId, labels: box?.labels ?? {},
+            keyKind: grant.token.startsWith('fagi_ep_rd_') ? 'run-token' : 'other',
+            ...(await callModel(grant)),
+          });
+        }
         sessions.get(key).push(
           isReading
             ? { id: cmdId, command: body.command, exitCode: 0 }
@@ -315,7 +452,23 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') { sessions.delete(key); return reply(res, 200, {}); }
     }
     if (route === '/files/upload' && req.method === 'POST') {
-      await readBody(req);
+      const body = await readBody(req);
+      if (box && url.searchParams.get('path') === SOURCE_REQUEST_FILE) {
+        let payloadBuf = body;
+        const contentType = req.headers['content-type'] || '';
+        if (contentType.startsWith('multipart/form-data')) {
+          try {
+            const form = await new Response(body, { headers: { 'content-type': contentType } }).formData();
+            for (const [, file] of form) {
+              if (typeof file !== 'string') {
+                payloadBuf = Buffer.from(await file.arrayBuffer());
+                break;
+              }
+            }
+          } catch { /* keep raw body */ }
+        }
+        box.files.set(SOURCE_REQUEST_FILE, payloadBuf);
+      }
       return reply(res, 200, {});
     }
     if (route === '/files/bulk-upload' && req.method === 'POST') {
@@ -329,10 +482,22 @@ const server = http.createServer(async (req, res) => {
           if (index !== undefined && value === COMMAND_ID_FILE) {
             uploads.set(`${sandboxId}:${value}`, await form.get(`files[${index}].file`).text());
           }
+          if (index !== undefined && value === SIMULATOR_FILE) {
+            try {
+              const material = JSON.parse(await form.get(`files[${index}].file`).text());
+              modelGrants.set(sandboxId, {
+                url: String(material.AGENTCC_BASE_URL ?? ''), token: String(material.AGENTCC_API_KEY ?? ''),
+                model: String(material.ALK_HARNESS_MODEL ?? ''),
+              });
+            } catch { /* not the model material */ }
+          }
           if (index !== undefined && value === '/work/job.json') {
             try {
               if (JSON.parse(await form.get(`files[${index}].file`).text())?.metadata?.provided_bundle === true) bundleSandboxes.add(sandboxId);
             } catch { /* not a job document */ }
+          }
+          if (box && index !== undefined && value === SOURCE_REQUEST_FILE) {
+            box.files.set(SOURCE_REQUEST_FILE, Buffer.from(await form.get(`files[${index}].file`).arrayBuffer()));
           }
         }
       } catch {
@@ -345,6 +510,18 @@ const server = http.createServer(async (req, res) => {
       record(body);
       const fileHead = cappedFileHeadResponse(sandboxId, body.command);
       if (fileHead !== null) return reply(res, 200, fileHead);
+      if (box && typeof body.command === 'string' && body.command.includes('fi.alk.studio.environment_sources')) {
+        box.files.delete(SOURCE_RESPONSE_FILE);
+        const reqBuf = box.files.get(SOURCE_REQUEST_FILE);
+        if (reqBuf) {
+          try {
+            const response = buildSourceResponse(JSON.parse(reqBuf.toString('utf8')));
+            if (response !== null) {
+              box.files.set(SOURCE_RESPONSE_FILE, Buffer.from(JSON.stringify(response)));
+            }
+          } catch { /* leave response absent on malformed request */ }
+        }
+      }
       return reply(res, 200, { exitCode: 0, result: '' });
     }
     if (route === '/files/bulk-download' && req.method === 'POST') {

@@ -21,6 +21,7 @@ from minio.error import S3Error
 
 from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_sandbox.guest_files import read_file_head
+from simulate.services.private_key_redaction import redact_private_keys
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 
@@ -70,8 +71,10 @@ _SENSITIVE_ASSIGNMENT = re.compile(
     (?:(?<=")[^"\n]+|(?<=')[^'\n]+|[^"',}\s]+)
     """
 )
+# A value that is already the private key mask is kept whole, not cut to its first word.
 _ENV_SECRET_ASSIGNMENT = re.compile(
     r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*[\"']?)"
+    r"(?!\[REDACTED PRIVATE KEY\](?:[\s\"',;&]|$))"
     r"(?:(?<=\")[^\"\n]+|(?<=')[^'\n]+|[^\s\"'=,;&][^\s\"',;&]*)"
 )
 _BASIC_AUTH = re.compile(
@@ -85,8 +88,10 @@ _BASIC_AUTH = re.compile(
 _PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN [^-\n]*PRIVATE KEY-----))")
 _PRIVATE_KEY_END = re.compile(r"(?=(-----END [^-\n]*PRIVATE KEY-----))")
 _PRIVATE_KEY_BODY = re.compile(r"[A-Za-z0-9+/=\s]*")
+# A JWT starts only where a token-like run starts. With \b, every "-eyJ" inside
+# one long run was a new start that scanned to the end of the run (quadratic).
 _JWT_TOKEN = re.compile(
-    r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
+    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
 _AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b")
 _PROVIDER_API_KEY = re.compile(
@@ -168,11 +173,15 @@ class SandboxDiagnostics:
 
 
 def redaction_values(
-    values: Mapping[str, Any], *, extra: Iterable[str] = ()
+    values: Mapping[str, Any],
+    *more: Mapping[str, Any],
+    extra: Iterable[str] = (),
 ) -> tuple[str, ...]:
     from simulate.services.harness_credentials import decode_credential_file
 
-    selected = [str(value) for value in values.values() if value]
+    selected = [
+        str(value) for source in (values, *more) for value in source.values() if value
+    ]
     for value in tuple(selected):
         credential_file = decode_credential_file(value)
         if credential_file is not None:
@@ -181,7 +190,7 @@ def redaction_values(
             text = credential_file[1].decode("utf-8", errors="replace")
             selected.extend((text, text.strip()))
     selected.extend(str(value) for value in extra if value)
-    return tuple(selected)
+    return tuple(dict.fromkeys(selected))
 
 
 def cache_attempt_redaction_values(
@@ -272,7 +281,7 @@ def _redact(text: str, secret_fragments: Iterable[str]) -> str:
     redacted = _normalize_log_text(text)
     for secret in secret_fragments:
         redacted = redacted.replace(secret, "[REDACTED]")
-    redacted = _redact_private_keys(redacted)
+    redacted = redact_private_keys(redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
     redacted = _BASIC_AUTH.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)

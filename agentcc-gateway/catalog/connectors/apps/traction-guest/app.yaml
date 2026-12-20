@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "traction-guest"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sign In Enterprise"
 description: "Automate ITAR/C-TPAT visitor sign-ins, watchlist screening, and badge printing in Sign In."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.tractionguest.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.tractionguest.com/"

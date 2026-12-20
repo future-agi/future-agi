@@ -23,10 +23,12 @@ export default function SwitcherSubmenu({
   autoFocus,
   openedByTouch,
   flipOnNarrow = false,
+  keepOpenOnBlur = false,
   label,
   children,
 }) {
   const panel = useRef(null);
+  const pressing = useRef(false);
   const narrow = useMediaQuery("(max-width:639.95px)");
   useEffect(() => {
     if (open && autoFocus) {
@@ -52,7 +54,7 @@ export default function SwitcherSubmenu({
     <Popper
       open={open}
       anchorEl={anchorEl}
-      disablePortal
+      disablePortal={narrow}
       placement={narrow ? "bottom-start" : "right-start"}
       modifiers={[
         {
@@ -87,7 +89,25 @@ export default function SwitcherSubmenu({
         style={
           narrow ? { width: `calc(100vw - ${SCREEN_GUTTER * 2}px)` } : undefined
         }
+        onMouseDown={() => {
+          pressing.current = true;
+          document.addEventListener(
+            "mouseup",
+            () => {
+              pressing.current = false;
+            },
+            { once: true },
+          );
+        }}
         onBlur={(event) => {
+          if (pressing.current) return;
+          if (
+            typeof keepOpenOnBlur === "function"
+              ? keepOpenOnBlur()
+              : keepOpenOnBlur
+          ) {
+            return;
+          }
           const next = event.relatedTarget;
           // A second tap on the anchor can move focus before it clicks. Let
           // the click toggle the panel instead of closing here and reopening.
@@ -158,6 +178,7 @@ SwitcherSubmenu.propTypes = {
   autoFocus: PropTypes.bool,
   openedByTouch: PropTypes.bool,
   flipOnNarrow: PropTypes.bool,
+  keepOpenOnBlur: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
   label: PropTypes.string.isRequired,
   children: PropTypes.func.isRequired,
 };

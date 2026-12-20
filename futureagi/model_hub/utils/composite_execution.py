@@ -14,9 +14,10 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from evaluations.engine.instance import resolve_pass_threshold
+from evaluations.usage_step import UsageStep, log_unreadable_step
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from model_hub.types import CompositeChildResult
 from model_hub.utils.composite_aggregation import (
@@ -26,12 +27,22 @@ from model_hub.utils.composite_aggregation import (
 )
 from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.error_codes import get_error_for_api_status
+from tfc.utils.evaluation_denials import EvaluationDenied, api_call_refusal_status
 
 logger = logging.getLogger(__name__)
 
 PER_CHILD_ERROR_LOCALIZER_ENABLED = False
 _UNSET = object()
+
+
+def live_pinned_version(link: CompositeEvalChild):
+    """The link's pinned version, or None when it pins nothing or the
+    pinned version was deleted (a deleted pin runs the live template)."""
+    version = link.pinned_version
+    if version is None or getattr(version, "deleted", False):
+        return None
+    return version
 
 
 def _live_pinned_version(link: CompositeEvalChild):
@@ -93,6 +104,7 @@ class CompositeRunOutcome:
     summary: str | None
     error_localizer_results: dict | None
     log_id: str | None = field(default=None)
+    jury_report: dict | None = field(default=None)
 
 
 def resolve_child_weights(
@@ -178,6 +190,24 @@ def resolve_child_binding(
     return runtime_config, effective_model
 
 
+def _child_usage_step(
+    usage_step: UsageStep | None, link: CompositeEvalChild
+) -> UsageStep | None:
+    """The step one child of a composite evaluates, as its usage events are
+    keyed: the composite's step, evaluated by the child. None when the
+    composite's step or the child is not known or cannot be read."""
+    try:
+        child_id = getattr(link, "child_id", None)
+        if not usage_step or child_id is None:
+            return None
+        evaluator = usage_step.get("evaluator")
+        parts = evaluator if isinstance(evaluator, tuple | list) else (evaluator,)
+        return {**usage_step, "evaluator": (*parts, str(child_id))}
+    except Exception:  # noqa: BLE001
+        log_unreadable_step()
+        return None
+
+
 def _execute_child(
     *,
     child_template: EvalTemplate,
@@ -196,6 +226,8 @@ def _execute_child(
     call_context: dict | None,
     error_localizer: bool,
     source: str,
+    agent_context_evidence: bool = True,
+    usage_step: UsageStep | None = None,
     resolved_version: Any = _UNSET,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
@@ -237,7 +269,9 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
+            agent_context_evidence=agent_context_evidence,
             resolved_version=effective_resolved_version,
+            usage_step=usage_step,
         )
 
         # None: unscoreable children fall through to the exclusion branch below.
@@ -276,6 +310,18 @@ def _execute_child(
 
         # The judge's text can quote a provider's reply: record the fixed
         # reason and log only the error class.
+        status = api_call_refusal_status(e)
+        if status is not None:
+            logger.warning("Composite child evaluation denied: %s", status)
+            return CompositeChildResult(
+                child_id=str(child_template.id),
+                child_name=child_template.name,
+                order=link.order,
+                status="failed",
+                error=status,
+                reason=str(get_error_for_api_status(status)),
+                weight=weight,
+            )
         logger.warning(
             "Child eval %s failed: %s", child_template.name, type(e).__name__
         )
@@ -431,6 +477,8 @@ def execute_composite_children_sync(
     error_localizer: bool = False,
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
+    agent_context_evidence: bool = True,
+    usage_step: UsageStep | None = None,
     prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
@@ -456,7 +504,36 @@ def execute_composite_children_sync(
       parent declares one. This helper trusts what it is handed.
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
+
+    `agent_context_evidence` is handed to each child's agent evaluator (eval
+    tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
+    EvalRequest.agent_context_evidence).
     """
+    if (parent.config or {}).get("jury"):
+        from model_hub.services.composite_jury import execute_jury
+
+        return cast(
+            CompositeRunOutcome,
+            execute_jury(
+                parent=parent,
+                child_links=child_links,
+                mapping=mapping,
+                org=org,
+                workspace=workspace,
+                config=config or {},
+                model=model,
+                input_data_types=input_data_types or {},
+                row_context=row_context,
+                span_context=span_context,
+                trace_context=trace_context,
+                session_context=session_context,
+                call_context=call_context,
+                error_localizer=error_localizer,
+                source=source,
+                usage_step=usage_step,
+            ),
+        )
+
     from model_hub.services.eval_template_as_of import is_template_version_copy
 
     _start_time = time.time()
@@ -494,6 +571,8 @@ def execute_composite_children_sync(
                 call_context=call_context,
                 error_localizer=error_localizer,
                 source=source,
+                agent_context_evidence=agent_context_evidence,
+                usage_step=_child_usage_step(usage_step, link),
             )
         )
 

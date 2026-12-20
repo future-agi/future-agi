@@ -70,6 +70,10 @@ var cancelCensus = map[string]int{
 	// account's adapter directly and records only account-pool quota, never
 	// recordProviderSignals, orgFailover.record or a breaker.
 	"server/routes_account_pools_testrun.go Server.handleAccountPoolTest time limit": 1,
+	// Account-pool startup rehydration and OAuth credential mirroring talk only to
+	// the Django control plane and never call provider record sites.
+	"server/routes_account_pools.go Server.initAccountPools time limit":                     1,
+	"server/routes_account_pools.go pushRefreshedOAuthCredentialsToControlPlane time limit": 1,
 	// The Assistants API proxy: one time limit per call, cancelled when the
 	// call returns; it records nothing about a provider.
 	"server/handlers_assistants.go Handlers.CancelRun time limit":          1,
@@ -118,7 +122,7 @@ var cancelCensus = map[string]int{
 	"server/hook_idempotency.go Handlers.idempotencyBegin time limit":  1,
 	"server/hook_idempotency.go Handlers.idempotencyFinish time limit": 1,
 	// Off the request path: background work, admin checks and start-up.
-	"routing/mirror.go Mirror.ExecuteRuleAsync time limit":                     1,
+	"routing/mirror.go Mirror.ExecuteRuleAsyncWithSecrets time limit":          1,
 	"server/admin_rotation.go rotationHooks time limit":                        1,
 	"server/admin_rotation.go validateProviderKey time limit":                  1,
 	"server/hosted_readiness.go Server.hostedDependenciesReady time limit":     1,

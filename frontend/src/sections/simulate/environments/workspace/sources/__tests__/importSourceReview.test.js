@@ -139,6 +139,8 @@ describe("SOURCE_DIAGNOSTIC_MESSAGES", () => {
     "source_text_unstorable",
     "source_request_invalid",
     "source_processor_invalid",
+    "source_processor_failed",
+    "source_processor_empty_response",
     "source_snapshot_invalid",
     "source_no_extractable_text",
     "source_unsupported_type",

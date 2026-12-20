@@ -23,7 +23,7 @@ from .models import (
 if TYPE_CHECKING:
     from django.db.models import Q
 
-_SYSTEM_PROPERTY_SPECS = (
+_SYSTEM_PROPERTY_SPECS: tuple[tuple[str, str, str, str, str, str], ...] = (
     ("traces", "project", "Project", "string", "", ""),
     ("traces", "latency", "Latency", "number", "ms", ""),
     ("traces", "error_rate", "Error Rate", "number", "%", ""),
@@ -41,6 +41,8 @@ _SYSTEM_PROPERTY_SPECS = (
     ("traces", "service_name", "Service Name", "string", "", ""),
     ("traces", "span_kind", "Span Kind", "string", "", ""),
     ("traces", "provider", "Provider", "string", "", ""),
+    ("traces", "environment", "Environment", "string", "", ""),
+    ("traces", "release", "Release", "string", "", ""),
     ("traces", "session", "Session", "string", "", ""),
     ("traces", "user", "User", "string", "", ""),
     ("traces", "user_id_type", "User ID Type", "string", "", ""),
@@ -237,6 +239,8 @@ _SYSTEM_PROPERTY_SPECS += (
         "",
     ),
     ("spans", "provider", "Provider", "string", "", "dimension"),
+    ("spans", "environment", "Environment", "string", "", "dimension"),
+    ("spans", "release", "Release", "string", "", "dimension"),
     ("spans", "user_id", "User Id", "string", "", "dimension"),
     ("spans", "user_id_type", "User Id Type", "string", "", "dimension"),
     ("spans", "user_id_hash", "User Id Hash", "string", "", "dimension"),

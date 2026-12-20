@@ -43,7 +43,6 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 
-
 API_KEYS_URL = "/model-hub/api-keys/"
 
 
@@ -87,9 +86,14 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
+    client.set_workspace(workspace)
+    set_workspace_context(
+        workspace=workspace, organization=user.organization, user=user
+    )
     return client
 
 
@@ -794,6 +798,112 @@ class TestEditRunPromptColumnView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+
+    @pytest.mark.usefixtures("owner_membership")
+    def test_edit_run_prompt_column_model_switch_drops_old_model_keys(
+        self,
+        auth_client,
+        dataset,
+        run_prompt_column,
+        run_prompter,
+    ):
+        """A partial run_prompt_config patch keeps only the saved template_format.
+
+        The edit form always sends the whole config it renders and removes keys
+        by leaving them out, so the patch stands alone: after a model switch the
+        previous model's keys (reasoning, voice, ...) must not survive, while
+        the saved template_format (issue #5948) is carried over.
+        """
+        run_prompt_column.source_id = run_prompter.id
+        run_prompt_column.save()
+        run_prompter.run_prompt_config = {
+            "template_format": "f-string",
+            "modelType": "tts",
+            "reasoning": {"effort": "high"},
+            "voice": "alloy",
+        }
+        run_prompter.save()
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "column_id": str(run_prompt_column.id),
+            "name": "Model Switch Edit",
+            "config": {
+                "model": "gpt-4",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "What is {{Input Column}}?"}
+                        ],
+                    }
+                ],
+                "output_format": "string",
+                # Partial patch switching models: no template_format and none
+                # of the old model's keys.
+                "run_prompt_config": {"modelType": "llm"},
+            },
+        }
+
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
+            response = auth_client.post(
+                "/model-hub/develops/edit_run_prompt_column/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        run_prompter.refresh_from_db()
+        # Exactly the patch plus the carried saved format — the old model's
+        # keys are gone.
+        assert run_prompter.run_prompt_config == {
+            "modelType": "llm",
+            "template_format": "f-string",
+        }
+
+    @pytest.mark.usefixtures("owner_membership")
+    def test_edit_run_prompt_column_empty_run_prompt_config_clears_fields(
+        self,
+        auth_client,
+        dataset,
+        run_prompt_column,
+        run_prompter,
+    ):
+        """An empty run_prompt_config dict is an explicit clear."""
+        run_prompt_column.source_id = run_prompter.id
+        run_prompt_column.save()
+        run_prompter.run_prompt_config = {"template_format": "f-string"}
+        run_prompter.save()
+
+        payload = {
+            "dataset_id": str(dataset.id),
+            "column_id": str(run_prompt_column.id),
+            "name": "Cleared Config Edit",
+            "config": {
+                "model": "gpt-4",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "What is {{Input Column}}?"}
+                        ],
+                    }
+                ],
+                "output_format": "string",
+                "run_prompt_config": {},
+            },
+        }
+
+        with patch("model_hub.tasks.run_prompt.process_prompts_single.apply_async"):
+            response = auth_client.post(
+                "/model-hub/develops/edit_run_prompt_column/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        run_prompter.refresh_from_db()
+        assert run_prompter.run_prompt_config == {}
 
     @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_invalid_column_source(

@@ -10,7 +10,7 @@ const OPERATOR_REMEDY =
   "For a self-hosted gateway, ask your operator to configure AGENTCC_MCP_STATE_KEYS, set mcp.enabled: true and restart the gateway.";
 const SETUP_GUIDE = "Self-hosted MCP setup guide";
 const SETUP_HREF =
-  "https://github.com/future-agi/future-agi/blob/55cb111a056ddf520e89ffb5a576ce1a7ff449ce/docs/gateway/mcp.md#run-it-on-your-own-gateway";
+  "https://github.com/future-agi/future-agi/blob/main/docs/gateway/mcp.md#run-it-on-your-own-gateway";
 const OFF_STATUS = { enabled: false, reason: "gateway_mcp_disabled" };
 
 function expectSetupGuide() {

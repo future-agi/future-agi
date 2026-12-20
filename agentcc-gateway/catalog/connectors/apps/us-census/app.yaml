@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "us-census"
-version: "1.0.0"
+version: "1.0.1"
 name: "U.S. Census Bureau"
 description: "Query ACS demographics, Decennial Census, County Business Patterns, and trade data via Census."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.census.gov/data/developers/guidance.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.census.gov/data/developers/guidance.html"

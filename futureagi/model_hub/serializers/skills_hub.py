@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from functools import cache
 
 from django.conf import settings
@@ -11,6 +12,11 @@ from rest_framework import serializers as s
 
 from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.file_refs import (
+    check_item_shape,
+    file_refs_enabled,
+    is_sha256,
+)
 from model_hub.services.skills_hub.resolve import MANIFEST_PAGE_SIZE
 from model_hub.services.skills_hub.usage import fetches_7d_map
 from model_hub.services.skills_hub.v11.principals import (
@@ -53,6 +59,52 @@ class FileText(s.CharField):
 class FileInput(HubSerializer):
     path = FileText(trim_whitespace=False, allow_blank=True)
     content = FileText(trim_whitespace=False, allow_blank=True)
+
+
+class PushFileInput(HubSerializer):
+    """A pushed file: its content, or the hash of bytes the skill already holds.
+
+    Send exactly one of content and sha256. Only publish by name accepts sha256,
+    and SKILL.md is always sent as content. Every other route keeps FileInput.
+    """
+
+    path = FileText(trim_whitespace=False, allow_blank=True)
+    content = FileText(trim_whitespace=False, allow_blank=True, required=False)
+    sha256 = FileText(
+        trim_whitespace=False,
+        allow_blank=True,
+        required=False,
+        help_text=(
+            "Bare 64-character lowercase hex SHA-256 of the file content, as a "
+            "manifest lists it. Names a file that an earlier published version of "
+            "this skill holds; send it instead of content, never with it."
+        ),
+    )
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping) and "sha256" in data:
+            if not file_refs_enabled():
+                if "content" in data:
+                    # References off: the item contract is the one before they
+                    # existed. A manifest lists a hash next to each file's
+                    # content, so a client may send both, with any value; the
+                    # hash was always ignored.
+                    data = {k: v for k, v in data.items() if k != "sha256"}
+            elif not isinstance(data["sha256"], str):
+                # Not a hash at all. Name it as a bad file item, as a malformed
+                # string is named, rather than as a field type error.
+                check_item_shape(data)
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        # Without references an item with neither field keeps its old error; a
+        # hash-only item falls through and is refused as file_refs_disabled.
+        if not file_refs_enabled() and "content" not in attrs and "sha256" not in attrs:
+            raise s.ValidationError(
+                {"content": [s.Field.default_error_messages["required"]]}
+            )
+        check_item_shape(attrs)
+        return attrs
 
 
 class CreateSkillRequest(HubSerializer):
@@ -102,7 +154,8 @@ class StrictBoolean(s.BooleanField):
 
 
 class PushRequest(ReleaseRequest):
-    files = FileInput(many=True)
+    # Each item is {path, content}, or {path, sha256} for a file the skill holds.
+    files = PushFileInput(many=True)
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
     labels = s.ListField(
         child=s.RegexField(limits.LABEL_RE), max_length=limits.MAX_LABELS, default=list
@@ -166,6 +219,18 @@ class SetLabelRequest(RemoveLabelRequest, ReleaseRequest):
     require_note_without_evidence = s.BooleanField(default=False, required=False)
 
 
+class SetVersionLabelsRequest(HubSerializer):
+    labels = s.ListField(
+        child=s.RegexField(limits.LABEL_RE),
+        max_length=limits.MAX_LABELS,
+        allow_empty=True,
+        help_text="The complete list of labels this version should have.",
+    )
+    expected_release_revision = s.IntegerField(min_value=0)
+    expected_digest = s.RegexField(r"^sha256:[0-9a-f]{64}$", required=False)
+    note = s.CharField(max_length=500, allow_blank=True, default="")
+
+
 class PageQuery(HubSerializer):
     page = s.IntegerField(min_value=1, default=1)
     page_size = s.IntegerField(
@@ -173,20 +238,88 @@ class PageQuery(HubSerializer):
     )
 
 
+class OneOrMany(s.ListField):
+    """A query value sent once or as repeated keys, such as ?tag=a&tag=b.
+
+    A bare string, such as an MCP {"tag": "approved"}, becomes a one-item list.
+    The OpenAPI declares repeated keys (collectionFormat multi), as simulate's
+    OneOrManyField does for GET /agent-definitions/.
+    """
+
+    swagger_collection_format = "multi"
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            data = [data]
+        return super().to_internal_value(data)
+
+
+def _distinct_values(values):
+    """Drop repeats and blanks; a blank value filters nothing, as before."""
+    return list(dict.fromkeys(value for value in values if value))
+
+
 class LibraryQuery(PageQuery):
     search = s.CharField(required=False, allow_blank=True)
-    tag = s.CharField(required=False, allow_blank=True)
-    label = s.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+    tag = OneOrMany(
+        child=s.CharField(allow_blank=True),
+        max_length=limits.MAX_TAGS,
+        required=False,
+        help_text="One tag or several (repeated query key or a list); any matches.",
+    )
+    label = OneOrMany(  # type: ignore[assignment]
+        child=s.CharField(allow_blank=True),
+        max_length=limits.MAX_LABELS,
+        required=False,
+        help_text="One label or several (repeated query key or a list); any matches.",
+    )
     sort = s.ChoiceField(choices=["updated", "name", "created"], default="updated")
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
 
+    def validate_tag(self, value):
+        return _distinct_values(value)
 
-FRONTMATTER_VALUE_OPS = {"equals", "contains", "not_equals", "not_contains"}
+    def validate_label(self, value):
+        return _distinct_values(value)
+
+
+FRONTMATTER_VALUE_OPS = {
+    "equals",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "not_equals",
+    "not_contains",
+}
 FRONTMATTER_PRESENCE_OPS = {"is_set", "is_not_set"}
+
+
+class ContentSearchText(s.CharField):
+    def to_internal_value(self, data):
+        try:
+            return limits.clean_content_query(data)
+        except ValueError as exc:
+            raise s.ValidationError(str(exc)) from exc
 
 
 class SkillLibraryQuery(LibraryQuery):
     """Skill-only filters; agent contexts share LibraryQuery but have no frontmatter."""
+
+    content_search = ContentSearchText(
+        min_length=limits.MIN_CONTENT_QUERY,
+        max_length=limits.MAX_CONTENT_QUERY,
+        required=False,
+        help_text="Literal text in eligible latest-version files. Narrow large searches with other filters.",
+    )
+    latest_test_failed = s.BooleanField(required=False)
+    no_runtime_load_days = s.IntegerField(
+        min_value=1,
+        max_value=30,
+        required=False,
+        help_text="Recording-capable published skills with no verified load in the preceding N days.",
+    )
+    regressed_after_last_label_move = s.BooleanField(required=False)
+    used_by_agent_id = s.UUIDField(required=False)
 
     frontmatter_key = s.RegexField(
         limits.FRONTMATTER_KEY_RE,
@@ -203,6 +336,8 @@ class SkillLibraryQuery(LibraryQuery):
         choices=[
             "equals",
             "contains",
+            "starts_with",
+            "ends_with",
             "is_set",
             "not_equals",
             "not_contains",
@@ -210,8 +345,8 @@ class SkillLibraryQuery(LibraryQuery):
         ],
         required=False,
         help_text=(
-            "How frontmatter_key is matched; defaults to equals. contains ignores "
-            "case. not_equals and not_contains also match skills whose latest "
+            "How frontmatter_key is matched; defaults to equals. Contains, prefix "
+            "and suffix matches ignore case. not_equals and not_contains also match skills whose latest "
             "frontmatter lacks the key. Skills without a published version never "
             "match."
         ),
@@ -221,13 +356,32 @@ class SkillLibraryQuery(LibraryQuery):
         required=False,
         allow_blank=True,
         help_text=(
-            "Value for equals, contains and their negations; omit it for is_set "
+            "Value for a text match; omit it for is_set "
             "and is_not_set. Non-text values compare by their JSON text."
         ),
     )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        # DRF treats an explicitly empty optional HTML query parameter as
+        # omitted. Evidence selectors must not silently broaden such a query.
+        for field in (
+            "content_search",
+            "used_by_agent_id",
+            "no_runtime_load_days",
+            "latest_test_failed",
+            "regressed_after_last_label_move",
+        ):
+            if field in self.initial_data and self.initial_data[field] == "":
+                raise s.ValidationError({field: "Enter a value or omit this filter."})
+        # The regression check reads the last move of one label.
+        if (
+            attrs.get("regressed_after_last_label_move")
+            and len(attrs.get("label", [])) > 1
+        ):
+            raise s.ValidationError(
+                {"label": "Choose one label to check for regressions."}
+            )
         for field in ("frontmatter_key", "frontmatter_value"):
             if attrs.get(field) == "":
                 attrs.pop(field)
@@ -306,6 +460,25 @@ class FileQuery(HubSerializer):
         max_value=limits.MAX_CHUNK_BYTES,
         default=limits.DEFAULT_CHUNK_BYTES,
     )
+
+
+class FilesByHashQuery(HubSerializer):
+    hashes = s.CharField(
+        help_text=(
+            "Comma-separated SHA-256 hashes of files in this version: 1 to "
+            f"{MANIFEST_PAGE_SIZE}, each 64 lowercase hex characters, as a manifest "
+            "lists them. Repeated hashes count once."
+        )
+    )
+
+    def validate_hashes(self, value: str) -> list[str]:
+        hashes = list(dict.fromkeys(value.split(",")))
+        if len(hashes) > MANIFEST_PAGE_SIZE or not all(map(is_sha256, hashes)):
+            raise s.ValidationError(
+                f"Send 1 to {MANIFEST_PAGE_SIZE} comma-separated lowercase hex "
+                "SHA-256 hashes."
+            )
+        return hashes
 
 
 class CompareQuery(HubSerializer):
@@ -536,6 +709,34 @@ class LabelOut(LabelSummary):
         return self.get_can_move(obj)
 
 
+class LabelSetVersion(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    id = s.UUIDField()
+    number = s.IntegerField()
+    digest = s.CharField()
+
+
+class LabelMove(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    label = s.CharField()  # type: ignore[assignment]
+    from_version = s.IntegerField()
+
+
+class VersionLabelSetResult(HubSerializer):
+    version = LabelSetVersion()
+    labels = s.ListField(child=s.CharField())
+    added = s.ListField(child=s.CharField())
+    moved = LabelMove(many=True)
+    removed = s.ListField(child=s.CharField())
+    unchanged = s.ListField(child=s.CharField())
+    release_revision = s.IntegerField()
+    changed = s.BooleanField()
+
+
 class VersionSummary(HubSerializer):
     class Meta:
         ref_name = None
@@ -742,9 +943,29 @@ class Page(HubSerializer):
     total_pages = s.IntegerField()
 
 
+class ContentMatch(HubSerializer):
+    path = s.CharField()
+    version = s.IntegerField()
+    snippet = s.CharField(max_length=limits.MAX_CONTENT_SNIPPET)
+
+
+class SkillLibraryRow(SkillSummary):
+    # DRF forwards max_length to the many=True ListSerializer; stubs omit it.
+    content_matches = ContentMatch(many=True, required=False, max_length=1)  # type: ignore[call-arg]
+
+    @swagger_serializer_method(serializer_or_field=s.IntegerField(allow_null=True))
+    def get_file_count(self, obj):
+        return obj.library_file_count
+
+
 class SkillPage(Page):
-    results = SkillSummary(many=True)
+    results = SkillLibraryRow(many=True)
     stats = Stats()
+    # Present with content_search: some file text could not be searched safely.
+    content_search_incomplete = s.BooleanField(required=False)
+    # Present with content_search: how many skills were left out of file-text
+    # search, whatever the reason.
+    content_search_withheld = s.IntegerField(required=False, min_value=0)
 
 
 class VersionPage(Page):
@@ -788,6 +1009,27 @@ class FileChunk(HubSerializer):
     next_offset = s.IntegerField(allow_null=True)
     eof = s.BooleanField()
     text = s.CharField(allow_blank=True, trim_whitespace=False)
+
+
+class FileByHash(HubSerializer):
+    sha256 = s.CharField()
+    size_bytes = s.IntegerField()
+    paths = s.ListField(
+        child=s.CharField(),
+        help_text="Every path in this version that holds these bytes.",
+    )
+    content = s.CharField(allow_blank=True, trim_whitespace=False)
+
+
+class FilesByHashResult(HubSerializer):
+    skill_id = s.UUIDField()
+    version = s.IntegerField()
+    digest = s.CharField()
+    files = FileByHash(many=True)
+    missing = s.ListField(
+        child=s.CharField(),
+        help_text="Requested hashes that no file of this version holds.",
+    )
 
 
 class DraftOut(HubSerializer):
@@ -850,6 +1092,45 @@ class HistoryActor(Person):
     kind = s.ChoiceField(choices=["user", "api_key"])
 
 
+class ConsequenceEvidence(HubSerializer):
+    class Meta:
+        ref_name = None
+
+    before_traces = s.IntegerField()
+    after_traces = s.IntegerField()
+    agents = s.IntegerField()
+    truncated = s.BooleanField()
+
+
+class ConsequenceTrigger(HubSerializer):
+    """Which kind of metric decided the outcome, and for how many agents.
+
+    No project, service or agent identity and no per-agent value is kept.
+    """
+
+    class Meta:
+        ref_name = None
+
+    metric = s.CharField()
+    agents = s.IntegerField()
+
+
+class LabelConsequence(HubSerializer):
+    """The recorded outcome of one label move, once the evidence settled it."""
+
+    class Meta:
+        # Swagger 2 references discard field-level nullability; inline nullable DTOs.
+        ref_name = None
+
+    outcome = s.ChoiceField(choices=["regressed", "held", "insufficient_evidence"])
+    verdict = s.CharField()
+    window_hours = s.IntegerField()
+    window_complete = s.BooleanField()
+    trigger = ConsequenceTrigger(allow_null=True)
+    evidence = ConsequenceEvidence()
+    evaluated_at = s.DateTimeField()
+
+
 class LabelEvent(HubSerializer):
     event_id = s.UUIDField(source="pk", read_only=True)
     release_revision = s.IntegerField(allow_null=True)
@@ -859,6 +1140,14 @@ class LabelEvent(HubSerializer):
     actor = s.SerializerMethodField()
     note = s.CharField(allow_blank=True)
     created_at = s.DateTimeField()
+    consequence = s.SerializerMethodField()
+
+    @swagger_serializer_method(serializer_or_field=LabelConsequence(allow_null=True))
+    def get_consequence(self, obj):
+        from model_hub.services.skills_hub.consequences import consequence_payload
+
+        payload = consequence_payload(obj)
+        return LabelConsequence(payload).data if payload else None
 
     @swagger_serializer_method(serializer_or_field=HistoryActor(allow_null=True))
     def get_actor(self, obj):
@@ -1145,6 +1434,7 @@ class ConflictDetail(HubSerializer):
     revision = s.IntegerField(required=False)
     updated_at = s.DateTimeField(required=False, allow_null=True)
     release_revision = s.IntegerField(required=False)
+    protected_labels = s.ListField(child=s.CharField(), required=False)
     retry_at = s.DateTimeField(required=False, allow_null=True)
     reason = s.CharField(required=False)
     # Push-by-name head compare-and-swap: stale_base on publish (including its
@@ -1193,18 +1483,28 @@ class SkillsChecksError(SkillsError):
     detail = ChecksResult()  # type: ignore[assignment]
 
 
+class MissingFileRef(HubSerializer):
+    path = FileText(trim_whitespace=False, allow_blank=True)
+    sha256 = s.CharField()
+
+
+class FileRefsUnresolvedDetail(HubSerializer):
+    missing = MissingFileRef(many=True)
+
+
 class UnprocessableDetail(HubSerializer):
-    """Check diagnostics, or an empty object for a refusal without diagnostics.
+    """Check diagnostics, the unresolved file references, or an empty object.
 
     A push can be refused with checks_failed/warnings_unacknowledged (a full
-    ChecksResult) or with an empty detail object (context_quarantined, or a
-    storage pre-check refusal that carries no diagnostics).
+    ChecksResult), with file_refs_unresolved (the missing path and hash pairs
+    to resend with content) or with an empty detail object (context_quarantined,
+    or a storage pre-check refusal that carries no diagnostics).
 
-    Swagger 2 has no anyOf. The outer object lists the ChecksResult fields, all
-    optional and closed, so it accepts both bodies (as SkillsHubConflictDetail
-    does); x-anyOf keeps the exact alternatives for the generated clients.
-    Runtime validation does not use the optional fields: a non-empty detail must
-    be a complete ChecksResult.
+    Swagger 2 has no anyOf. The outer object lists the ChecksResult fields and
+    missing, all optional and closed, so it accepts every body (as
+    SkillsHubConflictDetail does); x-anyOf keeps the exact alternatives for the
+    generated clients. Runtime validation does not use the optional fields: a
+    non-empty detail must be a complete ChecksResult or a complete missing list.
     """
 
     class Meta:
@@ -1213,6 +1513,17 @@ class UnprocessableDetail(HubSerializer):
             "additionalProperties": False,
             "x-anyOf": [
                 {"$ref": "#/definitions/SkillsHubChecksResult"},
+                {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["missing"],
+                    "properties": {
+                        "missing": {
+                            "type": "array",
+                            "items": {"$ref": "#/definitions/SkillsHubMissingFileRef"},
+                        }
+                    },
+                },
                 {"type": "object", "additionalProperties": False, "maxProperties": 0},
             ],
         }
@@ -1221,12 +1532,19 @@ class UnprocessableDetail(HubSerializer):
     summary = CheckSummary(required=False)
     tokens = Tokens(required=False)
     frontmatter = s.JSONField(required=False, allow_null=True)
+    missing = MissingFileRef(many=True, required=False)
 
     def to_internal_value(self, data):
         if not isinstance(data, dict):
-            raise s.ValidationError("Expected a check result or an empty object.")
+            raise s.ValidationError(
+                "Expected a check result, missing files or an empty object."
+            )
         if data:
-            detail = ChecksResult(data=data)
+            detail = (
+                FileRefsUnresolvedDetail(data=data)
+                if "missing" in data
+                else ChecksResult(data=data)
+            )
             if set(data) - set(detail.fields):
                 raise s.ValidationError("Unknown check result fields.")
             detail.is_valid(raise_exception=True)

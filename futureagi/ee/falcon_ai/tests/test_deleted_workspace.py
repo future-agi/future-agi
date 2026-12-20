@@ -410,6 +410,7 @@ def _socket_on(admin, organization, side):
     consumer.organization = organization
     consumer.organization_id = str(organization.id)
     consumer.workspace = side
+    consumer.channel_layer = None
     consumer.close = AsyncMock()
     consumer.send_json = AsyncMock()
     return consumer
@@ -451,6 +452,8 @@ def _with_refused_reply(start):
             return_value=Mock(allowed=True, reason=""),
         ),
     ):
+        buffers.return_value.is_stop_requested.return_value = False
+        buffers.return_value.append_event.return_value = 1
         outcome = async_to_sync(start)()
     return outcome, buffers.return_value, usage
 

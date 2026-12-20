@@ -1,4 +1,4 @@
-import { Box, Button, Collapse, Drawer } from "@mui/material";
+import { Box, Button, Collapse } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -21,7 +21,7 @@ import {
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
@@ -34,7 +34,6 @@ export default function ImprovePromptDrawer({
   onApplyPrompt,
   promptFor,
 }) {
-  const covered = useDrawerCovered(open);
   const { id } = useParams();
   const extractedPromptText = extractTextFromPrompt(existingPrompt);
   const [showImrpovedPrompt, setShowImrpovedPrompt] = useState(false);
@@ -315,17 +314,16 @@ export default function ImprovePromptDrawer({
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size={showImrpovedPrompt ? "lg" : "md"}
         open={open}
         onClose={handleSoftClose}
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
+            width: showImrpovedPrompt ? "min(1100px, 95vw)" : 550,
             height: "100vh",
             position: "fixed",
             zIndex: 2,
-            backgroundColor: "background.paper",
             overflow: "visible",
           },
         }}
@@ -365,7 +363,7 @@ export default function ImprovePromptDrawer({
             />
           </Collapse>
         </Box>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={

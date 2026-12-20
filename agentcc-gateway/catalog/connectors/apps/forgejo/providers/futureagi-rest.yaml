@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "forgejo"
 id: "futureagi-rest"
-version: "1.0.0"
+version: "1.0.2"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -54,7 +55,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "upstream.spec"
     url: "https://forgejo.org/docs/latest/user/api-usage/"

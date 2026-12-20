@@ -291,6 +291,16 @@ def test_library_filters_by_latest_frontmatter(
     assert match("code", "a%c", "contains") == []
     # A key containing "__" is one key, not a lookup path.
     assert match("x__y", "literal") == [hub_skill]
+    assert match("metadata.owner", "BO", "starts_with") == [hub_skill]
+    assert match("metadata.owner", "OB", "starts_with") == []
+    assert match("metadata.owner", "AL", "starts_with") == []
+    assert match("x__y", "RAL", "ends_with") == [hub_skill]
+    assert match("x__y", "LIT", "ends_with") == []
+    assert match("review", "NU", "starts_with") == [hub_skill]
+    assert match("review", "LL", "ends_with") == [hub_skill]
+    assert match("missing", "NU", "starts_with") == []
+    assert match("code", "a%", "starts_with") == [hub_skill]
+    assert match("code", "_c", "ends_with") == [hub_skill]
 
     assert found(search="frontmatter.metadata.owner:BO") == [hub_skill]
     assert found(search="help frontmatter.metadata.owner:bob") == [hub_skill]

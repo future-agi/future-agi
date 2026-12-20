@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "terminal49"
-version: "1.0.0"
+version: "1.0.1"
 name: "Terminal49"
 description: "Monitor US port container availability, Last Free Day (LFD), and customs holds via Terminal49."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://terminal49.com/docs/api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://terminal49.com/docs/api-docs/"

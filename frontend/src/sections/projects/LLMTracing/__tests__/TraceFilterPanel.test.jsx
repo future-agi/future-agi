@@ -24,6 +24,7 @@ import axios, { endpoints } from "src/utils/axios";
 import TraceFilterPanel, {
   buildManualAttributeProperty,
   buildQueryPropertyEntries,
+  buildSchemaAiFilterSchema,
   buildTraceFilterProperties,
   filterPropertiesForPicker,
   findTraceFilterProperty,
@@ -159,9 +160,13 @@ describe("property catalog rollout fallback", () => {
 });
 
 const parseQueryMock = vi.fn();
+// The schema the panel last passed to useAIFilter.
+const aiFilterSchemaRef = vi.hoisted(() => ({ current: undefined }));
 const dashboardFilterValuesMock = vi.hoisted(() => vi.fn());
 const exactAttributePropertiesMock = vi.hoisted(() => vi.fn());
 const propertyCatalogMock = vi.hoisted(() => vi.fn());
+// The Skills pickers' filter-values read (src/api/skills/runtime).
+const skillValuesReadMock = vi.hoisted(() => vi.fn());
 let intersectionObservers = [];
 
 const triggerPropertyPageIntersection = () => {
@@ -310,6 +315,13 @@ beforeEach(() => {
   exactAttributePropertiesMock.mockReturnValue(
     defaultExactAttributeProperties(),
   );
+  // Unless a test says otherwise, a Skills read has settled with no values.
+  skillValuesReadMock.mockReturnValue({
+    data: { values: [] },
+    isError: false,
+    isPending: false,
+    fetchStatus: "idle",
+  });
 });
 
 describe("JSON array picker value identity", () => {
@@ -427,11 +439,14 @@ describe("PropertyPickerPaginationControl", () => {
 });
 
 vi.mock("src/hooks/use-ai-filter", () => ({
-  useAIFilter: () => ({
-    parseQuery: parseQueryMock,
-    loading: false,
-    error: null,
-  }),
+  useAIFilter: (schema) => {
+    aiFilterSchemaRef.current = schema;
+    return {
+      parseQuery: parseQueryMock,
+      loading: false,
+      error: null,
+    };
+  },
 }));
 
 vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
@@ -443,6 +458,11 @@ vi.mock("src/hooks/useDashboards", async (importOriginal) => ({
 vi.mock("../useExactTraceAttributeProperties", () => ({
   useExactTraceAttributeProperties: exactAttributePropertiesMock,
 }));
+
+vi.mock("src/api/skills/runtime", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, useRuntimeFilterValues: skillValuesReadMock };
+});
 
 function renderPanel({
   currentFilters = [],
@@ -468,6 +488,9 @@ function renderPanel({
   loadNextCatalogPage,
   catalogCategoryCounts = null,
   catalogCategoryCountsExact = false,
+  // The panel's skillPickerWindow: the `{from, to}` of the filtered list.
+  pickerRange,
+  aiGrounding,
 }) {
   let panelProps = {
     currentFilters,
@@ -493,6 +516,8 @@ function renderPanel({
     loadNextCatalogPage,
     catalogCategoryCounts,
     catalogCategoryCountsExact,
+    pickerRange,
+    aiGrounding,
   };
   const anchorEl = document.createElement("button");
   document.body.appendChild(anchorEl);
@@ -526,6 +551,8 @@ function renderPanel({
         loadNextCatalogPage={panelProps.loadNextCatalogPage}
         catalogCategoryCounts={panelProps.catalogCategoryCounts}
         catalogCategoryCountsExact={panelProps.catalogCategoryCountsExact}
+        skillPickerWindow={panelProps.pickerRange}
+        aiGrounding={panelProps.aiGrounding}
       />
     </QueryClientProvider>
   );
@@ -541,6 +568,230 @@ function renderPanel({
     },
   };
 }
+
+describe("Skills pickers in an Observe filter panel", () => {
+  const SKILL_ID = "22222222-2222-4222-8222-222222222222";
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const CLIPPED_NOTE = "Showing values from the last 30 days of this range.";
+  const isoRange = (from, to) => ({ from, to });
+  // Ended long before the read's default window (the last seven days).
+  const PAST_RANGE = isoRange(
+    "2022-06-14T08:00:00.000Z",
+    "2022-06-15T17:45:30.250Z",
+  );
+  function daysFromNow(startDays, endDays) {
+    const now = Date.now();
+    return isoRange(
+      new Date(now + startDays * DAY_MS).toISOString(),
+      new Date(now + endDays * DAY_MS).toISOString(),
+    );
+  }
+  const skillsRow = (field, fieldName, value) => ({
+    field,
+    fieldName,
+    fieldCategory: "skills",
+    fieldType: "string",
+    apiColType: "SKILL",
+    operator: "in",
+    value,
+  });
+  const fileRow = () => skillsRow("skill.file", "File read", []);
+  const skillAndFileRows = () => [
+    skillsRow("skill.id", "Skill", [SKILL_ID]),
+    fileRow(),
+  ];
+  const valueList = () =>
+    document.querySelector("[data-filter-value-options-list]");
+  const pickerTrigger = (field) =>
+    document.querySelector(`[data-filter-value-trigger="${field}"]`);
+  const searchValues = (text) =>
+    fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+      target: { value: text },
+    });
+  const failedRead = (refetch = vi.fn()) => ({
+    data: undefined,
+    isError: true,
+    isPending: false,
+    fetchStatus: "idle",
+    refetch,
+  });
+
+  // Renders a trace-tab panel holding a Skill row and a File read row. With
+  // `openField`, opens that row's picker and hands `check` the arguments of
+  // the newest Skills read; the panel stays mounted until `check` returns.
+  function withPanel(options, check) {
+    const { range, openField, rows = skillAndFileRows() } = options;
+    const { anchorEl } = renderPanel({
+      tab: "trace",
+      projectId: "skills-project",
+      properties: mergeTraceFilterProperties({
+        tab: "trace",
+        skillTraces: true,
+      }),
+      currentFilters: rows,
+      pickerRange: range,
+    });
+    try {
+      if (!openField) {
+        check();
+        return;
+      }
+      skillValuesReadMock.mockClear();
+      fireEvent.click(pickerTrigger(openField));
+      expect(skillValuesReadMock).toHaveBeenCalled();
+      check(skillValuesReadMock.mock.calls.at(-1)[0]);
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  }
+
+  it("reads the chosen skill's files for a past range, unchanged", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, (read) => {
+      expect(read).toMatchObject({
+        projectId: "skills-project",
+        field: "skill.file",
+        skillId: SKILL_ID,
+        from: PAST_RANGE.from,
+        to: PAST_RANGE.to,
+        enabled: true,
+      });
+      expect(screen.queryByText(CLIPPED_NOTE)).not.toBeInTheDocument();
+    });
+  });
+
+  it("lists skills for that range too, so one loaded only then can be chosen", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.id" }, (read) => {
+      expect(read).toMatchObject({
+        field: "skill.name",
+        from: PAST_RANGE.from,
+        to: PAST_RANGE.to,
+        enabled: true,
+      });
+      expect(read).not.toHaveProperty("skillId");
+    });
+  });
+
+  it("ends a range that runs past now on a whole minute before now", () => {
+    const range = daysFromNow(-1, 1);
+    withPanel({ range, openField: "skill.file" }, (read) => {
+      const now = Date.now();
+      const end = Date.parse(read.to);
+      expect(read.from).toBe(range.from);
+      expect(end % (60 * 1000)).toBe(0);
+      expect(end).toBeLessThanOrEqual(now - 60 * 1000);
+      expect(end).toBeGreaterThan(now - 3 * 60 * 1000);
+      expect(screen.queryByText(CLIPPED_NOTE)).not.toBeInTheDocument();
+    });
+  });
+
+  it("reads the last 30 days of a longer range and says so above the list", () => {
+    const range = daysFromNow(-90, 0);
+    withPanel({ range, openField: "skill.file" }, (read) => {
+      expect(Date.parse(read.to) - Date.parse(read.from)).toBe(30 * DAY_MS);
+      expect(screen.getByText(CLIPPED_NOTE)).toBeInTheDocument();
+    });
+  });
+
+  it("reads nothing for a range that has not started, and says so", () => {
+    const range = daysFromNow(1, 2);
+    withPanel({ range, openField: "skill.file" }, (read) => {
+      const notStarted = "Nothing in this time range has happened yet.";
+      expect(read.enabled).toBe(false);
+      expect(within(valueList()).getByText(notStarted)).toBeInTheDocument();
+      searchValues("api.md");
+      expect(within(valueList()).getByText(notStarted)).toBeInTheDocument();
+      expect(valueList()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("asks for a skill before it lists any files", () => {
+    const rows = [fileRow()];
+    withPanel({ range: PAST_RANGE, openField: "skill.file", rows }, (read) => {
+      expect(read.enabled).toBe(false);
+      expect(
+        within(valueList()).getByText(
+          "Choose a skill to list the files it read.",
+        ),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("says when the chosen skill read no files in the range", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      expect(
+        within(valueList()).getByText(
+          "This skill read no files in this time range.",
+        ),
+      ).toBeInTheDocument();
+      expect(valueList()).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("says no file matches a search, with no typed value to add", () => {
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      searchValues("missing.md");
+      const list = valueList();
+      expect(
+        within(list).getByText("No files match this search."),
+      ).toBeInTheDocument();
+      expect(list).not.toHaveTextContent(/exact value/i);
+      expect(
+        list.querySelector('[data-filter-value-option="missing.md"]'),
+      ).toBeNull();
+    });
+  });
+
+  it("names a failed read without offering an exact value", () => {
+    skillValuesReadMock.mockReturnValue(failedRead());
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      const list = within(valueList());
+      expect(
+        list.getByText("This list couldn't be loaded. Please retry."),
+      ).toBeInTheDocument();
+      expect(list.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      expect(valueList()).not.toHaveTextContent(/exact value/i);
+      expect(pickerTrigger("skill.file")).toHaveTextContent(
+        "Couldn't load values",
+      );
+      expect(pickerTrigger("skill.file")).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("retries the Skills read from the picker, not the dashboard read", () => {
+    const refetch = vi.fn(() => Promise.resolve());
+    const dashboardRefetch = vi.fn();
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      refetch: dashboardRefetch,
+    });
+    skillValuesReadMock.mockReturnValue(failedRead(refetch));
+    withPanel({ range: PAST_RANGE, openField: "skill.file" }, () => {
+      fireEvent.click(
+        within(valueList()).getByRole("button", { name: "Retry" }),
+      );
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(dashboardRefetch).not.toHaveBeenCalled();
+    });
+  });
+
+  it("never asks for an exact value on the File read trigger", () => {
+    withPanel({ range: PAST_RANGE }, () => {
+      const trigger = pickerTrigger("skill.file");
+      expect(trigger).toHaveTextContent("Select values...");
+      fireEvent.click(trigger);
+      expect(trigger).toHaveTextContent("Select values...");
+      expect(trigger).not.toHaveTextContent(/exact value/i);
+    });
+  });
+
+  it("keeps the read's default window when the page gives no range", () => {
+    withPanel({ openField: "skill.file" }, (read) => {
+      expect(read).not.toHaveProperty("from");
+      expect(read).not.toHaveProperty("to");
+      expect(read).toMatchObject({ skillId: SKILL_ID, enabled: true });
+    });
+  });
+});
 
 describe("OBS007 Users frontend regressions", () => {
   const nativeMetrics = ["user", "user_id_type", "user_id_hash"].map(
@@ -1016,6 +1267,79 @@ describe("TraceFilterPanel custom value picker", () => {
     });
     expect(screen.getByPlaceholderText("Enter text...")).toHaveValue("west");
   });
+
+  // A shared-panel pick-several field that takes typed values, with no
+  // choices loaded: its row holds a list, which one text box could not.
+  const typedList = (more = {}) => ({
+    id: "tag",
+    name: "Tag",
+    category: "system",
+    type: "string",
+    allowCustomValue: true,
+    operators: ["in"],
+    ...more,
+  });
+  const tagRow = [
+    { field: "tag", fieldType: "string", operator: "in", value: [] },
+  ];
+  const specify = (value) => {
+    fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+      target: { value },
+    });
+    const option = document.querySelector(
+      `[data-filter-value-option="${value}"]`,
+    );
+    expect(option).toHaveTextContent(`+ Specify: ${value}`);
+    fireEvent.click(option);
+  };
+
+  it("keeps the text box of a string row unless the property is multiValue and takes typed values", () => {
+    // Tracing's own string properties, and a fixed pick-several list.
+    for (const more of [{}, { multiValue: true, allowCustomValue: false }]) {
+      const { anchorEl, unmount } = renderPanel({
+        source: "filter",
+        properties: [typedList(more)],
+        currentFilters: tagRow,
+      });
+      expect(screen.getByPlaceholderText("Enter text...")).toBeInTheDocument();
+      expect(
+        document.querySelector('[data-filter-value-trigger="tag"]'),
+      ).toBeNull();
+      unmount();
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("lists a multiValue property's typed values with no choices loaded, each through + Specify", async () => {
+    const { anchorEl, onApply } = renderPanel({
+      source: "filter",
+      properties: [typedList({ multiValue: true })],
+      currentFilters: tagRow,
+    });
+    try {
+      expect(screen.queryByPlaceholderText("Enter text...")).toBeNull();
+      const trigger = document.querySelector(
+        '[data-filter-value-trigger="tag"]',
+      );
+      expect(trigger).toHaveTextContent("Search or enter an exact value");
+      fireEvent.click(trigger);
+      specify("billing");
+      await waitFor(() =>
+        expect(onApply.mock.lastCall[0][0].value).toEqual(["billing"]),
+      );
+      // The list stays open, so a second typed value joins the first.
+      specify("support");
+      await waitFor(() =>
+        expect(onApply.mock.lastCall[0][0].value).toEqual([
+          "billing",
+          "support",
+        ]),
+      );
+      expect(onApply.mock.lastCall[0][0].operator).toBe("in");
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
 });
 
 describe("TraceFilterPanel workspace property scope", () => {
@@ -1481,6 +1805,583 @@ describe("TraceFilterPanel AI apply: additive, empty, single-call", () => {
     expect(applied[0]).toMatchObject({ field: "status" });
 
     document.body.removeChild(anchorEl);
+  });
+});
+
+// aiGrounding="schema": Ask AI reads the panel's own properties, as the shared
+// Filter panel (src/components/filter) builds them for a screen such as the
+// Skills library, and calls the hook's one-step build_filters request.
+describe("TraceFilterPanel AI apply: schema grounding", () => {
+  const tag = {
+    id: "tag",
+    name: "Tag",
+    category: "system",
+    type: "categorical",
+    choices: [{ value: "billing", label: "billing" }],
+    allowCustomValue: true,
+    operators: ["equals"],
+    singleValue: true,
+    rowGroup: "tag",
+  };
+  const agent = {
+    id: "used_by_agent_id",
+    name: "Used by",
+    category: "system",
+    type: "categorical",
+    choices: [
+      { value: "agent-1", label: "Support bot" },
+      { value: "agent-2", label: "agent-2" },
+    ],
+    choiceLabels: {
+      "agent-1": "Support bot",
+      "agent-2": "Billing bot",
+      "agent-9": "Gone bot",
+    },
+    allowCustomValue: false,
+    fixedValues: true,
+    operators: ["equals"],
+    singleValue: true,
+    rowGroup: "used_by_agent_id",
+  };
+  const textField = (id, name) => ({
+    id,
+    name,
+    category: "system",
+    type: "string",
+    operators: ["in", "not_in", "contains"],
+    singleValue: true,
+    rowGroup: "frontmatter",
+  });
+  const owner = textField("fm:metadata.owner", "Owner");
+  const license = textField("fm:license", "License");
+  const fileText = {
+    id: "content_search",
+    name: "File text",
+    category: "system",
+    type: "string",
+    operators: ["contains"],
+    singleValue: true,
+    blockReplay: true,
+    rowGroup: "content_search",
+  };
+  const properties = [tag, agent, owner, license, fileText];
+  const SCHEMA_KEYS = new Set([
+    "field",
+    "property_id",
+    "label",
+    "type",
+    "category",
+    "operators",
+    "choices",
+    "choice_labels",
+  ]);
+
+  const renderSchemaPanel = (options = {}) =>
+    renderPanel({
+      properties,
+      source: "filter",
+      aiGrounding: "schema",
+      ...options,
+    });
+  const ask = (text) => {
+    const aiInput = screen.getByPlaceholderText(/Ask AI/i);
+    fireEvent.change(aiInput, { target: { value: text } });
+    fireEvent.keyDown(aiInput, { key: "Enter" });
+    return aiInput;
+  };
+
+  beforeEach(() => {
+    parseQueryMock.mockReset();
+    aiFilterSchemaRef.current = undefined;
+  });
+
+  it("asks with the query alone and the panel's own fields", async () => {
+    parseQueryMock.mockResolvedValue([]);
+    const { anchorEl } = renderSchemaPanel();
+    try {
+      ask("skills owned by ana");
+      await waitFor(() => expect(parseQueryMock).toHaveBeenCalledTimes(1));
+      expect(parseQueryMock.mock.calls[0]).toEqual(["skills owned by ana"]);
+      expect(parseQueryMock.mock.calls[0]).toHaveLength(1);
+
+      const schema = aiFilterSchemaRef.current;
+      // File text is kept out of session replay: its words stay out too.
+      expect(schema.map((entry) => entry.field)).toEqual([
+        "tag",
+        "used_by_agent_id",
+        "fm:metadata.owner",
+        "fm:license",
+      ]);
+      for (const entry of schema) {
+        expect(Object.keys(entry).every((key) => SCHEMA_KEYS.has(key))).toBe(
+          true,
+        );
+        expect(entry.property_id).toEqual(expect.any(String));
+      }
+      const byField = Object.fromEntries(
+        schema.map((entry) => [entry.field, entry]),
+      );
+      // Tag takes any typed tag: its loaded tags are not sent as choices.
+      expect(byField.tag).toEqual(
+        expect.objectContaining({
+          label: "Tag",
+          type: "string",
+          operators: ["equals"],
+        }),
+      );
+      expect(byField.tag).not.toHaveProperty("choices");
+      expect(byField.tag).not.toHaveProperty("choice_labels");
+      // Scalar choices, with the label each is shown by beside it.
+      expect(byField.used_by_agent_id).toMatchObject({
+        type: "string",
+        operators: ["equals"],
+        choices: ["agent-1", "agent-2"],
+      });
+      expect(byField.used_by_agent_id.choice_labels).toEqual({
+        "agent-1": "Support bot",
+        "agent-2": "Billing bot",
+      });
+      expect(byField["fm:metadata.owner"].operators).toEqual([
+        "in",
+        "not_in",
+        "contains",
+      ]);
+      expect(byField["fm:metadata.owner"]).not.toHaveProperty("choices");
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("keeps the Ask AI box out of session replay when a field is", () => {
+    const { anchorEl } = renderSchemaPanel();
+    try {
+      expect(
+        screen.getByPlaceholderText(/Ask AI/i).closest("[data-sentry-block]"),
+      ).not.toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("reads is as the field's equals and applies the row", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "used_by_agent_id", operator: "is", value: "agent-1" },
+    ]);
+    const { anchorEl, onApply, onClose } = renderSchemaPanel();
+    try {
+      ask("skills the support bot uses");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect(onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "used_by_agent_id",
+          fieldType: "categorical",
+          operator: "equals",
+          value: ["agent-1"],
+        }),
+      ]);
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("turns is into the list equals of a text field, with its text as the value", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "fm:metadata.owner", operator: "is", value: "ana" },
+    ]);
+    const { anchorEl, onApply } = renderSchemaPanel();
+    try {
+      ask("skills owned by ana");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect(onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "fm:metadata.owner",
+          operator: "in",
+          value: "ana",
+        }),
+      ]);
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("leaves out is_not on an equals-only field rather than reading it as is", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "tag", operator: "is_not", value: "billing" },
+    ]);
+    const { anchorEl, onApply, onClose } = renderSchemaPanel();
+    try {
+      const aiInput = ask("skills not tagged billing");
+      await waitFor(() =>
+        expect(
+          screen.getByText(/Could not derive filters from that query/i),
+        ).toBeInTheDocument(),
+      );
+      expect(onApply).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(aiInput.value).toBe("skills not tagged billing");
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("leaves out a fixed field's value that is not one of its choices", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "used_by_agent_id", operator: "is", value: "Support bot" },
+    ]);
+    const { anchorEl, onApply } = renderSchemaPanel();
+    try {
+      ask("skills the support bot uses");
+      await waitFor(() =>
+        expect(
+          screen.getByText(/Could not derive filters from that query/i),
+        ).toBeInTheDocument(),
+      );
+      expect(onApply).not.toHaveBeenCalled();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("puts an answer in the place of its group's row and names the extra one", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "fm:metadata.owner", operator: "is", value: "ana" },
+      { field: "fm:license", operator: "contains", value: "apache" },
+      { field: "tag", operator: "is", value: "billing" },
+      { field: "tag", operator: "is", value: "support" },
+    ]);
+    const { anchorEl, onApply, onClose } = renderSchemaPanel({
+      currentFilters: [
+        {
+          field: "fm:license",
+          fieldType: "string",
+          operator: "contains",
+          value: "mit",
+        },
+        {
+          field: "tag",
+          fieldType: "categorical",
+          operator: "equals",
+          value: ["ops"],
+        },
+      ],
+    });
+    try {
+      const aiInput = ask("billing or support skills owned by ana");
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      const applied = onApply.mock.calls.at(-1)[0];
+      expect(applied).toEqual([
+        expect.objectContaining({
+          field: "fm:metadata.owner",
+          operator: "in",
+          value: "ana",
+        }),
+        expect.objectContaining({
+          field: "tag",
+          operator: "equals",
+          value: ["billing"],
+        }),
+      ]);
+      expect(
+        await screen.findByText(
+          "License was not added: it can't be combined with a filter already set. Tag was not added: it can't be combined with a filter already set.",
+        ),
+      ).toBeInTheDocument();
+      // The panel stays open so the note can be read.
+      expect(onClose).not.toHaveBeenCalled();
+      expect(aiInput.value).toBe("");
+
+      // Typing again clears the note.
+      fireEvent.change(aiInput, { target: { value: "more" } });
+      expect(screen.queryByText(/was not added/)).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("keeps the first of several values on a one-value row and names the rest as left out", async () => {
+    parseQueryMock.mockResolvedValue([
+      {
+        field: "fm:metadata.owner",
+        operator: "not_in",
+        value: ["ana", "bob"],
+      },
+      {
+        field: "used_by_agent_id",
+        operator: "is",
+        value: ["agent-1", "agent-2"],
+      },
+    ]);
+    const { anchorEl, onApply, onClose } = renderSchemaPanel();
+    try {
+      const aiInput = ask("skills not owned by ana or bob, used by either bot");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      expect(onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "fm:metadata.owner",
+          operator: "not_in",
+          value: "ana",
+        }),
+        expect.objectContaining({
+          field: "used_by_agent_id",
+          operator: "equals",
+          value: ["agent-1"],
+        }),
+      ]);
+      // A fixed value is named by its label, as its row shows it.
+      expect(
+        await screen.findByText(
+          "Owner: only ana was added; filter one value at a time. Used by: only Support bot was added; filter one value at a time.",
+        ),
+      ).toHaveAttribute("role", "status");
+      // The panel stays open so the note can be read.
+      expect(onClose).not.toHaveBeenCalled();
+      expect(aiInput.value).toBe("");
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("keeps a list for a field with fixed choices and checks each value against them", async () => {
+    // A pick-several enum of the shared panel: a string row with a fixed list.
+    const region = {
+      id: "region",
+      name: "Region",
+      category: "system",
+      type: "string",
+      choices: [
+        { value: "eu", label: "Europe" },
+        { value: "us", label: "United States" },
+      ],
+      allowCustomValue: false,
+      fixedValues: true,
+      operators: ["in", "not_in"],
+    };
+    parseQueryMock.mockResolvedValue([
+      { field: "region", operator: "is", value: ["eu", "us"] },
+      { field: "region", operator: "is_not", value: "mars" },
+    ]);
+    const { anchorEl, onApply, onClose } = renderPanel({
+      properties: [region],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("skills in europe or the us, not on mars");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      // The row lists its values, as its picker does, rather than a typed box
+      // with the first of them.
+      expect(onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "region",
+          operator: "in",
+          value: ["eu", "us"],
+        }),
+      ]);
+      // A value outside the list is left out, not typed in.
+      expect(
+        await screen.findByText(
+          "Region was not added: it can't be filtered that way.",
+        ),
+      ).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("keeps every value for a multiValue field that takes typed values, with no choices loaded", async () => {
+    // A pick-several Tag of the shared panel before any tag is loaded.
+    const typedTags = (more = {}) => ({
+      id: "tag",
+      name: "Tag",
+      category: "system",
+      type: "string",
+      allowCustomValue: true,
+      operators: ["in"],
+      rowGroup: "tag",
+      ...more,
+    });
+    const answer = [
+      { field: "tag", operator: "is", value: ["billing", "support"] },
+    ];
+
+    // Without multiValue the row is a text box, which keeps the first value.
+    parseQueryMock.mockResolvedValue(answer);
+    const without = renderPanel({
+      properties: [typedTags()],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("billing or support skills");
+      await waitFor(() => expect(without.onApply).toHaveBeenCalledTimes(1));
+      expect(without.onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "tag",
+          operator: "in",
+          value: "billing",
+        }),
+      ]);
+      expect(
+        await screen.findByText(
+          "Tag: only billing was added; filter one value at a time.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      without.unmount();
+      document.body.removeChild(without.anchorEl);
+    }
+
+    parseQueryMock.mockResolvedValue(answer);
+    const { anchorEl, onApply, onClose } = renderPanel({
+      properties: [typedTags({ multiValue: true })],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("billing or support skills");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      // The row lists both, as its value list does, and nothing is left out.
+      expect(onApply.mock.calls[0][0]).toEqual([
+        expect.objectContaining({
+          field: "tag",
+          operator: "in",
+          value: ["billing", "support"],
+        }),
+      ]);
+      expect(screen.queryByText(/only billing was added/)).toBeNull();
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("still keeps one value for a multiValue field on an operator that takes one", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "tag", operator: "contains", value: ["billing", "support"] },
+    ]);
+    const { anchorEl, onApply } = renderPanel({
+      properties: [
+        {
+          id: "tag",
+          name: "Tag",
+          category: "system",
+          type: "string",
+          allowCustomValue: true,
+          multiValue: true,
+          operators: ["in", "contains"],
+        },
+      ],
+      source: "filter",
+      aiGrounding: "schema",
+    });
+    try {
+      ask("skills tagged like billing or support");
+      await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+      const [row, ...rest] = onApply.mock.calls[0][0];
+      expect(rest).toEqual([]);
+      expect(row).toMatchObject({ field: "tag", operator: "contains" });
+      expect([].concat(row.value)).toEqual(["billing"]);
+      expect(
+        await screen.findByText(
+          "Tag: only billing was added; filter one value at a time.",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("clears the left-out note on a row edited by hand and on a tab change", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "fm:metadata.owner", operator: "is", value: "ana" },
+      { field: "tag", operator: "is", value: "billing" },
+      { field: "tag", operator: "is", value: "support" },
+    ]);
+    const note =
+      "Tag was not added: it can't be combined with a filter already set.";
+    const { anchorEl } = renderSchemaPanel({ showQueryTab: true });
+    try {
+      ask("billing or support skills owned by ana");
+      expect(await screen.findByText(note)).toBeInTheDocument();
+      // The note describes the rows as the answer left them.
+      fireEvent.change(screen.getByDisplayValue("ana"), {
+        target: { value: "ann" },
+      });
+      expect(screen.queryByText(note)).toBeNull();
+
+      ask("billing or support skills owned by ana");
+      expect(await screen.findByText(note)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      expect(screen.queryByText(note)).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("names the Ask AI box and its button apart from the placeholder, and announces its notes", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "tag", operator: "is_not", value: "billing" },
+    ]);
+    const { anchorEl } = renderSchemaPanel();
+    try {
+      const box = screen.getByRole("textbox", { name: "Ask AI" });
+      fireEvent.change(box, { target: { value: "skills not tagged billing" } });
+      fireEvent.click(screen.getByRole("button", { name: "Apply AI filter" }));
+      expect(
+        await screen.findByText(/Could not derive filters from that query/i),
+      ).toHaveAttribute("role", "status");
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("sends scalar choices only, within the server's limits", () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({
+      value: `v${i}`,
+      label: `Value ${i}`,
+    }));
+    const [entry] = buildSchemaAiFilterSchema([
+      {
+        id: "pick",
+        name: "Pick",
+        category: "system",
+        type: "categorical",
+        choices: [
+          { value: { nested: true }, label: "Object" },
+          { value: "long", label: "x".repeat(513) },
+          ...many,
+        ],
+        operators: ["equals"],
+      },
+    ]);
+    expect(entry.choices).toHaveLength(256);
+    expect(entry.choices[0]).toBe("long");
+    expect(entry.choices.every((value) => typeof value === "string")).toBe(
+      true,
+    );
+    // A label longer than the server takes is not sent.
+    expect(entry.choice_labels).not.toHaveProperty("long");
+    expect(Object.keys(entry.choice_labels)).toHaveLength(255);
+    expect(entry.choice_labels.v0).toBe("Value 0");
+  });
+
+  it("leaves out a fixed list with no choices loaded", () => {
+    expect(
+      buildSchemaAiFilterSchema([{ ...agent, choices: [] }, tag]).map(
+        (entry) => entry.field,
+      ),
+    ).toEqual(["tag"]);
+  });
+
+  it("leaves out a field the screen's operator filter leaves no operator", () => {
+    expect(
+      buildSchemaAiFilterSchema(
+        [tag, owner],
+        (op) => op.value !== "equals",
+      ).map((entry) => entry.field),
+    ).toEqual(["fm:metadata.owner"]);
   });
 });
 
@@ -2715,20 +3616,21 @@ describe("voice-call property search aliases", () => {
     );
     systemComplete = true;
     rerenderPanel();
-    // Eight local trace fields plus Latency; Date/Boolean/population fields
-    // are excluded, Status is replaced once, and Annotator is an extra row.
+    // Ten local trace fields (including Environment and Release) plus Latency;
+    // Date/Boolean/population fields are excluded, Status is replaced once,
+    // and Annotator is an extra row.
     expect(screen.getByLabelText("System property count")).toHaveTextContent(
-      /^9$/,
+      /^11$/,
     );
     expect(
       screen.getByLabelText("Annotations property count"),
     ).toHaveTextContent(/^2$/);
     expect(screen.getByLabelText("All property count")).toHaveTextContent(
-      /^14$/,
+      /^16$/,
     );
     expect(
       document.querySelectorAll("[data-filter-property-option]"),
-    ).toHaveLength(14);
+    ).toHaveLength(16);
     for (const id of ["start_time", "has_eval", "trace_count"]) {
       expect(
         document.querySelector(`[data-filter-property-option="${id}"]`),
@@ -2736,7 +3638,7 @@ describe("voice-call property search aliases", () => {
     }
     fireEvent.click(screen.getByText("Attributes"));
     expect(screen.getByLabelText("All property count")).toHaveTextContent(
-      /^14$/,
+      /^16$/,
     );
     expect(
       screen.getByLabelText("Property search result count"),
@@ -6333,6 +7235,32 @@ describe("filter-value picker bounded-read UX", () => {
     document.body.removeChild(anchorEl);
   });
 
+  // Only a schema field's fixedValues shortens the message; a Tracing
+  // property with allowCustomValue: false keeps it as it was.
+  it("keeps the read message of a Tracing property that allows no custom value", () => {
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      isError: true,
+      queryReadState: "error",
+    });
+    const { anchorEl } = renderPanel({
+      currentFilters,
+      properties: [{ ...statusProperty, allowCustomValue: false }],
+    });
+
+    openValuePicker();
+    expect(
+      screen.getByText(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Suggestions are temporarily unavailable. Retry."),
+    ).toBeNull();
+
+    document.body.removeChild(anchorEl);
+  });
+
   it("auto-advances an empty prompt_slug value checkpoint once", async () => {
     const fetchNextPage = vi.fn();
     dashboardFilterValuesMock.mockReturnValue({
@@ -8800,6 +9728,117 @@ describe("filter-value picker bounded-read UX", () => {
     );
 
     document.body.removeChild(anchorEl);
+  });
+});
+
+// Tracing's properties carry no rowGroup or blockReplay, so its Query tab
+// keeps repeatable fields and records the input as it always did.
+describe("Query tab without row groups or replay blocks (Tracing)", () => {
+  const statusProperty = {
+    id: "call.status",
+    name: "Status",
+    category: "attribute",
+    type: "string",
+    apiColType: "SPAN_ATTRIBUTE",
+  };
+  const statusRow = (value) => ({
+    field: "call.status",
+    fieldName: "Status",
+    fieldCategory: "attribute",
+    fieldType: "string",
+    apiColType: "SPAN_ATTRIBUTE",
+    operator: "contains",
+    value: [value],
+  });
+  const queryFieldOptions = () =>
+    [...document.querySelectorAll("[data-query-field-options-list] li")].map(
+      (item) => item.textContent,
+    );
+
+  it("still offers a field a token uses, and keeps repeated tokens as repeated rows", async () => {
+    const onApply = vi.fn();
+    const { anchorEl } = renderPanel({
+      currentFilters: [statusRow("a"), statusRow("b"), statusRow("c")],
+      properties: [statusProperty],
+      onApply,
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      fireEvent.focus(screen.getByRole("combobox"));
+      await waitFor(() =>
+        expect(queryFieldOptions().length).toBeGreaterThan(0),
+      );
+      expect(
+        queryFieldOptions().some((text) => text.startsWith("Status")),
+      ).toBe(true);
+      // Removing the third token republishes the other two, both kept.
+      const tokens = document.querySelectorAll(
+        ".MuiAutocomplete-root .MuiChip-root",
+      );
+      expect(tokens).toHaveLength(3);
+      fireEvent.click(tokens[2].querySelector(".MuiChip-deleteIcon"));
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      const applied = onApply.mock.calls.at(-1)[0];
+      expect(applied).toEqual([
+        expect.objectContaining({ field: "call.status", value: ["a"] }),
+        expect.objectContaining({ field: "call.status", value: ["b"] }),
+      ]);
+      for (const row of applied) expect(row).not.toHaveProperty("rowGroup");
+      expect(screen.queryByText(/was not added/)).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("leaves the Query input to session replay", () => {
+    const { anchorEl } = renderPanel({
+      currentFilters: [statusRow("a")],
+      properties: [statusProperty],
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      expect(
+        screen
+          .getByRole("combobox")
+          .closest("[data-sentry-block], .ph-no-capture"),
+      ).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  // allowCustomValue: false is no fixedValues opt-in: with no options, a
+  // Tracing field's Query value still takes typed text, with no status line.
+  it("still takes typed text for a property that allows no custom value and has no options", async () => {
+    const onApply = vi.fn();
+    const { anchorEl } = renderPanel({
+      properties: [{ ...statusProperty, allowCustomValue: false }],
+      onApply,
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      await selectQueryPhaseOption("Status", "pick operator...");
+      const input = await selectQueryPhaseOption(
+        "contains",
+        "type or pick value...",
+      );
+      expect(document.querySelector("[data-query-value-status]")).toBeNull();
+      fireEvent.change(input, { target: { value: "completed" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(onApply).toHaveBeenLastCalledWith([
+          expect.objectContaining({
+            field: "call.status",
+            value: ["completed"],
+          }),
+        ]),
+      );
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
   });
 });
 

@@ -8,7 +8,10 @@ import {
 } from "./generate-runtime-management-api-contract-debt.mjs";
 
 const MIN_RUNTIME_BACKED_VALIDATED_REQUEST_DECORATORS = 317;
-const MAX_DIRECT_SWAGGER_AUTO_SCHEMA_DECORATORS = 137;
+// 139 = dev 137 + 2: main's launch-waitlist views (accounts/views/waitlist.py) bring two
+// doc-only decorators beside validated_api_request(document=False); lower this
+// again once they declare their runtime validation.
+const MAX_DIRECT_SWAGGER_AUTO_SCHEMA_DECORATORS = 139;
 const MAX_DOC_ONLY_INPUT_CONTRACT_DECORATORS = 0;
 const MAX_BROAD_REQUEST_CONTRACT_DECORATORS = 0;
 const MIN_APP_WIDE_RUNTIME_BACKED_VALIDATED_REQUEST_DECORATORS = 458;

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/catalog/connectors"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 )
 
 func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
@@ -46,8 +47,14 @@ func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
 					Kind string `json:"kind"`
 				} `json:"credentialParts"`
 			} `json:"auth"`
+			Upstream struct {
+				Spec struct {
+					URL string `json:"url"`
+				} `json:"spec"`
+			} `json:"upstream"`
 			Tools struct {
 				Items []struct {
+					Title       string `json:"title"`
 					InputSchema struct {
 						Origin string `json:"x-origin"`
 					} `json:"inputSchema"`
@@ -89,13 +96,20 @@ func TestFastJSONBundleAndTruthParityWithStdlib(t *testing.T) {
 		if p.Kind == "rest" && p.Lifecycle.Status != "sunset" {
 			authServed := p.Auth.Kind == "api_key" || p.Auth.Kind == "oauth2" || p.Auth.Kind == "managed_vendor" || p.Auth.Kind == "none"
 			originClean := true
+			hasBadSpec := manifest.IsLikelyHTMLDocsURL(p.Upstream.Spec.URL)
+			hasDoubled := false
 			for _, item := range p.Tools.Items {
 				if item.InputSchema.Origin != "" && !provHasHostSelector && isDemoOrPlaceholderHost(item.InputSchema.Origin) {
 					originClean = false
-					break
+				}
+				if item.Title != "" {
+					if _, ok := manifest.FindDoubledWord(item.Title); ok {
+						hasDoubled = true
+					}
 				}
 			}
-			if authServed && originClean {
+			specClean := tier == "verified" || tier == "optimized" || (!hasBadSpec && !hasDoubled)
+			if authServed && originClean && specClean {
 				truth.hasRestRuntime = true
 			}
 		}

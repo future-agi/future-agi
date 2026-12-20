@@ -375,12 +375,35 @@ class TestInviteMembershipAndOfferBinding:
             resp = WorkspaceInviteAPIView.as_view()(req)
 
         assert resp.status_code == 400
-        # No duplicate lowercase User created for MixedCase@example.com.
+        # All-or-nothing preflight rejects the batch before creating any accounts.
         assert User.objects.filter(email__iexact="mixedcase@example.com").count() == 1
+        assert not User.objects.filter(email__iexact="brandnew@example.com").exists()
         # Ambiguous case-variant spelling was refused in errors.
-        assert "TWIN@example.com" in str(resp.data)
+        assert "twin@example.com" in str(resp.data)
 
-        # New user gets 1 account and a bound offer.
+        # Clean batch without the ambiguous spelling succeeds, keeps MixedCase
+        # unique, and gives brandnew@example.com 1 account + a bound offer.
+        clean_req = factory.post(
+            "/accounts/workspace/invite/",
+            {
+                "emails": [
+                    "mixedcase@example.com",
+                    "brandnew@example.com",
+                ],
+                "role": OrganizationRoles.MEMBER,
+                "workspace_ids": [str(workspace.id)],
+            },
+            format="json",
+        )
+        force_authenticate(clean_req, user=user)
+        clean_req.organization = organization
+        clean_req.workspace = workspace
+
+        with patch("accounts.views.workspace_management.email_helper"):
+            clean_resp = WorkspaceInviteAPIView.as_view()(clean_req)
+
+        assert clean_resp.status_code == 200
+        assert User.objects.filter(email__iexact="mixedcase@example.com").count() == 1
         new_user = User.objects.get(email="brandnew@example.com")
         bound_new = OrganizationInvite.objects.get(
             organization=organization,

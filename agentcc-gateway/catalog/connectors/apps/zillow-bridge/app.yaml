@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zillow-bridge"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bridge Interactive"
 description: "Access RESO Web API MLS listings, public parcel records, and Zestimates via Bridge Interactive."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://bridgedataoutput.com/docs/explorer/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://bridgedataoutput.com/docs/explorer/"

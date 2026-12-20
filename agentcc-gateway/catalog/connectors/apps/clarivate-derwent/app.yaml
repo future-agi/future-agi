@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "clarivate-derwent"
-version: "1.0.0"
+version: "1.0.1"
 name: "Clarivate Derwent"
 description: "Global Derwent Innovation patent intelligence, prior-art analytics, and IP lifecycle search."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.clarivate.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.clarivate.com/"

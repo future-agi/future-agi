@@ -1,4 +1,4 @@
-// Launch default: manual model entry and saved-list hydration stay available.
-// The server independently enforces GATEWAY_PROVIDER_MODEL_DISCOVERY_ENABLED.
-// Enabling only the server setting does not enable discovery in this UI.
-export const PROVIDER_MODEL_DISCOVERY_ENABLED = false;
+// Provider model discovery is enabled by default for official presets and saved
+// credentials. Manual model ID entry and saved-list hydration remain available
+// as a fallback if discovery is unavailable or air-gapped.
+export const PROVIDER_MODEL_DISCOVERY_ENABLED = true;

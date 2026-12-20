@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "simpletexting"
-version: "1.0.0"
+version: "1.0.1"
 name: "SimpleTexting"
 description: "Business two-way SMS and mass text messaging platform for customer notifications and inbox chat."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-doc.simpletexting.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-doc.simpletexting.com/"

@@ -263,6 +263,7 @@ class HostedHarnessGatewayWorkflow:
                                     message=str(cause.get("message") or ""),
                                     domain=str(cause.get("domain") or ""),
                                     retryable=False,
+                                    cycle_start=input.cycle_start,
                                 ),
                                 task_queue=poll_queue,
                                 start_to_close_timeout=timedelta(minutes=1),
@@ -365,6 +366,7 @@ class HostedHarnessGatewayWorkflow:
                                             domain="environment",
                                             retryable=False,
                                             slot_id=acquired.slot_id,
+                                            cycle_start=input.cycle_start,
                                         ),
                                         task_queue=poll_queue,
                                         start_to_close_timeout=timedelta(minutes=1),
@@ -383,6 +385,16 @@ class HostedHarnessGatewayWorkflow:
                         except ActivityError as exc:
                             if isinstance(exc.cause, CancelledError):
                                 raise
+                            if (
+                                isinstance(exc.cause, ApplicationError)
+                                and exc.cause.type == "launch_cycle_superseded"
+                                # A history recorded before this return replays its recovery.
+                                and workflow.patched("hosted-harness-launch-superseded")
+                            ):
+                                # Never project an old worker's outcome onto an explicit rerun.
+                                return HostedHarnessGatewayOutput(
+                                    job_id=input.job_id, state="superseded"
+                                )
                             cause, non_retryable = self._extract_failure_cause(exc)
                             if non_retryable:
                                 recovery = await workflow.execute_activity(
@@ -394,6 +406,7 @@ class HostedHarnessGatewayWorkflow:
                                         domain=str(cause.get("domain") or ""),
                                         retryable=False,
                                         slot_id=acquired.slot_id,
+                                        cycle_start=input.cycle_start,
                                     ),
                                     task_queue=poll_queue,
                                     start_to_close_timeout=timedelta(minutes=1),
@@ -437,6 +450,7 @@ class HostedHarnessGatewayWorkflow:
                                         domain=str(cause.get("domain") or ""),
                                         retryable=cause.get("retryable") is not False,
                                         slot_id=acquired.slot_id,
+                                        cycle_start=input.cycle_start,
                                     ),
                                     task_queue=poll_queue,
                                     start_to_close_timeout=timedelta(minutes=1),
@@ -499,6 +513,7 @@ class HostedHarnessGatewayWorkflow:
                                         message="canceled while waiting for bundle certification",
                                         domain="environment",
                                         retryable=False,
+                                        cycle_start=input.cycle_start,
                                     ),
                                     task_queue=poll_queue,
                                     start_to_close_timeout=timedelta(minutes=1),
@@ -536,6 +551,16 @@ class HostedHarnessGatewayWorkflow:
                     except ActivityError as exc:
                         if isinstance(exc.cause, CancelledError):
                             raise
+                        if (
+                            isinstance(exc.cause, ApplicationError)
+                            and exc.cause.type == "launch_cycle_superseded"
+                            # A history recorded before this return replays its recovery.
+                            and workflow.patched("hosted-harness-launch-superseded")
+                        ):
+                            # Never project an old worker's outcome onto an explicit rerun.
+                            return HostedHarnessGatewayOutput(
+                                job_id=input.job_id, state="superseded"
+                            )
                         cause, _ = self._extract_failure_cause(exc)
                         recovery = await workflow.execute_activity(
                             "record_hosted_harness_launch_failure",
@@ -545,6 +570,7 @@ class HostedHarnessGatewayWorkflow:
                                 message=str(cause.get("message") or ""),
                                 domain=str(cause.get("domain") or ""),
                                 retryable=cause.get("retryable") is not False,
+                                cycle_start=input.cycle_start,
                             ),
                             task_queue=poll_queue,
                             start_to_close_timeout=timedelta(minutes=1),

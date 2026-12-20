@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "elevio"
-version: "1.0.0"
+version: "1.0.1"
 name: "Elevio"
 description: "Contextual in-app help assistant delivering targeted support articles and tooltips inside SaaS apps."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://api-docs.elevio.help/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.elevio.help/"

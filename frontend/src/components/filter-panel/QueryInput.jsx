@@ -4,6 +4,25 @@
  * panel (TraceFilterPanel). Fields are `{ value, label, type, choices }`; a
  * field may carry `choiceLabels: {value: label}` when its `choices` are opaque
  * keys (enum values, UUIDs) that should never be shown to the user.
+ *
+ * Optional, each doing nothing unless set: fields that share a `rowGroup`
+ * take one token at a time, and `blockReplay` keeps session replay from
+ * recording the input and its tokens. Per field:
+ *   fixedValues    the value is one of the field's options, never typed text,
+ *                  even while it has none; its `valuesLoading`,
+ *                  `valuesFailed` (with Retry through `onValuesRetry`) and
+ *                  `noValuesText` show under the input
+ *   caseSensitive  typed text that differs from an option only in case is
+ *                  a value of its own
+ *   multiValue     with a rowGroup: the field stays listed while its own
+ *                  "in" token holds the group, and a value committed for it
+ *                  on "in" joins that token's list (each value once) instead
+ *                  of adding a token the group would refuse
+ * Per input:
+ *   heldRowGroups  { [token field]: rowGroup } for token fields the list
+ *                  does not carry (a field typed on a Basic row)
+ *   resetKey       a new value makes the input take `initialTokens` again,
+ *                  even when they read the same as before
  */
 import {
   Radio,
@@ -34,6 +53,8 @@ import React, {
   useState,
 } from "react";
 import Iconify from "src/components/iconify";
+import { getFilterValueReadMessage } from "src/utils/queryReadState";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const STRING_OPERATORS = [
   { value: "contains", label: "Contains" },
@@ -522,6 +543,81 @@ const isCompleteNumericInput = (v) => {
 
 const QUERY_PAGINATION_THRESHOLD_PX = 40;
 
+// No token holds a row group.
+const NO_HELD_ROW_GROUPS = new Set();
+// No token field takes its row group from outside the list.
+const NO_ROW_GROUPS_BY_FIELD = {};
+// No row group is held by a token another value can join.
+const NO_JOINABLE_ROW_GROUPS = new Map();
+
+// The list operator ("is one of") whose token a `multiValue` field's next
+// value joins.
+const JOINED_LIST_OPERATOR = "in";
+
+// Whether a value committed for `fieldDef` on `operator` joins a token the
+// field already has: a `multiValue` field with a row group, on the list
+// operator. Without the opt-in every token is a token of its own.
+const joinsListToken = (fieldDef, operator) =>
+  Boolean(
+    fieldDef?.multiValue &&
+      fieldDef.rowGroup &&
+      operator === JOINED_LIST_OPERATOR,
+  );
+
+// The tokens once `token` is committed. A value that joins a list
+// (joinsListToken) goes into the list of the field's token on the same
+// operator, where that token stands, each value once and with its storage
+// type beside it; any other token is added at the end, as before.
+const withCommittedToken = (tokens, token, fieldMap) => {
+  const index = joinsListToken(fieldMap[token.field], token.operator)
+    ? tokens.findIndex(
+        (held) =>
+          held.field === token.field && held.operator === token.operator,
+      )
+    : -1;
+  if (index < 0) return [...tokens, token];
+  const held = tokens[index];
+  const values = [].concat(held.value);
+  const valueTypes = values.map((_, i) => held.valueTypes?.[i]);
+  [].concat(token.value).forEach((value, i) => {
+    if (values.some((one) => Object.is(one, value))) return;
+    values.push(value);
+    valueTypes.push(token.valueTypes?.[i]);
+  });
+  const { valueTypes: _heldValueTypes, ...rest } = held;
+  const joined = {
+    ...rest,
+    value: values,
+    ...(valueTypes.some(Boolean) ? { valueTypes } : {}),
+  };
+  return tokens.map((one, i) => (i === index ? joined : one));
+};
+
+// The words a token shows for one value: its label when the field names its
+// values (`choiceLabels`), else the value itself.
+const valueText = (fieldDef, value) => {
+  const labels = fieldDef?.choiceLabels;
+  return labels && Object.prototype.hasOwnProperty.call(labels, value)
+    ? labels[value] ?? value
+    : value;
+};
+
+// The texts a value option matches typed text on. A label-mapped field's
+// option also matches its label, as the input shows an edited token by label
+// even where the option itself reads as the raw value (plain-string choices).
+const optionTexts = (option, fieldDef) =>
+  fieldDef?.choiceLabels
+    ? [option.id, option.label, valueText(fieldDef, option.id)]
+    : [option.id, option.label];
+
+// A token value as the input shows it while the token is edited.
+const editText = (fieldDef, value) =>
+  Array.isArray(value)
+    ? value.map((item) => valueText(fieldDef, item)).join(", ")
+    : value === null || value === undefined
+      ? ""
+      : String(valueText(fieldDef, value));
+
 // Category chips read "Scenario", not "scenario"; the chip itself can't restyle text.
 const sentenceCase = (str) => str.charAt(0).toUpperCase() + str.slice(1);
 
@@ -546,6 +642,9 @@ const QueryInput = forwardRef(function QueryInput(
     hasMoreFields = false,
     hasMoreValues = false,
     getOperators: getOperatorsProp,
+    blockReplay = false,
+    heldRowGroups = NO_ROW_GROUPS_BY_FIELD,
+    resetKey,
   },
   ref,
 ) {
@@ -554,6 +653,9 @@ const QueryInput = forwardRef(function QueryInput(
   const [partialOp, setPartialOp] = useState(null);
   const [partialValueTypes, setPartialValueTypes] = useState([]);
   const [partialOriginalValue, setPartialOriginalValue] = useState(undefined);
+  // The option the user last moved the highlight to (keys, pointer or touch)
+  // while the value list is open.
+  const [userHighlight, setUserHighlight] = useState(null);
   const [inputValue, setInputValue] = useState("");
   const [rangeFrom, setRangeFrom] = useState("");
   const [rangeTo, setRangeTo] = useState("");
@@ -583,7 +685,9 @@ const QueryInput = forwardRef(function QueryInput(
     setInputValue("");
     setRangeFrom("");
     setRangeTo("");
-  }, [initialTokensKey]);
+    // `resetKey` lets the parent replace the tokens with initialTokens that
+    // read the same as before (a token it did not take).
+  }, [initialTokensKey, resetKey]);
 
   const phase = !partialField ? "field" : !partialOp ? "operator" : "value";
 
@@ -625,19 +729,58 @@ const QueryInput = forwardRef(function QueryInput(
   const hasStaticValueChoices = Boolean(
     phase === "value" && fieldMap[partialField]?.choices?.length,
   );
+  // A `fixedValues` field never takes typed text, even with no options yet.
   const allowsFreeTextValue = Boolean(
     phase === "value" &&
+      !fieldMap[partialField]?.fixedValues &&
       (!hasStaticValueChoices ||
         fieldMap[partialField]?.allowCustomValue === true),
   );
 
+  // Row groups a token holds, from its field or, for a field the list does
+  // not carry, from `heldRowGroups`. While one does, the field list leaves
+  // out every field of that group; a token being edited is out of `tokens`,
+  // so its own group stays open to it.
+  const tokenRowGroups = useMemo(() => {
+    const groups = tokens
+      .map(
+        (token) =>
+          fieldMap[token.field]?.rowGroup || heldRowGroups[token.field],
+      )
+      .filter(Boolean);
+    return groups.length ? new Set(groups) : NO_HELD_ROW_GROUPS;
+  }, [tokens, fieldMap, heldRowGroups]);
+  // For each held row group, the one field whose own list token alone holds
+  // it (joinsListToken), else null. That field stays listed: its next value
+  // joins the token's list (withCommittedToken).
+  const joinableRowGroups = useMemo(() => {
+    const byGroup = new Map();
+    tokens.forEach((token) => {
+      const fieldDef = fieldMap[token.field];
+      const group = fieldDef?.rowGroup || heldRowGroups[token.field];
+      if (!group) return;
+      const joinable =
+        joinsListToken(fieldDef, token.operator) &&
+        [undefined, token.field].includes(byGroup.get(group));
+      byGroup.set(group, joinable ? token.field : null);
+    });
+    return byGroup.size ? byGroup : NO_JOINABLE_ROW_GROUPS;
+  }, [tokens, fieldMap, heldRowGroups]);
+
   const options = useMemo(() => {
     if (phase === "field")
-      return filterFields.map((f) => ({
-        id: f.value,
-        label: f.label,
-        type: "field",
-      }));
+      return filterFields
+        .filter(
+          (f) =>
+            !f.rowGroup ||
+            !tokenRowGroups.has(f.rowGroup) ||
+            (f.multiValue && joinableRowGroups.get(f.rowGroup) === f.value),
+        )
+        .map((f) => ({
+          id: f.value,
+          label: f.label,
+          type: "field",
+        }));
     if (phase === "operator") {
       const fd = fieldMap[partialField];
       const ops = getOperatorsProp
@@ -671,7 +814,9 @@ const QueryInput = forwardRef(function QueryInput(
           const value =
             typeof choice === "object" ? choice.value ?? choice.label : choice;
           const label =
-            typeof choice === "object" ? choice.label ?? choice.value : choice;
+            typeof choice === "object"
+              ? choice.label ?? choice.value
+              : fd.choiceLabels?.[choice] ?? choice;
           return { id: value, label: String(label ?? ""), type: "value" };
         });
       }
@@ -684,6 +829,8 @@ const QueryInput = forwardRef(function QueryInput(
     fieldMap,
     valueOptions,
     getOperatorsProp,
+    tokenRowGroups,
+    joinableRowGroups,
   ]);
 
   const filtered = useMemo(
@@ -692,7 +839,9 @@ const QueryInput = forwardRef(function QueryInput(
         ? options.filter((option) => {
             const query = inputValue.toLowerCase();
             const candidates =
-              phase === "value" ? [option.id, option.label] : [option.label];
+              phase === "value"
+                ? optionTexts(option, fieldMap[partialField])
+                : [option.label];
             return candidates.some((candidate) =>
               String(candidate ?? "")
                 .toLowerCase()
@@ -700,36 +849,57 @@ const QueryInput = forwardRef(function QueryInput(
             );
           })
         : options,
-    [inputValue, options, phase],
+    [inputValue, options, phase, fieldMap, partialField],
   );
 
-  const exactInputOption = useMemo(() => {
-    const candidate = inputValue.trim().toLowerCase();
-    if (!candidate) return null;
-    return (
-      options.find((option) =>
-        [option.id, option.label].some(
-          (value) =>
-            String(value ?? "")
-              .trim()
-              .toLowerCase() === candidate,
-        ),
-      ) ?? null
-    );
-  }, [inputValue, options]);
-
+  // The edited token's value as the input first showed it: by label when the
+  // field names its values.
   const partialOriginalDisplayValue = useMemo(
-    () =>
-      Array.isArray(partialOriginalValue)
-        ? partialOriginalValue.join(", ")
-        : partialOriginalValue === null || partialOriginalValue === undefined
-          ? ""
-          : String(partialOriginalValue),
-    [partialOriginalValue],
+    () => editText(fieldMap[partialField], partialOriginalValue),
+    [partialOriginalValue, partialField, fieldMap],
   );
   const originalInputUnchanged =
     partialOriginalValue !== undefined &&
     partialOriginalDisplayValue === inputValue.trim();
+
+  const valueFieldDef = phase === "value" ? fieldMap[partialField] : undefined;
+  const exactInputOption = useMemo(() => {
+    const typed = inputValue.trim();
+    if (!typed) return null;
+    // An edited token left as it was keeps its own value, even when another
+    // option shows the same label.
+    const originalValues = [].concat(partialOriginalValue);
+    if (
+      valueFieldDef?.choiceLabels &&
+      originalInputUnchanged &&
+      originalValues.length === 1
+    ) {
+      const original = options.find((option) =>
+        Object.is(option.id, originalValues[0]),
+      );
+      if (original) return original;
+    }
+    // A caseSensitive field matches the typed case only.
+    const exactCase = Boolean(valueFieldDef?.caseSensitive);
+    const comparable = (value) => {
+      const text = String(value ?? "").trim();
+      return exactCase ? text : text.toLowerCase();
+    };
+    const candidate = comparable(typed);
+    return (
+      options.find((option) =>
+        optionTexts(option, valueFieldDef).some(
+          (value) => comparable(value) === candidate,
+        ),
+      ) ?? null
+    );
+  }, [
+    inputValue,
+    options,
+    valueFieldDef,
+    originalInputUnchanged,
+    partialOriginalValue,
+  ]);
 
   const commitFilter = useCallback(
     (field, op, value, valueTypes) => {
@@ -737,7 +907,7 @@ const QueryInput = forwardRef(function QueryInput(
       if (Array.isArray(valueTypes) && valueTypes.some(Boolean)) {
         token.valueTypes = valueTypes;
       }
-      const updated = [...tokens, token];
+      const updated = withCommittedToken(tokens, token, fieldMap);
       setTokens(updated);
       setPartialField(null);
       setPartialOp(null);
@@ -753,7 +923,7 @@ const QueryInput = forwardRef(function QueryInput(
       }, 0);
       onApply(updated);
     },
-    [tokens, onApply, onValueSearchChange],
+    [tokens, fieldMap, onApply, onValueSearchChange],
   );
 
   const commitRange = useCallback(() => {
@@ -837,7 +1007,7 @@ const QueryInput = forwardRef(function QueryInput(
         ) {
           token.valueTypes = selectedValueTypes;
         }
-        const updated = [...tokens, token];
+        const updated = withCommittedToken(tokens, token, fieldMap);
         setTokens(updated);
         setPartialField(null);
         setPartialOp(null);
@@ -849,6 +1019,7 @@ const QueryInput = forwardRef(function QueryInput(
     }),
     [
       tokens,
+      fieldMap,
       partialField,
       partialOp,
       isRangePhase,
@@ -948,6 +1119,7 @@ const QueryInput = forwardRef(function QueryInput(
       setTokens(updated);
       setPartialField(token.field);
       setPartialOriginalValue(token.value);
+      setUserHighlight(null);
       const tokenValueTypes = Array.isArray(token.valueTypes)
         ? token.valueTypes
         : [];
@@ -974,21 +1146,12 @@ const QueryInput = forwardRef(function QueryInput(
         } else {
           setRangeFrom("");
           setRangeTo("");
-          setInputValue(
-            Array.isArray(token.value)
-              ? token.value.join(", ")
-              : token.value === null || token.value === undefined
-                ? ""
-                : String(token.value),
-          );
-          onValueSearchChange?.(
-            Array.isArray(token.value)
-              ? token.value.join(", ")
-              : token.value === null || token.value === undefined
-                ? ""
-                : String(token.value),
-            token.field,
-          );
+          // The input shows a value's label when the field names its values
+          // (an agent's name, not its id); the token's raw value stays the
+          // original above.
+          const shown = editText(fieldMap[token.field], token.value);
+          setInputValue(shown);
+          onValueSearchChange?.(shown, token.field);
         }
       }
       setTimeout(() => setDropdownOpen(true), 0);
@@ -997,17 +1160,32 @@ const QueryInput = forwardRef(function QueryInput(
       // initialTokens, which clears this partial editor before it can commit.
       // The completed edit is published by commitFilter/flushPartial instead.
     },
-    [tokens, onFieldChange, onValueSearchChange, opDefFor],
+    [tokens, fieldMap, onFieldChange, onValueSearchChange, opDefFor],
   );
 
   const handleKeyDown = useCallback(
     (e) => {
+      // An edited token of a label-mapped field, left as it was, commits its
+      // own option rather than the first option with the same label. Once the
+      // user moves the highlight to another option (keys, pointer or touch),
+      // Enter commits the highlighted option instead.
+      const movedToOtherOption = Boolean(
+        userHighlight &&
+          exactInputOption &&
+          !Object.is(userHighlight.id, exactInputOption.id),
+      );
+      const keepsEditedOption = Boolean(
+        valueFieldDef?.choiceLabels &&
+          originalInputUnchanged &&
+          exactInputOption &&
+          !movedToOtherOption,
+      );
       if (
         phase === "value" &&
         !isRangePhase &&
         e.key === "Enter" &&
         inputValue.trim() &&
-        allowsFreeTextValue &&
+        (allowsFreeTextValue || keepsEditedOption) &&
         (!isNumericScalar || isCompleteNumericInput(inputValue.trim()))
       ) {
         // MUI otherwise commits the first highlighted fuzzy suggestion after
@@ -1064,6 +1242,8 @@ const QueryInput = forwardRef(function QueryInput(
       partialValueTypes,
       partialOriginalValue,
       originalInputUnchanged,
+      valueFieldDef,
+      userHighlight,
     ],
   );
 
@@ -1169,6 +1349,29 @@ const QueryInput = forwardRef(function QueryInput(
     return parts;
   }, [partialField, partialOp, fieldMap, currentOpDef]);
 
+  // A fixedValues field's own read of its values, shown under the input: the
+  // value list does not open while it has no options.
+  const fixedValuesField =
+    !isRangePhase && valueFieldDef?.fixedValues ? valueFieldDef : null;
+  const fixedValuesStatus = !fixedValuesField
+    ? null
+    : fixedValuesField.valuesLoading
+      ? { text: "Loading values…" }
+      : fixedValuesField.valuesFailed
+        ? {
+            text: getFilterValueReadMessage("error", { fixedValues: true }),
+            failed: true,
+            retry:
+              typeof fixedValuesField.onValuesRetry === "function"
+                ? fixedValuesField.onValuesRetry
+                : null,
+          }
+        : fixedValuesField.noValuesText
+          ? { text: fixedValuesField.noValuesText }
+          : options.length === 0
+            ? { text: "No values found" }
+            : null;
+
   const placeholder = isRangePhase
     ? ""
     : phase === "field"
@@ -1179,7 +1382,7 @@ const QueryInput = forwardRef(function QueryInput(
           : "type to filter — e.g. field → operator → value"
       : phase === "operator"
         ? "pick operator..."
-        : valueLoading
+        : valueLoading || fixedValuesField?.valuesLoading
           ? "loading values..."
           : allowsFreeTextValue
             ? "type or pick value..."
@@ -1219,7 +1422,7 @@ const QueryInput = forwardRef(function QueryInput(
         label={`${fieldMap[token.field]?.label || token.field} ${opDefFor(token.field, token.operator)?.label || token.operator} ${[]
           .concat(token.value)
           // An enum's opaque values read as their labels, as in the picker.
-          .map((v) => fieldMap[token.field]?.choiceLabels?.[v] ?? v)
+          .map((v) => valueText(fieldMap[token.field], v))
           .join(" – ")}`}
         size="small"
         onClick={() => editToken(idx)}
@@ -1244,6 +1447,10 @@ const QueryInput = forwardRef(function QueryInput(
       />
     </React.Fragment>
   ));
+
+  // Both roots below (the range editor and the token input) carry the block
+  // marks, so session replay records neither the typed text nor the tokens.
+  const replayProps = blockReplay ? replayBlockProps() : {};
 
   const prefixChips = inlinePrefix.map((p, i) => (
     <Box
@@ -1286,6 +1493,7 @@ const QueryInput = forwardRef(function QueryInput(
 
     return (
       <Box
+        {...replayProps}
         sx={{
           display: "flex",
           flexWrap: "wrap",
@@ -1350,6 +1558,7 @@ const QueryInput = forwardRef(function QueryInput(
 
   return (
     <Autocomplete
+      {...replayProps}
       size="small"
       freeSolo={phase === "value" && !isRangePhase && allowsFreeTextValue}
       options={filtered}
@@ -1372,12 +1581,24 @@ const QueryInput = forwardRef(function QueryInput(
         !isRangePhase &&
         dropdownOpen &&
         focused &&
-        (phase === "field" || filtered.length > 0)
+        (phase === "field" || filtered.length > 0 || hasStaticValueChoices)
       }
+      noOptionsText={phase === "value" ? "No matching value" : undefined}
       onOpen={() => setDropdownOpen(true)}
-      onClose={() => setDropdownOpen(false)}
+      onClose={() => {
+        setDropdownOpen(false);
+        // A reopened list starts from its automatic highlight again.
+        setUserHighlight(null);
+      }}
       loading={phase === "field" ? fieldLoading : valueLoading}
       autoHighlight
+      onHighlightChange={(_event, option, reason) => {
+        // Only a highlight the user moved (keys, pointer or touch) counts;
+        // the automatic first-option highlight does not.
+        if (reason === "keyboard" || reason === "mouse" || reason === "touch") {
+          setUserHighlight(option ?? null);
+        }
+      }}
       clearOnBlur={false}
       disableClearable
       value={null}
@@ -1473,17 +1694,46 @@ const QueryInput = forwardRef(function QueryInput(
           inputRef={inputRef}
           placeholder={placeholder}
           helperText={
-            phase === "field" && fieldLoadError
-              ? "More fields could not be loaded. Retained matches remain available."
-              : phase === "value" && valueLoadError
-                ? "More values could not be loaded. Loaded matches remain available."
-                : undefined
+            phase === "field" && fieldLoadError ? (
+              "More fields could not be loaded. Retained matches remain available."
+            ) : phase === "value" && valueLoadError ? (
+              "More values could not be loaded. Loaded matches remain available."
+            ) : fixedValuesStatus ? (
+              <Box
+                component="span"
+                data-query-value-status=""
+                sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}
+              >
+                {fixedValuesStatus.text}
+                {fixedValuesStatus.retry && (
+                  <Button
+                    size="small"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() =>
+                      void Promise.resolve(fixedValuesStatus.retry()).catch(
+                        () => {},
+                      )
+                    }
+                    sx={{ minWidth: "auto" }}
+                  >
+                    Retry
+                  </Button>
+                )}
+              </Box>
+            ) : undefined
           }
           FormHelperTextProps={
             (phase === "field" && fieldLoadError) ||
             (phase === "value" && valueLoadError)
               ? { role: "status" }
-              : undefined
+              : fixedValuesStatus
+                ? {
+                    role: "status",
+                    ...(fixedValuesStatus.failed
+                      ? { sx: { color: "warning.main" } }
+                      : {}),
+                  }
+                : undefined
           }
           onFocus={() => {
             setFocused(true);
@@ -1556,6 +1806,9 @@ QueryInput.propTypes = {
   hasMoreFields: PropTypes.bool,
   hasMoreValues: PropTypes.bool,
   getOperators: PropTypes.func,
+  blockReplay: PropTypes.bool,
+  heldRowGroups: PropTypes.objectOf(PropTypes.string),
+  resetKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
 };
 
 export { QueryInput };

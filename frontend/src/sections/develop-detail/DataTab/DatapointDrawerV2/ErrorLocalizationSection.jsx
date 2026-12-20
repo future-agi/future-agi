@@ -256,7 +256,11 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
                 : "rgba(255, 86, 48, 0.04)",
           }}
         >
-          <Typography variant="caption" fontWeight={600} color="error.main">
+          <Typography
+            variant="caption"
+            fontWeight={600}
+            color="status.danger.fg"
+          >
             Error localization failed
           </Typography>
           {pollData?.error_message && (
@@ -342,7 +346,7 @@ const ErrorLocalizationSection = ({ evalOpen, onAnalysisLoaded }) => {
       {triggerMutation.isError && (
         <Typography
           variant="caption"
-          color="error.main"
+          color="status.danger.fg"
           sx={{ fontSize: "11px" }}
         >
           {triggerMutation.error?.response?.data?.result ||

@@ -177,6 +177,20 @@ def authorize_label_change_locked(
         )
 
 
+def authorize_label_set_locked(
+    *,
+    principal: SkillPrincipal,
+    skill: HubSkill,
+    expected_release_revision: object = MISSING,
+) -> None:
+    """Replacing a version's label set needs a writer and a fresh revision on every call.
+
+    Protected labels are refused by the caller, so no admin check applies here.
+    """
+    _require_locked_scope(principal=principal, skill=skill)
+    _check_revision(skill=skill, expected=expected_release_revision, required=True)
+
+
 def authorize_archive_locked(
     *,
     principal: SkillPrincipal,

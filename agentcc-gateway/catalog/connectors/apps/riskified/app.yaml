@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "riskified"
-version: "1.0.0"
+version: "1.0.1"
 name: "Riskified"
 description: "AI eCommerce fraud prevention and chargeback guarantee engine scoring real-time payment orders."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://apiref.riskified.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apiref.riskified.com/"

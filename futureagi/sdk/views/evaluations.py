@@ -3,10 +3,9 @@ from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Count, Q
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
@@ -14,6 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.services.scope_selection import explicit_scope_id
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
@@ -32,6 +32,7 @@ from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
 from model_hub.models.evaluation import StatusChoices as EvaluationStatus
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -73,9 +74,11 @@ from sdk.utils.evaluations import (
     _run_batched_standalone_eval,
     _run_protect,
     _run_standalone_eval,
+    _validate_protect_standalone_template,
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.general_methods import GeneralMethods
@@ -86,6 +89,10 @@ from tracer.models.external_eval_config import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Upper bound on eval_ids in one POST /sdk/api/v1/eval/ request. Each eval runs
+# (and is billed) sequentially inside the request.
+MAX_STANDALONE_EVALS_PER_REQUEST = 20
 
 
 # Define a Choices class
@@ -165,37 +172,35 @@ class GetEvalStructureEvalIdView(APIView):
             # authenticated request (not the thread-local workspace context or
             # the user's saved preference) and only look up templates there.
             organization = getattr(request, "organization", None)
-            workspace = getattr(request, "workspace", None)
+            raw_workspace = getattr(request, "workspace", None)
             user = User.objects.filter(pk=request.user.pk, is_active=True).first()
-            workspace_pk: Any = getattr(workspace, "pk", None)
             organization_pk: Any = getattr(organization, "pk", None)
-            workspace = Workspace.no_workspace_objects.filter(
-                pk=workspace_pk,
-                organization_id=organization_pk,
-                is_active=True,
-            ).first()
             if (
                 user is None
-                or workspace is None
-                or not user.can_access_workspace(workspace)
+                or organization_pk is None
+                or not OrganizationMembership.no_workspace_objects.filter(
+                    user=user,
+                    organization_id=organization_pk,
+                    is_active=True,
+                ).exists()
             ):
                 raise EvalTemplate.DoesNotExist
 
-            in_workspace = Q(
-                organization_id=workspace.organization_id, workspace=workspace
-            )
-            if workspace.is_default:
-                # Older org-level rows (no workspace) belong to the default one.
-                in_workspace |= Q(
-                    organization_id=workspace.organization_id,
-                    workspace__isnull=True,
-                )
-            # Built-in system templates have neither organization nor workspace.
-            builtin = Q(
-                owner="system", organization__isnull=True, workspace__isnull=True
-            )
+            resolved_workspace: Workspace | None = None
+            if raw_workspace is not None:
+                workspace_pk: Any = getattr(raw_workspace, "pk", None)
+                candidate = Workspace.no_workspace_objects.filter(
+                    pk=workspace_pk,
+                    organization_id=organization_pk,
+                    is_active=True,
+                ).first()
+                if candidate is None or not user.can_access_workspace(candidate):
+                    raise EvalTemplate.DoesNotExist
+                resolved_workspace = candidate
+
             template = EvalTemplate.no_workspace_objects.filter(
-                in_workspace | builtin
+                visible_eval_template_q(organization_pk, resolved_workspace),
+                deleted=False,
             ).get(eval_id=eval_id)
             return self._gm.success_response(
                 {
@@ -270,16 +275,43 @@ class StandaloneEvalView(APIView):
             if not config:
                 return self._gm.bad_request("config is required.")
 
-            eval_id = None
-            new_config = None
+            # Every key in config is an eval_id; the gateway guardrail sends all
+            # of its configured eval_ids in one request and blocks if any of the
+            # returned evaluations failed, so each one must run.
+            if len(config) > MAX_STANDALONE_EVALS_PER_REQUEST:
+                return self._gm.bad_request(
+                    f"Too many eval_ids in config: {len(config)}. "
+                    f"At most {MAX_STANDALONE_EVALS_PER_REQUEST} are allowed."
+                )
+            requested_evals: list[tuple[int, Any]] = []
             for key, value in config.items():
                 try:
                     eval_id = int(key)
-                except ValueError:
+                except (TypeError, ValueError):
                     return self._gm.bad_request(
                         f"Invalid eval_id: {key}. Must be a numeric value."
                     )
-                new_config = value
+                if any(eval_id == seen for seen, _ in requested_evals):
+                    return self._gm.bad_request(f"Duplicate eval_id: {key}.")
+                requested_evals.append((eval_id, value))
+
+            # Resolve every template before running any eval, so an unknown or
+            # ambiguous eval_id fails the request before earlier evals have run
+            # and been billed.
+            requested_ids = [eval_id for eval_id, _ in requested_evals]
+            template_counts = dict(
+                EvalTemplate.no_workspace_objects.filter(eval_id__in=requested_ids)
+                .values("eval_id")
+                .annotate(n=Count("id"))
+                .values_list("eval_id", "n")
+            )
+            unresolved = [i for i in requested_ids if template_counts.get(i) != 1]
+            if unresolved:
+                return self._gm.bad_request(
+                    "Unknown or ambiguous eval_id: "
+                    + ", ".join(str(i) for i in unresolved)
+                    + "."
+                )
 
             from tfc.ee_gates import turing_oss_gate_response
 
@@ -290,34 +322,37 @@ class StandaloneEvalView(APIView):
                 return gate_response
 
             output_entries = [{"evaluations": []}]
-            properties = get_mixpanel_properties(
-                user=request.user,
-                count=1,
-                eval_id=eval_id,
-                source=MixpanelSources.SDK.value,
-            )
-            track_mixpanel_event_in_background(
-                MixpanelEvents.EVAL_RUN_STARTED.value, properties
-            )
-            response = _run_protect(
-                inputs,
-                new_config,
-                protect_flash,
-                eval_id,
-                request.user,
-                sdk_uuid,
-                workspace=request.workspace,
-            )
-            output_entries[0]["evaluations"].append(response)
-            properties = get_mixpanel_properties(
-                user=request.user,
-                count=len(output_entries[0].get("evaluations", [])),
-                eval_id=eval_id,
-                source=MixpanelSources.SDK.value,
-            )
-            track_mixpanel_event_in_background(
-                MixpanelEvents.EVAL_RUN_COMPLETED.value, properties
-            )
+            # Any eval that raises fails the whole request (500, no partial
+            # result), so an errored guardrail is never reported as passing.
+            for eval_id, eval_config in requested_evals:
+                properties = get_mixpanel_properties(
+                    user=request.user,
+                    count=1,
+                    eval_id=eval_id,
+                    source=MixpanelSources.SDK.value,
+                )
+                track_mixpanel_event_in_background(
+                    MixpanelEvents.EVAL_RUN_STARTED.value, properties
+                )
+                response = _run_protect(
+                    inputs,
+                    eval_config,
+                    protect_flash,
+                    eval_id,
+                    request.user,
+                    sdk_uuid,
+                    workspace=request.workspace,
+                )
+                output_entries[0]["evaluations"].append(response)
+                properties = get_mixpanel_properties(
+                    user=request.user,
+                    count=len(output_entries[0].get("evaluations", [])),
+                    eval_id=eval_id,
+                    source=MixpanelSources.SDK.value,
+                )
+                track_mixpanel_event_in_background(
+                    MixpanelEvents.EVAL_RUN_COMPLETED.value, properties
+                )
 
             logger.info("Successfully completed all evaluations")
             return self._gm.success_response(output_entries)
@@ -333,6 +368,21 @@ class StandaloneEvalView(APIView):
                 503,
                 get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
                 code="service_unavailable",
+            )
+        except StandaloneEvaluationError as e:
+            unsupported = _unsupported_protect_rule(e)
+            if unsupported is not None:
+                # A rule Protect has no model for is the caller's error, not an
+                # outage: reject it with no verdict rather than return a 500.
+                logger.warning("sdk_protect_rule_unsupported")
+                return self._gm.bad_request(str(unsupported))
+            logger.error(
+                "sdk_standalone_eval_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
         except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
             # The judge's text can quote a provider's reply: log the class only.
@@ -360,7 +410,10 @@ def _standalone_error_response(gm, error):
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     refusal = input_too_large_refusal(error)
-    if refusal is not None:
+    unsupported = _unsupported_protect_rule(error)
+    if unsupported is not None:
+        response = gm.bad_request(str(unsupported))
+    elif refusal is not None:
         response = Response(
             build_error_envelope(str(refusal), code=INPUT_TOO_LARGE_NOT_SENT),
             status=400,
@@ -430,6 +483,20 @@ def _is_unpinned_api_key_workspace(request) -> bool:
         request, "workspace", bound_id=None, bound_route_only=True
     )
     return selected is None
+
+
+def _unsupported_protect_rule(error):
+    """Return the UnsupportedProtectRule a Protect run was rejected with, if any.
+
+    _run_protect wraps the engine's exception as the first argument of
+    StandaloneEvaluationError; only that direct cause counts.
+    """
+    try:
+        from ee.protect.helper import UnsupportedProtectRule
+    except ImportError:
+        return None
+    cause = error.args[0] if error.args else None
+    return cause if isinstance(cause, UnsupportedProtectRule) else None
 
 
 class StandaloneEvalView_v2(APIView):
@@ -743,11 +810,12 @@ class StandaloneEvalView_v2(APIView):
             # the resolved row in its context and does not look it up again.
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
-                    Q(name=eval_name)
-                    & (
-                        Q(organization=organization, workspace=request.workspace)
-                        | Q(organization__isnull=True)
-                    )
+                    visible_eval_template_q(
+                        getattr(organization, "id", None),
+                        getattr(request, "workspace", None),
+                    ),
+                    name=eval_name,
+                    deleted=False,
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.custom_error_response(
@@ -777,6 +845,13 @@ class StandaloneEvalView_v2(APIView):
             )
             if gate_response is not None:
                 return gate_response
+
+            _validate_protect_standalone_template(
+                eval_template,
+                model,
+                serializer.validated_data.get("config", {}),
+                organization=organization,
+            )
 
             if claim is not None:
                 claim.eval_template_id = str(eval_template.id)

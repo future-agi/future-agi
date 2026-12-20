@@ -42,7 +42,7 @@ function MoreRuns({ cell, onPick }) {
           e.stopPropagation();
           setAnchor(e.currentTarget);
         }}
-        endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         sx={{ typography: "s3", minWidth: 0, px: 0.5, py: 0, ml: 0.5 }}
       >
         +{cell.others.length} {cell.others.length === 1 ? "run" : "runs"}
@@ -231,7 +231,7 @@ const ByDatasetTable = ({
                               }}
                               sx={{ ml: 0.5 }}
                             >
-                              <Iconify icon="mdi:key-link" width={16} />
+                              <Iconify icon="solar:link-round-linear" width={16} />
                             </IconButton>
                           </CustomTooltip>
                         ) : (
@@ -249,7 +249,7 @@ const ByDatasetTable = ({
                               data-testid="by-dataset-match"
                               sx={{ minWidth: 0, p: 0.5 }}
                             >
-                              <Iconify icon="mdi:key-link" width={16} />
+                              <Iconify icon="solar:link-round-linear" width={16} />
                             </NotInReleaseButton>
                           </Box>
                         ))}

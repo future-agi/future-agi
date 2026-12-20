@@ -6,6 +6,7 @@ from django.db import models
 from rest_framework import serializers
 
 from accounts.models import User
+from accounts.models.waitlist import WaitlistNeededBy, WaitlistStage
 from accounts.serializers.organization import OrganizationSerializer
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.email_fields import IDNAEmailField
@@ -31,24 +32,34 @@ class UserSignupSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["email", "full_name", "password", "company_name"]
+        # Omitted when the person signs up without one (Cloud form, SSO): the
+        # account then gets an unusable password and the welcome email a
+        # link to set one.
+        extra_kwargs = {"password": {"required": False}}
 
     def validate(self, attrs):
-        candidate = User(email=attrs["email"], name=attrs["full_name"])
-        try:
-            django_validate_password(attrs["password"], user=candidate)
-        except DjangoValidationError as exc:
-            raise serializers.ValidationError({"password": exc.messages}) from exc
+        password = attrs.get("password")
+        if password:
+            candidate = User(email=attrs["email"], name=attrs["full_name"])
+            try:
+                django_validate_password(password, user=candidate)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"password": exc.messages}) from exc
         return attrs
 
     def create(self, validated_data):
         validated_data.pop("company_name")
         name = validated_data.pop("full_name")
+        password = validated_data.get("password")
         user = User.objects.create_user(
             email=validated_data["email"],
             name=name,
-            password=validated_data["password"],
+            password=password,
             organization_role=OrganizationRoles.OWNER,
         )
+        if not password:
+            user.set_unusable_password()
+            user.save(update_fields=["password"])
         return user
 
     def update(self, instance, validated_data):
@@ -189,8 +200,16 @@ class TeamCreateRequestSerializer(serializers.Serializer):
     members = CreateMemberSerializer(many=True, required=False, default=list)
 
 
+WAITLIST_BUILD_FIELDS = ("building", "stage", "needed_by")
+
+
 class UserOnboardingSerializer(serializers.Serializer):
-    """Serializer for user onboarding data (role and goals)"""
+    """Serializer for user onboarding data (role and goals).
+
+    Context ``waitlist_profiling`` picks the mode. False: today's contract exactly
+    (``goals`` required, build fields unknown). True: ``goals`` optional (role-only
+    save) and the build fields, all three or none. No context (schema): every field.
+    """
 
     ROLE_CHOICES = [
         ("Data Scientist", "Data Scientist"),
@@ -211,8 +230,33 @@ class UserOnboardingSerializer(serializers.Serializer):
 
     role = serializers.CharField(max_length=255, required=True)
     goals = serializers.ListField(
-        child=serializers.CharField(max_length=255), required=True, allow_empty=True
+        child=serializers.CharField(max_length=255), required=False, allow_empty=True
     )
+    building = serializers.CharField(max_length=200, min_length=1, required=False)
+    stage = serializers.ChoiceField(choices=WaitlistStage.choices, required=False)
+    needed_by = serializers.ChoiceField(
+        choices=WaitlistNeededBy.choices, required=False
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if self.context.get("waitlist_profiling") is False:
+            fields["goals"].required = True
+            for name in WAITLIST_BUILD_FIELDS:
+                fields.pop(name)
+        return fields
+
+    def validate(self, attrs):
+        present = [name for name in WAITLIST_BUILD_FIELDS if name in attrs]
+        if present and len(present) < len(WAITLIST_BUILD_FIELDS):
+            raise serializers.ValidationError(
+                {
+                    name: ["This field is required."]
+                    for name in WAITLIST_BUILD_FIELDS
+                    if name not in attrs
+                }
+            )
+        return attrs
 
     def validate_role(self, value):
         """Validate that role is provided and not empty"""

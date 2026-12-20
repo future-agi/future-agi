@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sinch"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sinch"
 description: "Global CPaaS API powering carrier-grade SMS batches, Conversation API, Voice, and Verification."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.sinch.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.sinch.com/"

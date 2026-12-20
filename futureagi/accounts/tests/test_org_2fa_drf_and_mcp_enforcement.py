@@ -24,14 +24,13 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
-from accounts.models.workspace_membership import WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server.api_executor import (
     APIExecutionError,
     DjangoAPIExecutor,
     MCPRequestContext,
 )
-from mcp_server.catalog import GeneratedTool
+from mcp_server.generated_registry import GeneratedTool
 
 pytestmark = pytest.mark.django_db
 
@@ -63,13 +62,11 @@ def _make_2fa_org_and_members(*, grace_expired: bool):
         OrganizationMembership.objects.create(
             user=member,
             organization=org,
-            role="member",
             is_active=True,
         )
         WorkspaceMembership.objects.create(
             user=member,
             workspace=ws,
-            role="member",
             is_active=True,
         )
     UserTOTPDevice.objects.create(
@@ -97,7 +94,7 @@ class TestOrg2FADrfAndMiddlewareEnforcement:
         req_unenrolled.META["HTTP_X_WORKSPACE_ID"] = str(ws.id)
         with pytest.raises(PermissionDenied) as exc_info:
             auth._set_workspace_context(req_unenrolled, unenrolled)
-        assert exc_info.value.get_codes() == "2fa_required"
+        assert exc_info.value.detail["code"] == "2fa_required"
 
     def test_exempt_enrollment_paths_remain_accessible_after_grace(self):
         org, ws, _enrolled, unenrolled = _make_2fa_org_and_members(grace_expired=True)
@@ -151,13 +148,15 @@ class TestOrg2FAMcpAndFalconExecutorEnforcement:
             name="list_datasets",
             group="datasets",
             description="List datasets",
-            method="GET",
-            path_template="/model-hub/develops/get-datasets-names/",
-            path_params=(),
-            query_params=(),
-            body_params=(),
             input_schema={"type": "object", "properties": {}},
             annotations={"readOnlyHint": True},
+            request={
+                "method": "GET",
+                "path": "/model-hub/develops/get-datasets-names/",
+                "parameters": {},
+            },
+            response={},
+            source={},
         )
         ctx = MCPRequestContext(
             user=unenrolled,
@@ -181,10 +180,10 @@ class TestOrg2FAMcpAndFalconExecutorEnforcement:
             ),
             pytest.raises(APIExecutionError) as exc_info,
         ):
-            executor._execute_sync(tool, {}, ctx)
+            executor.execute_sync(tool, {}, ctx)
 
         assert exc_info.value.status_code == 403
-        assert exc_info.value.data["error"]["code"] == "2fa_required"
+        assert exc_info.value.data["code"] == "2fa_required"
         mock_view.assert_not_called()
 
     def test_enforce_org_2fa_helper_allows_enrolled_member_after_grace(self):

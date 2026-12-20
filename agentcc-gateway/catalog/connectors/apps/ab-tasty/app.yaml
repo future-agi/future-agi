@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ab-tasty"
-version: "1.0.0"
+version: "1.0.1"
 name: "AB Tasty"
 description: "Conversion optimization, Flagship feature experiments, and Bayesian reporting MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.abtasty.com"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.abtasty.com"

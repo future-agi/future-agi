@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "datastax-astra"
-version: "1.0.0"
+version: "1.0.1"
 name: "DataStax Astra DB"
 description: "Provision DataStax Astra DB serverless Cassandra databases, keyspaces, CDC, and access lists."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.datastax.com/en/astra-api-docs/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.datastax.com/en/astra-api-docs/"

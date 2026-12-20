@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "twenty-crm"
-version: "1.0.0"
+version: "1.0.1"
 name: "Twenty"
 description: "Open-source modern CRM with extensible custom objects, companies, and opportunities."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://twenty.com/developers/section/rest-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://twenty.com/developers/section/rest-api"

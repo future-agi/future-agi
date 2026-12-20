@@ -326,14 +326,20 @@ class TestRateLimitingE2E:
     def test_daily_limit_uses_enterprise_plan(
         self, auth_client, subscription_plan, seed_call_counts, user
     ):
-        _, day = seed_call_counts(5000)
-        response = _call_tool(auth_client, "whoami")
-
         if subscription_plan == "enterprise":
-            assert response.status_code == 200
-            assert response.json()["result"]["data"]["id"] == str(user.id)
-            assert cache.get(day) == 5001
+            _, day = seed_call_counts(99_999)
+            admitted = _call_tool(auth_client, "whoami")
+            assert admitted.status_code == 200
+            assert admitted.json()["result"]["data"]["id"] == str(user.id)
+            assert cache.get(day) == 100_000
+
+            limited = _call_tool(auth_client, "whoami")
+            assert limited.status_code == 429
+            assert "100000 calls/day" in limited.json()["error"]
+            assert cache.get(day) == 100_000
         else:
+            _, day = seed_call_counts(5000)
+            response = _call_tool(auth_client, "whoami")
             assert response.status_code == 429
             assert "5000 calls/day" in response.json()["error"]
             assert cache.get(day) == 5000

@@ -1,0 +1,28 @@
+{
+  "eval_id": 107,
+  "name": "numeric_similarity",
+  "description": "Extracts numeric values from generated text and computes the normalized difference from the reference number. Returns the normalized numeric similarity.",
+  "criteria": "Computes the normalized similarity between numbers in the generated and reference text.",
+  "eval_tags": [
+    "NLP Metrics",
+    "Output Validation"
+  ],
+  "visible_ui": true,
+  "permissions": {
+    "allow_edit": false,
+    "allow_copy": true
+  },
+  "output_type_normalized": "percentage",
+  "pass_threshold": 0.5,
+  "config": {
+    "required_keys": [
+      "output",
+      "expected"
+    ],
+    "output": "score",
+    "eval_type_id": "CustomCodeEval",
+    "config": {},
+    "config_params_desc": {},
+    "code": "def evaluate(input, output, expected, context, **kwargs):\n    import re\n    pred = kwargs.get(\"output\", output)\n    ref = kwargs.get(\"expected\", expected)\n    def _to_number(value, name):\n        if value is None:\n            return None, f\"{name} is None\"\n        if isinstance(value, (int, float)):\n            return float(value), None\n        value_str = str(value).strip()\n        if not value_str:\n            return None, f\"{name} is empty\"\n        match = re.search(r'-?\\d+\\.?\\d*', value_str)\n        if match:\n            return float(match.group()), None\n        return None, f\"No numeric value found in {name}\"\n    pred_num, pred_error = _to_number(pred, \"output\")\n    ref_num, ref_error = _to_number(ref, \"expected\")\n    errors = []\n    if pred_error:\n        errors.append(pred_error)\n    if ref_error:\n        errors.append(ref_error)\n    if errors:\n        return {\"score\": 0.0, \"reason\": f\"Cannot calculate: {'; '.join(errors)}\"}\n    diff = abs(pred_num - ref_num)\n    normalized_diff = diff / max(abs(pred_num), abs(ref_num), 1)\n    similarity = max(0.0, 1.0 - normalized_diff)\n    return {\"score\": float(similarity), \"reason\": f\"Numeric Similarity: {similarity:.3f}\"}\n"
+  }
+}

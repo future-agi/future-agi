@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "instana"
-version: "1.0.0"
+version: "1.0.1"
 name: "IBM Instana"
 description: "Operate IBM Instana APM application perspectives, Smart Alerts, synthetic tests, and SLO configs."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://instana.github.io/openapi/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://instana.github.io/openapi/"

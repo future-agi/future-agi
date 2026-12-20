@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor, within } from "src/utils/test-utils";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   updateUserData: vi.fn(),
+  setSession: vi.fn(),
+  adoptRefreshCookie: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -71,6 +73,11 @@ vi.mock("notistack", async (importOriginal) => {
   };
 });
 
+vi.mock("src/auth/context/jwt/utils", () => ({
+  setSession: (...args) => mocks.setSession(...args),
+  adoptRefreshCookie: (...args) => mocks.adoptRefreshCookie(...args),
+}));
+
 vi.mock("src/utils/logger", () => ({
   default: { error: vi.fn() },
 }));
@@ -132,5 +139,55 @@ describe("ProfileSettings", () => {
     expect(screen.getByTestId("recovery-codes-section")).toHaveTextContent(
       "recovery:4;hasTotp:true",
     );
+  });
+
+  it("opens Change Password dialog, calls POST /accounts/change-password/, and closes on success", async () => {
+    mocks.post.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        result: {
+          message: "Password changed successfully.",
+          access: "fresh-access-token",
+        },
+      },
+    });
+    const { default: ProfileSettings } = await import("../ProfileSettings");
+
+    renderWithProviders(<ProfileSettings />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Change Password" }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(
+      within(dialog).getByPlaceholderText("Enter current password"),
+      { target: { value: "CurrentPass1!" } },
+    );
+    fireEvent.change(within(dialog).getByPlaceholderText("New password"), {
+      target: { value: "UpdatedPass9!" },
+    });
+    fireEvent.change(
+      within(dialog).getByPlaceholderText("Confirm new password"),
+      { target: { value: "UpdatedPass9!" } },
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^Change Password$/ }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith("/accounts/change-password/", {
+        current_password: "CurrentPass1!",
+        new_password: "UpdatedPass9!",
+        repeat_password: "UpdatedPass9!",
+      });
+    });
+
+    expect(mocks.setSession).toHaveBeenCalledWith("fresh-access-token");
+    expect(mocks.adoptRefreshCookie).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 });

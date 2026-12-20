@@ -77,7 +77,6 @@ export default function ConnectedAccountTestResult({ result }) {
   return (
     <Stack spacing={1.25} data-testid="connected-test-result">
       <Box
-        component="pre"
         data-testid="connected-test-reply"
         sx={{
           m: 0,
@@ -87,11 +86,11 @@ export default function ConnectedAccountTestResult({ result }) {
           borderColor: "divider",
           bgcolor: "background.default",
           typography: "s1",
+          fontFamily: "inherit",
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 220,
           overflowY: "auto",
-          fontFamily: "inherit",
         }}
       >
         {result.reply ||

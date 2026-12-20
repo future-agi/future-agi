@@ -223,3 +223,21 @@ func TestNativeCompletionCacheRoundTripLogprobs(t *testing.T) {
 		t.Fatalf("native-to-cache-to-native conversion lost logprobs: got %+v, want %+v", got.Choices, want.Choices)
 	}
 }
+
+// A native completion's suffix reaches the provider and is part of what the
+// checks read, so it is part of the cache key: a completion whose suffix
+// differs is a miss, and one with a suffix never shares an entry with a chat
+// request whose two user messages are its prompt and suffix (either way).
+func TestNativeCompletionCacheKeepsTheSuffixApart(t *testing.T) {
+	const withSuffix = `{"model":"gpt-4o","prompt":"cached prompt","suffix":"tail","max_tokens":16,"temperature":0,"n":2}`
+	const twoMessages = `{"model":"gpt-4o","messages":[{"role":"user","content":"cached prompt"},{"role":"user","content":"tail"}],"max_tokens":16,"temperature":0,"n":2}`
+	srv, calls := newCompletionCacheGateway(t)
+	assertCompletionCacheHeaders(t, postCompletionCache(t, srv, "/v1/chat/completions", twoMessages, nil), "miss")
+	assertCompletionCacheHeaders(t, postCompletionCache(t, srv, "/v1/completions", withSuffix, nil), "miss")
+	assertCompletionCacheHeaders(t, postCompletionCache(t, srv, "/v1/completions", withSuffix, nil), "hit_exact")
+	other := `{"model":"gpt-4o","prompt":"cached prompt","suffix":"other tail","max_tokens":16,"temperature":0,"n":2}`
+	assertCompletionCacheHeaders(t, postCompletionCache(t, srv, "/v1/completions", other, nil), "miss")
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("upstream calls %d, want 3", got)
+	}
+}

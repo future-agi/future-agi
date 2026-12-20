@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "braintree"
-version: "1.0.0"
+version: "1.0.1"
 name: "Braintree"
 description: "Full-stack payment gateway for card vaulting, PayPal, Venmo, and marketplace settlements."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developer.paypal.com/braintree/docs/reference/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.paypal.com/braintree/docs/reference/overview"

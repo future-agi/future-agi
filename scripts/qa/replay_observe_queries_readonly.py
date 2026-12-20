@@ -615,6 +615,7 @@ class ReadOnlyExecutor:
         self._users_context = self._users_certificate = None
         self._users_origin_expected = False
         self.prefix = "observe-local-replay-" + uuid4().hex[:12]
+        self._read_state_statements = 0
         self.client = Client(
             args.host,
             port=args.port,
@@ -649,6 +650,50 @@ class ReadOnlyExecutor:
 
     def remaining_read_ms(self):
         return max(0, int((self.deadline - time.monotonic()) * 1000))
+
+    def read_state_probe(self):
+        """The trajectory read-state probe, run on this executor's own server.
+
+        The app's default probe asks the CH25 endpoint this process is
+        configured with, which ``initialize_candidate`` points at a dead port.
+        This one reads the schema metadata on the connection the candidate
+        reads use, under server-enforced readonly and the remaining run wall.
+        It is handed to the read-state resolver explicitly, never exposed as a
+        hook other readers could pick up, and its statements stay out of the
+        candidate query ledger.
+        """
+        from tracer.services.clickhouse.v2.trajectory_hydration import ReadStateProbe
+
+        return ReadStateProbe(
+            f"observe-replay:{self.args.host}:{self.args.port}",
+            self._run_read_state_statement,
+        )
+
+    def _run_read_state_statement(self, sql, params, names):
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+
+        del names  # Each probe statement selects its columns in that order.
+        try:
+            validate_select(sql, params, ())
+        except replay.ReplayError as exc:
+            # Schema metadata names no project; every other refusal stands.
+            if str(exc) != "QUERY_PROJECT_SCOPE_NOT_AUTHORIZED":
+                raise
+        remaining = self.remaining_read_ms()
+        if remaining <= 0:
+            raise ReadDeadlineExceeded("diagnostic_safety_wall")
+        self._read_state_statements += 1
+        rows = self.client.execute(
+            sql,
+            params,
+            query_id=f"{self.prefix}-read-state-{self._read_state_statements}",
+            settings={
+                "readonly": 2,
+                "max_execution_time": min(3, remaining / 1000),
+                "max_threads": 1,
+            },
+        )
+        return [tuple(row) for row in rows]
 
     def _configure_users_remap(self, manager, case, scope, plan_id):
         from tracer.services.clickhouse.v2.query_builders.user_list import UserListQueryBuilderV2
@@ -1078,6 +1123,7 @@ class CandidateQueries:
                 buffered_overflow_rows=payload.get("buffered_overflow_rows"),
                 query_layer_coverage=payload.get("query_layer_coverage"),
                 hydration_phases=payload.get("hydration_phases"),
+                trajectory_read_state=payload.get("trajectory_read_state"),
             )
             if surface.startswith("dashboard_"):
                 row.update(
@@ -1393,6 +1439,32 @@ class CandidateQueries:
         return read.payload
 
     def entity_list(self, reader, case, filters):
+        """Read one list page; a trace or span page under a probed read state.
+
+        Trace and span builders consult the trajectory read state during
+        selection, and the page hydration builds its content SQL under it. The
+        app's default probe would ask the CH25 endpoint ``initialize_candidate``
+        points at a dead port, so the state is probed once on this case's own
+        connection and pinned for the whole page. A failed probe, or a partial
+        schema while items may exist, refuses the page: no state is assumed.
+        Session pages are read as before; this replay does not rebuild their
+        message references.
+        """
+        if "sessions" in case["surface"]:
+            return self._entity_page(reader, case, filters)
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            pinned_read_state,
+            probe_read_state,
+        )
+
+        timing = getattr(reader, "local_phase", None)
+        with timing("trajectory_read_state") if timing else nullcontext():
+            state = probe_read_state(reader.read_state_probe())
+        with pinned_read_state(state):
+            payload = self._entity_page(reader, case, filters)
+        return {**payload, "trajectory_read_state": state.value}
+
+    def _entity_page(self, reader, case, filters):
         from django.conf import settings
         from tracer.selectors.trace_filter_reads import read_bounded_filter_page
         from tracer.services.clickhouse.v2.query_builders.trace_list import (

@@ -121,11 +121,15 @@ def test_unchanged_receipt_survives_a_mixed_batch(user, workspace, saved, expect
 
 
 @pytest.mark.parametrize(
-    ("saved", "expected"),
-    [(True, ("queued", "applied")), (False, ("refused", "not_saved"))],
+    ("live", "saved", "expected"),
+    [
+        (False, True, ("applied", "applied")),
+        (True, True, ("queued", "applied")),
+        (True, False, ("refused", "not_saved")),
+    ],
 )
 def test_a_value_set_twice_in_one_batch_is_not_unchanged(
-    user, workspace, saved, expected
+    user, workspace, live, saved, expected
 ):
     from simulate.services.hosted_harness_gateway import AuthoringArchiveKept
 
@@ -134,7 +138,7 @@ def test_a_value_set_twice_in_one_batch_is_not_unchanged(
     with (
         patch(
             "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
-            return_value=True,
+            return_value=live,
         ),
         patch(
             "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",

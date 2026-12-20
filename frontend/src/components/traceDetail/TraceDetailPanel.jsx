@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useMemo } from "react";
 import PropTypes from "prop-types";
-import { Box, Drawer, IconButton, Stack, Typography } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import CopyButton from "src/sections/common/ux/CopyButton";
@@ -94,22 +94,18 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
     setSelectedSpanId((prev) => (prev === spanId ? null : spanId));
   }, []);
 
-  const covered = useDrawerCovered(open);
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
       variant="persistent"
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
           width: PANEL_WIDTH,
           height: "100vh",
           position: "fixed",
           borderRadius: 0,
-          bgcolor: "background.paper",
           display: "flex",
           flexDirection: "column",
           borderLeft: "1px solid",
@@ -328,7 +324,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
           </>
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

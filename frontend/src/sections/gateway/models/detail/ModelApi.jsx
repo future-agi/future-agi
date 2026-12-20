@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
-  Button,
   Box,
   FormControlLabel,
   Link,
@@ -18,11 +17,8 @@ import { paths } from "src/routes/paths";
 
 import { GatewayEmptyState } from "../../components/frame";
 import { EMPTY } from "../../utils/formatters";
-import {
-  BASE_URL_UNAVAILABLE,
-  PLACEHOLDER_REQUEST_NOTE,
-} from "../../utils/snippetBaseUrl";
 import { requestBaseUrl } from "../../utils/gatewayEndpoint";
+import GatewayEndpointAlert from "./GatewayEndpointAlert";
 import CodeSnippet from "../CodeSnippet";
 import { TYPE_OPTIONS } from "../catalogRows";
 
@@ -56,9 +52,14 @@ const RECIPES = [
   { value: "responses", label: "Responses (instructional)" },
 ];
 
+const SHELL_KEY_HINT =
+  "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+const TS_KEY_HINT =
+  "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+
 // Fill only the credential declaration, never matching text inside a prompt.
-const withPersonalKey = (code, key) =>
-  code
+const withPersonalKey = (code, key, snippetKey = "curl") => {
+  const filled = code
     .split("\n")
     .map((line) =>
       /^\s+(?:-H "Authorization: Bearer |api_key=|apiKey:)/.test(line)
@@ -66,6 +67,10 @@ const withPersonalKey = (code, key) =>
         : line,
     )
     .join("\n");
+  if (/^[a-zA-Z0-9_-]+$/.test(key || "")) return filled;
+  const hint = snippetKey === "typescript" ? TS_KEY_HINT : SHELL_KEY_HINT;
+  return `${hint}\n${filled}`;
+};
 
 // The response headers a caller can read; on a deployment that offers no
 // managed models every request is billed by its own key.
@@ -85,6 +90,8 @@ const responseHeaders = (managedOffered) => [
 function ModelApiContent({
   row,
   baseUrl,
+  endpoint: endpointProp,
+  reportedBaseUrl,
   hosted,
   deploymentModeConfirmed = false,
   retryDeploymentMode,
@@ -126,7 +133,17 @@ function ModelApiContent({
   // (and a note) until the mode and hosted URL are usable. A confirmed
   // self-hosted one shows the address this browser reaches the gateway at when
   // it can be worked out (utils/gatewayEndpoint.js).
-  const endpoint = requestBaseUrl(baseUrl, { hosted, deploymentModeConfirmed });
+  const rawEndpoint =
+    endpointProp && typeof endpointProp === "object"
+      ? endpointProp
+      : requestBaseUrl(baseUrl, { hosted, deploymentModeConfirmed });
+  const endpoint = {
+    ...rawEndpoint,
+    configured:
+      endpointProp && typeof endpointProp === "object"
+        ? Boolean(rawEndpoint.configured)
+        : rawEndpoint.kind === "configured",
+  };
   const snippets = useMemo(() => {
     if (!targetModel || !endpoint.url || managedNonChat) return [];
     if (nativeRecipe)
@@ -211,7 +228,7 @@ function ModelApiContent({
             }}
           >
             <Mono>{base || EMPTY}</Mono>
-            {endpoint.kind === "configured" && (
+            {endpoint.configured && (
               <CopyButton
                 text={base}
                 label="Copy base URL"
@@ -241,7 +258,8 @@ function ModelApiContent({
             API key
           </Typography>
           <Typography typography="s2">
-            Set <Mono>{API_KEY_ENV}</Mono> to a gateway API key.{" "}
+            Set <Mono>{API_KEY_ENV}</Mono> to a gateway API key (starts with{" "}
+            <Mono>sk-agentcc-</Mono>).{" "}
             <Link component={RouterLink} href={CREATE_KEY_PATH}>
               Create key
             </Link>
@@ -361,28 +379,15 @@ function ModelApiContent({
           </Typography>
         )}
 
-        {endpoint.kind !== "configured" && (
-          <Alert
-            severity="info"
-            action={
-              !deploymentModeConfirmed && retryDeploymentMode ? (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => retryDeploymentMode()}
-                >
-                  Try deployment mode again
-                </Button>
-              ) : undefined
-            }
-          >
-            {/* A confirmed self-hosted deployment with no public address gets
-                the new-key dialog's note: nothing is missing from the
-                console. */}
-            {endpoint.kind === "placeholder"
-              ? PLACEHOLDER_REQUEST_NOTE
-              : BASE_URL_UNAVAILABLE}
-          </Alert>
+        {(endpoint.kind !== "configured" || !endpoint.configured) && (
+          <GatewayEndpointAlert
+            endpoint={endpoint}
+            reportedBaseUrl={reportedBaseUrl ?? baseUrl}
+            deploymentModeConfirmed={deploymentModeConfirmed}
+            retryDeploymentMode={retryDeploymentMode}
+            includeReported={Boolean(endpointProp)}
+            testId="model-api-endpoint-note"
+          />
         )}
         {base && snippets.length > 0 && (
           <>
@@ -411,7 +416,7 @@ function ModelApiContent({
             <CodeSnippet
               snippets={snippets.map((snippet) => ({
                 ...snippet,
-                code: withPersonalKey(snippet.code, personalKey),
+                code: withPersonalKey(snippet.code, personalKey, snippet.key),
               }))}
               ariaLabel="Request language"
             />
@@ -528,6 +533,8 @@ ModelApi.propTypes = ModelApiContent.propTypes = {
   personalKey: PropTypes.string,
   row: PropTypes.object.isRequired,
   baseUrl: PropTypes.string,
+  endpoint: PropTypes.object,
+  reportedBaseUrl: PropTypes.string,
   hosted: PropTypes.bool,
   deploymentModeConfirmed: PropTypes.bool,
   retryDeploymentMode: PropTypes.func,

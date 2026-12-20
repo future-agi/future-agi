@@ -3,9 +3,11 @@ import PropTypes from "prop-types";
 import React, { useRef } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
+import { EvalColumnStatusIcon } from "src/sections/common/EvalColumnStatusIcon";
 
 const CustomExperimentGroupHeader = ({
   group,
+  col,
   displayName,
   api: _api,
   columnGroup: _columnGroup,
@@ -30,9 +32,10 @@ const CustomExperimentGroupHeader = ({
   const renderIcon = () => {
     if (group.origin === "Evaluation" || group.origin === "evaluation") {
       return (
-        <Iconify
-          icon="material-symbols:check-circle-outline"
-          sx={{ color: "info.success" }}
+        <EvalColumnStatusIcon
+          col={col ?? group}
+          defaultIcon="solar:check-circle-linear"
+          defaultColor="info.success"
         />
       );
     } else if (group.origin === "run_prompt") {
@@ -54,23 +57,23 @@ const CustomExperimentGroupHeader = ({
         />
       );
     } else if (group.origin === "annotation_label") {
-      return <Iconify icon="jam:write" sx={iconStyle} />;
+      return <Iconify icon="solar:pen-linear" sx={iconStyle} />;
     } else if (group.dataType === "text") {
-      return <Iconify icon="material-symbols:notes" sx={iconStyle} />;
+      return <Iconify icon="solar:notes-linear" sx={iconStyle} />;
     } else if (group.dataType === "array") {
-      return <Iconify icon="material-symbols:data-array" sx={iconStyle} />;
+      return <Iconify icon="solar:brackets-linear" sx={iconStyle} />;
     } else if (group.dataType === "integer") {
-      return <Iconify icon="material-symbols:tag" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (group.dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (group.dataType === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />
       );
     } else if (group.dataType === "datetime") {
-      return <Iconify icon="tabler:calendar" sx={iconStyle} />;
+      return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
     } else if (group.dataType === "json") {
-      return <Iconify icon="material-symbols:data-object" sx={iconStyle} />;
+      return <Iconify icon="solar:braces-linear" sx={iconStyle} />;
     } else if (group.dataType === "image") {
       return (
         <SvgColor
@@ -103,7 +106,7 @@ const CustomExperimentGroupHeader = ({
       >
         {renderIcon()}
         <Typography
-          fontWeight={700}
+          fontWeight={600}
           fontSize="13px"
           color={"text.secondary"}
           sx={{
@@ -123,7 +126,7 @@ const CustomExperimentGroupHeader = ({
           ref={refButton}
           onClick={onMenuClicked}
         >
-          <Iconify icon="mdi:dots-vertical" />
+          <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
     </Box>
@@ -133,6 +136,7 @@ const CustomExperimentGroupHeader = ({
 CustomExperimentGroupHeader.propTypes = {
   displayName: PropTypes.string,
   group: PropTypes.object,
+  col: PropTypes.object,
   api: PropTypes.object,
   columnGroup: PropTypes.object,
   showColumnMenu: PropTypes.func,

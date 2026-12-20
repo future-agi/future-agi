@@ -41,10 +41,10 @@ export default function RetestStrip({ summary, runLabel, onShowStill }) {
       <Iconify
         icon={
           pending
-            ? "mdi:progress-clock"
+            ? "solar:clock-circle-linear"
             : bad
-              ? "mdi:alert-circle"
-              : "mdi:check-circle"
+              ? "solar:danger-circle-bold"
+              : "solar:check-circle-bold"
         }
         width={16}
         sx={{ color: tone, flexShrink: 0 }}

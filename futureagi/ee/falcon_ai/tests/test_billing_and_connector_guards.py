@@ -97,7 +97,7 @@ def test_llm_client_simple_call_accumulates_summary_usage_and_cost(monkeypatch):
 
     monkeypatch.setattr(
         "ee.licensing.managed_ai.chat_completion",
-        lambda payload: {
+        lambda payload, **kwargs: {
             "choices": [{"message": {"content": "Compacted summary"}}],
             "usage": {"prompt_tokens": 1000, "completion_tokens": 100},
             "_agentcc_cost": 0.02,

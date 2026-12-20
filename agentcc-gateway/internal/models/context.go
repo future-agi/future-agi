@@ -377,6 +377,12 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// CacheBypass is set by a handler whose wire response cannot be rebuilt
+	// from a cached entry: the cache key does not cover the option that
+	// shapes it (native /v1/completions echo and best_of). The response cache
+	// neither looks up nor stores such a request, so it never gets edge cache
+	// headers either.
+	CacheBypass bool
 	// AnswerRefused is set when a guardrail refused an answer it was given:
 	// an output check withheld it, or the streaming checker stopped it. The
 	// refusal's error is on Errors, but whoever answered did not fail, so
@@ -827,6 +833,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 	cp.ProviderLocked = rc.ProviderLocked
 	cp.LockedProvider = rc.LockedProvider
 	cp.LogEvidence = rc.logEvidenceCopy()
+	cp.AddLogSecrets(rc.LogSecrets()...)
 	return cp
 }
 
@@ -883,6 +890,7 @@ const (
 	ContextKeyRequestID contextKey = iota
 	ContextKeyTraceID
 	ContextKeyRequestContext
+	ContextKeyLogSecrets
 )
 
 // WithRequestID stores the request ID in context.
@@ -1046,6 +1054,57 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
+// ProviderSecrets returns a copy of the provider credentials recorded on this
+// request so closures that outlive the request context (such as background
+// response refreshers) can still redact them from upstream responses.
+func (rc *RequestContext) ProviderSecrets() []string {
+	return rc.secretsForLog()
+}
+
+// CallerSecrets returns a detached copy of this request's provider credentials
+// recorded via AddLogSecrets. Safe on a nil receiver.
+func (rc *RequestContext) CallerSecrets() []string {
+	if rc == nil {
+		return nil
+	}
+	return rc.secretsForLog()
+}
+
+// LogSecrets returns a copy of the request-scoped provider credentials recorded
+// with AddLogSecrets. Safe to call on a nil receiver.
+func (rc *RequestContext) LogSecrets() []string {
+	if rc == nil {
+		return nil
+	}
+	return rc.secretsForLog()
+}
+
+// RedactForCaller applies caller-facing error redaction using both the
+// gateway's configured secrets and this request's provider credentials.
+// Safe on a nil receiver.
+func (rc *RequestContext) RedactForCaller(message string) string {
+	if rc == nil {
+		return RedactForCaller(message)
+	}
+	return RedactForCallerWithSecrets(message, rc.secretsForLog()...)
+}
+
+// RedactAPIErrorForCaller returns a copy of err with its message redacted for
+// the caller using this request's provider credentials and the gateway's
+// configured credentials. Safe on a nil receiver or nil error.
+func (rc *RequestContext) RedactAPIErrorForCaller(err *APIError) *APIError {
+	if err == nil {
+		return nil
+	}
+	redactedMsg := rc.RedactForCaller(err.Message)
+	if redactedMsg == err.Message {
+		return err
+	}
+	cp := *err
+	cp.Message = redactedMsg
+	return &cp
+}
+
 func (rc *RequestContext) secretsForLog() []string {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
@@ -1053,4 +1112,115 @@ func (rc *RequestContext) secretsForLog() []string {
 		return nil
 	}
 	return append([]string(nil), rc.logSecrets...)
+}
+
+type logSecretBag struct {
+	mu      sync.Mutex
+	secrets []string
+}
+
+func (b *logSecretBag) add(secrets ...string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, secret := range secrets {
+		if len(secret) < minSecretLen {
+			continue
+		}
+		known := false
+		for _, s := range b.secrets {
+			if s == secret {
+				known = true
+				break
+			}
+		}
+		if !known {
+			b.secrets = append(b.secrets, secret)
+		}
+	}
+}
+
+func (b *logSecretBag) snapshot() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.secrets) == 0 {
+		return nil
+	}
+	return append([]string(nil), b.secrets...)
+}
+
+// WithLogSecretBag returns a child context carrying a mutable secret bag so
+// callees can record request-scoped secrets that remain available to the caller
+// after a RequestContext is released.
+func WithLogSecretBag(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	bag := &logSecretBag{}
+	if existing, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && existing != nil {
+		bag.add(existing.snapshot()...)
+	}
+	return context.WithValue(ctx, ContextKeyLogSecrets, bag)
+}
+
+// WithLogSecrets returns a child context carrying extra secrets for
+// RedactForContext without mutating any parent bag.
+func WithLogSecrets(ctx context.Context, secrets ...string) context.Context {
+	ctx = WithLogSecretBag(ctx)
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		bag.add(secrets...)
+	}
+	return ctx
+}
+
+// AddContextLogSecrets records request-scoped secrets on any RequestContext or
+// log secret bag attached to ctx.
+func AddContextLogSecrets(ctx context.Context, secrets ...string) {
+	if ctx == nil || len(secrets) == 0 {
+		return
+	}
+	if rc := GetRequestContext(ctx); rc != nil {
+		rc.AddLogSecrets(secrets...)
+	}
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		bag.add(secrets...)
+	}
+}
+
+// LogSecretsFromContext returns the request-scoped secrets attached to ctx via
+// either RequestContext or WithLogSecrets/WithLogSecretBag.
+func LogSecretsFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	var out []string
+	if rc := GetRequestContext(ctx); rc != nil {
+		out = append(out, rc.LogSecrets()...)
+	}
+	if bag, ok := ctx.Value(ContextKeyLogSecrets).(*logSecretBag); ok && bag != nil {
+		out = append(out, bag.snapshot()...)
+	}
+	return out
+}
+
+// RedactForContext redacts message using global config secrets, any
+// request-scoped secrets attached to ctx, and any extra secrets supplied by the
+// caller.
+func RedactForContext(ctx context.Context, message string, extra ...string) string {
+	ctxSecrets := LogSecretsFromContext(ctx)
+	if len(ctxSecrets) == 0 {
+		return RedactSecrets(message, extra...)
+	}
+	if len(extra) == 0 {
+		return RedactSecrets(message, ctxSecrets...)
+	}
+	all := make([]string, 0, len(ctxSecrets)+len(extra))
+	all = append(all, ctxSecrets...)
+	all = append(all, extra...)
+	return RedactSecrets(message, all...)
 }

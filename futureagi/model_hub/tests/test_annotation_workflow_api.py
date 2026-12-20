@@ -5980,7 +5980,12 @@ class TestAssignItems:
     def test_default_queue_self_assignment_creates_missing_membership(
         self, auth_client, dataset_rows, organization, workspace, user
     ):
-        """Default queue admins can assign themselves even before a member row exists."""
+        """Default queue admins can assign themselves even before a member row exists.
+
+        The row they get is an annotator row: joining an existing default queue
+        never grants queue roles. An org admin still manages it through the org
+        role.
+        """
         dataset, rows = dataset_rows
         queue = AnnotationQueue.objects.create(
             name="Default Workflow Assignment Queue",
@@ -6017,13 +6022,12 @@ class TestAssignItems:
         item.refresh_from_db()
         assert item.assigned_to_id == user.id
 
+        from model_hub.views.annotation_queues import _has_queue_role
+
         membership = AnnotationQueueAnnotator.objects.get(queue=queue, user=user)
-        assert membership.role == AnnotatorRole.MANAGER.value
-        assert membership.normalized_roles == [
-            AnnotatorRole.MANAGER.value,
-            AnnotatorRole.REVIEWER.value,
-            AnnotatorRole.ANNOTATOR.value,
-        ]
+        assert membership.role == AnnotatorRole.ANNOTATOR.value
+        assert membership.normalized_roles == [AnnotatorRole.ANNOTATOR.value]
+        assert _has_queue_role(queue.id, user, AnnotatorRole.MANAGER.value)
 
     def test_next_item_prefers_assigned(self, auth_client, queue_with_items, user):
         """Next-item returns assigned item first, even if it has a higher order."""
@@ -6203,6 +6207,50 @@ class TestProgress:
         assert label_result["agreement_pct"] == 0.5
         assert label_result["cohens_kappa"] is not None
         assert -1.0 <= label_result["cohens_kappa"] <= 1.0
+
+    def test_disagreement_items_come_back_in_a_stable_order(
+        self,
+        queue_with_items,
+        user,
+        second_user,
+        organization,
+        workspace,
+    ):
+        """disagreement_items follows the queue item ids, not row insert order."""
+        queue_id, item_ids, _ = queue_with_items
+        queue = AnnotationQueue.objects.get(pk=queue_id)
+        label = AnnotationsLabels.objects.create(
+            name="Ordered Agreement",
+            type="numeric",
+            settings={
+                "min": 0,
+                "max": 5,
+                "step_size": 1,
+                "display_type": "button",
+            },
+            organization=organization,
+            workspace=workspace,
+        )
+        AnnotationQueueLabel.objects.create(
+            queue=queue,
+            label=label,
+            order=1,
+            required=True,
+        )
+
+        # Every item disagrees; write the scores in descending id order so an
+        # unordered read would tend to return them that way.
+        for item_id in sorted(item_ids, key=str, reverse=True):
+            item = QueueItem.objects.get(pk=item_id)
+            _create_score_for_item(item, label, user, organization, value=1)
+            _create_score_for_item(item, label, second_user, organization, value=4)
+
+        expected = sorted(str(item_id) for item_id in item_ids)
+        first = calculate_agreement(queue)["labels"][str(label.id)]
+        second = calculate_agreement(queue)["labels"][str(label.id)]
+
+        assert first["disagreement_items"] == expected
+        assert second["disagreement_items"] == expected
 
     def test_progress_per_annotator_stats(self, auth_client, queue_with_items, user):
         """Per-annotator stats show when items are assigned."""

@@ -3,8 +3,9 @@ import { describe, it, expect } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 
 import HostedSandboxesPricingSection from "../HostedSandboxesPricingSection";
+import hostedSandboxPricingSource from "../hostedSandboxPricing.js?raw";
+import * as hostedSandboxPricing from "../hostedSandboxPricing";
 import {
-  COMPETITOR_PRICING_BENCHMARKS,
   DEPLOYMENT_AND_STATE_RATES,
   HOSTED_SANDBOX_COPY,
   HOSTED_SANDBOX_DIMENSIONS,
@@ -14,20 +15,38 @@ import {
   SANDBOX_GPU_TIERS,
   UNIFIED_PLANS,
   SECURITY_PACK_ADDON,
-  calculateFullStackEstimate,
   calculateHostedSandboxCost,
   estimateMonthlySpend,
   estimateSandboxSizeHourlyUsd,
+  getEgressFreeGbForPlan,
 } from "../hostedSandboxPricing";
 
 describe("Unified Master Pricing V2 constants", () => {
-  it("defines the 4-plan $0/seat ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
+  it("never names an Omega 2.x version (Omega is 1.x)", () => {
+    expect(hostedSandboxPricingSource).not.toMatch(/Omega\s*2(\.\d+)?/i);
+    expect(JSON.stringify(hostedSandboxPricing)).not.toMatch(/Omega\s*2/i);
+    expect(HOSTED_SANDBOX_COPY.sectionDescription).toContain(
+      "across Future AGI & Omega surfaces",
+    );
+  });
+
+  it("defines the 4-plan ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
     expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.048);
     expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00001333);
     expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.015);
     expect(HOSTED_SANDBOX_RATES.ramUsdPerGibSecond).toBe(0.00000417);
     expect(HOSTED_SANDBOX_RATES.egressUsdPerGb).toBe(0.12);
-    expect(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth).toBe(1);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbDev).toBe(1);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbTeam).toBe(10);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbBusiness).toBe(100);
+    expect(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth).toEqual({
+      developer: 1,
+      team: 10,
+      business: 100,
+    });
+    expect(Object.isFrozen(HOSTED_SANDBOX_RATES.egressFreeGbPerMonth)).toBe(
+      true,
+    );
     expect(HOSTED_SANDBOX_RATES.storageUsdPerGbMonth).toBe(0.13);
     expect(HOSTED_SANDBOX_RATES.storageFreeGb).toBe(5);
     expect(HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth).toBe(0.05);
@@ -71,9 +90,14 @@ describe("Unified Master Pricing V2 constants", () => {
     });
     expect(UNIFIED_PLANS.enterprise).toMatchObject({
       annualTotalUsd: 30000,
+      priceLabel: "Custom",
+      annualPriceLabel: "Custom",
       maxConcurrentSandboxes: 10000,
       traceRetentionDays: 365,
     });
+    expect(UNIFIED_PLANS.enterprise.billingNote).not.toMatch(
+      /30,?000|30K\/yr/i,
+    );
     expect(SECURITY_PACK_ADDON.monthlyFeeUsd).toBe(250);
 
     expect(HOSTED_SANDBOX_DIMENSIONS).toHaveLength(4);
@@ -101,9 +125,6 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(DEPLOYMENT_AND_STATE_RATES.mcpManagedOauthUsdPer1kCalls).toBe(1.5);
     expect(DEPLOYMENT_AND_STATE_RATES.gatewayByokMarkupPct).toBe(0);
     expect(DEPLOYMENT_AND_STATE_RATES.gatewayRequestFeeUsd).toBe(0);
-    expect(COMPETITOR_PRICING_BENCHMARKS.vercel.referenceContainerHourUsd).toBe(
-      0.3408,
-    );
     expect(Object.isFrozen(HOSTED_SANDBOX_RATES)).toBe(true);
     expect(Object.isFrozen(HOSTED_SANDBOX_PLANS)).toBe(true);
     expect(Object.isFrozen(HOSTED_SANDBOX_COPY)).toBe(true);
@@ -149,48 +170,42 @@ describe("Unified Master Pricing V2 constants", () => {
     ).toBe(0.3);
   });
 
+  it("applies per-plan free egress allowances (1 / 10 / 100 GB for Developer / Team / Business)", () => {
+    expect(getEgressFreeGbForPlan("developer")).toBe(1);
+    expect(getEgressFreeGbForPlan("team")).toBe(10);
+    expect(getEgressFreeGbForPlan("business")).toBe(100);
+    expect(UNIFIED_PLANS.developer.egressFreeGbPerMonth).toBe(1);
+    expect(UNIFIED_PLANS.team.egressFreeGbPerMonth).toBe(10);
+    expect(UNIFIED_PLANS.business.egressFreeGbPerMonth).toBe(100);
+
+    // 10 GB egress: Developer pays (10 - 1) * $0.12 = $1.08; Team & Business pay $0
+    expect(
+      calculateHostedSandboxCost({ egressGb: 10, plan: "developer" }).egressUsd,
+    ).toBe(1.08);
+    expect(
+      calculateHostedSandboxCost({ egressGb: 10, plan: "team" }).egressUsd,
+    ).toBe(0);
+    expect(
+      calculateHostedSandboxCost({ egressGb: 10, plan: "business" }).egressUsd,
+    ).toBe(0);
+
+    // 100 GB egress: Team pays (100 - 10) * $0.12 = $10.80; Business pays $0
+    expect(
+      calculateHostedSandboxCost({ egressGb: 100, plan: "team" }).egressUsd,
+    ).toBe(10.8);
+    expect(
+      calculateHostedSandboxCost({ egressGb: 100, plan: "business" }).egressUsd,
+    ).toBe(0);
+
+    // 120 GB egress on Business pays (120 - 100) * $0.12 = $2.40
+    expect(
+      calculateHostedSandboxCost({ egressGb: 120, plan: "business" }).egressUsd,
+    ).toBe(2.4);
+  });
+
   it("estimates hourly compute for standard container shapes", () => {
     expect(estimateSandboxSizeHourlyUsd(2, 4096)).toBe(0.156);
     expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.039);
-  });
-
-  it("computes full-stack sandbox + GPU + deployment + managed state estimates and idle auto-pause = $0", () => {
-    const prod = calculateFullStackEstimate({
-      sandboxVcpuHours: 200,
-      sandboxGibHours: 400,
-      gpuTierId: "h100",
-      gpuHours: 10,
-      deploymentVcpuHours: 100,
-      deploymentGibHours: 200,
-      managedMemoryGb: 3,
-      managedPostgresCuHours: 80,
-      managedKvCommandsK: 1000,
-      teamSeats: 5,
-    });
-
-    expect(prod.sandboxUsd).toBe(15.6);
-    expect(prod.gpuUsd).toBe(34.9);
-    expect(prod.deploymentComputeUsd).toBe(7.8);
-    expect(prod.stateLayerUsd).toBe(3.93);
-    expect(prod.totalUsd).toBe(62.23);
-    expect(prod.comparison.langsmithSeatCostUsd).toBe(195);
-    expect(prod.comparison.vercelSeatCostUsd).toBe(100);
-    expect(prod.comparison.savingsVsVercelPct).toBeGreaterThan(35);
-    expect(prod.comparison.savingsVsModalPct).toBeGreaterThan(15);
-
-    const paused = calculateFullStackEstimate({
-      sandboxVcpuHours: 200,
-      sandboxGibHours: 400,
-      gpuTierId: "h100",
-      gpuHours: 10,
-      deploymentVcpuHours: 100,
-      deploymentGibHours: 200,
-      paused: true,
-    });
-    expect(paused.sandboxUsd).toBe(0);
-    expect(paused.gpuUsd).toBe(0);
-    expect(paused.deploymentComputeUsd).toBe(0);
-    expect(paused.totalUsd).toBe(0);
   });
 });
 
@@ -287,8 +302,12 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
 
     // Tab 1: Sandboxes & GPUs (default)
     const sandboxPanel = screen.getByTestId("rate-tab-panel-sandboxes");
-    expect(within(sandboxPanel).getByText("$0.048 / vCPU-hour")).toBeInTheDocument();
-    expect(within(sandboxPanel).getByText("$0.015 / GiB-hour")).toBeInTheDocument();
+    expect(
+      within(sandboxPanel).getByText("$0.048 / vCPU-hour"),
+    ).toBeInTheDocument();
+    expect(
+      within(sandboxPanel).getByText("$0.015 / GiB-hour"),
+    ).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$0.50 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$3.49 / hr")).toBeInTheDocument();
     expect(within(sandboxPanel).getByText("$6.49 / hr")).toBeInTheDocument();
@@ -304,9 +323,15 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/\$99\/mo/i)).toBeNull();
     expect(screen.queryByText(/\$100 one-time/i)).toBeNull();
-    expect(
-      screen.getByText(/Active sandbox compute \+ model credits/i),
-    ).toBeInTheDocument();
+    const rateCardHeader = screen.getByText(
+      /Simulate is billed as active sandbox time plus model credits\./i,
+    );
+    expect(rateCardHeader).toBeInTheDocument();
+    // The header covers every tab, so it must not read as pricing Simulate
+    // at provider cost or carry any markup figure.
+    expect(rateCardHeader.textContent).not.toMatch(
+      /at cost|pass.through|markup|list (price|rate)|%|\d×/i,
+    );
     expect(screen.queryByText(/pass through at cost/i)).toBeNull();
 
     // Tab 2: AI Gateway & MCP
@@ -343,15 +368,13 @@ describe("HostedSandboxesPricingSection tabbed rate card", () => {
     expect(within(observePanel).getByText("$0.50 / 1K")).toBeInTheDocument();
     expect(within(observePanel).getByText("$1.00 / 1K")).toBeInTheDocument();
     expect(
-      within(observePanel).getByText("$0.25 / $0.20 per min"),
+      within(observePanel).getByText("Sandbox + model credits"),
     ).toBeInTheDocument();
     expect(within(observePanel).getByText("Provider list")).toBeInTheDocument();
     expect(observePanel.textContent).not.toMatch(/\+20%|10% of list|10% BYOK/i);
     expect(within(observePanel).getByText("$0 / run")).toBeInTheDocument();
     expect(
-      within(observePanel).getByText(
-        "Team 30→90d · Business 90d→1yr at $0.20",
-      ),
+      within(observePanel).getByText("Team 30→90d · Business 90d→1yr at $0.20"),
     ).toBeInTheDocument();
   });
 });

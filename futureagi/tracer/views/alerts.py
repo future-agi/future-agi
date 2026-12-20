@@ -108,6 +108,14 @@ def _metric_write(request, organization, workspace, monitor=None):
     serializer = UserAlertMonitorSerializer(
         monitor, data=data, partial=monitor is not None
     )
+    project_field = serializer.fields["project"]
+    if isinstance(project_field, serializers.PrimaryKeyRelatedField):
+        project_field.queryset = Project.no_workspace_objects.filter(
+            organization=organization,
+            workspace=workspace,
+            trace_type="observe",
+            deleted=False,
+        )
     if not serializer.is_valid():
         raise FeedAlertError(serializer.errors)
     with transaction.atomic():

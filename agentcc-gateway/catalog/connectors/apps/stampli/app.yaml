@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "stampli"
-version: "1.0.0"
+version: "1.0.1"
 name: "Stampli"
 description: "AI-powered Accounts Payable automation with Billy AI invoice capture, coding, and ERP sync."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.stampli.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.stampli.com/"

@@ -139,6 +139,26 @@ DOMAIN_STOPWORDS = {
 }
 
 
+def _log_request_failure(endpoint: str, error: Exception) -> int | None:
+    """Record a request failure without logging query or response details."""
+    response = getattr(error, "response", None)
+    status = response.status_code if response is not None else None
+    logger.warning(
+        "brave_search_request_failed",
+        endpoint=endpoint,
+        status=status,
+        error_class=type(error).__name__,
+    )
+    return status
+
+
+def _request_failure_message(label: str, error: Exception, status: int | None) -> str:
+    details = type(error).__name__
+    if status is not None:
+        details = f"{details}, HTTP {status}"
+    return f"{label} request failed ({details}). Try again."
+
+
 def _clean_text(value: str | None) -> str:
     if not value:
         return ""
@@ -457,21 +477,22 @@ class BraveSearchTool(BaseTool):
 
         try:
             data = self._request_json(BRAVE_WEB_SEARCH_URL, headers, query_params)
-        except requests.exceptions.Timeout:
+        except requests.exceptions.Timeout as error:
+            status = _log_request_failure(BRAVE_WEB_SEARCH_URL, error)
             return ToolResult.error(
-                "Brave Search request timed out. Try again.",
+                _request_failure_message("Brave Search", error, status),
                 error_code="TIMEOUT",
             )
-        except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response is not None else "unknown"
+        except requests.exceptions.HTTPError as error:
+            status = _log_request_failure(BRAVE_WEB_SEARCH_URL, error)
             return ToolResult.error(
-                f"Brave Search API error (HTTP {status})",
+                _request_failure_message("Brave Search", error, status),
                 error_code="API_ERROR",
             )
         except Exception as e:
-            logger.error("brave_search_error", error=str(e))
+            status = _log_request_failure(BRAVE_WEB_SEARCH_URL, e)
             return ToolResult.error(
-                f"Web search failed: {str(e)}",
+                _request_failure_message("Brave Search", e, status),
                 error_code="INTERNAL_ERROR",
             )
 

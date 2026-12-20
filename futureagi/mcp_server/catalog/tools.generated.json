@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "6f0e2200a4b11b47e3db9ee7ad7bbb96165066cbc7d0efd95e4e0e99750bd9c8",
-  "tool_count": 249,
+  "tool_names_sha256": "5efd6972560a091f7c4cdfe2620acb2d25850cd6137fd77e743c9cbe6b5f944e",
+  "tool_count": 250,
   "tools": [
     {
       "name": "whoami",
@@ -2372,7 +2372,9 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent"
+                        "agent",
+                        "dag",
+                        "remote"
                       ]
                     }
                   },
@@ -2383,7 +2385,9 @@
                       "enum": [
                         "llm",
                         "code",
-                        "agent"
+                        "agent",
+                        "dag",
+                        "remote"
                       ]
                     }
                   },
@@ -3753,6 +3757,17 @@
             "type": "string",
             "format": "uuid"
           },
+          "bookmarked": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "description": "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "filters": {
             "type": "string",
             "default": "[]",
@@ -3800,6 +3815,11 @@
             ],
             "default": "exclude",
             "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
           }
         },
         "additionalProperties": false
@@ -3821,6 +3841,7 @@
             "project_id",
             "project_version_id",
             "session_id",
+            "bookmarked",
             "filters",
             "page_number",
             "page_size",
@@ -3829,7 +3850,8 @@
             "attribute_keys",
             "allow_sampled",
             "interval",
-            "simulation_filter"
+            "simulation_filter",
+            "topic"
           ],
           "body": []
         }
@@ -4147,6 +4169,11 @@
           "allow_sampled": {
             "type": "boolean",
             "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals."
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "A topic from Insights \u203a Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window."
           }
         },
         "additionalProperties": false
@@ -4173,7 +4200,8 @@
             "cursor",
             "cursor_mode",
             "interval",
-            "allow_sampled"
+            "allow_sampled",
+            "topic"
           ],
           "body": []
         }
@@ -4409,7 +4437,7 @@
     {
       "name": "create_eval_task",
       "description": "Create an online evaluation task.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4774,6 +4802,10 @@
                 "type": "null"
               }
             ]
+          },
+          "reuse_existing": {
+            "title": "Reuse existing",
+            "type": "boolean"
           }
         },
         "additionalProperties": false,
@@ -5070,7 +5102,8 @@
             "status",
             "evals_details",
             "evals",
-            "failed_spans"
+            "failed_spans",
+            "reuse_existing"
           ]
         }
       },
@@ -5084,7 +5117,7 @@
     {
       "name": "update_eval_task",
       "description": "Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5766,7 +5799,7 @@
     {
       "name": "create_eval_config",
       "description": "Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6227,7 +6260,7 @@
     {
       "name": "pause_eval_task",
       "description": "Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6268,7 +6301,7 @@
     {
       "name": "resume_eval_task",
       "description": "Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6422,7 +6455,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster",
@@ -6471,7 +6505,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_read"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster_overview",
@@ -6519,7 +6554,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_overview_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_error_cluster_traces",
@@ -6573,7 +6609,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_traces_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_annotation_queues",
@@ -7116,6 +7153,17 @@
         "properties": {
           "experiment_id": {
             "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "maximum": 1000000
           }
         },
         "additionalProperties": false,
@@ -7136,7 +7184,10 @@
           "path": [
             "experiment_id"
           ],
-          "query": [],
+          "query": [
+            "limit",
+            "offset"
+          ],
           "body": []
         }
       },
@@ -7154,14 +7205,54 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "record": {
+            "title": "Record",
+            "type": "boolean"
+          },
+          "start_from_experiment_id": {
+            "anyOf": [
+              {
+                "title": "Start from experiment id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "carry_over_from_experiment_id": {
+            "anyOf": [
+              {
+                "title": "Carry over from experiment id",
+                "description": "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string",
             "maxLength": 255,
             "minLength": 1
           },
+          "description": {
+            "title": "Description",
+            "type": "string",
+            "maxLength": 4000
+          },
           "dataset_id": {
             "title": "Dataset id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset_version_id": {
+            "title": "Dataset version id",
+            "description": "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
             "type": "string",
             "format": "uuid"
           },
@@ -7199,6 +7290,62 @@
             "items": {
               "$ref": "#/definitions/EvalMetricEntry"
             }
+          },
+          "row_ids": {
+            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100000
+          },
+          "split_ids": {
+            "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "sample": {
+            "$ref": "#/definitions/ExperimentSample"
+          },
+          "metadata": {
+            "title": "Metadata",
+            "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "error_policy": {
+            "title": "Error policy",
+            "description": "How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+            "type": "string",
+            "enum": [
+              "zero",
+              "exclude"
+            ]
+          },
+          "limits": {
+            "$ref": "#/definitions/ExperimentLimits"
+          },
+          "trials": {
+            "title": "Trials",
+            "description": "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+            "type": "integer",
+            "maximum": 10,
+            "minimum": 1
+          },
+          "max_concurrency": {
+            "title": "Max concurrency",
+            "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+            "type": "integer",
+            "maximum": 50,
+            "minimum": 1
           }
         },
         "additionalProperties": false,
@@ -7209,6 +7356,79 @@
           "user_eval_metrics"
         ],
         "definitions": {
+          "A2aExperimentSettings": {
+            "required": [
+              "card",
+              "text_column"
+            ],
+            "type": "object",
+            "properties": {
+              "card_url": {
+                "title": "Card url",
+                "type": "string",
+                "maxLength": 4096
+              },
+              "card": {
+                "title": "Card",
+                "description": "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              },
+              "skill_id": {
+                "anyOf": [
+                  {
+                    "title": "Skill id",
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "text_column": {
+                "title": "Text column",
+                "type": "string",
+                "format": "uuid"
+              },
+              "data_columns": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 64
+              },
+              "context_column": {
+                "anyOf": [
+                  {
+                    "title": "Context column",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "auth": {
+                "anyOf": [
+                  {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
           "EvalMetricEntry": {
             "required": [
               "template_id",
@@ -7277,6 +7497,427 @@
                     "type": "null"
                   }
                 ]
+              },
+              "pinned_version_id": {
+                "anyOf": [
+                  {
+                    "title": "Pinned version id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "ExperimentLimits": {
+            "description": "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "type": "object",
+            "properties": {
+              "tokens": {
+                "title": "Tokens",
+                "type": "integer",
+                "maximum": 10000000,
+                "minimum": 1
+              },
+              "messages": {
+                "title": "Messages",
+                "type": "integer",
+                "maximum": 100000,
+                "minimum": 1
+              },
+              "cost_usd": {
+                "title": "Cost usd",
+                "type": "number",
+                "maximum": 100000,
+                "minimum": 1e-06
+              },
+              "max_cost_usd": {
+                "title": "Max cost usd",
+                "description": "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+                "type": "number",
+                "maximum": 100000,
+                "minimum": 1e-06
+              },
+              "timeout_s": {
+                "title": "Timeout s",
+                "type": "integer",
+                "maximum": 43200,
+                "minimum": 1
+              }
+            }
+          },
+          "ExperimentSample": {
+            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "required": [
+              "size",
+              "seed"
+            ],
+            "type": "object",
+            "properties": {
+              "size": {
+                "title": "Size",
+                "type": "integer",
+                "maximum": 100000,
+                "minimum": 1
+              },
+              "seed": {
+                "title": "Seed",
+                "type": "integer",
+                "maximum": 2147483647,
+                "minimum": 0
+              }
+            }
+          },
+          "HarnessConfig": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "maxLength": 200
+              },
+              "model": {
+                "title": "Model",
+                "type": "string",
+                "maxLength": 200
+              },
+              "sandbox": {
+                "anyOf": [
+                  {
+                    "title": "Sandbox",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "mcp_servers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "description": "Any valid JSON value."
+                  }
+                },
+                "maxItems": 64
+              },
+              "user_sim": {
+                "anyOf": [
+                  {
+                    "title": "User sim",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "limits": {
+                "$ref": "#/definitions/HarnessLimits"
+              },
+              "instructions": {
+                "title": "Instructions",
+                "type": "string",
+                "maxLength": 200000
+              },
+              "secrets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "description": "Any valid JSON value."
+                  }
+                },
+                "maxItems": 64
+              }
+            }
+          },
+          "HarnessLimits": {
+            "type": "object",
+            "properties": {
+              "max_turns": {
+                "title": "Max turns",
+                "type": "integer",
+                "maximum": 10000,
+                "minimum": 1
+              },
+              "timeout_s": {
+                "title": "Timeout s",
+                "type": "integer",
+                "maximum": 86400,
+                "minimum": 1
+              },
+              "max_cost_usd": {
+                "title": "Max cost usd",
+                "type": "number",
+                "maximum": 100000,
+                "minimum": 0
+              }
+            }
+          },
+          "HttpExperimentHeader": {
+            "required": [
+              "name"
+            ],
+            "type": "object",
+            "properties": {
+              "name": {
+                "title": "Name",
+                "type": "string",
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "value": {
+                "title": "Value",
+                "type": "string",
+                "maxLength": 16384
+              },
+              "secret": {
+                "title": "Secret",
+                "type": "string",
+                "maxLength": 255
+              },
+              "secret_ref": {
+                "title": "Secret ref",
+                "type": "string",
+                "maxLength": 255
+              },
+              "scheme": {
+                "title": "Scheme",
+                "description": "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                "type": "string",
+                "enum": [
+                  "bearer"
+                ]
+              }
+            }
+          },
+          "HttpExperimentSettings": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "title": "Url",
+                "type": "string",
+                "maxLength": 4096,
+                "minLength": 1
+              },
+              "method": {
+                "title": "Method",
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE",
+                  "HEAD",
+                  "OPTIONS"
+                ],
+                "default": "POST"
+              },
+              "headers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/HttpExperimentHeader"
+                },
+                "default": []
+              },
+              "body_template": {
+                "title": "Body template",
+                "type": "string",
+                "default": "",
+                "maxLength": 2097152
+              },
+              "output_path": {
+                "title": "Output path",
+                "type": "string",
+                "default": "$.reply"
+              },
+              "streaming": {
+                "title": "Streaming",
+                "type": "boolean",
+                "default": false
+              },
+              "audio": {
+                "title": "Audio",
+                "type": "string",
+                "enum": [
+                  "text"
+                ],
+                "default": "text"
+              },
+              "timeout_seconds": {
+                "title": "Timeout seconds",
+                "type": "integer",
+                "maximum": 30,
+                "minimum": 1
+              },
+              "protocol": {
+                "title": "Protocol",
+                "description": "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+                "type": "string",
+                "enum": [
+                  "a2a",
+                  "voice",
+                  "mcp_tool"
+                ]
+              },
+              "mcp_tool": {
+                "title": "Mcp tool",
+                "description": "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              },
+              "agent_definition_id": {
+                "title": "Agent definition id",
+                "description": "voice only: the voice agent definition each row's call goes to.",
+                "type": "string",
+                "format": "uuid"
+              },
+              "scenario_id": {
+                "title": "Scenario id",
+                "description": "voice only: the scenario the simulated caller follows.",
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          "McpToolExperimentSettings": {
+            "required": [
+              "server",
+              "tool"
+            ],
+            "type": "object",
+            "properties": {
+              "server": {
+                "$ref": "#/definitions/McpToolServer"
+              },
+              "tool": {
+                "title": "Tool",
+                "type": "string",
+                "maxLength": 255
+              },
+              "arguments": {
+                "title": "Arguments",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                },
+                "default": {}
+              },
+              "side_effects": {
+                "title": "Side effects",
+                "type": "string",
+                "enum": [
+                  "real",
+                  "stubs",
+                  "dry_run"
+                ]
+              },
+              "auth": {
+                "anyOf": [
+                  {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "Any valid JSON value."
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "headers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/HttpExperimentHeader"
+                },
+                "default": []
+              }
+            }
+          },
+          "McpToolServer": {
+            "type": "object",
+            "properties": {
+              "transport": {
+                "title": "Transport",
+                "type": "string",
+                "enum": [
+                  "http",
+                  "stdio"
+                ],
+                "default": "http"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string",
+                "default": "",
+                "maxLength": 4096
+              },
+              "command": {
+                "title": "Command",
+                "type": "string",
+                "default": "",
+                "maxLength": 4096
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "known": {
+                "anyOf": [
+                  {
+                    "title": "Known",
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "env_secret": {
+                "anyOf": [
+                  {
+                    "title": "Env secret",
+                    "type": "string",
+                    "maxLength": 255
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "env": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "description": "Any valid JSON value."
+                  }
+                },
+                "maxItems": 64
               }
             }
           },
@@ -7345,6 +7986,37 @@
                 "title": "Name",
                 "type": "string"
               },
+              "target_type": {
+                "title": "Target type",
+                "type": "string",
+                "enum": [
+                  "prompt",
+                  "agent",
+                  "http",
+                  "a2a",
+                  "mcp_tool",
+                  "harness"
+                ]
+              },
+              "harness_config": {
+                "$ref": "#/definitions/HarnessConfig"
+              },
+              "http": {
+                "$ref": "#/definitions/HttpExperimentSettings"
+              },
+              "variable_mapping": {
+                "title": "Variable mapping",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              },
+              "a2a": {
+                "$ref": "#/definitions/A2aExperimentSettings"
+              },
+              "mcp_tool": {
+                "$ref": "#/definitions/McpToolExperimentSettings"
+              },
               "prompt_id": {
                 "anyOf": [
                   {
@@ -7368,6 +8040,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "copy_of": {
+                "$ref": "#/definitions/PromptCopyOf"
               },
               "agent_id": {
                 "anyOf": [
@@ -7474,6 +8149,25 @@
             "default": {},
             "additionalProperties": true
           },
+          "PromptCopyOf": {
+            "required": [
+              "experiment_id",
+              "prompt_index"
+            ],
+            "type": "object",
+            "properties": {
+              "experiment_id": {
+                "title": "Experiment id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "prompt_index": {
+                "title": "Prompt index",
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
           "PromptModelParams": {
             "type": "object",
             "properties": {
@@ -7528,12 +8222,25 @@
           "path": [],
           "query": [],
           "body": [
+            "record",
+            "start_from_experiment_id",
+            "carry_over_from_experiment_id",
             "name",
+            "description",
             "dataset_id",
+            "dataset_version_id",
             "column_id",
             "experiment_type",
             "prompt_config",
-            "user_eval_metrics"
+            "user_eval_metrics",
+            "row_ids",
+            "split_ids",
+            "sample",
+            "metadata",
+            "error_policy",
+            "limits",
+            "trials",
+            "max_concurrency"
           ]
         }
       },
@@ -7601,7 +8308,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_list"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "get_optimization_run",
@@ -7643,7 +8351,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_read"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "create_optimization_run",
@@ -7735,7 +8444,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_create"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "list_agents",
@@ -8320,6 +9030,18 @@
                 "type": "null"
               }
             ]
+          },
+          "vapi_public_key": {
+            "anyOf": [
+              {
+                "title": "Vapi public key",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -8372,7 +9094,8 @@
             "livekit_api_secret",
             "livekit_agent_name",
             "livekit_config_json",
-            "livekit_max_concurrency"
+            "livekit_max_concurrency",
+            "vapi_public_key"
           ]
         }
       },
@@ -8452,15 +9175,8 @@
             ]
           },
           "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "title": "Description",
+            "type": "string"
           },
           "provider": {
             "anyOf": [
@@ -8686,6 +9402,18 @@
               }
             ]
           },
+          "vapi_public_key": {
+            "anyOf": [
+              {
+                "title": "Vapi public key",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "epoch_constraints": {
             "$ref": "#/definitions/AgentEpochConstraintsPatch"
           }
@@ -8727,7 +9455,7 @@
                   "budget_credits": {
                     "title": "Budget credits",
                     "type": "integer",
-                    "maximum": 50000,
+                    "maximum": 500,
                     "minimum": 1
                   },
                   "max_minutes": {
@@ -8830,6 +9558,7 @@
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "vapi_public_key",
             "epoch_constraints"
           ]
         }
@@ -9540,6 +10269,11 @@
               "move"
             ]
           },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
           "archive_artifact_id": {
             "title": "Archive artifact id",
             "type": "string",
@@ -9739,6 +10473,7 @@
           "query": [],
           "body": [
             "kind",
+            "source_version_id",
             "archive_artifact_id",
             "prompt",
             "settings",
@@ -12461,8 +13196,7 @@
             "title": "Reason",
             "type": "string",
             "enum": [
-              "user_canceled",
-              "ttl_exceeded"
+              "user_canceled"
             ],
             "default": "user_canceled"
           }
@@ -14598,9 +15332,10 @@
               {
                 "title": "Max credits",
                 "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
-                "type": "integer",
-                "maximum": 2147483647,
-                "minimum": 1
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
               },
               {
                 "type": "null"
@@ -14886,6 +15621,40 @@
             "type": "string",
             "description": "Absent or empty: the environment's default."
           },
+          "tags": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Tag is one of these values."
+          },
+          "tags_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Tag is not one of these values."
+          },
           "name": {
             "anyOf": [
               {
@@ -14919,6 +15688,57 @@
               }
             ],
             "description": "Only scenarios whose Scenario is not one of these values."
+          },
+          "name__contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario contains one of these values."
+          },
+          "name__not_contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario not contains one of these values."
+          },
+          "name__starts_with": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Scenario starts with one of these values."
           },
           "use_case": {
             "anyOf": [
@@ -14987,6 +15807,57 @@
               }
             ],
             "description": "Only scenarios whose Situation is not one of these values."
+          },
+          "instruction__contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation contains one of these values."
+          },
+          "instruction__not_contains": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation not contains one of these values."
+          },
+          "instruction__starts_with": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only scenarios whose Situation starts with one of these values."
           },
           "persona.name": {
             "anyOf": [
@@ -15564,12 +16435,20 @@
             "agent_version_id",
             "environment_version_id",
             "suite_version_id",
+            "tags",
+            "tags_not",
             "name",
             "name_not",
+            "name__contains",
+            "name__not_contains",
+            "name__starts_with",
             "use_case",
             "use_case_not",
             "instruction",
             "instruction_not",
+            "instruction__contains",
+            "instruction__not_contains",
+            "instruction__starts_with",
             "persona.name",
             "persona.name_not",
             "persona.accent",
@@ -17702,7 +18581,8 @@
             "type": "string",
             "enum": [
               "remove",
-              "edit"
+              "edit",
+              "add"
             ]
           },
           "kind": {
@@ -17718,8 +18598,7 @@
           "id": {
             "title": "Id",
             "type": "string",
-            "maxLength": 255,
-            "minLength": 1
+            "maxLength": 255
           },
           "text": {
             "title": "Text",
@@ -17732,8 +18611,7 @@
         "required": [
           "environment_id",
           "op",
-          "kind",
-          "id"
+          "kind"
         ]
       },
       "annotations": {
@@ -19292,6 +20170,21 @@
               }
             ]
           },
+          "max_credits": {
+            "anyOf": [
+              {
+                "title": "Max credits",
+                "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                "type": "number",
+                "format": "decimal",
+                "maximum": 2147483647.0,
+                "minimum": 0.01
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -19364,7 +20257,8 @@
             "policy",
             "training_run",
             "round",
-            "checkpoint"
+            "checkpoint",
+            "max_credits"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"
@@ -20518,7 +21412,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -20782,9 +21676,9 @@
           },
           "budget_credits": {
             "title": "Budget credits",
-            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+            "description": "The attempt's limit in credits. Left out, the attempt's hold \u00d7 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "files": {
@@ -21321,7 +22215,7 @@
           "budget_credits": {
             "title": "Budget credits",
             "type": "integer",
-            "maximum": 50000,
+            "maximum": 500,
             "minimum": 1
           },
           "max_minutes": {
@@ -21601,6 +22495,10 @@
             "type": "string",
             "description": "Comma-separated connected account pool IDs."
           },
+          "billing_mode": {
+            "type": "string",
+            "description": "Comma-separated billing modes (managed, byok)."
+          },
           "request_id": {
             "type": "string"
           },
@@ -21694,6 +22592,7 @@
             "session_id",
             "api_key_id",
             "account_pool_id",
+            "billing_mode",
             "request_id",
             "model",
             "provider",
@@ -23403,10 +24302,38 @@
             "type": "string"
           },
           "tag": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One tag or several (repeated query key or a list); any matches."
           },
           "label": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One label or several (repeated query key or a list); any matches."
           },
           "sort": {
             "type": "string",
@@ -23425,6 +24352,28 @@
             ],
             "default": "desc"
           },
+          "content_search": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 128,
+            "description": "Literal text in eligible latest-version files. Narrow large searches with other filters."
+          },
+          "latest_test_failed": {
+            "type": "boolean"
+          },
+          "no_runtime_load_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "Recording-capable published skills with no verified load in the preceding N days."
+          },
+          "regressed_after_last_label_move": {
+            "type": "boolean"
+          },
+          "used_by_agent_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "frontmatter_key": {
             "type": "string",
             "maxLength": 128,
@@ -23436,17 +24385,19 @@
             "enum": [
               "equals",
               "contains",
+              "starts_with",
+              "ends_with",
               "is_set",
               "not_equals",
               "not_contains",
               "is_not_set"
             ],
-            "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
+            "description": "How frontmatter_key is matched; defaults to equals. Contains, prefix and suffix matches ignore case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
           },
           "frontmatter_value": {
             "type": "string",
             "maxLength": 200,
-            "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
+            "description": "Value for a text match; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
           }
         },
         "additionalProperties": false
@@ -23470,6 +24421,11 @@
             "label",
             "sort",
             "order",
+            "content_search",
+            "latest_test_failed",
+            "no_runtime_load_days",
+            "regressed_after_last_label_move",
+            "used_by_agent_id",
             "frontmatter_key",
             "frontmatter_op",
             "frontmatter_value"
@@ -23624,7 +24580,7 @@
     },
     {
       "name": "publish_skill",
-      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything.",
+      "description": "Publish files as a new immutable skill version, creating its identity from SKILL.md frontmatter if needed. Files are stored exactly as sent. Errors block publishing and warnings require acknowledge_warnings. Identical content returns unchanged. Labels move only when explicitly supplied. Protected labels require a current admin and expected_release_revision read from list_skills (0 for a new identity); publish without labels otherwise. Optional expected_digest binds reviewed content and evidence_run_id attaches already shared exact-content evidence. Optional expected_head_version and expected_head_digest (the latest version and digest you read; null means no published version yet) make the publish a compare-and-swap. If the skill changed, it returns 409 stale_base with the current head and writes nothing. Send both, because version numbers restart when a name is reused. Equal latest_digest and candidate_digest only mean the files are already at head, not that your labels or evidence were applied. Set dry_run to true to run every check and see the planned action, next version and file changes without writing anything. A file may be sent as {path, sha256} instead of content when it is unchanged from an earlier version of this skill; SKILL.md must always be sent as content. An unresolvable hash returns 422 file_refs_unresolved listing the paths to resend with content.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -23648,7 +24604,7 @@
           "files": {
             "type": "array",
             "items": {
-              "$ref": "#/definitions/SkillsHubFileInput"
+              "$ref": "#/definitions/SkillsHubPushFileInput"
             }
           },
           "note": {
@@ -23717,10 +24673,9 @@
           "files"
         ],
         "definitions": {
-          "SkillsHubFileInput": {
+          "SkillsHubPushFileInput": {
             "required": [
-              "path",
-              "content"
+              "path"
             ],
             "type": "object",
             "properties": {
@@ -23730,6 +24685,11 @@
               },
               "content": {
                 "title": "Content",
+                "type": "string"
+              },
+              "sha256": {
+                "title": "Sha256",
+                "description": "Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it.",
                 "type": "string"
               }
             }
@@ -23870,6 +24830,87 @@
       }
     },
     {
+      "name": "replace_skill_version_labels",
+      "description": "Make the labels on one skill version exactly the list you send, in one atomic call. Read list_skills for release_revision and protected_label_names, and list_skill_versions for the version's current labels. Send the COMPLETE desired list in labels (an empty list is valid). Any unprotected label on the version that is not listed is removed, and a listed label that points at another version is moved here. Protected labels (production by default) are never added, moved or removed by this tool; restate a protected label already on the version to keep it, and use a release request to change one. Omitting a protected label that is on the version is refused. expected_release_revision is required on every call and a stale value returns release_conflict. Optional expected_digest binds the version content. Either every change is applied or none is, and the response lists added, moved, removed and unchanged labels. latest is virtual and cannot be assigned.",
+      "group": "skills",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "labels": {
+            "description": "The complete list of labels this version should have.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "minLength": 1
+            },
+            "maxItems": 20
+          },
+          "expected_release_revision": {
+            "title": "Expected release revision",
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_digest": {
+            "title": "Expected digest",
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "minLength": 1
+          },
+          "note": {
+            "title": "Note",
+            "type": "string",
+            "default": "",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "skill_id",
+          "number",
+          "labels",
+          "expected_release_revision"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/model-hub/skills/{skill_id}/versions/{number}/labels/",
+        "parameters": {
+          "path": [
+            "skill_id",
+            "number"
+          ],
+          "query": [],
+          "body": [
+            "labels",
+            "expected_release_revision",
+            "expected_digest",
+            "note"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "model-hub_skills_versions_labels_update"
+      }
+    },
+    {
       "name": "update_skill_tags",
       "description": "Replace a skill's discovery tags without changing its immutable versions or labels. Pass the complete desired tags list, or an empty list to remove all tags.",
       "group": "skills",
@@ -23998,10 +25039,38 @@
             "type": "string"
           },
           "tag": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One tag or several (repeated query key or a list); any matches."
           },
           "label": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One label or several (repeated query key or a list); any matches."
           },
           "sort": {
             "type": "string",
@@ -24212,7 +25281,7 @@
     },
     {
       "name": "get_skill_usage",
-      "description": "Read runtime usage for skills or one agent context from traced agent runs, grouped by version (default), skill, agent or context. Requires from and to (ISO 8601 datetimes, a window of at most 30 days ending now or earlier). kind=agent_context needs resource_id; agent or service filters need project_id. Use projection=table for rows; page with cursor=next_cursor and limit (default and maximum 100; pass a smaller limit such as 25 if the result exceeds the MCP size limit). Rows count traces where a version was recorded as loaded, plus outcome metrics; a load is client-reported delivery, never proof that the agent used the skill. coverage and diagnosis explain gaps such as projects without load tracing.",
+      "description": "Read runtime usage for skills or one agent context from traced agent runs, grouped by version (default), skill, agent, context or file (one skill with resource_id: files read, by published file name). Requires from and to (ISO 8601 datetimes, a window of at most 30 days ending now or earlier). kind=agent_context needs resource_id; agent or service filters need project_id. Use projection=table for rows; page with cursor=next_cursor and limit (default and maximum 100; pass a smaller limit such as 25 if the result exceeds the MCP size limit). Rows count traces where a version was recorded as loaded, plus outcome metrics; a load is client-reported delivery, never proof that the agent used the skill. coverage and diagnosis explain gaps such as projects without load tracing.",
       "group": "skills",
       "inputSchema": {
         "type": "object",
@@ -24250,7 +25319,8 @@
               "skill",
               "version",
               "agent",
-              "context"
+              "context",
+              "file"
             ],
             "default": "version"
           },

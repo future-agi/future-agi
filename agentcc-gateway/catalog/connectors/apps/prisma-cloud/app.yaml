@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "prisma-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Palo Alto Prisma Cloud"
 description: "Comprehensive CNAPP covering code-to-cloud IaC scanning, CSPM, and container runtime security."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://pan.dev/prisma-cloud/api/cspm/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://pan.dev/prisma-cloud/api/cspm/"

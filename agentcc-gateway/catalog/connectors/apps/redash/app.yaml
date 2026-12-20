@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "redash"
-version: "1.0.0"
+version: "1.0.1"
 name: "Redash"
 description: "Lightweight SQL query dashboards, scheduled refreshes, and threshold alerts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://redash.io/help"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://redash.io/help"

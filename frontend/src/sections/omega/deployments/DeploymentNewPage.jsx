@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -21,6 +21,7 @@ import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 import { deploymentCreateRequest } from "../code/deploymentRequests";
 import { useCanManageDeployments } from "../code/manageRole";
 import ShowAsCode from "../code/ShowAsCode";
+import { observeSettingOf } from "./api/deploymentsApi";
 import {
   newIdempotencyKey,
   retryIdempotent,
@@ -38,10 +39,12 @@ import { deploymentPath, deploymentsPath } from "./lib/links";
 import {
   DEFAULT_SCALING,
   DEFAULT_TRACING,
+  defaultScalingForPlan,
   normalizeScaling,
   normalizeTracing,
 } from "./lib/scalingTracing";
 import { rowsFromEnv, settingsProblems } from "./lib/settingsForm";
+import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
   CreateError,
   DeployButton,
@@ -83,20 +86,26 @@ function useRequestKey(bundle, settings, env) {
 
 function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
+  const workspacePlan = useDeploymentPlan();
+  const scalingTouchedRef = useHubDraftRef("wizard.scalingTouched", false);
+  const hasSavedScaling = Boolean(base?.scaling || base?.scale);
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
     if (!base) {
       return {
         ...EMPTY_SETTINGS,
-        scaling: { ...DEFAULT_SCALING },
+        scaling: defaultScalingForPlan(workspacePlan),
         tracing: { ...DEFAULT_TRACING },
         name: initialBundle
           ? deploymentNameFrom(initialBundle.manifest.name)
           : "",
       };
     }
-    const baseScaling = normalizeScaling(base.scaling);
+    const savedScaling = base.scaling || base.scale;
+    const baseScaling = savedScaling
+      ? normalizeScaling(savedScaling)
+      : defaultScalingForPlan(workspacePlan);
     const studio =
       typeof base.studio === "boolean"
         ? base.studio
@@ -117,20 +126,65 @@ function Wizard({ base, initialBundle = null }) {
       secretRefs: [...(base.secretRefs || [])],
       studio,
       scaling,
-      tracing: normalizeTracing(base.tracing, base.observe),
+      tracing: tracingFromBase(base),
     };
   });
+  // When the workspace plan resolves asynchronously, sync untouched initial
+  // scaling for new deployments or redeploys without saved scaling so the
+  // wizard opens valid under the active (or fail-safe developer) plan cap.
+  useEffect(() => {
+    if (hasSavedScaling || scalingTouchedRef.current) return;
+    const clamped = defaultScalingForPlan(workspacePlan);
+    setSettings((s) => {
+      const current = s.scaling || DEFAULT_SCALING;
+      if (
+        current.maxReplicas === clamped.maxReplicas &&
+        current.minReplicas <= clamped.maxReplicas
+      ) {
+        return s;
+      }
+      return {
+        ...s,
+        scaling: {
+          ...current,
+          minReplicas: Math.min(current.minReplicas, clamped.maxReplicas),
+          maxReplicas: clamped.maxReplicas,
+        },
+      };
+    });
+  }, [hasSavedScaling, workspacePlan, setSettings, scalingTouchedRef]);
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
-  const checks = useMemo(() => settingsProblems(settings), [settings]);
+  const existingMaxReplicas = useMemo(
+    () => base?.scaling?.maxReplicas ?? base?.scale?.max ?? undefined,
+    [base],
+  );
+  const checks = useMemo(
+    () =>
+      settingsProblems({
+        ...settings,
+        plan: workspacePlan,
+        existingMaxReplicas,
+      }),
+    [settings, workspacePlan, existingMaxReplicas],
+  );
   const key = useRequestKey(bundle, settings, checks.env);
   const existing =
     (list.data || []).find((d) => d.name === settings.name) || null;
 
   const create = useDeploymentMutation(
-    (api) =>
-      api.create(
+    async (api) => {
+      const normalizedTracing = normalizeTracing(settings.tracing);
+      const tracingWithCapture =
+        typeof settings.tracing?.captureContent === "boolean"
+          ? {
+              ...normalizedTracing,
+              captureContent: settings.tracing.captureContent,
+            }
+          : normalizedTracing;
+      const observe = observeSettingOf(tracingWithCapture);
+      return api.create(
         {
           name: settings.name,
           bundle,
@@ -138,10 +192,12 @@ function Wizard({ base, initialBundle = null }) {
           secretRefs: settings.secretRefs,
           studio: settings.studio,
           scaling: normalizeScaling(settings.scaling),
-          tracing: normalizeTracing(settings.tracing),
+          observe,
+          tracing: tracingWithCapture,
         },
         { idempotencyKey: key },
-      ),
+      );
+    },
     {
       retry: retryIdempotent,
       onSuccess: (detail) => {
@@ -162,6 +218,9 @@ function Wizard({ base, initialBundle = null }) {
         ...s,
         tracing: {
           ...current,
+          ...(typeof s.tracing?.captureContent === "boolean"
+            ? { captureContent: s.tracing.captureContent }
+            : {}),
           enabled: Boolean(enabled),
           projectName: enabled ? current.projectName || fallbackName : current.projectName,
         },
@@ -225,9 +284,14 @@ function Wizard({ base, initialBundle = null }) {
           <SettingsStep
             value={settings}
             checks={checks}
+            plan={workspacePlan}
+            grandfatheredMaxReplicas={existingMaxReplicas}
             nameLocked={Boolean(base)}
             existing={existing}
             onChange={(next) => {
+              if (next.scaling !== settings.scaling) {
+                scalingTouchedRef.current = true;
+              }
               setSettings(next);
               create.reset();
             }}
@@ -305,6 +369,30 @@ function Wizard({ base, initialBundle = null }) {
 
 Wizard.propTypes = { base: PropTypes.object, initialBundle: PropTypes.object };
 
+/**
+ * The tracing a new revision starts from. EE's observe view reports the
+ * deployment's stored setting (enabled, captureContent and its project name),
+ * so a redeploy that leaves tracing alone sends back the setting it has.
+ */
+function tracingFromBase(base) {
+  const tracing = normalizeTracing(base.tracing, base.observe);
+  const stored = base.observe;
+  if (
+    typeof base.tracing?.enabled === "boolean" ||
+    typeof stored?.enabled !== "boolean"
+  ) {
+    return tracing;
+  }
+  return {
+    ...tracing,
+    enabled: stored.enabled,
+    projectName: tracing.projectName || String(stored.projectName || ""),
+    ...(typeof stored.captureContent === "boolean"
+      ? { captureContent: stored.captureContent }
+      : {}),
+  };
+}
+
 /** The settings a new revision of an existing deployment starts from. */
 function baseFrom(detail) {
   const revision = liveRevisionOf(detail) || (detail.revisions || [])[0] || {};
@@ -314,6 +402,7 @@ function baseFrom(detail) {
     secretRefs: revision.secretRefs || [],
     studio: revision.studio,
     scaling: detail.scaling,
+    scale: detail.scale,
     tracing: detail.tracing,
     observe: detail.observe,
   };

@@ -33,6 +33,7 @@ ACRONYMS = {
     "pii": "PII",
     "redis": "Redis",
     "rpm": "RPM",
+    "rps": "RPS",
     "sas": "SAS",
     "s3": "S3",
     "tls": "TLS",

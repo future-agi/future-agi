@@ -284,7 +284,13 @@ class LangfuseCompatProjectsView(APIView):
             qs = qs.filter(workspace=workspace)
 
         projects = [
-            {"id": str(project_id), "name": name}
+            {"id": str(project_id), "name": name, "metadata": {}}
             for project_id, name in qs.order_by("name").values_list("id", "name")[:100]
         ]
+        if not projects:
+            # Langfuse Python SDK auth_check() raises when /api/public/projects
+            # returns an empty list. Report the default ingestion target without
+            # mutating the database on a GET request.
+            fallback_id = str(workspace.id) if workspace is not None else str(org.id)
+            projects = [{"id": fallback_id, "name": "Langfuse Ingest", "metadata": {}}]
         return Response({"data": projects})

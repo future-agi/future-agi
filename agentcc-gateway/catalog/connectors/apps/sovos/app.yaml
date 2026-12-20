@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sovos"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sovos Tax Compliance"
 description: "Global Continuous Transaction Controls (CTC), e-invoicing compliance, and 1099 reporting."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.sovos.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.sovos.com/"

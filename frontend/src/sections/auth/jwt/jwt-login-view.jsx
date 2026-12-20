@@ -51,7 +51,9 @@ import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+import { clearTwoFactorChallenge } from "src/utils/twoFactorChallenge";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -62,7 +64,6 @@ import {
   MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
-  WORK_ACCOUNT_SOCIAL_NOTICE,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
@@ -72,6 +73,7 @@ import {
   stripDenialParams,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
+import { useAuthTranslate } from "src/locales/use-locales";
 
 // ----------------------------------------------------------------------
 
@@ -80,13 +82,64 @@ const NO_ACCOUNT =
   "No account found with this email. Please sign up to create one";
 const INVALID = "Enter a valid Email and password combination";
 
+const OAUTH_DENIAL_TRANSLATION_KEYS = {
+  [OAUTH_DENIAL.workEmailRequired]: "auth.oauthDenialWorkEmailRequired",
+  [OAUTH_DENIAL.callbackFailed]: "auth.oauthDenialCallbackFailed",
+  [OAUTH_DENIAL.cancelled]: "auth.oauthDenialCancelled",
+  [OAUTH_DENIAL.codeRejected]: "auth.oauthDenialCodeRejected",
+  [OAUTH_DENIAL.emailUnverified]: "auth.oauthDenialEmailUnverified",
+  [OAUTH_DENIAL.accountInactive]: "auth.oauthDenialAccountInactive",
+  [OAUTH_DENIAL.accountExists]: "auth.oauthDenialAccountExists",
+  [OAUTH_DENIAL.accountAmbiguous]: "auth.oauthDenialAccountAmbiguous",
+  [OAUTH_DENIAL.marketplaceExpired]: "auth.oauthDenialMarketplaceExpired",
+};
+
+const LOGIN_ERROR_TRANSLATION_KEYS = {
+  [INVALID]: "auth.invalidCredentials",
+  "Account temporarily blocked due to too many failed attempts.":
+    "auth.accountBlocked",
+  "reCAPTCHA verification failed. Please try again.": "auth.recaptchaFailed",
+  "Your account has been deactivated. Please contact your organization admin.":
+    "auth.accountDeactivated",
+  "Your account has been deactivated. Please contact your administrator.":
+    "auth.accountDeactivatedAdmin",
+  "An unexpected error occurred": "auth.unexpectedError",
+  "Login failed": "auth.loginFailed",
+  "Access Denied": "auth.accessDenied",
+};
+
+const LOGIN_NOTICE_TRANSLATION_KEYS = {
+  "Passkey sign-in was cancelled.": "auth.passkeyCancelled",
+  "Failed to accept invitation": "auth.inviteAcceptFailed",
+  "New password set successfully": "auth.passwordResetSuccess",
+  "Password set successfully. Please log in.": "auth.passwordInviteSetSuccess",
+};
+
+const BLOCKED_MINUTES_PATTERN =
+  /^Account temporarily blocked\. Please try again in (\d+) minutes\.$/;
+
 export default function JwtLoginView() {
+  const { t } = useAuthTranslate();
   const { login } = useAuthContext();
   const postLoginPath = usePostLoginPath();
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = safeInAppPath(searchParams.get("returnTo"));
+  // Only apply OSS treatment on a confirmed "oss" response; a failed
+  // deployment-info read falls back to the full login (social/SSO shown).
+  const {
+    isOSS,
+    accountExists,
+    publicSignupOpen,
+    oauthProviders = { google: true, github: true },
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
+  const showSocial = !(modeConfirmed && isOSS);
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
+  const returnTo = resolvePostLoginTarget(searchParams.get("returnTo"), {
+    isOSS,
+  });
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
@@ -114,20 +167,6 @@ export default function JwtLoginView() {
     localStorage.removeItem("redirectUrl");
     navigateAfterSignIn(returnTo || postLoginPath);
   };
-
-  // Only apply OSS treatment on a confirmed "oss" response; a failed
-  // deployment-info read falls back to the full login (social/SSO shown).
-  const {
-    isOSS,
-    isCloud,
-    accountExists,
-    publicSignupOpen,
-    isSuccess: modeConfirmed,
-  } = useDeploymentMode();
-  const showSocial = !(modeConfirmed && isOSS);
-  const requireWorkEmail = modeConfirmed && isCloud;
-  const selfHostedSignupClosed =
-    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
 
   const [inviteFailed, setInviteFailed] = useState(false);
   // No reCAPTCHA token could be obtained for the last submit.
@@ -268,9 +307,15 @@ export default function JwtLoginView() {
   const LoginSchema = Yup.object().shape({
     email: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
-      .required("Email is required")
-      .email("Email must be a valid email address"),
-    password: Yup.string().required("Password is required"),
+      .required(t("auth.emailRequired", { defaultValue: "Email is required" }))
+      .email(
+        t("auth.emailInvalid", {
+          defaultValue: "Email must be a valid email address",
+        }),
+      ),
+    password: Yup.string().required(
+      t("auth.passwordRequired", { defaultValue: "Password is required" }),
+    ),
     rememberMe: Yup.boolean(),
   });
 
@@ -338,13 +383,12 @@ export default function JwtLoginView() {
             state: {
               challengeToken: response.data.challenge_token,
               methods: response.data.methods,
-              email: data.email,
             },
           });
           return;
         }
         await login(response);
-        sessionStorage.removeItem("2fa_challenge");
+        clearTwoFactorChallenge();
         if (response.data.new_org) {
           localStorage.setItem("signupProvider", "email");
           navigateAfterSignIn(paths.auth.jwt.setup_org);
@@ -611,97 +655,168 @@ export default function JwtLoginView() {
   // The refusal whose own next step the banner offers.
   const nextStep = marketplaceRefusal ? null : shownDenial;
 
+  const translateErrorMessage = (msg) => {
+    if (!msg) return msg;
+    if (shownDenial && OAUTH_DENIAL_TRANSLATION_KEYS[shownDenial]) {
+      return t(OAUTH_DENIAL_TRANSLATION_KEYS[shownDenial], {
+        defaultValue: msg,
+      });
+    }
+    if (Object.hasOwn(LOGIN_ERROR_TRANSLATION_KEYS, msg)) {
+      return t(LOGIN_ERROR_TRANSLATION_KEYS[msg], { defaultValue: msg });
+    }
+    const blockedMatch =
+      typeof msg === "string" ? msg.match(BLOCKED_MINUTES_PATTERN) : null;
+    if (blockedMatch) {
+      return t("auth.accountBlockedMinutes", {
+        defaultValue:
+          "Account temporarily blocked. Please try again in {{minutes}} minutes.",
+      }).replace("{{minutes}}", blockedMatch[1]);
+    }
+    return msg;
+  };
+
+  const translateNoticeText = (text) => {
+    if (text && Object.hasOwn(LOGIN_NOTICE_TRANSLATION_KEYS, text)) {
+      return t(LOGIN_NOTICE_TRANSLATION_KEYS[text], { defaultValue: text });
+    }
+    return text;
+  };
+
   const noAccount = errorMsg === NO_ACCOUNT;
-  const showPasskey = showSocial && browserSupportsWebAuthn();
-  // Google and GitHub go when a Marketplace refusal is held; the rest fill
-  // the row.
-  const providerCount = (showSocialSignIn ? 2 : 0) + 1 + (showPasskey ? 1 : 0);
+  const showPasskey = browserSupportsWebAuthn();
+  const showSso = showSocial;
+  const showGoogle = showSocialSignIn && oauthProviders.google;
+  const showGithub = showSocialSignIn && oauthProviders.github;
+  // Google and GitHub go when unconfigured or a Marketplace refusal is held;
+  // the remaining providers fill the row. On OSS/self-hosted installs where
+  // social sign-in is off, passkey sign-in still stays available whenever the
+  // browser supports WebAuthn.
+  const providerCount =
+    (showGoogle ? 1 : 0) +
+    (showGithub ? 1 : 0) +
+    (showSso ? 1 : 0) +
+    (showPasskey ? 1 : 0);
+  const activeProviderCount = providerCount;
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
-  const renderProviders = showSocial && (
+  const renderProviders = (showSocial || showPasskey) && (
     <>
       <div className={providerGrid}>
-        {showSocialSignIn && (
+        {showGoogle && (
           <Provider
             icon={Ic.google(16)}
             label="Google"
-            ariaLabel="Continue with Google"
+            ariaLabel={t("auth.continueWithGoogle", {
+              defaultValue: "Continue with Google",
+            })}
             last={lastUsed === "google"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             busy={socialLoading === "google"}
             disabled={!!socialLoading || passkeyLoading}
             onClick={() => handleServiceProvider("google")}
           />
         )}
-        {showSocialSignIn && (
+        {showGithub && (
           <Provider
             icon={Ic.github(16)}
             label="GitHub"
-            ariaLabel="Continue with GitHub"
+            ariaLabel={t("auth.continueWithGithub", {
+              defaultValue: "Continue with GitHub",
+            })}
             last={lastUsed === "github"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             busy={socialLoading === "github"}
             disabled={!!socialLoading || passkeyLoading}
             onClick={() => handleServiceProvider("github")}
           />
         )}
-        <Provider
-          icon={Ic.sso(16)}
-          label="SSO"
-          ariaLabel="Continue with SSO/SAML"
-          last={lastUsed === "sso"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={handleSsoLogin}
-        />
+        {showSso && (
+          <Provider
+            icon={Ic.sso(16)}
+            label="SSO"
+            ariaLabel={t("auth.continueWithSso", {
+              defaultValue: "Continue with SSO/SAML",
+            })}
+            last={lastUsed === "sso"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={handleSsoLogin}
+          />
+        )}
         {showPasskey && (
           <Provider
             icon={Ic.key(16)}
-            label="Passkey"
-            ariaLabel="Sign in with Passkey"
+            label={t("auth.passkeyLabel", { defaultValue: "Passkey" })}
+            ariaLabel={t("auth.signInWithPasskey", {
+              defaultValue: "Sign in with Passkey",
+            })}
             last={lastUsed === "passkey"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             busy={passkeyLoading}
             disabled={!!socialLoading}
             onClick={handlePasskeyLogin}
           />
         )}
       </div>
-      {showSocialSignIn && requireWorkEmail && (
-        <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
-      )}
-      <Or />
+      <Or label={t("auth.or", { defaultValue: "or" })} />
     </>
   );
 
   const renderForm = (
     <>
       <div>
-        <h1 className="sg-title">Log in to Future AGI</h1>
-        <div className="sg-sub">Welcome back. Log in to continue.</div>
+        <h1 className="sg-title">
+          {t("auth.loginTitle", { defaultValue: "Log in to Future AGI" })}
+        </h1>
+        <div className="sg-sub">
+          {t("auth.loginSubtitle", {
+            defaultValue: "Welcome back. Log in to continue.",
+          })}
+        </div>
       </div>
       <RegionSelect />
       {renderProviders}
-      {notice && <Alert kind={notice.kind}>{notice.text}</Alert>}
+      {notice && (
+        <Alert kind={notice.kind}>{translateNoticeText(notice.text)}</Alert>
+      )}
       {!!errorMsg && !noAccount && (
         <Alert kind={/different tab/i.test(errorMsg) ? "warn" : "bad"}>
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
-          <span className="sg-alert-line">{errorMsg}</span>
+          <span className="sg-alert-line">
+            {translateErrorMessage(errorMsg)}
+          </span>
           {marketplaceRefusal && (
-            <span className="sg-alert-line">{MARKETPLACE_LINK_NOTICE}</span>
+            <span className="sg-alert-line">
+              {t("auth.marketplaceLinkNotice", {
+                defaultValue: MARKETPLACE_LINK_NOTICE,
+              })}
+            </span>
           )}
           {nextStep === OAUTH_DENIAL.callbackFailed && (
             <span className="sg-alert-line">
-              Try again, or sign in with your email and password.
+              {t("auth.oauthCallbackRetryHint", {
+                defaultValue:
+                  "Try again, or sign in with your email and password.",
+              })}
             </span>
           )}
           {nextStep === OAUTH_DENIAL.emailUnverified && (
             <span className="sg-alert-line">
-              Verify the address with your provider and try again, or{" "}
+              {t("auth.oauthEmailUnverifiedPrefix", {
+                defaultValue:
+                  "Verify the address with your provider and try again, or",
+              })}{" "}
               <LinkBtn to={paths.auth.jwt.register}>
-                sign up with your email address
+                {t("auth.oauthEmailUnverifiedLink", {
+                  defaultValue: "sign up with your email address",
+                })}
               </LinkBtn>
               .
             </span>
@@ -709,27 +824,35 @@ export default function JwtLoginView() {
           {nextStep === OAUTH_DENIAL.workEmailRequired && (
             <>
               {retryProvider === "github" && (
-                <span className="sg-alert-line">{GITHUB_WORK_EMAIL_HINT}</span>
+                <span className="sg-alert-line">
+                  {t("auth.githubWorkEmailHint", {
+                    defaultValue: GITHUB_WORK_EMAIL_HINT,
+                  })}
+                </span>
               )}
               <span className="sg-alert-line">
                 <LinkBtn
                   disabled={!!socialLoading || passkeyLoading}
                   onClick={handleUseDifferentGoogleAccount}
                 >
-                  Use a different Google account
+                  {t("auth.useDifferentGoogleAccount", {
+                    defaultValue: "Use a different Google account",
+                  })}
                 </LinkBtn>
                 ,{" "}
                 <LinkBtn to={paths.auth.jwt.register}>
-                  Sign up with your work email
+                  {t("auth.signUpWithWorkEmail", {
+                    defaultValue: "Sign up with your work email",
+                  })}
                 </LinkBtn>{" "}
-                or{" "}
+                {t("auth.or", { defaultValue: "or" })}{" "}
                 <a
                   className="sg-link"
                   href={CONTACT_US_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  contact us
+                  {t("auth.contactUsLower", { defaultValue: "contact us" })}
                 </a>
                 .
               </span>
@@ -739,24 +862,33 @@ export default function JwtLoginView() {
             nextStep === OAUTH_DENIAL.accountAmbiguous) && (
             <span className="sg-alert-line">
               {nextStep === OAUTH_DENIAL.accountInactive
-                ? "If you are the administrator, "
-                : "For help resolving this, "}
+                ? t("auth.ifAdministratorPrefix", {
+                    defaultValue: "If you are the administrator,",
+                  })
+                : t("auth.forHelpResolvingPrefix", {
+                    defaultValue: "For help resolving this,",
+                  })}{" "}
               <a
                 className="sg-link"
                 href={CONTACT_US_URL}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                contact us
+                {t("auth.contactUsLower", { defaultValue: "contact us" })}
               </a>
               .
             </span>
           )}
           {nextStep === OAUTH_DENIAL.accountExists && (
             <span className="sg-alert-line">
-              Sign in to that account with its email and password, or{" "}
+              {t("auth.accountExistsPrefix", {
+                defaultValue:
+                  "Sign in to that account with its email and password, or",
+              })}{" "}
               <a className="sg-link" href={paths.auth.jwt["forget-password"]}>
-                reset the password
+                {t("auth.resetPasswordLink", {
+                  defaultValue: "reset the password",
+                })}
               </a>
               .
             </span>
@@ -764,7 +896,7 @@ export default function JwtLoginView() {
           {RETRYABLE_DENIALS.has(nextStep) && retryProvider && (
             <span className="sg-alert-line">
               <LinkBtn disabled={!!socialLoading} onClick={handleRetrySocial}>
-                Try again
+                {t("auth.tryAgain", { defaultValue: "Try again" })}
               </LinkBtn>
             </span>
           )}
@@ -773,25 +905,38 @@ export default function JwtLoginView() {
       {/* With no banner to hold it, the Marketplace next step shows on its
           own. */}
       {marketplaceRefusal && !errorMsg && (
-        <Alert kind="info">{MARKETPLACE_LINK_NOTICE}</Alert>
+        <Alert kind="info">
+          {t("auth.marketplaceLinkNotice", {
+            defaultValue: MARKETPLACE_LINK_NOTICE,
+          })}
+        </Alert>
       )}
       {recaptchaFailed && (
         <RecaptchaAlert onRetry={onSubmit} disabled={isSubmitting} />
       )}
       <RHFField
         name="email"
-        label="Email address"
-        placeholder="you@company.com"
+        label={t("auth.emailLabel", { defaultValue: "Email address" })}
+        placeholder={t("auth.emailPlaceholder", {
+          defaultValue: "you@company.com",
+        })}
         autoComplete="email"
         error={
           noAccount ? (
             selfHostedSignupClosed ? (
-              "No account found with this email. Ask your workspace admin for an invite."
+              t("auth.noAccountInvite", {
+                defaultValue:
+                  "No account found with this email. Ask your workspace admin for an invite.",
+              })
             ) : (
               <>
-                No account found with this email. Please{" "}
-                <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
-                to create one.
+                {t("auth.noAccountPrefix", {
+                  defaultValue: "No account found with this email. Please",
+                })}{" "}
+                <LinkBtn to={paths.auth.jwt.register + search}>
+                  {t("auth.signUpLink", { defaultValue: "sign up" })}
+                </LinkBtn>{" "}
+                {t("auth.noAccountSuffix", { defaultValue: "to create one." })}
               </>
             )
           ) : undefined
@@ -799,10 +944,18 @@ export default function JwtLoginView() {
       />
       <RHFField
         name="password"
-        label="Password"
-        placeholder="Enter your password"
+        label={t("auth.passwordLabel", { defaultValue: "Password" })}
+        placeholder={t("auth.passwordPlaceholder", {
+          defaultValue: "Enter your password",
+        })}
         autoComplete="current-password"
         eye
+        showPasswordLabel={t("auth.showPassword", {
+          defaultValue: "Show password",
+        })}
+        hidePasswordLabel={t("auth.hidePassword", {
+          defaultValue: "Hide password",
+        })}
         invalid={errorMsg === INVALID}
         aside={
           <a
@@ -814,24 +967,34 @@ export default function JwtLoginView() {
               });
             }}
           >
-            Forgot password?
+            {t("auth.forgotPassword", { defaultValue: "Forgot password?" })}
           </a>
         }
       />
-      <RHFCheck name="rememberMe" label="Remember me" />
-      <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
-        Log in
+      <RHFCheck
+        name="rememberMe"
+        label={t("auth.rememberMe", { defaultValue: "Remember me" })}
+      />
+      <Button
+        type="submit"
+        busy={isSubmitting}
+        busyLabel={t("auth.loggingIn", { defaultValue: "Logging in" })}
+      >
+        {t("auth.logIn", { defaultValue: "Log in" })}
       </Button>
       {!marketplaceRefusal &&
         (selfHostedSignupClosed ? (
           <p className="sg-foot">
-            Need an account? Ask your workspace admin for an invite.
+            {t("auth.needAccountInvite", {
+              defaultValue:
+                "Need an account? Ask your workspace admin for an invite.",
+            })}
           </p>
         ) : (
           <p className="sg-foot">
-            New to Future AGI?{" "}
+            {t("auth.newToFutureAgi", { defaultValue: "New to Future AGI?" })}{" "}
             <LinkBtn to={paths.auth.jwt.register + search}>
-              Create an account
+              {t("auth.createAnAccount", { defaultValue: "Create an account" })}
             </LinkBtn>
           </p>
         ))}
@@ -841,17 +1004,25 @@ export default function JwtLoginView() {
   // Accepting an invitation (token present but not yet failed)
   if (token && !inviteFailed) {
     return (
-      <AuthSignalLayout mode="signup" stepKey="invite-wait">
+      <AuthSignalLayout
+        mode="signup"
+        stepKey="invite-wait"
+        showLanguageSwitcher
+      >
         <Wait
-          title="Accepting your invitation"
-          sub="Validating the invite link…"
+          title={t("auth.acceptingInvitation", {
+            defaultValue: "Accepting your invitation",
+          })}
+          sub={t("auth.validatingInvite", {
+            defaultValue: "Validating the invite link…",
+          })}
         />
       </AuthSignalLayout>
     );
   }
 
   return (
-    <AuthSignalLayout mode="login" legal stepKey="login">
+    <AuthSignalLayout mode="login" legal stepKey="login" showLanguageSwitcher>
       <FormProvider methods={methods} onSubmit={onSubmit}>
         <div className="sg-body" style={{ animation: "none" }}>
           {renderForm}

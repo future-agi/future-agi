@@ -13,6 +13,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Box, Typography } from '@mui/material';
 import { SnackbarProvider } from 'notistack';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ThemeProvider from 'src/theme';
 import { SettingsProvider } from 'src/components/settings/context/settings-provider';
 import ContextLibraryView from 'src/sections/skills/contexts/ContextLibraryView';
@@ -50,7 +51,8 @@ const scenes = {
  import: <ContextImportDialog scopeKey={scopeKey} open onClose={()=>{}} onCreate={async()=>({context})} onPreview={async()=>({})} />,
  safety: <ContextSafetyDialog scopeKey={scopeKey} open onClose={()=>{}} action='unarchive' resource={context} review={{subjectId:'context',releaseRevision:7,labels:[{name:'production',version:3,isProtected:true}]}} canAct onApply={async()=>({id:'context'})} />,
 };
-createRoot(document.getElementById('root')).render(<SettingsProvider defaultSettings={{themeMode:params.get('theme')||'light',themeDirection:'ltr',themeContrast:'default',themeColorPresets:'default'}}><ThemeProvider><SnackbarProvider><Box sx={{p:2,minWidth:0}}><Typography variant='s3' color='text.secondary'>Synthetic component fixture · no backend or publication</Typography><Box sx={{mt:2,minWidth:0}}>{scenes[params.get('scene')]}</Box></Box></SnackbarProvider></ThemeProvider></SettingsProvider>);
+// The library's Filter button mounts Tracing's filter panel, which runs React Query hooks even while it is closed.
+createRoot(document.getElementById('root')).render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsProvider defaultSettings={{themeMode:params.get('theme')||'light',themeDirection:'ltr',themeContrast:'default',themeColorPresets:'default'}}><ThemeProvider><SnackbarProvider><Box sx={{p:2,minWidth:0}}><Typography variant='s3' color='text.secondary'>Synthetic component fixture · no backend or publication</Typography><Box sx={{mt:2,minWidth:0}}>{scenes[params.get('scene')]}</Box></Box></SnackbarProvider></ThemeProvider></SettingsProvider></QueryClientProvider>);
 `;
 // The import dialog and compatibility inventory read the server's Skills bounds;
 // the fixture has no backend, so every screen keeps the LIMITS defaults.

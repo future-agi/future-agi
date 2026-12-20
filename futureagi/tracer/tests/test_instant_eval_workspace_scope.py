@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -54,10 +53,25 @@ def _client_without_workspace(organization, *, org_role, org_level):
         organization=organization,
         defaults={"role": org_role, "level": org_level, "is_active": True},
     )
+    from rest_framework.views import APIView
+
+    from conftest import WorkspaceAwareAPIClient
+
     clear_workspace_context()
-    client = APIClient()
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=account)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(organization.id))
+    orig_initial = APIView.initial
+
+    def _bind_org_without_workspace(view_self, request, *args, **kwargs):
+        if request.META.get("HTTP_X_ORGANIZATION_ID") == str(
+            organization.id
+        ) and not request.META.get("HTTP_X_WORKSPACE_ID"):
+            request.organization = organization
+            request.workspace = None
+        return orig_initial(view_self, request, *args, **kwargs)
+
+    APIView.initial = _bind_org_without_workspace
     return client
 
 

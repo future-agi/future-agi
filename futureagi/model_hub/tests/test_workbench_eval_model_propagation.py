@@ -7,7 +7,7 @@ from accounts.models.workspace import Workspace
 from evaluations.engine.instance import resolve_binding_model
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
 from model_hub.utils.eval_list import _RUN_CONFIG_DEFAULTS, build_run_config_view
 
@@ -546,3 +546,79 @@ def test_update_evaluation_configs_attaches_own_kb(auth_client, user, workspace)
     assert response.status_code == 200, response.content
     saved = PromptEvalConfig.objects.get(prompt_template=prompt_template, deleted=False)
     assert saved.kb_id == own_kb.id
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_persists_and_returns_pinned_version(
+    auth_client, user, workspace
+):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-pin-own"
+    )
+    version = EvalTemplateVersion.objects.create_version(eval_template=template)
+    url = f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/"
+    payload = {
+        "id": str(template.id),
+        "name": "eval_with_pin",
+        "mapping": {"output": "model_output"},
+        "config": {},
+        "pinned_version_id": str(version.id),
+    }
+
+    response = auth_client.post(url, data=payload, format="json")
+
+    assert response.status_code == 200, response.content
+    assert response.json()["result"]["pinned_version_id"] == str(version.id)
+    saved = PromptEvalConfig.objects.get(prompt_template=prompt_template, deleted=False)
+    assert saved.pinned_version_id == version.id
+    read = auth_client.get(
+        f"/model-hub/prompt-templates/{prompt_template.id}/evaluation-configs/"
+    )
+    row = read.json()["result"]["evaluation_configs"][0]
+    assert row["pinned_version_id"] == str(version.id)
+
+    # Re-saving without a pin clears it (the picker's "Default version").
+    payload.pop("pinned_version_id")
+    payload["user_eval_id"] = str(saved.id)
+    response = auth_client.post(url, data=payload, format="json")
+    assert response.status_code == 200, response.content
+    saved.refresh_from_db()
+    assert saved.pinned_version_id is None
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_refuses_pin_from_another_template(
+    auth_client, user, workspace
+):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-pin-foreign"
+    )
+    other_template = EvalTemplate.objects.create(
+        name="workbench-fixture-pin-other",
+        description="",
+        owner=OwnerChoices.USER.value,
+        organization=Organization.objects.create(name="Other Pin Organization"),
+        workspace=None,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+        eval_tags=["llm"],
+    )
+    foreign_version = EvalTemplateVersion.objects.create_version(
+        eval_template=other_template
+    )
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/",
+        data={
+            "id": str(template.id),
+            "name": "eval_with_foreign_pin",
+            "mapping": {"output": "model_output"},
+            "config": {},
+            "pinned_version_id": str(foreign_version.id),
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    assert "does not belong" in str(response.json())
+    assert not PromptEvalConfig.objects.filter(prompt_template=prompt_template).exists()

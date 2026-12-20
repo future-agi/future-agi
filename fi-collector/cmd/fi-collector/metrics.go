@@ -75,6 +75,9 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot
 	writeMetric(w, "fi_collector_start_time_seconds", "gauge",
 		"Start time of the collector process since the Unix epoch, in seconds.",
 		strconv.FormatInt(start.Unix(), 10))
+	writeMetric(w, "fi_collector_quota_checks_failed_open_total", "counter",
+		"Quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer, since the process started.",
+		strconv.FormatUint(auth.QuotaChecksFailedOpen(), 10))
 	writeMetric(w, "fi_collector_session_id_non_scalar_total", "counter",
 		"Span session.id values that were a list or a map and were read as no session since the process started.",
 		strconv.FormatUint(normalization.NonScalarSessionIDs(), 10))
@@ -167,6 +170,32 @@ func writePIIProjectMetrics(w io.Writer, projects map[string]server.PIIScrubProj
 	counter("refusals", "Refusals attributed to an unresolved project setting.", func(p server.PIIScrubProjectStats) int64 { return p.Refusals })
 }
 
+func isBusyRejectionKey(key string) bool {
+	return strings.HasSuffix(key, "/503") || strings.HasSuffix(key, "/Unavailable")
+}
+
+func writeIngestMetrics(w io.Writer, ingest server.IngestStats) {
+	var busyTotal int64
+	for k, n := range ingest.Rejected {
+		if isBusyRejectionKey(k) {
+			busyTotal += n
+		}
+	}
+	writeMetric(w, "fi_collector_busy_refusals_total", "counter",
+		"OTLP requests refused as busy (HTTP 503 or gRPC Unavailable) since the process started.",
+		strconv.FormatInt(busyTotal, 10))
+	if len(ingest.Rejected) == 0 {
+		return
+	}
+	keys := slices.Sorted(maps.Keys(ingest.Rejected))
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	const name = "fi_collector_ingest_rejected_total"
+	_, _ = io.WriteString(w, "# HELP "+name+" Refused OTLP ingest requests by transport/reason/status since the process started.\n# TYPE "+name+" counter\n")
+	for _, k := range keys {
+		_, _ = io.WriteString(w, name+`{reason="`+escape.Replace(k)+`"} `+strconv.FormatInt(ingest.Rejected[k], 10)+"\n")
+	}
+}
+
 // metricsHandler serves writeMetrics. It always answers 200: a scrape reports
 // the writer and usage counters even while /healthz reports the writer
 // unhealthy. A nil writer reports its counters as 0; a nil authStats reports
@@ -190,6 +219,11 @@ func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usage
 		}
 		writePIIMetrics(&body, totals)
 		writePIIProjectMetrics(&body, projects)
+		var ingest server.IngestStats
+		if ir, ok := pii.(ingestReporter); ok && ir != nil {
+			ingest = ir.IngestStats()
+		}
+		writeIngestMetrics(&body, ingest)
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())

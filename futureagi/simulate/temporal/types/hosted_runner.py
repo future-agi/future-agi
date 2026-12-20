@@ -53,6 +53,11 @@ class BuildRunnerJobOutput:
     # decodes during replay; the loud-failure guard moved to the
     # workflow/activity call sites instead of living in the shape itself.
     run_seconds: int | None = None
+    # When the serialized job exceeds the inline Temporal payload budget,
+    # build_runner_job stores the JSON bytes in private object storage under
+    # this key and leaves job_json empty. Optional with None default so
+    # in-flight histories recorded by older workers replay cleanly.
+    job_storage_key: str | None = None
 
 
 @dataclass
@@ -86,6 +91,9 @@ class RunHostedJobInput:
     # the run activity's start_to_close budget and busy pods yield to idle workers.
     org_id: str | None = None
     requeue_on_busy: bool = False
+    # Out-of-band private storage key for large job payloads (see
+    # BuildRunnerJobOutput.job_storage_key). Optional for replay compatibility.
+    job_storage_key: str | None = None
 
 
 @dataclass

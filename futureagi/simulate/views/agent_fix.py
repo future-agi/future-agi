@@ -12,7 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -131,6 +131,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.async_views import AsyncAPIView
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
@@ -185,6 +186,40 @@ def _tree_too_large(limit: int) -> HostedHarnessError:
 
 class _FixRunPages(ExtendedPageNumberPagination):
     page_size = 25
+
+
+def _expand_non_browser_suggested_targets(
+    source_run: HostedHarnessJob,
+    target_scenario_keys: list[str],
+    protected_scenario_keys: list[str],
+) -> list[str]:
+    """Re-attach held-back suggested targets hidden from non-browser launch options.
+
+    Non-browser callers (CLI, API key, MCP) receive launch-options with
+    ``run_held_back`` stripped from ``suggested.target_scenario_keys``. When such a
+    caller launches with that exact visible suggested set, expand it back to the
+    full suggested targets so the Epoch reserves the same held-back split and avoids
+    spurious variation generation, without exposing hidden keys in any response.
+    """
+    if not target_scenario_keys or source_run.environment is None:
+        return target_scenario_keys
+    options = launch_options(source_run)
+    full_suggested = options.suggested.target_scenario_keys
+    if not full_suggested:
+        return target_scenario_keys
+    hidden = run_held_back(source_run, options.scenarios)
+    if not hidden:
+        return target_scenario_keys
+    visible_suggested = [key for key in full_suggested if key not in hidden]
+    if not visible_suggested or set(target_scenario_keys) != set(visible_suggested):
+        return target_scenario_keys
+    protected = set(protected_scenario_keys)
+    hidden_suggested = [
+        key for key in full_suggested if key in hidden and key not in protected
+    ]
+    if not hidden_suggested:
+        return target_scenario_keys
+    return [key for key in full_suggested if key not in protected]
 
 
 class AgentFixRunViewSet(viewsets.ViewSet):
@@ -256,8 +291,12 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         that cannot read every case, only an attempt sent by its own kind of caller.
         Another caller's attempt holds back other cases, or none, so its verdict can
         name a case this one may not read."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         fix_runs = AgentFixRun.no_workspace_objects.filter(
-            id=pk, environment__in=self._jobs(request)
+            id=run_id, environment__in=self._jobs(request)
         )
         if same_reader and (reader := coding_agent_reader(request)) is not None:
             fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
@@ -594,13 +633,20 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             return _not_found()
         # A coding-agent reader can launch only against scenarios it may read.
         readable = cases_readable(request, source_run.environment)
+        target_scenario_keys = data["target_scenario_keys"]
+        if not is_browser_session(request) and readable is None:
+            target_scenario_keys = _expand_non_browser_suggested_targets(
+                source_run,
+                target_scenario_keys,
+                data["protected_scenario_keys"],
+            )
         fix_run = launch_fix_run(
             source_run,
-            target_scenario_keys=data["target_scenario_keys"],
+            target_scenario_keys=target_scenario_keys,
             protected_scenario_keys=data["protected_scenario_keys"],
             surfaces=data["surfaces"],
             locked_paths=data["locked_paths"],
-            budget_usd=data["budget_credits"] / 100,
+            budget_usd=float(data["budget_credits"]),
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),
@@ -737,6 +783,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return None
+        try:
+            candidate_uuid = UUID(str(candidate_id))
+        except (TypeError, ValueError):
+            return None
         chain_ids = (
             [run.id for run in verify_chain(fix_run)]
             if is_verify_mode(fix_run)
@@ -744,7 +794,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         )
         return (
             AgentFixCandidate.no_workspace_objects.filter(
-                fix_run_id__in=chain_ids, id=candidate_id
+                fix_run_id__in=chain_ids, id=candidate_uuid
             )
             .select_related(
                 "fix_run__environment", "fix_run__base_agent_version", "agent_version"
@@ -885,11 +935,30 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
     def brief(self, request, pk=None):
         return Response(engine_brief(self._fix_run).model_dump(mode="json"))
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the fix run's base source tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            )
+        },
+    )
     @action(detail=True, methods=["get"])
     def source(self, request, pk=None):
         body = agent_fix_engine.source_archive(self._fix_run)
         return HttpResponse(body, content_type="application/gzip")
 
+    @swagger_auto_schema(
+        produces=["application/gzip"],
+        responses={
+            200: openapi.Response(
+                description="Gzipped tar archive of the submitted candidate tree.",
+                schema=openapi.Schema(type=openapi.TYPE_FILE),
+            ),
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=True, methods=["get"])
     def submitted(self, request, pk=None):
         """The tree an outside attempt verifies, `source/`-rooted like ``source``."""
@@ -935,10 +1004,14 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})",
     )
     def check_run(self, request, pk=None, run_id=None):
+        try:
+            check_run_id = UUID(str(run_id))
+        except (TypeError, ValueError):
+            return _not_found()
         # A retry reads the check runs the fixes it retries finished, as its own.
         run = (
             HostedHarnessJob.no_workspace_objects.filter(
-                id=run_id, fix_run_id__in=fix_lineage(self._fix_run)
+                id=check_run_id, fix_run_id__in=fix_lineage(self._fix_run)
             )
             .select_related("fix_run")
             .first()

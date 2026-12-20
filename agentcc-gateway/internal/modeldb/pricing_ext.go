@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -52,20 +53,28 @@ type Prices struct {
 // stripped, else the last segment, for a Bedrock inference-profile ARN), and
 // the entry found counts only when it is the provider's own vendor's. With no
 // provider, only the exact entry counts.
+//
+// A scheduled entry is priced at the prices in force now.
 func (db *ModelDB) Prices(providerID, model string) (Prices, bool) {
+	return db.PricesAt(providerID, model, Now())
+}
+
+// PricesAt is Prices at the prices in force at at. The entry is found
+// undated; only the prices it hands out are dated.
+func (db *ModelDB) PricesAt(providerID, model string, at time.Time) (Prices, bool) {
 	if db == nil {
 		return Prices{}, false
 	}
 	if providerID != "" {
 		if info, ok := db.models[providerID+"/"+model]; ok {
-			if p, ok := pricesOf(info, providerID); ok {
+			if p, ok := pricesOf(db.datedInfo(info, at), providerID); ok {
 				return p, true
 			}
 			return Prices{}, false
 		}
 		if prefix := DBPrefix(providerID); prefix != providerID {
 			if info, ok := db.models[prefix+"/"+model]; ok {
-				if p, ok := pricesOf(info, providerID); ok {
+				if p, ok := pricesOf(db.datedInfo(info, at), providerID); ok {
 					return p, true
 				}
 				return Prices{}, false
@@ -74,13 +83,13 @@ func (db *ModelDB) Prices(providerID, model string) (Prices, bool) {
 	}
 	exact, hasExact := db.models[model]
 	if hasExact && !isUnsourcedFallbackProvider(exact, providerID) {
-		return pricesOf(exact, providerID)
+		return pricesOf(db.datedInfo(exact, at), providerID)
 	}
 	if providerID == "" {
 		return Prices{}, false
 	}
 	if vendor, bare, ok := strings.Cut(model, "/"); ok && bare != "" && providerVendor(vendor) == providerVendor(providerID) {
-		if p, ok := db.Prices(providerID, bare); ok {
+		if p, ok := db.PricesAt(providerID, bare, at); ok {
 			return p, true
 		}
 	}
@@ -88,7 +97,7 @@ func (db *ModelDB) Prices(providerID, model string) (Prices, bool) {
 		return Prices{}, false
 	}
 	if info, ok := db.strippedEntry(model); ok && isOwnVendorEntry(info, providerID) {
-		return pricesOf(info, providerID)
+		return pricesOf(db.datedInfo(info, at), providerID)
 	}
 	return Prices{}, false
 }
@@ -212,6 +221,45 @@ func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
 	return false
 }
 
+// isSourcedEntry reports whether info's prices belong to provider (or its price
+// table) rather than borrowing another vendor's fallback entry.
+func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table string) bool {
+	if info == nil || provider == "" {
+		return true
+	}
+	if db != nil && (db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
+		return true
+	}
+	// Preserve exact non-catalog-vendor prefixed models declared explicitly with
+	// no fallback claim (e.g. "coralbricks/glm-5.3-fast" on an openai-format provider).
+	if info.ID == model && info.Provider != "" && strings.HasPrefix(model, info.Provider+"/") &&
+		!knownCatalogVendors[strings.ToLower(info.Provider)] && len(info.FallbackProviders) == 0 {
+		return true
+	}
+	if table != "" && info.Provider != "" && entryVendor(info.Provider) == entryVendor(table) {
+		return !isUnsourcedFallbackProvider(info, table)
+	}
+	if isUnsourcedFallbackProvider(info, provider) {
+		return false
+	}
+	if table != "" && isUnsourcedFallbackProvider(info, table) {
+		return false
+	}
+	return true
+}
+
+// WithSourcedPricing returns info with Pricing cleared when info comes from an
+// unsourced cross-vendor fallback rather than provider's own price table.
+// Capabilities, limits, and deprecation metadata stay intact.
+func (db *ModelDB) WithSourcedPricing(info *ModelInfo, key, model, provider, table string) *ModelInfo {
+	if info == nil || db == nil || !info.Pricing.HasPricing() || db.isSourcedEntry(info, key, model, provider, table) {
+		return info
+	}
+	cpy := *info
+	cpy.Pricing = PricingInfo{}
+	return &cpy
+}
+
 // isOwnVendorEntry reports whether info is filed under providerID's own
 // vendor and does not list it as an unsourced fallback.
 func isOwnVendorEntry(info *ModelInfo, providerID string) bool {
@@ -221,6 +269,7 @@ func isOwnVendorEntry(info *ModelInfo, providerID string) bool {
 	return entryVendor(info.Provider) == providerVendor(providerID) && !isUnsourcedFallbackProvider(info, providerID)
 }
 
+// pricesOf is info's prices. A dated entry's reasoning price is its row's.
 func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
 	ext := extFor(info)
 	cw := ext.CacheWrite
@@ -235,7 +284,7 @@ func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
 			CacheWrite: cw,
 			Request:    ext.Request,
 			Image:      nonTokenPrice(info.Pricing.OutputPerImage, info.Pricing.outputPerImageSet, ext.PerImage),
-			Reasoning:  ext.Reasoning,
+			Reasoning:  firstPositive(info.Pricing.reasoningRate, ext.Reasoning),
 			Source:     models.PriceSourceModelDB,
 		},
 		PerCharacter: firstPositive(info.Pricing.InputPerCharacter, ext.PerCharacter),
@@ -410,8 +459,13 @@ func (e extPricing) empty() bool {
 }
 
 // extFor returns info's bundled extension, or none when info is not the
-// bundled entry it shares an id with.
+// bundled entry it shares an id with. A dated copy is matched by the stored
+// entry it was made from: its dated token prices no longer equal the bundled
+// base, and its extension must not be dropped for that.
 func extFor(info *ModelInfo) extPricing {
+	if info.undated != nil {
+		info = info.undated
+	}
 	ext := bundledExt()
 	if e, ok := ext[info.ID]; ok && e.baseIn == info.Pricing.InputPerToken && e.baseOut == info.Pricing.OutputPerToken {
 		return e

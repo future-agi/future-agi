@@ -37,9 +37,17 @@ export function Shares({ rec, labelOf, colorOf, onFilter, filter }) {
         >
           <Button
             size="small"
-            variant={filter === s.run_id ? "contained" : "text"}
+            variant="text"
+            aria-pressed={filter === s.run_id}
             onClick={() => onFilter(filter === s.run_id ? "all" : s.run_id)}
-            sx={{ minWidth: 56, justifyContent: "flex-start" }}
+            sx={{
+              minWidth: 56,
+              justifyContent: "flex-start",
+              ...(filter === s.run_id && {
+                bgcolor: "action.selected",
+                color: "text.primary",
+              }),
+            }}
           >
             {labelOf(s.run_id)}
           </Button>

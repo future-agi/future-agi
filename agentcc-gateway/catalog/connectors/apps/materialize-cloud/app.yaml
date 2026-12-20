@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "materialize-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Materialize"
 description: "Operate Materialize operational streaming SQL regions, compute clusters, app passwords, and RBAC."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://materialize.com/docs/manage/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://materialize.com/docs/manage/api/"

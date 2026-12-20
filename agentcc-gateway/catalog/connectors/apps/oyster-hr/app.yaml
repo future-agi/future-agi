@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oyster-hr"
-version: "1.0.0"
+version: "1.0.1"
 name: "Oyster"
 description: "Distributed employment platform managing global EOR engagements and bonuses."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.oysterhr.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.oysterhr.com"

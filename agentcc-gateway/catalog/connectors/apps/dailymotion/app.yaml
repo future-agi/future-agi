@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dailymotion"
-version: "1.0.0"
+version: "1.0.1"
 name: "Dailymotion"
 description: "Global video publishing and player platform API for managing videos, channels, and playlists."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.dailymotion.com/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.dailymotion.com/api/"

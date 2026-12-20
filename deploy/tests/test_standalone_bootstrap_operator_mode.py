@@ -61,13 +61,15 @@ class StandaloneBootstrapOperatorModeTests(unittest.TestCase):
             root = Path(tmp)
             stub = root / "stub_bootstrap.py"
             seen_file = root / "seen_mode.txt"
+            seen_phase_file = root / "seen_phase.txt"
             attempt_file = root / "attempts"
             status_file = root / "status.json"
 
-            # 1) Default sets operator mode and clears attempt file on success.
+            # 1) Default sets operator mode + full (all) upgrade reconcile phase and clears attempts.
             stub.write_text(
                 "import os, pathlib, sys\n"
                 f"pathlib.Path({str(seen_file)!r}).write_text(os.environ.get('STARTUP_DB_MUTATION_MODE', ''))\n"
+                f"pathlib.Path({str(seen_phase_file)!r}).write_text(os.environ.get('FI_UPGRADE_RECONCILE_PHASE', ''))\n"
                 "sys.exit(int(os.environ.get('STUB_RC', '0')))\n",
                 encoding="utf-8",
             )
@@ -94,10 +96,15 @@ class StandaloneBootstrapOperatorModeTests(unittest.TestCase):
             )
             self.assertEqual(ok.returncode, 0, ok.stderr)
             self.assertEqual(seen_file.read_text(encoding="utf-8"), "operator")
+            self.assertEqual(seen_phase_file.read_text(encoding="utf-8"), "all")
             self.assertFalse(attempt_file.exists())
 
-            # 2) Explicit override is preserved.
-            env_override = {**env, "STARTUP_DB_MUTATION_MODE": "disabled"}
+            # 2) Explicit overrides are preserved.
+            env_override = {
+                **env,
+                "STARTUP_DB_MUTATION_MODE": "disabled",
+                "FI_UPGRADE_RECONCILE_PHASE": "expand",
+            }
             ok2 = subprocess.run(
                 ["bash", str(RUN_BOOTSTRAP)],
                 env=env_override,
@@ -107,6 +114,7 @@ class StandaloneBootstrapOperatorModeTests(unittest.TestCase):
             )
             self.assertEqual(ok2.returncode, 0, ok2.stderr)
             self.assertEqual(seen_file.read_text(encoding="utf-8"), "disabled")
+            self.assertEqual(seen_phase_file.read_text(encoding="utf-8"), "expand")
 
             # 3) Consecutive failures stop at FI_BOOTSTRAP_MAX_RETRIES=3 with FAILED log.
             fail_env = {**env, "STUB_RC": "1"}

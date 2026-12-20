@@ -51,9 +51,10 @@ config:
 
         def _detect_type(val):
             s = str(val).strip() if val else ""
-            if _is_audio_url(s):
+            lower = s.lower()
+            if lower.startswith("data:audio/") or _is_audio_url(s):
                 return "audio"
-            if _is_image_url(s):
+            if lower.startswith("data:image/") or _is_image_url(s):
                 return "image"
             return "text"
 
@@ -67,19 +68,37 @@ config:
             r = _post("/embed", {"text": texts, "input_type": "text"})
             return r["embeddings"]
 
-        def _download_as_b64(url, mime_prefix):
-            req = urllib.request.Request(url, headers={"User-Agent": "FutureAGI-Eval/1.0"})
-            raw = urllib.request.urlopen(req, timeout=15).read()
-            return f"data:{mime_prefix};base64,{base64.b64encode(raw).decode()}"
+        _MAX_IMAGE_BYTES = 50 * 1024 * 1024
+        _MAX_AUDIO_BYTES = 100 * 1024 * 1024
+
+        def _download_as_b64(url, mime_prefix, max_bytes):
+            stripped = str(url).strip()
+            if stripped.lower().startswith("data:"):
+                return stripped
+            from tfc.utils.ssrf_guard import safe_fetch
+            from tfc.utils.storage_client import storage_endpoint_address
+
+            resp = safe_fetch(
+                stripped,
+                method="GET",
+                timeout=15,
+                total_timeout=30,
+                max_bytes=max_bytes,
+                headers={"User-Agent": "FutureAGI-Eval/1.0"},
+                refuse_address=storage_endpoint_address,
+            )
+            if not (200 <= resp.status_code < 300):
+                raise ValueError(f"Failed to fetch media URL (HTTP {resp.status_code})")
+            return f"data:{mime_prefix};base64,{base64.b64encode(resp.content).decode()}"
 
         def _embed_image(url):
-            b64 = _download_as_b64(url, "image/jpeg")
+            b64 = _download_as_b64(url, "image/jpeg", _MAX_IMAGE_BYTES)
             r = _post("/embed/image", {"image": b64, "input_type": "image"})
             emb = r["embeddings"]
             return emb[0] if isinstance(emb[0], list) else emb
 
         def _embed_audio(url):
-            b64 = _download_as_b64(url, "audio/wav")
+            b64 = _download_as_b64(url, "audio/wav", _MAX_AUDIO_BYTES)
             r = _post("/embed/audio", {"audio": b64, "input_type": "audio"}, timeout=60)
             emb = r["embeddings"]
             return emb[0] if isinstance(emb[0], list) else emb

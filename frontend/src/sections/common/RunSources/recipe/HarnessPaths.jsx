@@ -82,7 +82,7 @@ export function PathTabsBar({
               borderRadius: 0.75,
               border: "1px solid",
               borderColor: on ? "primary.main" : "divider",
-              bgcolor: on ? "purple.o5" : "background.paper",
+              bgcolor: on ? "action.selected" : "background.paper",
               outline: "none",
               "&:focus-visible": {
                 boxShadow: (th) => `0 0 0 2px ${th.palette.primary.main}`,
@@ -216,7 +216,11 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
               }}
             >
               <Iconify
-                icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+                icon={
+                  open
+                    ? "solar:alt-arrow-down-linear"
+                    : "solar:alt-arrow-right-linear"
+                }
                 width={18}
               />
               Get the script
@@ -241,7 +245,7 @@ export default function HarnessPaths({ entry, form, onForm, ids, recipe }) {
               size="small"
               variant="outlined"
               onClick={copyAll}
-              startIcon={<Iconify icon="mdi:content-copy" width={14} />}
+              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
               data-testid="copy-harness-script"
               sx={{ typography: "s2", flexShrink: 0 }}
             >

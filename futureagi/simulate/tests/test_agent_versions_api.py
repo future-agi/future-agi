@@ -40,6 +40,7 @@ pytestmark = pytest.mark.django_db
 
 AGENTS = "/simulate/agent-definitions/"
 NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+CODE_DIGEST = "simulate.services.agent_versions._code_digest"
 Trigger = HarnessAgentVersionRuntime.Trigger
 Status = HarnessAgentVersionRuntime.PreflightStatus
 
@@ -800,6 +801,14 @@ def _in_production(version):
         set_production(version)
 
 
+def test_the_trigger_label_names_a_trigger_and_passes_an_unknown_one_through():
+    from simulate.services.harness_agent_versions import trigger_label
+
+    assert trigger_label(Trigger.SYNC) == "Synced"
+    assert trigger_label(Trigger.PUSH) == "Source pushed"
+    assert trigger_label("something_else") == "something_else"
+
+
 class TestVersionAtHead:
     def test_the_production_commit_is_production(self, agent, production):
         version, created = version_at_head(agent, "A" * 40, trigger=Trigger.PUSH)
@@ -820,6 +829,55 @@ class TestVersionAtHead:
         assert runtime.trigger == Trigger.PUSH
         assert runtime.source["commit_sha"] == "c" * 40
         assert _versions(agent) == 2
+
+    def test_a_new_commit_with_the_same_code_is_still_made_and_marked(
+        self, agent, production
+    ):
+        with patch(CODE_DIGEST, return_value="sha256:same"):
+            version, created = version_at_head(agent, "c" * 40, trigger=Trigger.SYNC)
+
+        runtime = _side_row(version)
+        assert created is True
+        assert version.id != production.id
+        assert (
+            runtime.agent_payload["no_code_changes_from"] == production.version_number
+        )
+        assert runtime.agent_payload["code_digest"] == "sha256:same"
+        assert "No code changes from" in version.commit_message
+        assert _versions(agent) == 2
+
+    def test_a_new_commit_with_changed_code_is_not_marked(self, agent, production):
+        def digest(_definition, _source, commit_sha):
+            return "sha256:new" if commit_sha == "d" * 40 else "sha256:old"
+
+        with patch(CODE_DIGEST, side_effect=digest):
+            version, created = version_at_head(agent, "d" * 40, trigger=Trigger.PUSH)
+
+        runtime = _side_row(version)
+        assert created is True
+        assert "no_code_changes_from" not in runtime.agent_payload
+        assert runtime.agent_payload["code_digest"] == "sha256:new"
+        assert "No code changes from" not in version.commit_message
+
+    def test_an_unreadable_code_tree_makes_the_version_with_no_mark(
+        self, agent, production
+    ):
+        with patch(CODE_DIGEST, return_value=None):
+            version, created = version_at_head(agent, "e" * 40, trigger=Trigger.SYNC)
+
+        runtime = _side_row(version)
+        assert created is True
+        assert "no_code_changes_from" not in runtime.agent_payload
+        assert "code_digest" not in runtime.agent_payload
+
+    def test_the_same_commit_makes_no_version_and_needs_no_digest(
+        self, agent, production
+    ):
+        with patch(CODE_DIGEST) as digest:
+            version, created = version_at_head(agent, "A" * 40, trigger=Trigger.SYNC)
+
+        assert (version.id, created) == (production.id, False)
+        digest.assert_not_called()
 
     def test_a_version_made_at_the_commit_otherwise_is_the_commits_version(
         self, agent, production
@@ -1264,13 +1322,31 @@ class TestConfiguredAgentWithoutSideRow:
             == "Greet callers by name."
         )
 
-    def test_the_same_settings_make_no_version(self, livekit_agent):
+    def test_the_same_settings_make_one_version_that_can_be_built(self, livekit_agent):
         parent = livekit_agent.active_version
 
         version = manual_version(livekit_agent, settings={"agent_name": "old"})
+        again = manual_version(livekit_agent, settings={"agent_name": "old"})
 
-        assert version.id == parent.id
-        assert _versions(livekit_agent) == 1
+        assert version.id != parent.id
+        assert (
+            _side_row(version).source_kind
+            == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+        )
+        # The repeat save makes no second version: it returns the current version.
+        assert again.id in {parent.id, version.id}
+        assert _versions(livekit_agent) == 2
+
+    def test_the_same_settings_backfill_once_for_legacy_agent(self, livekit_agent):
+        parent = livekit_agent.active_version
+
+        first = manual_version(livekit_agent, settings={"agent_name": "old"})
+        assert _side_row(first) is not None
+        assert _versions(livekit_agent) == 2
+
+        second = manual_version(livekit_agent, settings={"agent_name": "old"})
+        assert second.id in {parent.id, first.id}
+        assert _versions(livekit_agent) == 2
 
 
 PROBES = "simulate.services.harness_agent_versions._probe_values"

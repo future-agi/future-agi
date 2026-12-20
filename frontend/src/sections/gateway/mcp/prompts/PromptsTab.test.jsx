@@ -12,6 +12,14 @@ vi.mock("ag-grid-react", async () => {
 const { query } = vi.hoisted(() => ({ query: { current: {} } }));
 vi.mock("../hooks/useMCPConfig", () => ({
   useMCPPrompts: () => query.current,
+  // The render action (#9912): idle here.
+  useGetMCPPrompt: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
 }));
 
 describe("PromptsTab", () => {
@@ -72,10 +80,22 @@ describe("PromptsTab", () => {
     expect(
       within(drawer).getByText("Summarize a ticket thread"),
     ).toBeInTheDocument();
-    expect(within(drawer).getByText("ticket_id")).toBeInTheDocument();
+    // Each argument has a detail line (name, Required, description) and an
+    // input labelled with its name for rendering the prompt.
+    expect(
+      within(drawer).getByText("ticket_id", { selector: "p" }),
+    ).toBeInTheDocument();
     expect(within(drawer).getByText("Required")).toBeInTheDocument();
     expect(within(drawer).getByText("The ticket to read")).toBeInTheDocument();
-    expect(within(drawer).getByText("tone")).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("tone", { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("textbox", { name: /^ticket_id/ }),
+    ).toBeRequired();
+    expect(
+      within(drawer).getByRole("textbox", { name: "tone" }),
+    ).not.toBeRequired();
   });
 
   it("explains an empty list", () => {

@@ -15,12 +15,19 @@ import time
 from contextlib import ExitStack
 
 import pytest
+from django.test import override_settings
 from structlog.testing import capture_logs
 
 from tracer.tests import test_clickhouse_consistency as health_tests
 
 configure = health_tests.configure
 real_clients = health_tests.real_clients
+
+
+def _diagnostic_response():
+    with override_settings(INTERNAL_API_SECRET=health_tests._TEST_INTERNAL_SECRET):
+        return health_tests.response(bearer=health_tests._TEST_INTERNAL_SECRET)
+
 
 CDC_TABLES = ("tracer_trace", "trace_session", "tracer_eval_logger")
 _DDL = {
@@ -350,7 +357,7 @@ def _assert_large_unverified_and_healthy(checker, recorded, events):
     }, detail
     assert not _trace_lag_reads(recorded), detail
     assert not [e for e in events if e["event"] == "ClickHouse read query failed"]
-    result = health_tests.response()
+    result = _diagnostic_response()
     assert result.status_code == 200
     assert result.data["status"] == "healthy", result.data
     assert result.data["cdc_lag"]["tracer_trace"] == -1, result.data
@@ -430,7 +437,7 @@ def test_role_without_part_metadata_never_scans_a_large_mirror(
     )
     with capture_logs() as events:
         health = checker.get_health_status()
-        result = health_tests.response()
+        result = _diagnostic_response()
     # A connect or handshake failure happens before any recorded statement.
     failures = [e for e in events if e["event"] == "ClickHouse schema check failed"]
     detail = {"health": health, "statements": statements, "failures": failures}
@@ -707,7 +714,7 @@ def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
     with capture_logs() as events:
         health = checker.get_health_status()
         plan = list(statements)
-        result = health_tests.response()
+        result = _diagnostic_response()
     detail = {"health": health, "statements": plan}
     assert health.clickhouse_connected is True, detail
     assert health.details["checks"] == {"legacy.tracer_trace": "unverified"}, detail

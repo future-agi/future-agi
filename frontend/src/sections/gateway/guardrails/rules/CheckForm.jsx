@@ -25,6 +25,7 @@ import {
   NOT_ENFORCED_STATUS,
 } from "../../utils/guardrailPipeline";
 import { maskSensitiveConfig } from "../../hooks/useConfigPatch";
+import { GATEWAY_MONO } from "../../utils/fonts";
 
 /**
  * A check's settings: on or off, what happens on a match, the score that
@@ -188,11 +189,11 @@ export default function CheckForm({
               <Box
                 component="pre"
                 sx={{
+                  fontFamily: GATEWAY_MONO,
                   m: 0,
                   p: 1.5,
                   borderRadius: 1,
                   bgcolor: "action.hover",
-                  fontFamily: "monospace",
                   fontSize: "0.75rem",
                   overflowX: "auto",
                   whiteSpace: "pre-wrap",

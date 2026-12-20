@@ -31,6 +31,7 @@ type Provider struct {
 	ID           string            `json:"id" schema:"ref=providerId"`
 	Version      string            `json:"version" schema:"ref=semver"`
 	Kind         string            `json:"kind" schema:"ref=providerKind"`
+	HostKind     string            `json:"hostKind,omitempty" schema:"ref=hostKind"`
 	Publisher    string            `json:"publisher" schema:"ref=publisher"`
 	VendorStatus VendorStatus      `json:"vendorStatus"`
 	Transport    Transport         `json:"transport"`
@@ -56,7 +57,22 @@ type Provider struct {
 
 	path, generatedPath string // the record's files, for messages
 	app                 *App   // the app LoadDir attached it to, for the semver diff
+	loadedFromDir       bool   // true when assembled from a catalog directory by LoadDir
+	hasToolsOverlay     bool   // apps/<app>/providers/<provider>/tools.yaml exists
+	hasSpecFixture      bool   // at least one file exists under fixtures/spec/
 }
+
+// LoadedFromDir reports whether LoadDir assembled this provider from a source directory.
+func (p *Provider) LoadedFromDir() bool { return p.loadedFromDir }
+
+// HasToolsOverlay reports whether the provider directory holds a tools.yaml overlay.
+func (p *Provider) HasToolsOverlay() bool { return p.hasToolsOverlay }
+
+// HasSpecFixture reports whether the provider directory holds a pinned spec under fixtures/spec/.
+func (p *Provider) HasSpecFixture() bool { return p.hasSpecFixture }
+
+// HasSpecBacking reports whether the provider has a tools.yaml overlay or a fixtures/spec/ file.
+func (p *Provider) HasSpecBacking() bool { return p.hasToolsOverlay || p.hasSpecFixture }
 
 // AllTools returns the provider's curated and generated tools.
 func (p *Provider) AllTools() []Tool {

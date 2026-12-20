@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import structlog
 from django.conf import settings
@@ -8,7 +8,7 @@ from django.utils.html import escape
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -16,6 +16,7 @@ from accounts.models.workspace import (
     WorkspaceMembership,
     seat_admits_workspace_admin,
 )
+from accounts.permissions import RefusesSupportSession
 from agentcc.services.org_config_secrets import mask_url
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from ee.falcon_ai._permissions import FalconAILicenseRequired
@@ -39,6 +40,14 @@ from ee.falcon_ai.mcp_proxy import (
     check_connector_call_address,
 )
 from ee.falcon_ai.models import CONNECTOR_CHANGED, MCPConnector
+from ee.falcon_ai.oauth_browser_binding import (
+    OAUTH_BROWSER_BINDING_TTL_SECONDS,
+    OAUTH_BROWSER_MISMATCH_MESSAGE,
+    bind_oauth_browser,
+    consume_oauth_browser_binding,
+    oauth_browser_cookie_name,
+    oauth_cookie_secure,
+)
 from ee.falcon_ai.oauth_registration import create_connector, save_connector
 from ee.falcon_ai.serializers_connectors import (
     MCPConnectorCreateSerializer,
@@ -71,6 +80,8 @@ SERVER_URL_REENTRY_REQUIRED = (
 )
 
 logger = structlog.get_logger(__name__)
+
+
 _gm = GeneralMethods()
 
 SERVER_ADDRESS_REFUSED = "This server address can't be used for a connector."
@@ -233,6 +244,25 @@ def _can_manage_connector_user(user, connector):
     return _is_workspace_admin(user, connector.workspace_id)
 
 
+def _oauth_redirect_uri(request, connector_id) -> str:
+    """Build the OAuth callback URI, preserving https when BASE_URL serves this host over TLS."""
+    uri = str(
+        request.build_absolute_uri(
+            f"/falcon-ai/mcp-connectors/{connector_id}/oauth/callback/"
+        )
+    )
+    parts = urlsplit(uri)
+    if parts.scheme.lower() != "http":
+        return uri
+    base_parts = urlsplit(getattr(settings, "BASE_URL", "") or "")
+    base_host = (base_parts.hostname or "").rstrip(".").lower()
+    req_host = (parts.hostname or "").rstrip(".").lower()
+    if base_parts.scheme.lower() == "https" and base_host and req_host == base_host:
+        netloc = base_parts.netloc.rpartition("@")[2]
+        return str(urlunsplit(parts._replace(scheme="https", netloc=netloc)))
+    return uri
+
+
 def _can_manage_connector(request, connector):
     """Whether the requester may change, delete, test or sign in ``connector``."""
     return _can_manage_connector_user(getattr(request, "user", None), connector)
@@ -292,6 +322,13 @@ class MCPConnectorListView(FalconAILicenseRequired, FalconCredentialAPIView):
     """List and create MCP connectors."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     @swagger_auto_schema(
         responses={
@@ -390,6 +427,13 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
     """Get, update, or delete an MCP connector."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def _get_connector(self, request, connector_id):
         return _get_connector_for_request(request, connector_id)
@@ -505,6 +549,20 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
         )
         if client_refusal:
             return _gm.bad_request(client_refusal)
+        if (
+            not moved
+            and "oauth_client_id" in client_changes
+            and isinstance(connector.oauth_server_metadata, dict)
+            and "_registered_redirect_uri" in connector.oauth_server_metadata
+        ):
+            client_changes = {
+                **client_changes,
+                "oauth_server_metadata": {
+                    k: v
+                    for k, v in connector.oauth_server_metadata.items()
+                    if k != "_registered_redirect_uri"
+                },
+            }
         changes = {**changes, **client_changes}
 
         # A connector moved to another address keeps none of the old sign-in;
@@ -544,7 +602,7 @@ class MCPConnectorDetailView(FalconAILicenseRequired, FalconCredentialAPIView):
 class MCPConnectorDiscoverView(FalconAILicenseRequired, APIView):
     """Discover tools from an external MCP server."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=FalconEmptyRequestSerializer,
@@ -591,7 +649,7 @@ class MCPConnectorDiscoverView(FalconAILicenseRequired, APIView):
 class MCPConnectorTestView(FalconAILicenseRequired, APIView):
     """Test connection to an external MCP server."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=FalconEmptyRequestSerializer,
@@ -636,7 +694,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
     For API key connectors, tests the connection and returns status.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=FalconEmptyRequestSerializer,
@@ -681,11 +739,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                 if status_code == 401:
                     # Server requires auth — check if it supports OAuth
                     save_connector(connector, {"auth_type": "oauth"})
-                    logger.info(
-                        "oauth_auto_detected",
-                        connector=connector.name,
-                        url=connector.server_url,
-                    )
+                    logger.info("oauth_auto_detected", connector=connector.name)
             except FalconCredentialError:
                 return credential_auth_required_response()
             except Exception:
@@ -695,14 +749,18 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
         if connector.auth_type == "oauth":
             from ee.falcon_ai.oauth_client import build_authorization_url
 
-            redirect_uri = request.build_absolute_uri(
-                f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/"
-            )
+            redirect_uri = _oauth_redirect_uri(request, connector.id)
 
             connector.oauth_initiated_by = request.user
             try:
                 auth_url = build_authorization_url(connector, redirect_uri)
-                return Response(
+                cookie_name = oauth_browser_cookie_name()
+                browser_value = bind_oauth_browser(
+                    connector.id,
+                    connector.oauth_state,
+                    request.COOKIES.get(cookie_name),
+                )
+                response = Response(
                     {
                         "status": True,
                         "auth_type": "oauth",
@@ -710,6 +768,16 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
                         "message": "Open the authorization URL to authenticate.",
                     }
                 )
+                response.set_cookie(
+                    cookie_name,
+                    browser_value,
+                    max_age=OAUTH_BROWSER_BINDING_TTL_SECONDS,
+                    path="/",
+                    secure=oauth_cookie_secure(),
+                    httponly=True,
+                    samesite="Lax",
+                )
+                return response
             except FalconCredentialError:
                 return credential_auth_required_response()
             except Exception as e:  # noqa: BLE001 - fail closed; value-free message only
@@ -778,7 +846,7 @@ class MCPConnectorAuthenticateView(FalconAILicenseRequired, FalconCredentialAPIV
 class MCPConnectorToolsView(FalconAILicenseRequired, FalconCredentialAPIView):
     """Enable or disable specific tools on a connector."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @swagger_auto_schema(
         request_body=MCPConnectorToolsSerializer,
@@ -896,6 +964,18 @@ class MCPConnectorOAuthCallbackView(APIView):
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
+        cookie_value = request.COOKIES.get(oauth_browser_cookie_name(), "")
+        if not consume_oauth_browser_binding(connector.id, state, cookie_value):
+            logger.warning(
+                "oauth_callback_browser_mismatch",
+                connector=str(connector.id),
+            )
+            return self._close_window_response(
+                success=False,
+                message=OAUTH_BROWSER_MISMATCH_MESSAGE,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
         # Every save below is skipped if the connector is pointed at another
         # server while a call to this one runs.
 
@@ -935,9 +1015,7 @@ class MCPConnectorOAuthCallbackView(APIView):
         # Exchange code for tokens
         from ee.falcon_ai.oauth_client import exchange_code_for_tokens
 
-        redirect_uri = request.build_absolute_uri(
-            f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/"
-        )
+        redirect_uri = _oauth_redirect_uri(request, connector.id)
 
         try:
             exchange_code_for_tokens(connector, code, redirect_uri)

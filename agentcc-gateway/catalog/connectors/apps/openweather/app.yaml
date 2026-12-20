@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "openweather"
-version: "1.0.0"
+version: "1.0.1"
 name: "OpenWeather"
 description: "Query One Call 3.0 weather forecasts, air pollution AQI, and solar irradiance via OpenWeather."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://openweathermap.org/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://openweathermap.org/api"

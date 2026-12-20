@@ -169,18 +169,18 @@ def test_runner_refusal_is_not_rerun_through_the_eval_class(fake_eval):
     assert fake_eval.runs == []
 
 
-def test_other_eval_errors_still_score_zero(fake_eval):
+def test_other_eval_errors_are_unscored(fake_eval):
     configs = [_config("measured_eval", "pass"), _config("broken_eval", "error")]
 
     (result,) = _evaluate(configs)
 
-    assert result.score == 0.5
+    assert result.measured is True
+    assert result.score == 1.0
     assert result.reason.startswith(
-        "Evals: 0.50 [measured_eval: 1.00, broken_eval: 0.00] ("
+        "Evals: 1.00 [measured_eval: 1.00, broken_eval: not measured] ("
     )
     assert result.metadata["component_evals"] == {
         "cfg-measured_eval": {"score": 1.0, "reason": "good"},
-        "cfg-broken_eval": {"score": 0.0, "reason": "evaluation failed"},
     }
     assert "not_measured" not in result.metadata
     assert sorted(fake_eval.runs) == ["error", "pass"]

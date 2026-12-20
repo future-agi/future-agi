@@ -136,6 +136,15 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	if rc.Model != req.Model {
+		req.Model = rc.Model
+		chatReq.Model = rc.Model
+	}
+
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -160,6 +169,9 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
@@ -209,6 +221,10 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		h.handleCompletionStream(ctx, w, rc, provider)
 	} else if native, ok := provider.(nativeTextCompletionProvider); ok {
 		rc.GuardrailInspectionOnly = true
+		// The cache key is built from ToChatRequest, which drops echo and
+		// best_of (logprobs and suffix get their own partitions), so a cached
+		// answer could not be served losslessly to a request that sets them.
+		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil
 		if messages, inspectable := textInputMessages(req.Prompt); inspectable {
 			selected := *rc.Request
 			selected.Messages = messages
@@ -258,9 +274,12 @@ func isLegacyCompletionModel(model string) bool {
 func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider nativeTextCompletionProvider, req *models.CompletionRequest) {
 	var nativeResp *models.CompletionResponse
 
-	// The provider gets req's prompt, not rc.Request, which the checks on
-	// the request read: a check's rewrite of rc.Request (a remediation) is
-	// written into req's prompt, or the request is refused when it cannot be.
+	// The provider gets req's prompt and suffix, not rc.Request, which the
+	// checks on the request read: a check's rewrite of rc.Request (a
+	// remediation) is written into req's prompt and suffix, or the request is
+	// refused when it cannot be.
+	// requestview.Completion adds req's suffix to rc.Request as its second
+	// user message.
 	rc.PassThrough = requestview.Completion(req, rc.Request)
 
 	// The canonical request omits the native integer logprobs option. Carry
@@ -269,6 +288,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// cache_* metadata is gateway-owned and cannot be supplied by a caller.
 	if req.Logprobs != nil {
 		rc.Metadata["cache_native_logprobs"] = strconv.Itoa(*req.Logprobs)
+	}
+	// The suffix is a second user message of rc.Request (requestview.Completion),
+	// which the cache keeps apart from a chat request's.
+	if req.Suffix != "" {
+		rc.Metadata["cache_native_suffix"] = "1"
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
@@ -309,6 +333,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		return
 	}
 	h.recordAccountPoolOutcome(rc, nil)
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 
 	// A cache hit skips providerCall, so only the canonical answer exists.
 	// Convert it after pipelineErr so an output check can still withhold it,
@@ -390,6 +419,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 		return
 	}
 	h.recordAccountPoolOutcome(rc, nil)
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 
 	if rc.Response == nil {
 		models.WriteError(w, models.ErrInternal("no response from provider"))
@@ -576,7 +610,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		held.discard()
 		hold.drain(nil)
-		sseWriter.WriteError(apiErr)
+		sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
 		return true
 	}
 
@@ -637,22 +671,23 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		// Recorded before the post-plugins run, so the request log sees the
 		// upstream's failure rather than a 200.
 		rc.AddError(apiErr)
+		callerErr := rc.RedactAPIErrorForCaller(apiErr)
 		if held != nil {
 			usage := finalizeStream(false)
 			if refuseHeld() {
 				return
 			}
 			writeHeld(usage)
-			sseWriter.WriteError(apiErr)
+			sseWriter.WriteError(callerErr)
 			return
 		}
 		if !hold.pending() {
-			sseWriter.WriteError(apiErr)
+			sseWriter.WriteError(callerErr)
 			finalizeStream(false)
 			return
 		}
 		writeHeld(finalizeStream(false))
-		sseWriter.WriteError(apiErr)
+		sseWriter.WriteError(callerErr)
 	}
 
 	// endCut ends a stream whose request context ended (the client
@@ -678,7 +713,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		}
 		writeHeld(usage)
 		if cutErr != nil {
-			sseWriter.WriteError(cutErr)
+			sseWriter.WriteError(rc.RedactAPIErrorForCaller(cutErr))
 		}
 	}
 
@@ -717,7 +752,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				if !refuseHeld() {
 					writeHeld(usage)
 					if apiErr := withheldAnswerError(rc); apiErr != nil {
-						sseWriter.WriteError(apiErr)
+						sseWriter.WriteError(rc.RedactAPIErrorForCaller(apiErr))
 					}
 				}
 				// A client that asked for usage, or for the gateway's

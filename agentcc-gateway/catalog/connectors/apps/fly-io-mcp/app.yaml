@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fly-io-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fly.io Machines MCP"
 description: "Remote MCP server for managing Fly.io global Firecracker microVMs, volumes, and app releases."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://fly.io/docs/machines/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://fly.io/docs/machines/api/"

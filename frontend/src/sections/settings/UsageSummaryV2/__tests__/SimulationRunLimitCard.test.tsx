@@ -59,35 +59,29 @@ describe("SimulationRunLimitCard", () => {
 
     expect(await screen.findByText("Max credits per run")).toBeInTheDocument();
     expect(
+      screen.getByText(
+        /The most one simulation run can use at standard rates\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/list rates?/i)).toBeNull();
+    expect(
       screen.getByText("Members can lower a run's limit, never raise it."),
     ).toBeInTheDocument();
 
     const input = screen.getByTestId("run-policy-max-credits-input");
     const saveBtn = screen.getByTestId("run-policy-save-btn");
     expect(input).toHaveValue("5000");
-    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
-      "$50.00 ($0.01 per credit)",
-    );
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
     await user.type(input, "0");
     expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
-      /whole number of credits/,
+      "Enter a number of credits from 0.01, with up to 2 decimals.",
     );
     expect(saveBtn).toBeDisabled();
 
     await user.clear(input);
-    await user.type(input, "1");
-    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
-      "$0.01 ($0.01 per credit)",
-    );
-
-    await user.clear(input);
     await user.type(input, "2500");
-    expect(screen.getByTestId("run-policy-usd-equivalent")).toHaveTextContent(
-      "$25.00 ($0.01 per credit)",
-    );
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
 
@@ -100,6 +94,74 @@ describe("SimulationRunLimitCard", () => {
       "Max credits per run set to 2,500",
       { variant: "success" },
     );
+  });
+
+  it("reads a stored limit sent as decimal text and saves a limit with cents", async () => {
+    // Stored limits are decimals; the API can send them as "130.00".
+    mockGet.mockResolvedValueOnce({
+      data: {
+        max_run_credits: "130.00",
+        updated_at: "2026-12-04T10:00:00Z",
+        can_edit: true,
+        billing_active: true,
+      },
+    });
+    mockPut.mockResolvedValueOnce({
+      data: {
+        max_run_credits: "12.50",
+        updated_at: "2026-12-04T10:05:00Z",
+        can_edit: true,
+        billing_active: true,
+      },
+    });
+
+    const user = userEvent.setup();
+    renderCard();
+
+    const input = await screen.findByTestId("run-policy-max-credits-input");
+    const saveBtn = screen.getByTestId("run-policy-save-btn");
+    expect(input).toHaveValue("130");
+    expect(screen.queryByTestId("run-policy-error")).toBeNull();
+    expect(saveBtn).toBeDisabled();
+
+    await user.clear(input);
+    await user.type(input, "1.234");
+    expect(screen.getByTestId("run-policy-error")).toHaveTextContent(
+      "Enter a number of credits from 0.01, with up to 2 decimals.",
+    );
+    expect(saveBtn).toBeDisabled();
+
+    await user.clear(input);
+    await user.type(input, "12.5");
+    expect(screen.queryByTestId("run-policy-error")).toBeNull();
+    await user.click(saveBtn);
+
+    await waitFor(() =>
+      expect(mockPut).toHaveBeenCalledWith("/simulate/api/run-policy/", {
+        max_run_credits: 12.5,
+      }),
+    );
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+      "Max credits per run set to 12.5",
+      { variant: "success" },
+    );
+  });
+
+  it("shows members a decimal-text limit at $1 per credit", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        max_run_credits: "1500.00",
+        updated_at: "2026-12-04T10:00:00Z",
+        can_edit: false,
+        billing_active: true,
+      },
+    });
+
+    renderCard();
+
+    expect(
+      await screen.findByTestId("run-policy-readonly-value"),
+    ).toHaveTextContent("1,500 credits ($1/credit)");
   });
 
   it("renders read-only value for workspace members with no save controls", async () => {

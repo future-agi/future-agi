@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "finicity"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mastercard Finicity"
 description: "Mastercard US open banking API for verified assets, income, employment, and cashflow."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developer.mastercard.com/open-banking-us/documentation/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.mastercard.com/open-banking-us/documentation/"

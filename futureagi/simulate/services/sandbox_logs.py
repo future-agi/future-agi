@@ -319,8 +319,32 @@ def _url_hostname(raw_url: Any) -> str:
     text = str(raw_url or "").strip()
     if not text:
         return ""
-    parsed = urlparse(text if "://" in text else f"https://{text}")
-    return str(parsed.hostname or "").strip()
+    try:
+        parsed = urlparse(text if "://" in text else f"https://{text}")
+        return str(parsed.hostname or "").strip()
+    except ValueError:
+        return ""
+
+
+def _url_origin(raw_url: Any) -> str:
+    """Return only the URL origin (scheme://host[:port]) with no userinfo,
+    path, query, or fragment; return an empty string when no valid host exists."""
+    text = str(raw_url or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text if "://" in text else f"https://{text}")
+        hostname = str(parsed.hostname or "").strip()
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not hostname:
+        return ""
+    scheme = (parsed.scheme or "https").lower()
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        return f"{scheme}://{host_part}:{port}"
+    return f"{scheme}://{host_part}"
 
 
 def _resolve_host_from_parts(
@@ -361,11 +385,11 @@ def _resolve_host_from_parts(
             }
         label = _PLATFORM_LABELS[conn]
         if conn in {"livekit", "livekit_bridge"}:
-            where = str(
-                cfg.get("livekit_url")
-                or cfg.get("agent_name")
-                or src.get("livekit_url")
-                or ""
+            raw_lk_url = cfg.get("livekit_url") or src.get("livekit_url")
+            where = (
+                _url_origin(raw_lk_url)
+                if raw_lk_url
+                else str(cfg.get("agent_name") or "")
             )
         else:
             where = str(
@@ -393,11 +417,9 @@ def _resolve_host_from_parts(
             return {"kind": "platform", "label": label, "where": where}
 
     if src_kind == "livekit":
-        where = str(
-            cfg.get("livekit_url")
-            or src.get("livekit_url")
-            or cfg.get("agent_name")
-            or ""
+        raw_lk_url = cfg.get("livekit_url") or src.get("livekit_url")
+        where = (
+            _url_origin(raw_lk_url) if raw_lk_url else str(cfg.get("agent_name") or "")
         )
         return {"kind": "platform", "label": "LiveKit", "where": where}
 
@@ -432,7 +454,7 @@ def _resolve_host_from_parts(
         return {
             "kind": "endpoint",
             "label": hostname or fallback,
-            "where": url,
+            "where": _url_origin(url),
         }
 
     if src_kind in {"github", "archive"} or conn in {
@@ -2216,7 +2238,7 @@ def _agent_turn_windows(
         ChatMessageModel.no_workspace_objects.filter(
             call_execution=call,
             role=ChatMessageModel.RoleChoices.ASSISTANT,
-        ).order_by("created_at")
+        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     )
     windows = []
     for idx, msg in enumerate(chat_messages):
@@ -3026,11 +3048,13 @@ def build_scan_sandbox_logs(
     diag_sha = str(meta.get("sha256") or "") or None
     diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
 
-    started_at = (
-        _parse_dt((diagnostics or {}).get("started_at"))
-        or _parse_dt(meta.get("started_at"))
-        or _parse_dt(scan.started_at)
-        or _parse_dt(scan.created_at)
+    scan_started_at = _parse_dt(scan.started_at) or _parse_dt(scan.created_at)
+    sandbox_started_at = _parse_dt((diagnostics or {}).get("started_at")) or _parse_dt(
+        meta.get("started_at")
+    )
+    started_at = min(
+        (dt for dt in (scan_started_at, sandbox_started_at) if dt is not None),
+        default=None,
     )
     finished_at = (
         _parse_dt((diagnostics or {}).get("finished_at"))
@@ -3063,8 +3087,48 @@ def build_scan_sandbox_logs(
         raw_steps.extend(entry_steps)
     else:
         # Honest phase records backed by real AgentScan columns + S3 log.
-        if started_at is not None or sandbox_id:
-            ts, ts_ms = _format_ts(started_at, started_at)
+        if source:
+            repo_desc = str(
+                source.get("repository")
+                or source.get("archive_artifact_id")
+                or source.get("kind")
+                or "source"
+            )
+            commit = str(source.get("commit_sha") or "")[:12]
+            fetching_now = live and sandbox_started_at is None and not sandbox_id
+            src_msg = (
+                f"Fetching {repo_desc}"
+                if fetching_now
+                else f"Fetched {repo_desc}" + (f" ({commit})" if commit else "")
+            )
+            fetch_ts, fetch_ts_ms = _format_ts(started_at, started_at)
+            raw_steps.append(
+                _phase_step(
+                    step_id="fetch-source",
+                    name="Fetch source",
+                    status="running" if fetching_now else "done",
+                    start_ms=fetch_ts_ms,
+                    duration_ms=_duration_ms_between(started_at, sandbox_started_at),
+                    entries=[
+                        _make_entry(
+                            entry_id="scan-source",
+                            message=src_msg,
+                            level="info",
+                            source="system",
+                            ts=fetch_ts,
+                            ts_ms=fetch_ts_ms,
+                            abs_dt=started_at,
+                        )
+                    ],
+                )
+            )
+        if (
+            sandbox_started_at is not None
+            or sandbox_id
+            or (not source and started_at is not None)
+        ):
+            sandbox_dt = sandbox_started_at or started_at
+            ts, ts_ms = _format_ts(sandbox_dt, started_at)
             raw_steps.append(
                 _phase_step(
                     step_id="start-sandbox",
@@ -3075,7 +3139,7 @@ def build_scan_sandbox_logs(
                         _make_entry(
                             entry_id="scan-start",
                             message=(
-                                f"Sandbox {sandbox_id} started"
+                                "Sandbox started"
                                 if sandbox_id
                                 else "Scan sandbox started"
                             ),
@@ -3083,36 +3147,7 @@ def build_scan_sandbox_logs(
                             source="system",
                             ts=ts,
                             ts_ms=ts_ms,
-                            abs_dt=started_at,
-                        )
-                    ],
-                )
-            )
-        if source:
-            repo_desc = str(
-                source.get("repository")
-                or source.get("archive_artifact_id")
-                or source.get("kind")
-                or "source"
-            )
-            commit = str(source.get("commit_sha") or "")[:12]
-            src_msg = f"Fetched {repo_desc}" + (f" ({commit})" if commit else "")
-            ts, ts_ms = _format_ts(started_at, started_at)
-            raw_steps.append(
-                _phase_step(
-                    step_id="fetch-source",
-                    name="Fetch source",
-                    status="done",
-                    start_ms=ts_ms,
-                    entries=[
-                        _make_entry(
-                            entry_id="scan-source",
-                            message=src_msg,
-                            level="info",
-                            source="system",
-                            ts=ts,
-                            ts_ms=ts_ms,
-                            abs_dt=started_at,
+                            abs_dt=sandbox_dt,
                         )
                     ],
                 )
@@ -3188,7 +3223,9 @@ def build_scan_sandbox_logs(
                     name="Read the code",
                     status=default_status,
                     start_ms=read_entries[0].get("ts_ms") if read_entries else None,
-                    duration_ms=_duration_ms_between(started_at, finished_at),
+                    duration_ms=_duration_ms_between(
+                        sandbox_started_at or started_at, finished_at
+                    ),
                     entries=read_entries,
                 )
             )
@@ -3395,7 +3432,7 @@ def build_version_preflight_sandbox_logs(
                             _make_entry(
                                 entry_id="pf-start",
                                 message=(
-                                    f"Sandbox {sandbox_id} started"
+                                    "Sandbox started"
                                     if sandbox_id
                                     else "Preflight sandbox started"
                                 ),
@@ -3809,7 +3846,7 @@ def build_epoch_sandbox_logs(
                         _make_entry(
                             entry_id="ep-start",
                             message=(
-                                f"Sandbox {sandbox_id} started (attempt {shown_attempt})"
+                                f"Sandbox started (attempt {shown_attempt})"
                                 if sandbox_id
                                 else "Epoch sandbox started"
                             ),

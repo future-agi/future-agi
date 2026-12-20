@@ -2,16 +2,23 @@ import os
 from typing import Any
 
 import structlog
-from django.db.models import F, Q
+from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
-from tfc.middleware.workspace_context import get_current_workspace
+from tfc.middleware.workspace_context import (
+    get_current_workspace,
+    no_workspace_access_bound,
+)
 
 logger = structlog.get_logger(__name__)
+
+_CONFIGURED_API_KEY_Q = Q(key__regex=r"^(?!\s*$).+") | Q(
+    config_json__regex=r"^(?!(\s*|{}|null)$).+"
+)
 
 
 class UnavailableModelError(ValueError):
@@ -20,6 +27,19 @@ class UnavailableModelError(ValueError):
     def __init__(self, model_name=None):
         self.model_name = model_name
         super().__init__(unavailable_model_message(model_name))
+
+
+class ModelNotInCatalog(UnavailableModelError):
+    """The model is neither in the catalog nor one of the organization's
+    custom models. Its text is the catalog's own (``unavailable_model_message``);
+    callers that need to name the model read ``model_name``. It is an
+    ``UnavailableModelError``, so handlers of either name catch it."""
+
+    def __init__(self, model_name):
+        super().__init__(model_name)
+
+    def __reduce__(self):
+        return type(self), (self.model_name,)
 
 
 def unavailable_model_message(model_name=None):
@@ -85,6 +105,25 @@ class InvalidProviderKeyError(MissingProviderKeyError):
         # text is safe to show to the user.
         self.user_message = f"{detail} Please update this provider's key in settings."
         ValueError.__init__(self, self.user_message)
+
+
+class StoredCredentialLookup:
+    """Where the stored-credential (BYOK) resolution ended: the credential
+    (``found``) or the provider and workspace it looked under. Its repr
+    never shows the credential."""
+
+    __slots__ = ("found", "value", "provider", "workspace_id")
+
+    def __init__(self, found, value, provider, workspace_id):
+        self.found = found
+        self.value = value
+        self.provider = provider
+        self.workspace_id = workspace_id
+
+    def __repr__(self):
+        return (
+            f"StoredCredentialLookup(found={self.found!r}, provider={self.provider!r})"
+        )
 
 
 def provider_key_error_message(error):
@@ -155,6 +194,18 @@ def resolve_scoped_custom_model(
     return matches[0] if matches else None
 
 
+RETIRED_MODEL_IDS: frozenset[str] = frozenset(
+    {
+        "openrouter/openai/o3",
+        "openrouter/anthropic/claude-3-haiku",
+        "openrouter/google/gemini-pro-1.5",
+    }
+)
+_RETIRED_MODEL_IDS_LOWER: frozenset[str] = frozenset(
+    m.lower() for m in RETIRED_MODEL_IDS
+)
+
+
 class LiteLLMModelManager:
     def __init__(
         self,
@@ -168,7 +219,22 @@ class LiteLLMModelManager:
         self.model_name = model_name
         self.organization_id = organization_id
         self.workspace_id = workspace_id
-        self.models: list[Any] = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
+        bundled = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
+        self.models: list[Any] = [
+            m
+            for m in bundled
+            if str(m.get("model_name") or "").strip().lower()
+            not in _RETIRED_MODEL_IDS_LOWER
+        ]
+        # Rows hidden from new choices (retired ids, and bundled ids an
+        # authoritative provider listing no longer has). A saved prompt,
+        # experiment or eval that names one still resolves it.
+        self._hidden_models: list[Any] = [
+            m
+            for m in bundled
+            if str(m.get("model_name") or "").strip().lower()
+            in _RETIRED_MODEL_IDS_LOWER
+        ]
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None
@@ -182,6 +248,21 @@ class LiteLLMModelManager:
             self._merge_discovered_models(organization_id, workspace_id=workspace_id)
             self._add_custom_models(organization_id, workspace_id=workspace_id)
         self._remove_failed_models()
+
+    def find_hidden_model(self, model_name):
+        """The catalog row of an id hidden from new choices (retired, or
+        dropped by an authoritative provider listing), or None. Only saved
+        references are resolved through it; pickers list ``self.models``."""
+        if not isinstance(model_name, str) or not model_name.strip():
+            return None
+        wanted = model_name.strip().lower()
+        for model in self._hidden_models:
+            if (
+                isinstance(model, dict)
+                and str(model.get("model_name") or "").strip().lower() == wanted
+            ):
+                return model
+        return None
 
     def _excluded_provider_set(self) -> set[str]:
         if not self.exclude_providers:
@@ -227,11 +308,18 @@ class LiteLLMModelManager:
         merged: list[Any] = []
         seen: set[str] = set()
 
+        discovered_names = {
+            entry.get("model_name") for entry in discovered if isinstance(entry, dict)
+        }
         for model in self.models:
             if not isinstance(model, dict):
                 continue
             provider = str(model.get("providers") or "").strip().lower()
             if provider in authoritative_providers:
+                # Superseded by the provider's own listing: kept only so a
+                # saved reference still resolves.
+                if model.get("model_name") not in discovered_names:
+                    self._hidden_models.append(model)
                 continue
             name = model.get("model_name")
             if name:
@@ -308,6 +396,17 @@ class LiteLLMModelManager:
                 provider_name = model.get("providers")
                 if isinstance(provider_name, str) and provider_name:
                     return provider_name, model_name
+
+        # A saved reference to an id hidden from new choices still resolves.
+        hidden = self.find_hidden_model(model_name)
+        if hidden is not None:
+            provider_name = hidden.get("providers")
+            if (
+                isinstance(provider_name, str)
+                and provider_name
+                and provider_name.strip().lower() not in excluded
+            ):
+                return provider_name, hidden.get("model_name")
 
         if (
             model_name.startswith("openrouter/")
@@ -484,6 +583,12 @@ class LiteLLMModelManager:
         self.models = [
             model for model in self.models if model["model_name"] not in failed_models
         ]
+        # Hidden rows answer saved references only; a denied id stays denied.
+        self._hidden_models = [
+            model
+            for model in self._hidden_models
+            if model.get("model_name") not in failed_models
+        ]
 
         # Keep chat, audio, and image_generation mode models
         self.models = [
@@ -512,6 +617,7 @@ class LiteLLMModelManager:
 
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
         self.api_key_entry = None
+        self.uses_gateway_provider_key = False
         effective_ws = workspace_id if workspace_id is not None else self.workspace_id
         custom_models = resolve_scoped_custom_model(
             organization_id,
@@ -563,6 +669,36 @@ class LiteLLMModelManager:
         self.credential_provider = provider
         return credentials
 
+    def stored_credential_lookup(
+        self, organization_id, workspace_id=None, provider=None
+    ):
+        """``get_api_key``'s stored-credential resolution as an answer instead
+        of a raise: ``found`` is False exactly where ``get_api_key`` raises
+        ``MissingProviderKeyError`` for a missing key, with the provider it
+        looked for and the workspace it looked under. Saved credentials that
+        are unusable (``InvalidCustomModelKeyError``,
+        ``InvalidProviderKeyError``) still raise."""
+        try:
+            value = self.get_api_key(organization_id, workspace_id, provider)
+        except (InvalidCustomModelKeyError, InvalidProviderKeyError):
+            raise
+        except MissingProviderKeyError as error:
+            looked_under = workspace_id or self._resolve_default_workspace_id(
+                organization_id
+            )
+            return StoredCredentialLookup(False, None, error.provider, looked_under)
+        return StoredCredentialLookup(
+            True, value, self.credential_provider, workspace_id
+        )
+
+    def model_mode(self, model_name=None):
+        """The catalog mode ("chat", "tts", ...) of a model, or None."""
+        name = self.model_name if model_name is None else model_name
+        for model in self.models:
+            if isinstance(model, dict) and model.get("model_name") == name:
+                return model.get("mode")
+        return None
+
     def get_provider_api_key(self, organization_id, provider, workspace_id=None):
         """The key saved under Settings -> AI Providers for ``provider``.
 
@@ -585,8 +721,10 @@ class LiteLLMModelManager:
                 organization_id, provider, workspace_id=workspace_id
             )
             if gw_plain_key:
+                self.uses_gateway_provider_key = True
                 return gw_plain_key
             if gw_config_json:
+                self.uses_gateway_provider_key = True
                 return gw_config_json
             raise MissingProviderKeyError(provider)
         self.api_key_entry = api_key_entry
@@ -622,7 +760,8 @@ class LiteLLMModelManager:
 
         raise MissingProviderKeyError(provider)
 
-    def _resolve_default_workspace_id(self, organization_id):
+    @staticmethod
+    def _resolve_default_workspace_id(organization_id):
         try:
             org = Organization.objects.get(id=organization_id)
         except Organization.DoesNotExist:
@@ -633,6 +772,78 @@ class LiteLLMModelManager:
             return Workspace.objects.get(organization=org, is_default=True).id
         except Workspace.DoesNotExist:
             return None
+
+    @classmethod
+    def get_available_providers(cls, organization_id, workspace_id=None) -> set[str]:
+        """Return providers with a configured saved key for this scope.
+
+        Uses the same workspace-first, organization-second precedence and
+        active-workspace checks as ``_find_api_key_entry`` without fetching
+        or exposing key material.
+        """
+        if not organization_id:
+            return set()
+
+        has_key_expr = Case(
+            When(_CONFIGURED_API_KEY_Q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
+
+        if not workspace_id:
+            if no_workspace_access_bound():
+                return set()
+            workspace_id = cls._resolve_default_workspace_id(organization_id)
+
+        if workspace_id:
+            workspace = get_current_workspace()
+            if workspace is not None and (
+                str(workspace.pk) != str(workspace_id)
+                or str(workspace.organization_id) != str(organization_id)
+            ):
+                return set()
+
+            workspace_rows = (
+                ApiKey.objects.filter(
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    workspace__organization_id=organization_id,
+                    workspace__is_active=True,
+                    workspace__deleted=False,
+                )
+                .annotate(has_key=has_key_expr)
+                .values_list("provider", "has_key")
+            )
+            org_rows = (
+                ApiKey.no_workspace_objects.filter(
+                    organization_id=organization_id,
+                    workspace_id__isnull=True,
+                    organization__workspaces__pk=workspace_id,
+                    organization__workspaces__is_active=True,
+                    organization__workspaces__deleted=False,
+                )
+                .annotate(has_key=has_key_expr)
+                .values_list("provider", "has_key")
+            )
+            resolved: dict[str, bool] = {}
+            for provider, has_key in workspace_rows:
+                resolved.setdefault(provider, bool(has_key))
+            for provider, has_key in org_rows:
+                resolved.setdefault(provider, bool(has_key))
+            return {provider for provider, has_key in resolved.items() if has_key}
+
+        org_rows = (
+            ApiKey.objects.filter(
+                organization_id=organization_id,
+                workspace_id__isnull=True,
+            )
+            .annotate(has_key=has_key_expr)
+            .values_list("provider", "has_key")
+        )
+        resolved = {}
+        for provider, has_key in org_rows:
+            resolved.setdefault(provider, bool(has_key))
+        return {provider for provider, has_key in resolved.items() if has_key}
 
     def _find_api_key_entry(self, organization_id, workspace_id, provider):
         """Workspace-scoped key wins if present; falls back to the

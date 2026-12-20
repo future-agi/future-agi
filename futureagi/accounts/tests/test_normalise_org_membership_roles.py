@@ -22,8 +22,7 @@ def _make_membership(org, *, level, role, is_active=True, deleted=False):
     suffix = uuid.uuid4().hex[:8]
     user = User.objects.create(
         email=f"norm-{suffix}@example.com",
-        first_name="Norm",
-        last_name="Test",
+        name="Norm Test",
         organization=org,
         is_active=True,
     )
@@ -50,7 +49,9 @@ def test_expected_org_role_for_level_mapping():
     assert expected_org_role_for_level(Level.OWNER) == OrganizationRoles.OWNER
     assert expected_org_role_for_level(Level.ADMIN) == OrganizationRoles.ADMIN
     assert expected_org_role_for_level(Level.MEMBER) == OrganizationRoles.MEMBER
-    assert expected_org_role_for_level(Level.VIEWER) == OrganizationRoles.VIEWER
+    assert (
+        expected_org_role_for_level(Level.VIEWER) == OrganizationRoles.MEMBER_VIEW_ONLY
+    )
     assert expected_org_role_for_level(None) is None
     assert expected_org_role_for_level(99) is None
 
@@ -62,7 +63,7 @@ def test_dry_run_and_check_detect_mismatches_without_writing():
         org, level=Level.ADMIN, role=OrganizationRoles.MEMBER
     )
     m_admin_as_viewer = _make_membership(
-        org, level=Level.ADMIN, role=OrganizationRoles.VIEWER
+        org, level=Level.ADMIN, role=OrganizationRoles.MEMBER_VIEW_ONLY
     )
     m_member_as_admin = _make_membership(
         org, level=Level.MEMBER, role=OrganizationRoles.ADMIN
@@ -96,7 +97,7 @@ def test_dry_run_and_check_detect_mismatches_without_writing():
 
     # Verify all four mismatched rows are still untouched.
     for row, expected_before in [
-        (m_admin_as_viewer, OrganizationRoles.VIEWER),
+        (m_admin_as_viewer, OrganizationRoles.MEMBER_VIEW_ONLY),
         (m_member_as_admin, OrganizationRoles.ADMIN),
         (m_viewer_as_admin, OrganizationRoles.ADMIN),
     ]:
@@ -108,7 +109,9 @@ def test_dry_run_and_check_detect_mismatches_without_writing():
 def test_apply_normalises_mismatched_rows_and_is_idempotent():
     org = Organization.objects.create(name=f"norm-apply-{uuid.uuid4().hex[:8]}")
     m1 = _make_membership(org, level=Level.ADMIN, role=OrganizationRoles.MEMBER)
-    m2 = _make_membership(org, level=Level.ADMIN, role=OrganizationRoles.VIEWER)
+    m2 = _make_membership(
+        org, level=Level.ADMIN, role=OrganizationRoles.MEMBER_VIEW_ONLY
+    )
     m3 = _make_membership(org, level=Level.MEMBER, role=OrganizationRoles.ADMIN)
     m4 = _make_membership(
         org, level=Level.VIEWER, role=OrganizationRoles.ADMIN, is_active=False
@@ -129,7 +132,7 @@ def test_apply_normalises_mismatched_rows_and_is_idempotent():
         (m1, OrganizationRoles.ADMIN),
         (m2, OrganizationRoles.ADMIN),
         (m3, OrganizationRoles.MEMBER),
-        (m4, OrganizationRoles.VIEWER),
+        (m4, OrganizationRoles.MEMBER_VIEW_ONLY),
         (m5, OrganizationRoles.OWNER),
         (m_unknown, OrganizationRoles.MEMBER),
     ]:

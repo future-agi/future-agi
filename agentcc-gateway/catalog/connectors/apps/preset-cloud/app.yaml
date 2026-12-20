@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "preset-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Preset"
 description: "Managed Apache Superset workspaces, virtual datasets, and interactive charts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.preset.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.preset.io"

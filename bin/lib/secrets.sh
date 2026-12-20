@@ -36,6 +36,104 @@ fill_secret() { # var, generator
   fi
 }
 
+# Read VAR from .env via env.sh's Compose dotenv parser, refusing only when
+# VAR's own definition cannot be decoded safely without Compose (interpolation
+# outside single quotes, escapes inside double quotes, doubled backslashes in
+# single quotes, embedded CR/LF, or an unclosed quote). Unrelated lines follow
+# Compose's full dotenv grammar and are never rejected here.
+pepper_env_value() { # VAR; returns nonzero rather than guessing on unsafe syntax
+  local var="$1" _ENV_RAW="" _ENV_VALUE="" _ENV_QUOTE=""
+  [[ -f .env ]] || return 0
+  [[ -r .env ]] || return 1
+  _env_raw "$var" || return 0
+  _env_parse_value "$_ENV_RAW"
+  if [[ "$_ENV_QUOTE" != "'" && "$_ENV_VALUE" == *'$'* ]] ||
+     [[ "$_ENV_QUOTE" == '"' && "$_ENV_RAW" == *\\* ]] ||
+     [[ "$_ENV_QUOTE" == "'" && "$_ENV_VALUE" == *\\\\* ]] ||
+     [[ "$_ENV_VALUE" == *$'\r'* || "$_ENV_VALUE" == *$'\n'* ]] ||
+     [[ -z "$_ENV_QUOTE" && ( "${_ENV_VALUE:0:1}" == "'" || "${_ENV_VALUE:0:1}" == '"' ) ]]; then
+    return 1
+  fi
+  printf '%s' "$_ENV_VALUE"
+}
+
+pepper_dotenv_error() {
+  warn "Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged"
+}
+
+# Fresh install: generate a 64-hex FI_API_SECRET_PEPPER when unset, empty,
+# published-default, CHANGEME-*, or shorter than 32 characters (Django and
+# fi-collector both reject peppers under 32 chars), without retiring it.
+fill_fresh_api_secret_pepper() {
+  local published=local-dev-only-api-secret-pepper-replace-me
+  local current new_pepper
+  if [[ ${FI_API_SECRET_PEPPER+x} ]]; then
+    if [[ -n "$FI_API_SECRET_PEPPER" && "$FI_API_SECRET_PEPPER" != "$published" \
+      && "$FI_API_SECRET_PEPPER" != CHANGEME-* && ${#FI_API_SECRET_PEPPER} -ge 32 ]]; then return 0; fi
+    warn "Unset FI_API_SECRET_PEPPER in the shell (or set a value of at least 32 characters) before generating one; it overrides .env. Peppers unchanged"
+    return 1
+  fi
+  current=$(pepper_env_value FI_API_SECRET_PEPPER) || { pepper_dotenv_error; return 1; }
+  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* && ${#current} -ge 32 ]]; then return 0; fi
+  new_pepper=$(gen_secret) || return $?
+  if [[ ! "$new_pepper" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"
+    return 1
+  fi
+  env_can_set_var FI_API_SECRET_PEPPER || return 1
+  set_env_var FI_API_SECRET_PEPPER "$new_pepper"
+  ok "Generated FI_API_SECRET_PEPPER"
+}
+
+# Existing install / upgrade: any install may already have API keys sealed under
+# the pepper Compose used (the compose default when .env has none, else .env's
+# value). An unset, empty, published or CHANGEME-* pepper is replaced, with that
+# value kept in FI_API_SECRET_PEPPERS_RETIRED first; any other nonempty value
+# belongs to the operator and is preserved untouched.
+rotate_published_api_secret_pepper() {
+  local published=local-dev-only-api-secret-pepper-replace-me
+  local current previous new_pepper part retired=""
+  local -a entries=()
+  if [[ ${FI_API_SECRET_PEPPER+x} ]]; then
+    if [[ -n "$FI_API_SECRET_PEPPER" && "$FI_API_SECRET_PEPPER" != "$published" \
+      && "$FI_API_SECRET_PEPPER" != CHANGEME-* ]]; then return 0; fi
+    warn "Unset FI_API_SECRET_PEPPER in the shell before rotation; it overrides .env. Peppers unchanged"
+    return 1
+  fi
+  current=$(pepper_env_value FI_API_SECRET_PEPPER) || { pepper_dotenv_error; return 1; }
+  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* ]]; then return 0; fi
+  if [[ ${FI_API_SECRET_PEPPERS_RETIRED+x} ]]; then
+    warn "Unset FI_API_SECRET_PEPPERS_RETIRED in the shell before rotating FI_API_SECRET_PEPPER; it overrides .env. Peppers unchanged"
+    return 1
+  fi
+  previous=$(pepper_env_value FI_API_SECRET_PEPPERS_RETIRED) || { pepper_dotenv_error; return 1; }
+  IFS=, read -r -a entries < <(printf '%s\n' "${previous},${current:-$published}")
+  for part in "${entries[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    if [[ -n "$part" && ",$retired," != *,"$part",* ]]; then
+      if [[ "$part" == *"'"* || "$part" == *\\\\* || "$part" == *\\ ]]; then
+        pepper_dotenv_error; return 1
+      fi
+      retired+="${retired:+,}${part}"
+    fi
+  done
+  new_pepper=$(gen_secret) || return $?
+  if [[ ! "$new_pepper" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"
+    return 1
+  fi
+  # Retire first so an interrupted rotation is safe to finish. Single quotes
+  # keep hashes, dollar signs and comments literal when Compose reads the result.
+  env_can_set_var FI_API_SECRET_PEPPERS_RETIRED || return 1
+  env_can_set_var FI_API_SECRET_PEPPER || return 1
+  set_env_var FI_API_SECRET_PEPPERS_RETIRED "$retired"
+  set_env_var FI_API_SECRET_PEPPER "$new_pepper"
+  ok "Rotated FI_API_SECRET_PEPPER (the previous value moved to retired)"
+}
+
+# FI_API_SECRET_PEPPER is handled separately below (generated fresh on new
+# installs; rotated with the previous value retired on upgrades).
 INSTALL_SECRETS=(
   SECRET_KEY
   PG_PASSWORD
@@ -122,9 +220,15 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
       fi
     fi
   fi
+  if (( fresh == 1 )); then
+    fill_fresh_api_secret_pepper
+  else
+    rotate_published_api_secret_pepper
+  fi
   fill_secret INTEGRATION_ENCRYPTION_KEY gen_fernet_key
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret
   fill_secret CODE_EXECUTOR_API_TOKEN gen_secret
+  fill_secret FI_COLLECTOR_ADMIN_TOKEN gen_secret
   if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
   # SQL Workbench service principal credentials (idempotent: keep existing values).
   if [[ -z "$(env_value SQL_WORKBENCH_CH_USER "")" ]]; then

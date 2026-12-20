@@ -81,7 +81,11 @@ def expected_aggregate(kind):
     if kind in ("single", "multiple", "text"):
         return "count()"
     if kind == "thumbs_up_down":
-        value = "JSONExtract(a.value, 'value', 'Nullable(String)')"
+        from tracer.services.clickhouse.query_builders.filters import (
+            thumbs_vote_sql_expr,
+        )
+
+        value = thumbs_vote_sql_expr("a.value")
         return f"countIf({value} = 'up') * 100.0 / greatest(countIf({value} IS NOT NULL), 1)"
     return f"avg({NUMBER})"
 

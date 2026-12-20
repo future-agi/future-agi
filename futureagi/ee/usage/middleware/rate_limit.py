@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import structlog
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import DatabaseError
 from django.http import JsonResponse
 
 logger = structlog.get_logger(__name__)
@@ -40,14 +42,45 @@ def check_org_api_rate_limit(request, organization):
     http_req._org_api_rate_limit_checked = True
 
     try:
-        from ee.usage.services.rate_limiter import RateLimiter
+        from ee.usage.services import rate_limiter as rate_limiter_mod
 
-        result = RateLimiter.check(str(organization.id), "api")
+        rate_limiter_cls = getattr(rate_limiter_mod, "RateLimiter", None)
+        if rate_limiter_cls is None:
+            return None
+        result = rate_limiter_cls.check(str(organization.id), "api")
         if not result.allowed:
             return result
     except ImportError:
         pass
     return None
+
+
+def _resolve_user_membership_organization(user):
+    """Resolve an active organization via membership when user.organization is None."""
+    user_pk = getattr(user, "pk", None)
+    if user_pk is None:
+        return None
+    try:
+        from accounts.models.organization_membership import OrganizationMembership
+
+        membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user_id=user_pk, is_active=True
+            )
+            .select_related("organization")
+            .order_by("created_at", "pk")
+            .first()
+        )
+        return membership.organization if membership is not None else None
+    except (
+        DatabaseError,
+        ObjectDoesNotExist,
+        ValidationError,
+        AttributeError,
+        TypeError,
+        ValueError,
+    ):
+        return None
 
 
 class RateLimitMiddleware:
@@ -67,6 +100,8 @@ class RateLimitMiddleware:
         org = getattr(request, "organization", None)
         if not org:
             org = getattr(request.user, "organization", None)
+        if not org:
+            org = _resolve_user_membership_organization(request.user)
         if not org:
             return self.get_response(request)
 

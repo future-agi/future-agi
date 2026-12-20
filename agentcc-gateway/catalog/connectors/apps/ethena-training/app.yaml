@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ethena-training"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ethena"
 description: "Automate workplace compliance training, policy acknowledgements, and hotline cases in Ethena."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.goethena.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.goethena.com/"

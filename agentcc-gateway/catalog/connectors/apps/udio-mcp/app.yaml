@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "udio-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Udio MCP"
 description: "Compose multi-genre music tracks, remix stems, and extend audio clips on Udio MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.udio.com/guide"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.udio.com/guide"

@@ -1,9 +1,11 @@
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import structlog
 
+from simulate.constants.agent_reading import GatewayFailureKind
 from simulate.credential_validation import user_agent_env_names, user_env_choices
 from simulate.serializers.agent_reading import AgentScanSerializer
 from simulate.services.agent_setup import AGENT_MAX_BYTES
@@ -30,6 +32,27 @@ CONTRACT_MAX_BYTES = 5 * 1_048_576
 _READ_TIMEOUT_SECONDS = 30
 MODEL_ERROR = "agent_reading_model_error"
 _GATEWAY_RETRY_STATUSES = frozenset({401, 403, 429})
+_GATEWAY_REFUSED_STATUSES = frozenset({401, 403})
+_GATEWAY_KEY_DENIAL_CODES = frozenset(
+    {
+        "invalid_api_key",
+        "permission_denied",
+        "model_not_permitted",
+        "provider_not_permitted",
+        "key_scope_denied",
+        "org_mismatch",
+        "future_agi_credits_off",
+        "authentication_required",
+        "authentication_invalid",
+        "authentication_expired",
+        "reading_model_not_allowed",
+        "gateway_refused",
+    }
+)
+_UPSTREAM_REFUSAL_PREFIXES = ("provider_", "upstream_")
+PROVIDER_BUSY = GatewayFailureKind.PROVIDER_BUSY.value
+PROVIDER_REFUSED = GatewayFailureKind.PROVIDER_REFUSED.value
+GATEWAY_DENIED = GatewayFailureKind.GATEWAY_DENIED.value
 
 
 class ReadingResultInvalid(Exception):
@@ -114,13 +137,65 @@ def _failure(sandbox) -> dict[str, Any] | None:
     return failure
 
 
+def _is_upstream_provider_refusal(details: Mapping[str, Any] | None) -> bool:
+    if not isinstance(details, Mapping):
+        return False
+    dispatched = details.get("dispatched")
+    if dispatched is False or (
+        isinstance(dispatched, str) and dispatched.strip().lower() == "false"
+    ):
+        return False
+    for field_name in ("code", "reason"):
+        value = details.get(field_name)
+        if (
+            isinstance(value, str)
+            and value.strip().lower() in _GATEWAY_KEY_DENIAL_CODES
+        ):
+            return False
+    upstream_status = details.get("upstream_status")
+    if (
+        isinstance(upstream_status, int)
+        and not isinstance(upstream_status, bool)
+        and upstream_status > 0
+    ):
+        return True
+    if dispatched is True or (
+        isinstance(dispatched, str) and dispatched.strip().lower() == "true"
+    ):
+        return True
+    provider = details.get("provider")
+    if isinstance(provider, str) and provider.strip():
+        return True
+    for field_name in ("code", "reason"):
+        value = details.get(field_name)
+        if isinstance(value, str) and value.strip().lower().startswith(
+            _UPSTREAM_REFUSAL_PREFIXES
+        ):
+            return True
+    return False
+
+
+def gateway_failure_kind(
+    status: Any, *, details: Mapping[str, Any] | None = None
+) -> str | None:
+    if not isinstance(status, int) or isinstance(status, bool):
+        return None
+    if status in _GATEWAY_REFUSED_STATUSES:
+        if _is_upstream_provider_refusal(details):
+            return PROVIDER_REFUSED
+        return GATEWAY_DENIED
+    if status in _GATEWAY_RETRY_STATUSES or 500 <= status < 600:
+        return PROVIDER_BUSY
+    return None
+
+
 def _our_gateway_failed(failure: dict[str, Any]) -> bool:
     if failure.get("code") != MODEL_ERROR:
         return False
-    status = (failure.get("details") or {}).get("status")
-    if not isinstance(status, int) or isinstance(status, bool):
-        return False
-    return status in _GATEWAY_RETRY_STATUSES or 500 <= status < 600
+    raw_details = failure.get("details")
+    details = raw_details if isinstance(raw_details, Mapping) else None
+    status = details.get("status") if details is not None else None
+    return gateway_failure_kind(status, details=details) is not None
 
 
 def _download(sandbox, path: str, max_bytes: int) -> bytes:

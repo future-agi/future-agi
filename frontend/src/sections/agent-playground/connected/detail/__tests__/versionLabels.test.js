@@ -5,7 +5,61 @@ import {
   canRetry,
   failureText,
   missingCredentials,
+  noCodeChangesLabel,
 } from "../versionLabels";
+
+describe("failureText for a model error", () => {
+  const modelError = (extra) => ({
+    code: "agent_reading_model_error",
+    message: "",
+    retryable: true,
+    ...extra,
+  });
+
+  it("says the provider is busy for a busy failure", () => {
+    expect(failureText(modelError({ providerFailure: "provider_busy" }))).toBe(
+      "The model provider is busy right now. Try Retry read in a few minutes.",
+    );
+  });
+
+  it("says the request was refused and names the key for a refused failure", () => {
+    const text = failureText(
+      modelError({ providerFailure: "provider_refused" }),
+    );
+
+    expect(text).toContain("refused the request");
+    expect(text).toContain("check the model key");
+  });
+
+  it("explains that the gateway key is not allowed for a gateway denial", () => {
+    const text = failureText(
+      modelError({ providerFailure: "gateway_denied" }),
+    );
+
+    expect(text).toContain("gateway key is not allowed");
+    expect(text).not.toContain("provider refused");
+    expect(text).not.toContain("temporary limit");
+    expect(text).not.toMatch(/\b(40\d|50\d)\b/);
+  });
+
+  it("keeps the generic text and points to Retry read when it can be retried", () => {
+    expect(failureText(modelError({ providerFailure: null }))).toBe(
+      "The model reading the agent returned an error. Try Retry read.",
+    );
+  });
+
+  it("drops the Retry read sentence when the failure is not retryable", () => {
+    expect(
+      failureText(modelError({ providerFailure: null, retryable: false })),
+    ).toBe("The model reading the agent returned an error.");
+  });
+
+  it("never shows a raw status code", () => {
+    const text = failureText(modelError({ providerFailure: "provider_busy" }));
+
+    expect(text).not.toMatch(/\b(40\d|50\d)\b/);
+  });
+});
 
 describe("failureText", () => {
   it.each([
@@ -25,7 +79,11 @@ describe("failureText", () => {
       code,
       message: "RuntimeError: provider said 401 for key sk-live-123",
     });
-    expect(text).toBe(FAILURE_TEXT[code]);
+    expect(text).toBe(
+      code === "agent_reading_model_error"
+        ? `${FAILURE_TEXT[code]} Try Retry read.`
+        : FAILURE_TEXT[code],
+    );
     expect(text).not.toMatch(/sk-live|RuntimeError/);
   });
 
@@ -157,5 +215,18 @@ describe("missingCredentials", () => {
       missingCredentials({ code: "agent_reading_crashed", message: "x, y" }),
     ).toEqual([]);
     expect(missingCredentials(null)).toEqual([]);
+  });
+});
+
+describe("noCodeChangesLabel", () => {
+  it("names the version the code matches", () => {
+    expect(noCodeChangesLabel(1)).toBe("No code changes from v1");
+    expect(noCodeChangesLabel(12)).toBe("No code changes from v12");
+  });
+
+  it("is empty when the version has no mark", () => {
+    expect(noCodeChangesLabel(null)).toBeNull();
+    expect(noCodeChangesLabel(undefined)).toBeNull();
+    expect(noCodeChangesLabel("1")).toBeNull();
   });
 });

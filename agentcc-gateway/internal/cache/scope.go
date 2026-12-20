@@ -33,3 +33,17 @@ func OrgScope(orgID string) string {
 	sum := sha256.Sum256([]byte(orgID))
 	return "o" + hex.EncodeToString(sum[:16])
 }
+
+// entitySigPayloadKey is the payload/metadata/property name the vector-store
+// backends store the prompt's distinctive-token guard under and filter on.
+const entitySigPayloadKey = "cache_entity_sig"
+
+// EntityGuardToken returns a fixed-length, non-empty lowercase alphanumeric
+// token encoding DistinctiveTokenSignature(promptText). Because it is always
+// non-empty, legacy entries written without cache_entity_sig never match a
+// text-aware lookup and fail closed to a cache miss. Being alphanumeric keeps
+// equality filters exact even on vector stores that word-tokenize text fields.
+func EntityGuardToken(promptText string) string {
+	sum := sha256.Sum256([]byte(DistinctiveTokenSignature(promptText)))
+	return "e" + hex.EncodeToString(sum[:16])
+}

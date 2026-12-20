@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "instantdb"
-version: "1.0.0"
+version: "1.0.1"
 name: "InstantDB"
 description: "Manage InstantDB real-time sync apps, InstaQL schemas, permission rules, and admin transactions."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.instantdb.com/docs/backend"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.instantdb.com/docs/backend"

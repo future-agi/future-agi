@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rentcast"
-version: "1.0.0"
+version: "1.0.1"
 name: "RentCast"
 description: "Estimate residential rents, query active sale/rental listings, and market trends on RentCast."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.rentcast.io/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.rentcast.io/reference"

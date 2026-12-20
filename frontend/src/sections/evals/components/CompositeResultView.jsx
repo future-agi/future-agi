@@ -179,7 +179,7 @@ const CompositeResultView = ({ compositeResult }) => {
                       size="small"
                       label={child.judge_model}
                       variant="outlined"
-                      sx={{ height: 18, typography: "caption" }}
+                      sx={{ typography: "caption" }}
                     />
                   )}
                   {child.level && (

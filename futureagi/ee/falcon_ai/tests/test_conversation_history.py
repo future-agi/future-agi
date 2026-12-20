@@ -45,5 +45,5 @@ def test_history_returns_latest_30_messages_chronologically(
     ].func(consumer, str(conversation.pk))
 
     assert loaded_conversation == conversation
-    assert history == expected_messages[-30:]
+    assert history == [{**msg, "files": []} for msg in expected_messages[-30:]]
     assert conversation.messages.count() == message_count

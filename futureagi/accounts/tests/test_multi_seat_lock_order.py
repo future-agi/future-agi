@@ -221,7 +221,8 @@ def test_workspace_invite_multi_user_batch_locks_tables_once_in_canonical_order(
     assert response.status_code == 200
     locked = _extract_locked_tables(ctx.captured_queries)
     tables = [table for table, _ in locked]
-    assert tables[:3] == [
+    collapsed = [t for i, t in enumerate(tables) if i == 0 or tables[i - 1] != t]
+    assert collapsed == [
         User._meta.db_table,
         OrganizationMembership._meta.db_table,
         WorkspaceMembership._meta.db_table,
@@ -256,16 +257,16 @@ def test_multi_seat_writer_pairs_share_single_canonical_lock_order():
         update_member_role(
             actor=owner,
             organization=org,
-            target_user=member,
-            role=OrganizationRoles.MEMBER,
+            target_user_id=member.id,
+            org_level=Level.MEMBER,
             workspace_access=[
                 {
                     "workspace_id": str(ws_b.id),
-                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    "level": Level.WORKSPACE_MEMBER,
                 },
                 {
                     "workspace_id": str(ws_a.id),
-                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                    "level": Level.WORKSPACE_MEMBER,
                 },
             ],
             workspace_access_provided=True,

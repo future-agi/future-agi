@@ -287,6 +287,59 @@ def test_room_finished_webhook_uses_trusted_room_timing_for_call_ended(organizat
     )
 
 
+@pytest.mark.django_db(transaction=True)
+def test_room_finished_webhook_retry_preserves_first_completion(organization):
+    """Redelivered room_finished webhooks keep the first completion timestamps
+    and duration without sending a duplicate Temporal signal."""
+    call = _make_voice_call_execution(organization, workflow_id="wf-retry-guard")
+    created_at = datetime.now(tz=UTC) - timedelta(seconds=30)
+    event = SimpleNamespace(
+        room=SimpleNamespace(
+            name=f"call_{call.id}",
+            sid="RM_retry_1",
+            creation_time=int(created_at.timestamp()),
+        )
+    )
+
+    with patch(
+        "simulate.views.livekit_api._signal_temporal",
+        new_callable=AsyncMock,
+    ) as signal_mock:
+        asyncio.run(_handle_room_finished(event))
+        call.refresh_from_db()
+        first_completed_at = call.completed_at
+        first_ended_at = call.ended_at
+        first_duration = call.duration_seconds
+        first_started_at = call.started_at
+        assert first_completed_at is not None
+        assert first_ended_at is not None
+
+        later = first_completed_at + timedelta(minutes=5)
+        with patch("simulate.views.livekit_api.datetime") as mock_dt:
+            mock_dt.now.return_value = later
+            mock_dt.fromtimestamp.side_effect = datetime.fromtimestamp
+            asyncio.run(_handle_room_finished(event))
+
+        concurrent_updated = asyncio.run(
+            CallExecutionRepository.update_lifecycle(
+                call.id,
+                completed_at=later,
+                ended_at=later,
+                duration_seconds=999,
+                skip_if_room_finished=True,
+                room_finished_sid="RM_retry_1",
+            )
+        )
+
+    assert concurrent_updated is False
+    signal_mock.assert_awaited_once()
+    call.refresh_from_db()
+    assert call.completed_at == first_completed_at
+    assert call.ended_at == first_ended_at
+    assert call.duration_seconds == first_duration
+    assert call.started_at == first_started_at
+
+
 def test_calculate_call_costs_handles_malformed_usage_safely():
     """calculate_call_costs guards against non-dict sections, strings,
     and negative quantities so malformed stored usage never crashes or returns

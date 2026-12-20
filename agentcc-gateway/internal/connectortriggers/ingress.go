@@ -109,7 +109,7 @@ func ReadVerifiedEvent(w http.ResponseWriter, r *http.Request, v Vendor, key []b
 		// signature. Replay on what was signed, which every re-split shares.
 		digest = sha256.Sum256(signed)
 	}
-	return VerifiedEvent{ID: id, Digest: hex.EncodeToString(digest[:]), Envelope: envelope, DigestReplay: headerIdentity || signed != nil}, nil
+	return VerifiedEvent{ID: id, Digest: hex.EncodeToString(digest[:]), Envelope: envelope, DigestReplay: headerIdentity || signed != nil, StickyReplay: headerIdentity || signed != nil || v.Format == "raw"}, nil
 }
 
 func validTriggerHeader(header string) bool {

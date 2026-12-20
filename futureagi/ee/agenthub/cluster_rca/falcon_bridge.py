@@ -512,10 +512,14 @@ async def run_cluster_rca(
         """Release a step whose start frame is queued until the run ends.
 
         That frame is not checked as it is sent, so the worker reads the run's
-        access itself before the step is dispatched. A refusal, or a read that
-        fails, ends the run.
+        access itself before the step is dispatched. A refusal, a read that
+        fails, or a stream that has already ended stops the run.
         """
         if stop_event.is_set():
+            return False
+        if stream_ended.is_set() or loop.is_closed() or not loop.is_running():
+            access_ended.set()
+            stop_event.set()
             return False
         if access_refused is not None:
             close_old_connections()
@@ -678,7 +682,7 @@ async def run_cluster_rca(
                 # it to write — is a diagnosis and persists as it always has.
                 try:
                     close_old_connections()
-                    stored = persist_run_result(
+                    persist_run_result(
                         cluster_uuid,
                         result,
                         error_count,
@@ -688,23 +692,15 @@ async def run_cluster_rca(
                         post_linked_issue=_allows_linked_issue_comment(tool_context),
                     )
                     # Frames kept back for the workspace check go out only
-                    # after the persist: when its locked access read stored
-                    # the result and the read after the write still found the
-                    # access in place, or, when nothing was stored for another
-                    # reason (no synthesis, or the last-resort gate), when a
-                    # fresh read finds the access still in place (see
-                    # _access_has_ended). Access that ends at any point before
-                    # the frames go out keeps them off the socket and out of
-                    # the replay buffer.
-                    ended_after_write = (
-                        access_ended is not None and access_ended.is_set()
-                    )
-                    if pending_events and (
-                        (stored and not ended_after_write)
-                        or (
-                            not stored
-                            and not _access_has_ended(access_ended, access_refused)
-                        )
+                    # after the persist when the stream is still open and a
+                    # fresh access check finds the access still in place (see
+                    # _access_has_ended). Access that ends or is refused at
+                    # any point before the flush keeps them off the socket and
+                    # out of the replay buffer.
+                    if (
+                        pending_events
+                        and not stream_ended.is_set()
+                        and not _access_has_ended(access_ended, access_refused)
                     ):
                         for event in pending_events:
                             loop.call_soon_threadsafe(events_q.put_nowait, event)

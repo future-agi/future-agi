@@ -1,30 +1,51 @@
 import structlog
 from django.apps import AppConfig
 from django.db import DatabaseError
-from django.db.models.signals import post_migrate
+from django.db.models.signals import post_migrate, pre_migrate
 
 logger = structlog.get_logger(__name__)
 
 
 class UsageConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
-    # Python path to this package. App was relocated to ee/ for OSS-readiness.
     name = "ee.usage"
-    # Pin the Django app label to "usage" so the django_migrations table,
-    # usage_* table names, and FKs from other apps keep resolving after the move.
     label = "usage"
 
     def ready(self):
-        # Connect the post_migrate signal to create usage entries after migrations
-        # This ensures tables exist before we try to insert data
+        """
+        Register signal handlers when the app is ready.
+        """
         post_migrate.connect(self.create_usage_entries_after_migrate, sender=self)
 
-        from ee.usage.services.managed_routing import register_managed_routing
+        from ee.usage.migration_preconditions import dedupe_before_unique_defaults
+
+        # Duplicate live plan defaults would fail 0043's partial unique index.
+        pre_migrate.connect(
+            dedupe_before_unique_defaults,
+            sender=self,
+            dispatch_uid="usage_dedupe_before_unique_defaults",
+        )
+
+        from ee.usage.signals import connect_signals
+
+        connect_signals()
+
         from ee.usage.services.sandbox_job_limit import (
             register_sandbox_job_limit_resolver,
         )
 
         register_sandbox_job_limit_resolver()
+
+        from ee.usage.services.mcp_usage_ingest import (
+            register_mcp_usage_ingest_port_ee,
+        )
+
+        register_mcp_usage_ingest_port_ee()
+
+        from ee.usage.services import rating
+        from ee.usage.services.managed_routing import register_managed_routing
+
+        rating.check_unconfirmed_flag()
 
         reason = register_managed_routing()
         state = "on" if reason == "ready" else "off"
@@ -32,16 +53,13 @@ class UsageConfig(AppConfig):
         logger.info(msg)
 
     def create_usage_entries_after_migrate(self, sender, **kwargs):
-        """
-        Create usage entries after migrations are complete.
-        This ensures tables exist before we try to insert data.
-        """
+        """Create usage entries and grandfather existing SAML orgs after migrations."""
         from ee.usage.utils.usage_entries import create_usage_entries
 
         try:
             create_usage_entries()
             logger.info("Usage entries created successfully after migration")
-        except Exception as e:
+        except (DatabaseError, RuntimeError, ValueError) as e:
             logger.exception(
                 f"Failed to create usage entries after migration: {str(e)}"
             )
@@ -57,48 +75,3 @@ class UsageConfig(AppConfig):
                 "saml_grandfather_after_migrate_failed",
                 error=str(e),
             )
-
-    # def update_stripe_keys(self):
-    #     print("--------------------------------------------")
-    #     print("update_stripe_keys")
-    #     print("--------------------------------------------")
-    #     from tfc.settings import STRIPE_TEST_SECRET_KEY, STRIPE_LIVE_SECRET_KEY
-    #     from djstripe.models import APIKey
-    #     try:
-    #         if APIKey.objects.filter(name="test").exists():
-    #             APIKey.objects.filter(name="test").update(secret=STRIPE_TEST_SECRET_KEY, livemode=False)
-    #         else:
-    #             APIKey.objects.create(name="test", secret=STRIPE_TEST_SECRET_KEY, livemode=False)
-    #         print("test key updated")
-    #         if APIKey.objects.filter(name="live").exists():
-    #             APIKey.objects.filter(name="live").update(secret=STRIPE_LIVE_SECRET_KEY, livemode=True)
-    #         else:
-    #             APIKey.objects.create(name="live", secret=STRIPE_LIVE_SECRET_KEY, livemode=True)
-    #         print("live key updated")
-    #     except Exception as e:
-    #         print(e)
-
-    # def create_subscription_tier_and_limits(self):
-    #     print("--------------------------------------------")
-    #     print("create_subscription_tier_and_limits")
-    #     print("--------------------------------------------")
-    #     from ee.usage.utils.usage_entries import (
-    #         insert_subscription_tier_entries,
-    #         insert_api_call_type_entries,
-    #         insert_resource_type_entries,
-    #         insert_rate_limit_entries,
-    #         insert_resource_limit_entries,
-    #         insert_pricing_entries,
-    #         subscription_tier_entries,
-    #         api_call_type_entries,
-    #         resource_type_choices,
-    #         rate_limit_entries,
-    #         resource_limit_entries,
-    #         pricing_entries
-    #     )
-    #     insert_subscription_tier_entries(subscription_tier_entries)
-    #     insert_api_call_type_entries(api_call_type_entries)
-    #     insert_resource_type_entries(resource_type_choices)
-    #     insert_rate_limit_entries(rate_limit_entries)
-    #     insert_resource_limit_entries(resource_limit_entries)
-    #     insert_pricing_entries(pricing_entries)

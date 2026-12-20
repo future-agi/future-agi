@@ -20,7 +20,7 @@ const SIMULATE = '/dashboard/simulate';
 
 // The Simulate menu of an org created before the cutoff, in order
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const SIMULATE_MENU = ['Environments', 'Epochs', 'Scenarios', 'Run Simulation'];
+const SIMULATE_MENU = ['Environments', 'Epochs', 'RL training', 'Scenarios', 'Run Simulation'];
 
 // Menu destinations and titles from Scenarios.jsx and RunTests.jsx; list paths from utils/axios.js.
 const LEGACY_PAGES = [
@@ -125,7 +125,7 @@ test('SIM-E2E-002: an org from before the Simulate cutoff keeps Scenarios and Ru
                       + 'only the chat row for agent_type=text, and both when agent_type is absent',
                     'the finished voice executions have 14 and 15 connected calls, each with 14 completions and one failing call',
                     'the analysis read for the eligible execution reports no analysis yet'],
-    browserChecks: ['the Simulate menu is exactly Environment, Epochs, Scenarios, Run Simulation',
+    browserChecks: ['the Simulate menu is exactly Environment, Epochs, RL training, Scenarios, Run Simulation',
                     'each of those two items opens its page by URL and title, never /404',
                     'on both lists Voice shows only the voice name, Chat only the chat name, and All agent types both names',
                     'at 14 connected calls Debug failures is disabled, and its tooltip reads exactly '

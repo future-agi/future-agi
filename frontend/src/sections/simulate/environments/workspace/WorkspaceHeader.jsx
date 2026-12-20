@@ -35,6 +35,7 @@ import TrialsPicker from "./scenarios/TrialsPicker";
 import { compositionSummary } from "./composition/composition.helpers";
 import ForkMenu from "./ForkMenu";
 import RunSimulationMenu from "./runFromCode/RunSimulationMenu";
+import RlTrainingButton from "./rl/RlTrainingButton";
 import { WORKSPACE_COPY } from "./workspace.constants";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import useDeleteRefusal from "../hooks/useDeleteRefusal";
@@ -60,6 +61,9 @@ export default function WorkspaceHeader({
   selectionActive = false,
   scenarioCount: serverScenarioCount,
   trialsInPlan = false,
+  rlTraining = false,
+  rlBlockedReason = null,
+  onReviewChanges,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -193,6 +197,7 @@ export default function WorkspaceHeader({
           <EnvVersionPin
             env={env}
             onHistory={() => setTab("versions", { kind: "environment" })}
+            onReview={onReviewChanges}
           />
         </Stack>
         <Typography noWrap sx={{ typography: "s1", color: "text.subtitle" }}>
@@ -238,6 +243,9 @@ export default function WorkspaceHeader({
                 />
               )
             ))}
+          {rlTraining && (
+            <RlTrainingButton envId={env.id} disabledReason={rlBlockedReason} />
+          )}
           <RunSimulationMenu
             env={env}
             canRun={effectiveCanRun}
@@ -310,6 +318,7 @@ export default function WorkspaceHeader({
 }
 
 WorkspaceHeader.propTypes = {
+  onReviewChanges: PropTypes.func,
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
@@ -355,4 +364,7 @@ WorkspaceHeader.propTypes = {
   // Runs open the run plan, whose Trials per scenario sets this, so the header has no picker of its own.
   trialsInPlan: PropTypes.bool,
   scenarioCount: PropTypes.number,
+  // Shows wherever rl-access exists (backed, not a template, versioning on); rl-access says what can run.
+  rlTraining: PropTypes.bool,
+  rlBlockedReason: PropTypes.string,
 };

@@ -8,28 +8,57 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
+
 const FRAMEWORKS = [
-  { id: "omega", label: "Omega", runtime: "Node 22", badge: "OM", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "langgraph-py", label: "LangGraph (Python)", runtime: "Python 3.12", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "langgraph-js", label: "LangGraph (JS/TS)", runtime: "Node 22", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "crewai", label: "CrewAI", runtime: "Python 3.12", badge: "CR", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "openai-agents", label: "OpenAI Agents SDK", runtime: "Python / TS", badge: "OA", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "claude-agent-sdk", label: "Anthropic Agent SDK", runtime: "Python / TS", badge: "AN", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "mastra", label: "Mastra", runtime: "Node 22", badge: "MS", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "pydantic-ai", label: "PydanticAI", runtime: "Python 3.12", badge: "PA", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "google-adk", label: "Google ADK", runtime: "Python 3.12", badge: "AD", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "autogen-agentchat", label: "AutoGen", runtime: "Python 3.12", badge: "AG", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "strands-agents", label: "Strands Agents", runtime: "Python 3.12", badge: "ST", protocols: ["/studio/v1", "/mcp", "/a2a"] },
-  { id: "mcp-server", label: "MCP Server", runtime: "Node / Python", badge: "MC", protocols: ["/mcp", "/health"] },
-  { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"] },
+  { id: "omega", label: "Omega", runtime: "Node 22", badge: "OM", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "langgraph-py", label: "LangGraph (Python)", runtime: "Python 3.12", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "langgraph-js", label: "LangGraph (JS/TS)", runtime: "Node 22", badge: "LG", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "crewai", label: "CrewAI", runtime: "Python 3.12", badge: "CR", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "openai-agents", label: "OpenAI Agents SDK", runtime: "Python / TS", badge: "OA", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "claude-agent-sdk", label: "Anthropic Agent SDK", runtime: "Python / TS", badge: "AN", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "mastra", label: "Mastra", runtime: "Node 22", badge: "MS", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
+  { id: "pydantic-ai", label: "PydanticAI", runtime: "Python 3.12", badge: "PA", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "google-adk", label: "Google ADK", runtime: "Python 3.12", badge: "AD", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "autogen-agentchat", label: "AutoGen", runtime: "Python 3.12", badge: "AG", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "strands-agents", label: "Strands Agents", runtime: "Python 3.12", badge: "ST", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: false },
+  { id: "mcp-server", label: "MCP Server", runtime: "Node / Python", badge: "MC", protocols: ["/mcp", "/health"], verified: true },
+  { id: "custom-http", label: "Custom HTTP / Docker", runtime: "OCI Container", badge: "DK", protocols: ["/studio/v1", "/mcp", "/a2a"], verified: true },
 ];
 
-export const TIER_ROWS = [
-  { tier: "Developer", runMax: "1 hr", conc: "10", replicas: "0→1", pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" },
-  { tier: "Team", runMax: "8 hr", conc: "100", replicas: "0→10", pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" },
-  { tier: "Business", runMax: "24 hr", conc: "500", replicas: "1→50", pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" },
-  { tier: "Enterprise", runMax: "Unlimited", conc: "5,000+", replicas: "2→250+", pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" },
-];
+const TIER_INFRA_ROWS = Object.freeze({
+  developer: Object.freeze({ pg: "1 GiB", redis: "256 MiB", ha: "Single AZ" }),
+  team: Object.freeze({ pg: "25 GiB", redis: "2 GiB", ha: "Single AZ" }),
+  business: Object.freeze({ pg: "250 GiB", redis: "8 GiB", ha: "HA Postgres" }),
+  enterprise: Object.freeze({ pg: "Custom", redis: "Custom", ha: "Multi-AZ + VPC" }),
+});
+
+const TIER_ORDER = ["developer", "team", "business", "enterprise"];
+
+function formatTierRunMax(hours) {
+  return hours === "unlimited" ? "Unlimited" : `${hours} hr`;
+}
+
+function formatTierConcurrency(count, tierKey) {
+  const formatted = Number(count).toLocaleString("en-US");
+  return tierKey === "enterprise" ? `${formatted}+` : formatted;
+}
+
+export const TIER_ROWS = Object.freeze(
+  TIER_ORDER.map((key) => {
+    const limits = DEPLOYMENT_TIER_LIMITS[key];
+    const infra = TIER_INFRA_ROWS[key];
+    return Object.freeze({
+      tier: limits.label,
+      runMax: formatTierRunMax(limits.maxRunDurationHours),
+      conc: formatTierConcurrency(limits.maxConcurrentRuns, key),
+      replicas: `${limits.minReplicas}→${limits.maxReplicas}`,
+      pg: infra.pg,
+      redis: infra.redis,
+      ha: infra.ha,
+    });
+  }),
+);
 
 const PLATFORM_CAPABILITIES = [
   { id: "managedMemory", label: "Managed Memory (OMEGA_MEMORY_URL)", note: "Plan / post-deploy" },
@@ -91,7 +120,7 @@ export function detectFromInput(text) {
 /**
  * Universal "Deploy ANY AI Agent" Preflight Panel:
  * - Zero-config repo/manifest auto-detection with evidence banner
- * - Equal-weight monochrome 13-framework grid
+ * - Equal-weight monochrome framework grid
  * - Full-stack stateful production add-ons (Managed Memory, Postgres/PgBouncer, Redis, Object Storage,
  *   traceAI OTLP, Eval-Gated Canary, AI Gateway 0% BYOK cap, Virtual MCP, Warm Sandbox Pool)
  * - Concrete Production Tier Limits comparison table
@@ -163,7 +192,7 @@ export default function AnyAgentFrameworkPanel({
               Deploy any AI agent
             </Typography>
             <Typography typography="s2" color="text.secondary">
-              Zero-config auto-detection for 13 frameworks with durable threads, Managed Memory, Postgres/Redis, traceAI, and Eval-Gated Canaries.
+              Zero-config auto-detection for the frameworks below with durable threads, Managed Memory, Postgres/Redis, traceAI, and Eval-Gated Canaries.
             </Typography>
           </Box>
           {cliReleased && (
@@ -241,10 +270,10 @@ export default function AnyAgentFrameworkPanel({
         )}
       </Box>
 
-      {/* Equal-weight monochrome 13-framework grid */}
+      {/* Equal-weight monochrome framework grid */}
       <Box sx={{ p: 2, borderBottom: "1px solid", borderColor: "divider" }}>
         <Typography typography="s2" fontWeight={600} sx={{ mb: 1.25 }}>
-          Supported runtimes & frameworks (13)
+          Supported runtimes & frameworks ({FRAMEWORKS.length})
         </Typography>
         <Box
           sx={{
@@ -316,9 +345,27 @@ export default function AnyAgentFrameworkPanel({
                     {fw.runtime}
                   </Typography>
                 </Box>
-                <Typography typography="s2" fontWeight={isSelected ? 600 : 500} noWrap>
-                  {fw.label}
-                </Typography>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 0.5,
+                  }}
+                >
+                  <Typography typography="s2" fontWeight={isSelected ? 600 : 500} noWrap>
+                    {fw.label}
+                  </Typography>
+                  {!fw.verified && (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label="Preview"
+                      data-testid={`framework-preview-badge-${fw.id}`}
+                      sx={{ flexShrink: 0 }}
+                    />
+                  )}
+                </Box>
                 <Typography
                   typography="s3"
                   color="text.secondary"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "clickfunnels"
-version: "1.0.0"
+version: "1.0.1"
 name: "ClickFunnels"
 description: "Marketing funnel builder creating lead-capture sequences, order bumps, and conversion pages."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developers.myclickfunnels.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.myclickfunnels.com/"

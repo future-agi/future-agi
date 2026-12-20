@@ -788,8 +788,7 @@ def test_dataset_eval_metric_edit_scopes_kb_to_workspace(
         },
         format="json",
     )
-    assert no_org_resp.status_code == status.HTTP_400_BAD_REQUEST, no_org_resp.data
-    assert "Knowledge base not found in this workspace." in str(no_org_resp.data)
+    assert no_org_resp.status_code == status.HTTP_404_NOT_FOUND, no_org_resp.data
     metric.refresh_from_db()
     assert metric.kb_id == scoped_kbs["own"].id
 

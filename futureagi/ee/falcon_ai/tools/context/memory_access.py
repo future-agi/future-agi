@@ -4,6 +4,7 @@ import logging
 import uuid
 
 from django.db import transaction
+from rest_framework.exceptions import ValidationError
 
 from ai_tools.base import ToolContext, ToolResult
 
@@ -14,6 +15,17 @@ logger = logging.getLogger(__name__)
 def save_memory_value(memory_cls, *, organization, workspace, key, value, source, user):
     """Create or update a FalconMemory row without reusing a deleted row's ID."""
     fields = {"value": value, "created_by": user, "source": source}
+    # The key is unique per workspace. A legacy row owned by another
+    # organization is a client error, and nothing of it is revealed.
+    owner_id = (
+        memory_cls.all_objects.filter(workspace=workspace, key=key)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if owner_id is not None and owner_id != organization.pk:
+        raise ValidationError(
+            {"key": ["This memory key cannot be saved in this workspace."]}
+        )
     memory, created = memory_cls.all_objects.select_for_update().get_or_create(
         organization=organization, workspace=workspace, key=key, defaults=fields
     )
