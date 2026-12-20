@@ -2024,7 +2024,14 @@ class ClickHouseFilterBuilder:
 
     def _uuid_in_clause(self, values: Any, prefix: str) -> str | None:
         """Return a ClickHouse UUID IN-list with individually bound params."""
-        clean_values = [str(v) for v in values if v]
+        clean_values: list[str] = []
+        for raw in values:
+            if not raw:
+                continue
+            try:
+                clean_values.append(str(uuid.UUID(str(raw).strip())))
+            except (AttributeError, TypeError, ValueError):
+                continue
         if not clean_values:
             return None
         placeholders = []
