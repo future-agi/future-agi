@@ -15,6 +15,12 @@ describe("defaultEnvironmentName", () => {
     expect(defaultEnvironmentName("Support Environment")).toBe(
       "Support Environment",
     );
+    expect(defaultEnvironmentName("billing-environment")).toBe(
+      "billing-environment",
+    );
+    expect(defaultEnvironmentName("billing_environment")).toBe(
+      "billing_environment",
+    );
     expect(defaultEnvironmentName("Environment")).toBe("Environment");
   });
 

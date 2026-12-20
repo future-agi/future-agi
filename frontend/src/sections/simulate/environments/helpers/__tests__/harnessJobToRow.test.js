@@ -179,6 +179,23 @@ describe("harnessEnvToRow", () => {
     );
     expect(freshBuilding.status).toBe(ENV_STATUS.BUILDING);
     expect(freshBuilding.staleBuild).toBe(false);
+
+    const requeuedBuild = harnessEnvToRow(
+      env({ status: "building", stage: "queued", last_updated: staleIso }),
+    );
+    expect(requeuedBuild.status).toBe(ENV_STATUS.BUILDING);
+    expect(requeuedBuild.staleBuild).toBe(false);
+
+    const refreshedByUpdatedAt = harnessEnvToRow(
+      env({
+        status: "building",
+        stage: "building",
+        last_updated: staleIso,
+        updated_at: freshIso,
+      }),
+    );
+    expect(refreshedByUpdatedAt.status).toBe(ENV_STATUS.BUILDING);
+    expect(refreshedByUpdatedAt.staleBuild).toBe(false);
   });
 
   it("maps chat to the text agent type and falls back to created_at", () => {

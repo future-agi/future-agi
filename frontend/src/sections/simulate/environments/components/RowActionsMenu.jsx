@@ -108,19 +108,10 @@ export default function RowActionsMenu({
         sx={{ typography: "s2" }}
       >
         <ListItemIcon sx={ICON_SX}>
-          <Iconify
-            icon={
-              isStaleBuild
-                ? "solar:restart-linear"
-                : "solar:arrow-right-linear"
-            }
-            width={16}
-          />
+          <Iconify icon="solar:arrow-right-linear" width={16} />
         </ListItemIcon>
         <ListItemText
-          primary={
-            isStaleBuild ? ROW_ACTION_LABEL.retryBuild : ROW_ACTION_LABEL.open
-          }
+          primary={ROW_ACTION_LABEL.open}
           primaryTypographyProps={{ sx: { typography: "s2" } }}
         />
       </MenuItem>

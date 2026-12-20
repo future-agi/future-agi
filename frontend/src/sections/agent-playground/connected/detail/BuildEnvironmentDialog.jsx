@@ -373,17 +373,18 @@ PreflightCard.propTypes = {
   confirmReady: PropTypes.bool,
 };
 
+// Append "environment" unless the base name already ends with that word.
+export function defaultEnvironmentName(agentName) {
+  const base = String(agentName ?? "").trim();
+  if (!base) return "Environment";
+  return /(?:^|[\s_-])environment$/i.test(base) ? base : `${base} environment`;
+}
+
 /**
  * Build an environment from this agent: name it, describe what it should test,
  * pick a checked version and starting scenario count, attach files or a
  * Knowledge Base, review preflight, and build.
  */
-export function defaultEnvironmentName(agentName) {
-  const base = String(agentName ?? "").trim();
-  if (!base) return "Environment";
-  return /(?:^|\s)environment$/i.test(base) ? base : `${base} environment`;
-}
-
 export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();

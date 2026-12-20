@@ -48,7 +48,7 @@ describe("RowActionsMenu", () => {
     expect(item).not.toHaveAttribute("aria-disabled", "true");
   });
 
-  it("offers Retry build and disables Run for a stale failed build", async () => {
+  it("keeps Open and disables Run with stale-build guidance for a stale failed build", async () => {
     const onOpen = vi.fn();
     const row = {
       id: "env-stale",
@@ -58,10 +58,11 @@ describe("RowActionsMenu", () => {
     };
     openFor(row, { onOpen });
 
-    const retryItem = screen.getByRole("menuitem", {
-      name: ROW_ACTION_LABEL.retryBuild,
+    const openItem = screen.getByRole("menuitem", {
+      name: ROW_ACTION_LABEL.open,
     });
-    fireEvent.click(retryItem);
+    expect(screen.queryByText("Retry build")).toBeNull();
+    fireEvent.click(openItem);
     expect(onOpen).toHaveBeenCalledWith(row);
 
     const runItem = screen.getByRole("menuitem", {

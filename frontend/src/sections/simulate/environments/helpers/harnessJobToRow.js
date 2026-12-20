@@ -203,8 +203,19 @@ const IN_PROGRESS_BUILD_STATUSES = new Set([
   ENV_STATUS.ADDING_SOURCES,
 ]);
 
-export function isStaleInProgress(status, updatedAt, nowMs = Date.now()) {
+const NON_STALE_BUILD_STAGES = new Set([
+  HARNESS_STAGE.QUEUED,
+  HARNESS_STAGE.WAITING_FOR_CAPACITY,
+]);
+
+export function isStaleInProgress(
+  status,
+  updatedAt,
+  nowMs = Date.now(),
+  stage = null,
+) {
   if (!IN_PROGRESS_BUILD_STATUSES.has(status) || !updatedAt) return false;
+  if (stage && NON_STALE_BUILD_STAGES.has(stage)) return false;
   const updatedMs = Date.parse(updatedAt);
   if (!Number.isFinite(updatedMs)) return false;
   return nowMs - updatedMs > STALE_IN_PROGRESS_MS;
@@ -215,16 +226,12 @@ export function isStaleInProgress(status, updatedAt, nowMs = Date.now()) {
 // tools, scenarios, sub-goals, run count or build progress, so those are left
 // as placeholders until the real environments endpoint lands.
 export function harnessJobToRow(item) {
-  const rawStatus = jobStatusFor(item?.status, item?.job);
-  const updatedAt = item?.status?.updated_at ?? null;
-  const staleBuild = isStaleInProgress(rawStatus, updatedAt);
   return {
     id: item?.job?.job_id,
     name: environmentName(item?.job),
-    status: staleBuild ? ENV_STATUS.FAILED : rawStatus,
-    staleBuild,
+    status: jobStatusFor(item?.status, item?.job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    updatedAt,
+    updatedAt: item?.status?.updated_at ?? null,
     description: null,
     tools: null,
     scenarios: null,
@@ -272,7 +279,13 @@ export function harnessEnvToRow(item) {
       ? item?.status
       : envStatusFor(item?.stage, item?.status);
   const updatedAt = item?.last_updated ?? item?.created_at ?? null;
-  const staleBuild = isStaleInProgress(rawStatus, updatedAt);
+  const stalenessTimestamp = item?.updated_at ?? updatedAt;
+  const staleBuild = isStaleInProgress(
+    rawStatus,
+    stalenessTimestamp,
+    Date.now(),
+    item?.stage,
+  );
   const status = staleBuild ? ENV_STATUS.FAILED : rawStatus;
   return {
     id: item?.id,
