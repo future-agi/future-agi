@@ -109,6 +109,7 @@ from tracer.services.why import (
     events,
     explanations,
     gate,
+    groups,
     pairs,
     prompt_restore,
     series,
@@ -1488,6 +1489,39 @@ class WhyScopeSerializer(serializers.Serializer):
         return value
 
 
+class WhyGroupSplitSerializer(serializers.Serializer):
+    # The attribute the two groups differ by: "attr:<key>", or for a system
+    # metric "service_name"; the key is kept exactly as sent.
+    key = serializers.CharField(trim_whitespace=False)
+    # The group asked about ("Spanish"), and the group it is held against
+    # ("English"), compared as text.
+    a = serializers.CharField(max_length=MAX_SCOPE_VALUE, trim_whitespace=False)
+    b = serializers.CharField(max_length=MAX_SCOPE_VALUE, trim_whitespace=False)
+
+    def to_internal_value(self, data):
+        # The values are compared as text, so they must arrive as text.
+        errors = _unknown_fields(self, data)
+        if isinstance(data, dict):
+            for name in ("a", "b"):
+                if not isinstance(data.get(name, ""), str):
+                    errors[name] = ["Use text."]
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().to_internal_value(data)
+
+    def validate_key(self, value):
+        try:
+            scope_attribute(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+        return value
+
+    def validate(self, data):
+        if data["a"].lower() == data["b"].lower():
+            raise serializers.ValidationError("Choose two different groups.")
+        return data
+
+
 class WhyExplanationMetricSerializer(WhyMetricSerializer):
     """Topic measures belong only to saved explanations. Other metric
     endpoints cannot accidentally interpret them as whole-project reads."""
@@ -1534,10 +1568,13 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
     bucket = serializers.ChoiceField(choices=list(BUCKETS), default="hour")
     # "before_marker" reads the days either side of the release ``marker_id``
     # names instead: each side as long as the window above, at most 21 days.
+    # "groups" reads one group of sessions against another over the window,
+    # the two groups ``split`` names.
     compare = serializers.ChoiceField(
         choices=list(explanations.COMPARE_MODES), default=explanations.AUTO
     )
     marker_id = serializers.UUIDField(required=False)
+    split = WhyGroupSplitSerializer(required=False)
     # Explain the change inside these filters only; system metrics only.
     scope = WhyScopeSerializer(required=False)
     topic_filters = SessionFilterListField(required=False, allow_empty=False)
@@ -1599,7 +1636,43 @@ class WhyExplanationRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"marker_id": "Only used to compare before a release."}
             )
+        if data["compare"] == explanations.GROUPS:
+            _check_groups(data, filters)
+        elif "split" in data:
+            raise serializers.ValidationError(
+                {"split": "Only used to compare two groups."}
+            )
         return _check_window(data, MAX_SERIES_WINDOW)
+
+
+def _check_groups(data, filters) -> None:
+    """A group comparison names its two groups, and compares a system metric
+    by a span attribute or a live topic's measure by a session attribute. A
+    scope filter cannot also be the split's key, and the split's filter
+    counts toward the scope's limit."""
+    split = data.get("split")
+    if split is None:
+        raise serializers.ValidationError(
+            {"split": "Choose the two groups to compare."}
+        )
+    metric = data["metric"]
+    topic = metric["type"] == topic_series.TYPE
+    if not topic and metric["type"] != series.SYSTEM_METRIC:
+        raise serializers.ValidationError(
+            {"compare": "Compare groups on a system metric or a topic."}
+        )
+    if topic and (metric.get("run_id") or scope_attribute(split["key"]) is None):
+        raise serializers.ValidationError(
+            {"split": "Compare a live topic's groups by a session attribute."}
+        )
+    if any(item["key"] == split["key"] for item in filters):
+        raise serializers.ValidationError(
+            {"split": "The scope already holds this key at one value."}
+        )
+    if len(filters) >= MAX_SCOPE_FILTERS:
+        raise serializers.ValidationError(
+            {"scope": f"Use at most {MAX_SCOPE_FILTERS - 1} filters with groups."}
+        )
 
 
 class WhyExplanationsQuerySerializer(serializers.Serializer):
@@ -1858,6 +1931,8 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             start, end = compare["before"]["start"], compare["after"]["end"]
             if end - start > MAX_SERIES_WINDOW:
                 return self._gm.bad_request("The window is too long.")
+        elif data["compare"] == explanations.GROUPS:
+            compare = groups.compare_part()
         filters = (data.get("scope") or {}).get("filters")
         asked = explanations.request_for(
             metric,
@@ -1868,6 +1943,7 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             compare,
             filters,
             data.get("split_at"),
+            data.get("split"),
         )
         if topic_filters:
             from tracer.services.topics.scope import bound_filters
@@ -1885,7 +1961,7 @@ class WhyExplanationsView(InsightsLicenseRequired, APIView):
             status__in=OPEN,
             created_at__gte=datetime.now(UTC) - explanations.ACTIVE_RUN_WINDOW,
         )
-        if compare is None:
+        if compare is None or compare.get("mode") != explanations.BEFORE_MARKER:
             running = recent.filter(request=asked).first()
         else:
             # The after side's end moves with the hour, so a run around the

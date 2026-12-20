@@ -104,6 +104,7 @@ import {
   causeRows,
   changeIsWorse,
   changeOf,
+  compareGroups,
   deltaChip,
   deltaTip,
   asksAboutChange,
@@ -1816,7 +1817,9 @@ export default function WhyPage() {
         // A split picked on one explanation does not carry to the next. No
         // sibling shares its key, so the last explanation's section goes.
         key={`where-${explanationId}`}
-        model={whereModel(result)}
+        // A group comparison's split is one group against the other, not a
+        // drop over time; its waterfall shows it instead.
+        model={compareGroups(explanation) ? null : whereModel(result)}
         explanation={explanation}
         // Only the explanation's own project, never the link's: a live split
         // is read where the saved one was.

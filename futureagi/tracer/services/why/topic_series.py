@@ -313,12 +313,16 @@ def _facts(project, metric, start, end):
         )
         if unit_ids is None or len(unit_ids) > MAX_FILTERED:
             raise ValueError("Cannot resolve the full filtered topic for this window.")
+    facts = store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
+    # One group of a group comparison (``groups.side_metric``): the sessions
+    # whose attribute holds the group's value.
+    group = metric.get("group")
+    if group:
+        facts = facts.filter(attrs__contains={group["key"]: group["value"]})
     if is_all_topics(metric):
         # Every session, as the project's own number on Topics reads it,
         # whatever topic it went to.
-        return store.facts(
-            project, unit=metric["unit"], window=window, unit_ids=unit_ids
-        ).order_by()
+        return facts.order_by()
     assigned = store.assignments(
         project,
         metric["lens"],
@@ -326,11 +330,7 @@ def _facts(project, metric, start, end):
         topic_ids=[metric["topic_id"]],
         include_other=False,
     )
-    return (
-        store.facts(project, unit=metric["unit"], window=window, unit_ids=unit_ids)
-        .filter(pk__in=assigned.order_by().values("fact_id"))
-        .order_by()
-    )
+    return facts.filter(pk__in=assigned.order_by().values("fact_id")).order_by()
 
 
 def _saved(project, metric, start, end):

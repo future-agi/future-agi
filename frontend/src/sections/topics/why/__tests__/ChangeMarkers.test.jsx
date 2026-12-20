@@ -122,6 +122,40 @@ describe("changeMarkers", () => {
     expect(markers.map((m) => m.events[0].state)).toEqual(["", "Cause", ""]);
   });
 
+  it("puts a group comparison's changes where they landed, with no onset", () => {
+    // Two groups over the same days: the onset is only the window's first
+    // point, so no change is near it or moved onto it, and none is main.
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        cause_event_id: null,
+        waterfall: [],
+        change: {
+          ...base.change,
+          onset: { t: "2026-11-18T00:00:00+00:00", delta: -31, p: 0.0001 },
+          groups: {
+            key: "attr:language",
+            p: 0.0001,
+            a: { value: "Spanish", level: 61, n: 494 },
+            b: { value: "English", level: 92, n: 1200 },
+          },
+        },
+      },
+    }).result;
+    const markers = changeMarkers(result, RANGE);
+    expect(markers.map((m) => m.label)).toEqual([
+      "Prompt v2.4",
+      "claude-haiku-5-5",
+    ]);
+    const landed = (id) =>
+      Date.parse(base.events.find((event) => event.id === id).at);
+    expect(markers.map((m) => m.t)).toEqual([
+      landed(PROMPT_EVENT),
+      landed(MODEL_EVENT),
+    ]);
+    expect(markers.some((m) => m.main)).toBe(false);
+  });
+
   it("keeps a ruled-out change only near the onset", () => {
     expect(
       changeMarkers(explanation().result, RANGE).map((m) => m.label),

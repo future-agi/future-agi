@@ -3582,3 +3582,94 @@ describe("Revert eval", () => {
     expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
   });
 });
+
+describe("A group comparison", () => {
+  // Spanish sessions against English ones over the same days, as the
+  // engine saves one (groups.read): the onset is only the window's first
+  // point, and the model mix carries most of the gap.
+  const grouped = () => {
+    const base = explanation();
+    const first = base.result.series.points[0].t;
+    const english = base.result.series.points.map((point) => ({
+      ...point,
+      value: 92,
+    }));
+    return explanation({
+      request: {
+        ...base.request,
+        compare: { mode: "groups" },
+        split: { key: "attr:language", a: "Spanish", b: "English" },
+      },
+      result: {
+        cause_event_id: null,
+        verdict: {
+          kind: "cause",
+          headline: "Not the prompt. Spanish on Model m-new · 28 of 31 points",
+          sentence: "Not the prompt. Most Spanish sessions ran Model m-new.",
+        },
+        series: {
+          ...base.result.series,
+          reference: { label: "English", level: 92, points: english },
+        },
+        change: {
+          ...base.result.change,
+          onset: { t: first, direction: "down", delta: -31, p: 0.0001 },
+          segments: [
+            { start: first, end: first, mean: 92, n: 1200, group: "b" },
+            { start: first, end: first, mean: 61, n: 494, group: "a" },
+          ],
+          groups: {
+            key: "attr:language",
+            p: 0.0001,
+            buckets: null,
+            a: { value: "Spanish", level: 61, n: 494 },
+            b: { value: "English", level: 92, n: 1200 },
+          },
+        },
+        waterfall: [
+          { kind: "anchor", label: "English", value: 92, group: "b" },
+          {
+            kind: "step",
+            label: "Model m-new",
+            d: -28,
+            event_id: null,
+            source: "model",
+          },
+          { kind: "rest", label: "Not explained", d: -3, leads: null },
+          { kind: "anchor", label: "Spanish", value: 61, group: "a" },
+        ],
+      },
+    });
+  };
+
+  it("reads as one group against the other, never before and after", () => {
+    state.query = loaded(grouped());
+    renderPage();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Why is Task completion lower on Spanish than on English?",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Compare Spanish vs English" }),
+    ).toBeInTheDocument();
+    // The waterfall's ends are the groups, with the shared days under each.
+    const waterfall = screen.getByTestId("why-waterfall");
+    expect(within(waterfall).getByText("English")).toBeInTheDocument();
+    expect(within(waterfall).getByText("Spanish")).toBeInTheDocument();
+    expect(within(waterfall).queryByText("Before")).toBeNull();
+    expect(within(waterfall).queryByText("After")).toBeNull();
+    // The other group is the chart's reference line, from its own points,
+    // and the main line is the group asked about.
+    const drawsEnglish = (props) =>
+      (props.series ?? []).some((line) => line.name === "English");
+    const fork = [...state.apex].reverse().find(drawsEnglish);
+    const reference = fork.series.find((line) => line.name === "English");
+    expect(reference.data.every((point) => point.y === 92)).toBe(true);
+    expect(fork.series[0].name).toBe("Spanish");
+    // The window's first point is no change: no dashed onset line on it.
+    const { xaxis } = fork.options.annotations;
+    expect(xaxis.filter((line) => !line.x2)).toEqual([]);
+  });
+});

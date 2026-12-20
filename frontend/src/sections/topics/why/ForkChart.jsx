@@ -23,6 +23,7 @@ import {
   leadEventId,
   mixModel,
   rangeText,
+  resultGroups,
   rolloutFor,
   rolloutText,
   timeOf,
@@ -429,12 +430,17 @@ export function forkChartModel(
   // Ranges are drawn first, under the lines (ApexCharts' range combos also
   // expect them first).
   const ranges = [];
+  // A group comparison's line is the group asked about ("Spanish"), read
+  // over the same days as the other: its onset is only where the window's
+  // points start, so the chart has none, and nothing reads Before or After.
+  const sameDays = resultGroups(result);
+  const overallName = groupName(sameDays?.a) || "Overall";
   const lines = [
-    { name: "Overall", type: "line", role: "overall", data: path },
+    { name: overallName, type: "line", role: "overall", data: path },
   ];
   const forkLines = [];
   const change = changeOf(result);
-  const found = change ? timeOf(result.change.onset.t) : null;
+  const found = change && !sameDays ? timeOf(result.change.onset.t) : null;
   // A daily chart shows the change from the midnight its after days start
   // at, as the run split the days and Compare names them.
   const onset = daily && found !== null ? dailyOnset(result) : found;
@@ -636,6 +642,8 @@ export function forkChartModel(
     cohorts,
     onset,
     counterfactual,
+    overallName,
+    reference: referenceOf(result, path, offset),
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
     ramp: forkLines.length && bucket === "hour" ? rampOf(event?.ramp) : [],
@@ -667,6 +675,9 @@ export function chartLabel(model) {
       : "The number over time",
     ...(model?.counterfactual
       ? ["with what it would be had last week's kinds of requests come in"]
+      : []),
+    ...(model?.reference
+      ? [`against ${model.reference.name}, the other group`]
       : []),
     ...(model?.breaks ?? []).map((step) => `${step.label} break`),
     ...(isNumber(model?.markedAt) ? [MARKED_NOTE] : []),
@@ -730,8 +741,11 @@ function shareAt(ramp, t) {
  * `{ t, when, side, rows }`. A daily point is drawn at its day's middle, so
  * the point nearest `t` is the day that holds it, and `when` is the day's
  * own start. `side` is "Before" or "After" the onset (null
- * with no onset), and each row is `{ key, label, text }`: the overall value
- * at that point; after the change, where the chart draws the groups' own
+ * with no onset, as on a group comparison), and each row is `{ key, label,
+ * text }`: the overall value at that point, named by the group asked about
+ * on a group comparison ("Spanish"); the other group's own value in that
+ * bucket (`model.reference`), where it has one; after the change, where the
+ * chart draws the groups' own
  * days (`model.cohorts`), each group's value on the UTC day that holds the
  * point, keyed by its role and named by its fixed series word, with "(day)"
  * added when the chart's points are not days; the normal range where it
@@ -747,9 +761,22 @@ export function readoutAt(model, t, unit) {
   if (!points.length || !isNumber(t)) return null;
   const point = points[nearestIndex(points, t)];
   const rows = [
-    { key: "overall", label: "Overall", text: formatValue(point.y, unit) },
+    {
+      key: "overall",
+      label: model.overallName || "Overall",
+      text: formatValue(point.y, unit),
+    },
   ];
   const offset = model.offset ?? 0;
+  // A group comparison's other group, its own value in the same bucket.
+  const other = model.reference?.byTime?.get(point.x - offset);
+  if (isNumber(other)) {
+    rows.push({
+      key: "reference",
+      label: model.reference.name,
+      text: formatValue(other, unit),
+    });
+  }
   const cohorts = Array.isArray(model.cohorts) ? model.cohorts : [];
   if (cohorts.length && isNumber(model.onset)) {
     // A daily point is its own day; any other point reads the UTC day that
@@ -820,7 +847,7 @@ function roleColor(theme, role, worse) {
         : theme.palette.text.primary;
   if (role === "with" || role === "withRange" || role === "movement")
     return hot;
-  if (role === "without" || role === "withoutRange") {
+  if (role === "without" || role === "withoutRange" || role === "reference") {
     return theme.palette.text.secondary;
   }
   if (role === "recovery") return theme.palette.status.success.solid;
@@ -929,6 +956,88 @@ export function withCounterfactual(series, model) {
   ];
 }
 
+// A group's name as the result keeps it ("Spanish"), or "" with none.
+function groupName(group) {
+  const value = group?.value;
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+/**
+ * A group comparison's other group as a reference line, named by the group
+ * ("English"), as the design draws the group the line is held against:
+ * `{ value, name, from, to, data, byTime }`. `data` is its own points on
+ * the chart's time grid (`path`, a daily one holding each day's start and
+ * end), null where it has none, and `byTime` its value by bucket start;
+ * a snapshot that kept only its level draws it flat at that level. `from`
+ * and `to` are the grid's ends. Null for any other explanation.
+ */
+function referenceOf(result, path, offset) {
+  const saved = result?.series?.reference;
+  const name = typeof saved?.label === "string" ? saved.label.trim() : "";
+  if (!name || !isNumber(saved?.level) || !path.length) return null;
+  const byTime = new Map();
+  (Array.isArray(saved.points) ? saved.points : []).forEach((point) => {
+    const t = timeOf(point?.t);
+    if (t !== null && isNumber(point?.value)) byTime.set(t, point.value);
+  });
+  // A daily grid holds each day's start, then its end.
+  const bucketAt = (point, i) =>
+    offset && i % 2 === 1 ? point.x - DAY_MS : point.x;
+  const data = byTime.size
+    ? path.map((point, i) => ({
+        x: point.x,
+        y: byTime.get(bucketAt(point, i)) ?? null,
+      }))
+    : path.map((point) => ({ x: point.x, y: saved.level }));
+  return {
+    value: saved.level,
+    name,
+    from: path[0].x,
+    to: path[path.length - 1].x,
+    data,
+    byTime,
+  };
+}
+
+/**
+ * The reference line's level label, "English 90%", its tooltip saying it
+ * is the other group over the same days.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function referenceLevel(reference, unit) {
+  const value = formatValue(reference.value, unit);
+  return {
+    role: "reference",
+    name: reference.name,
+    value: reference.value,
+    ci: null,
+    from: reference.from,
+    to: reference.to,
+    tip: `${reference.name} ${value} · the other group, same days`,
+  };
+}
+
+/**
+ * `series` with a group comparison's reference line (model.reference) as
+ * one more line, the other group's own points on the same time grid as the
+ * others; `series` unchanged without one.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function withReference(series, model) {
+  const reference = model?.reference;
+  if (!reference) return series;
+  return [
+    ...series,
+    {
+      name: reference.name,
+      role: "reference",
+      type: "line",
+      data: reference.data,
+    },
+  ];
+}
+
 // A re-score's two rulers: the same sessions scored by the version before
 // and the version after the eval's change.
 // eslint-disable-next-line react-refresh/only-export-components
@@ -983,9 +1092,12 @@ const isRuler = (role) => role === RULER_ROLES.OLD || role === RULER_ROLES.NEW;
 // Lines drawn thinner than the change's own, and lines always dashed: the
 // old version's ruler, never the re-scored one.
 const thinLine = (role) =>
-  role === "overall" || role === "counterfactual" || isRuler(role);
+  role === "overall" ||
+  role === "counterfactual" ||
+  role === "reference" ||
+  isRuler(role);
 const dashedLine = (role) =>
-  role === "counterfactual" || role === RULER_ROLES.OLD;
+  role === "counterfactual" || role === "reference" || role === RULER_ROLES.OLD;
 
 // The lines that draw what the chart reported, before and after the change.
 const REPORTED_ROLES = ["overall", "movement"];
@@ -1676,10 +1788,13 @@ export default function ForkChart({
   const unit = unitOf(result);
   const series = heldRateSeries(
     withRulers(
-      withCounterfactual(
-        observedSeries(
+      withReference(
+        withCounterfactual(
+          observedSeries(
+            model,
+            recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
+          ),
           model,
-          recovered?.kind === "recovery" ? timeOf(recovered.at) : null,
         ),
         model,
       ),
@@ -1716,11 +1831,15 @@ export default function ForkChart({
   };
   const down = plot && rows ? rows : null;
   const placed = plot && scale ? scale : null;
-  // The levels: the groups', and a users verdict's what-if ("Same requests
-  // 73%").
-  const levels = model.counterfactual
-    ? [...model.forkLines, counterfactualLevel(model.counterfactual, unit)]
-    : model.forkLines;
+  // The levels: the groups', a users verdict's what-if ("Same requests
+  // 73%"), and a group comparison's other group ("English 90%").
+  const levels = [
+    ...model.forkLines,
+    ...(model.counterfactual
+      ? [counterfactualLevel(model.counterfactual, unit)]
+      : []),
+    ...(model.reference ? [referenceLevel(model.reference, unit)] : []),
+  ];
   // Only levels that run to the plot's right end are labelled there; levels
   // that end earlier stay in the legend.
   const reaching =

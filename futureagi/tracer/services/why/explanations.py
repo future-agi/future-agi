@@ -52,6 +52,7 @@ from tracer.services.why import (
     change_points,
     events,
     explain,
+    groups,
     lanes,
     series,
     topic_series,
@@ -137,7 +138,9 @@ LOST_ERROR = "The explanation stopped before it finished. Ask again."
 # side of a recorded release.
 AUTO = "auto"
 BEFORE_MARKER = "before_marker"
-COMPARE_MODES = (AUTO, BEFORE_MARKER)
+# Or one group of sessions against another over the same days (``groups``).
+GROUPS = groups.GROUPS
+COMPARE_MODES = (AUTO, BEFORE_MARKER, GROUPS)
 # Each side of a release is as long as the window asked for, up to this.
 MARKER_SIDE = timedelta(days=21)
 # What the change is read against: the same weekday over the weeks the normal
@@ -272,13 +275,16 @@ def request_for(
     compare: dict | None = None,
     filters: list[dict] | None = None,
     split_at: datetime | None = None,
+    split: dict | None = None,
 ) -> dict:
     """What an explanation is asked about. The scope is the whole project
     (``{}``), or with ``filters`` (``[{key, op, value}]``, keys checked by
     the caller) the spans that match them all, kept in key order so the
     same filters ask the same question. ``compare``, from ``before_marker``,
-    is kept only when the window is read around a release. ``split_at`` is
-    a time the change is read across instead of searched for: when an Ask
+    is kept only when the window is read around a release, or from
+    ``groups.compare_part`` when two groups are compared; ``split``
+    (``{key, a, b}``, checked by the caller) names those groups. ``split_at``
+    is a time the change is read across instead of searched for: when an Ask
     page saw its share step, or the start of the last days compared with
     the days before them."""
     scope: dict[str, Any] = {}
@@ -306,6 +312,8 @@ def request_for(
         asked["compare"] = compare
     if split_at is not None:
         asked["split_at"] = split_at
+    if split is not None:
+        asked["split"] = {key: split[key] for key in ("key", "a", "b")}
     kept: dict = plain(asked)
     return kept
 
@@ -597,6 +605,54 @@ def _across_release(
     return kept, change
 
 
+def _group_series(explanation, metric, start, end, bucket, now):
+    """``(series, change)`` of a group comparison: each group's closed points
+    over the window, and the gap between them as ``groups.read`` reads it.
+    The series is group ``a``'s, the group asked about; group ``b``'s points
+    and level are its ``reference``, the line it is held against."""
+    asked = explanation.request
+    last = now - explain.STEP[bucket]
+    sides: dict[str, dict] = {}
+    for side in groups.SIDES:
+        if metric["type"] == topic_series.TYPE:
+            narrowed = groups.side_metric(
+                _topic_metric(explanation, metric), asked, side
+            )
+            found = topic_series.build(
+                explanation.project, narrowed, start, end, bucket
+            )
+        else:
+            found = series.build(
+                explanation.project,
+                metric,
+                start,
+                end,
+                bucket,
+                now=now,
+                filters=groups.side_filters(asked, side),
+            )
+        closed = [point for point in found["points"] if lanes.utc(point["t"]) <= last]
+        sides[side] = {**found, "points": closed}
+    group_a, group_b = sides["a"], sides["b"]
+    split = groups.split_of(asked)
+    totals = metric["type"] == series.SYSTEM_METRIC
+    totals = totals and metric.get("id") in series.ZERO_WHEN_EMPTY
+    unit = str(group_a.get("unit") or "")
+    change = groups.read(
+        group_a["points"], group_b["points"], split, unit=unit, totals=totals
+    )
+    kept = {
+        **group_a,
+        "as_of": _bucket_start(now, bucket),
+        "reference": {
+            "label": split.get("b"),
+            "points": group_b["points"],
+            "level": change["groups"]["b"]["level"],
+        },
+    }
+    return kept, change
+
+
 def read_series(explanation_id: str, now: datetime | None = None) -> None:
     """The metric's closed points over the window, and where it changed. The
     bucket still filling at ``now`` is left out, as the truth check leaves it
@@ -613,6 +669,10 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     release = explanation.request.get("compare") or {}
     if release.get("mode") == BEFORE_MARKER:
         kept, change = _across_release(explanation, metric, release, bucket, now)
+        _keep(explanation, SERIES, series=kept, change=change)
+        return
+    if groups.is_groups(explanation.request):
+        kept, change = _group_series(explanation, metric, start, end, bucket, now)
         _keep(explanation, SERIES, series=kept, change=change)
         return
     found = _series(explanation, metric, start, end, bucket, now)
@@ -1019,6 +1079,17 @@ def compare_candidates(explanation_id: str) -> None:
     comparisons: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     reason: str | None = None
+    if groups.is_groups(explanation.request):
+        # No change is timed between two groups on the same days, so none is
+        # compared; the gap is split by what the groups ran instead.
+        _keep(
+            explanation,
+            COMPARE,
+            comparisons=comparisons,
+            compare_skipped=skipped,
+            compare_reason=GROUPS,
+        )
+        return
     if metric["type"] == topic_series.TYPE:
         as_of = _at(explanation.result["series"]["as_of"])
         topic = _topic_metric(explanation, metric)
@@ -1079,6 +1150,13 @@ def split_change(explanation_id: str) -> None:
     onset = _onset(change)
     split: dict | None = None
     reason: str | None = None
+    if groups.is_groups(explanation.request):
+        _keep(
+            explanation,
+            DECOMPOSE,
+            decompose=_group_split(explanation, metric, onset, start, end),
+        )
+        return
     if metric["type"] == topic_series.TYPE:
         _keep(
             explanation,
@@ -1124,6 +1202,25 @@ def split_change(explanation_id: str) -> None:
         DECOMPOSE,
         decompose={"segment_key": key, "split": split, "reason": reason},
     )
+
+
+def _group_split(explanation, metric, onset, start, end) -> dict:
+    """The gap between two groups split by what their sessions ran
+    (``groups.attribute``): a topic's measure only, over the days its series
+    read. A system metric's spans keep no session's lanes to split by, and a
+    gap the same-days test did not separate has nothing to split."""
+    empty: dict[str, Any] = {"segment_key": None, "split": None, "lanes": []}
+    if onset is None:
+        return {**empty, "reason": NO_CHANGE}
+    if metric["type"] != topic_series.TYPE or metric.get("run_id"):
+        return {**empty, "reason": SCOPE_NOT_SUPPORTED}
+    as_of = _at(explanation.result["series"]["as_of"])
+    window = (start, min(end, as_of))
+    topic = _topic_metric(explanation, metric)
+    part: dict = groups.attribute(
+        explanation.project, topic, explanation.request, window
+    )
+    return part
 
 
 def split_windows(change: dict, onset: dict, start, end, bucket: str):
@@ -1292,6 +1389,24 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     return found
 
 
+def _group_verdict(explanation: WhyExplanation, result: dict) -> dict:
+    """``groups.decide`` over what ``result`` kept: the gap, its split by
+    what the groups ran, and the lanes with their changes."""
+    metric = explanation.request.get("metric") or {}
+    kept = result.get("series") or {}
+    topic = metric.get("type") == topic_series.TYPE
+    found: dict = groups.decide(
+        _change_back(result.get("change") or {}),
+        result.get("decompose"),
+        result.get("lanes") or [],
+        _read_events(explanation, result.get("events") or []),
+        metric=metric_phrase(metric, explanation.request.get("label") or ""),
+        unit=str(kept.get("unit") or ""),
+        units="sessions" if topic else "spans",
+    )
+    return found
+
+
 def decide(explanation_id: str) -> None:
     """The family, verdict, confidence, lane states, waterfall and checks."""
     explanation = _begin(explanation_id, EXPLAIN)
@@ -1301,6 +1416,9 @@ def decide(explanation_id: str) -> None:
     points = kept.get("points") or []
     scoped = bool(scope_filters(explanation.request))
     scoped = scoped or explanation.request["metric"].get("type") == topic_series.TYPE
+    if groups.is_groups(explanation.request):
+        _keep(explanation, EXPLAIN, **_group_verdict(explanation, result))
+        return
     found = _explained(explanation, result)
     if (found.get("verdict") or {}).get("kind") == explain.MIX:
         _link_topic_steps(explanation, found.get("waterfall") or [])
@@ -1713,10 +1831,15 @@ def save(explanation_id: str, now: datetime | None = None) -> None:
     _, _, bucket = _window(explanation)
     kept = (explanation.result.get("series") or {}).get("points") or []
     points = [{**point, "t": _at(point["t"])} for point in kept]
-    truth, recovered_at = judge(
-        explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
-    )
-    journey = change_journey.build(explanation, points, recovered_at)
+    if not groups.is_groups(explanation.request):
+        truth, recovered_at = judge(
+            explanation.result, bucket, points, now, min_rows=_back_rows(explanation)
+        )
+        journey = change_journey.build(explanation, points, recovered_at)
+    else:
+        # A gap between two groups on the same days is not a change over
+        # time: there is nothing to recover from, and no journey.
+        truth, recovered_at, journey = UNKNOWN, None, None
     snapshot = explanation.result
     if journey:
         snapshot = {**snapshot, "change_journey": plain(journey)}
@@ -1832,6 +1955,9 @@ def recheck(explanation: WhyExplanation, now: datetime | None = None) -> str:
     metric = explanation.request.get("metric") or {}
     if metric.get("type") == topic_series.TYPE and metric.get("run_id"):
         # A saved report is a fixed sample. A fresh read would not add evidence.
+        return str(explanation.truth_status)
+    if groups.is_groups(explanation.request):
+        # A gap between two groups has no onset to recover from.
         return str(explanation.truth_status)
     _, _, bucket = _window(explanation)
     onset = _onset(_change_back(explanation.result.get("change") or {}))
@@ -2132,6 +2258,10 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
         .first()
     )
     if found is None or found.project.deleted:
+        return False
+    if groups.is_groups(found.request):
+        # A group comparison times no change, so a lane read again cannot
+        # change what it says.
         return False
     result = dict(found.result or {})
     metric = found.request.get("metric") or {}

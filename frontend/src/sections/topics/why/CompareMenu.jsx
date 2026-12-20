@@ -31,7 +31,9 @@ import {
   LANE_ICON,
   PREVIOUS_VIEW,
   RECENT_MARKER_DAYS,
+  canCompareGroups,
   changeDayWindows,
+  compareGroups,
   comparedMarkerId,
   comparesPreviousDays,
   customDayRange,
@@ -41,6 +43,9 @@ import {
   explanationRequest,
   formatWhen,
   forwardedState,
+  groupKey,
+  groupSides,
+  groupsRequest,
   previousDaysInPlace,
   previousDaysRequest,
   previousDaysWindows,
@@ -71,6 +76,14 @@ const PREVIOUS_LABEL = "Previous 7 days";
 // The menu item's value for "Previous 7 days".
 const PREVIOUS = "previous";
 const CUSTOM_LABEL = "Custom";
+// Two groups of sessions over the same days ("Spanish vs English").
+const GROUPS_LABEL = "Two groups";
+const NO_GROUPS = { attribute: "", a: "", b: "" };
+// What the groups picker opens with: the groups compared now, else nothing.
+const typedFrom = (groups) =>
+  groups
+    ? { attribute: groups.key.replace(/^attr:/, ""), a: groups.a, b: groups.b }
+    : NO_GROUPS;
 
 /**
  * A toolbar control's words: its name in the quiet colour, then its value,
@@ -127,6 +140,8 @@ function windowDays(explanation) {
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function compareValue(explanation, view = null) {
+  const groups = compareGroups(explanation);
+  if (groups) return `${groups.a} vs ${groups.b}`;
   if (shownPreviousDays(explanation, view)) return PREVIOUS_LABEL;
   const release = releaseCompare(explanation);
   if (release) {
@@ -187,6 +202,10 @@ function readNormalRange(explanation) {
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function compareTip(explanation, view = null) {
+  // Two groups over the same days, as the design's tooltip writes them:
+  // "English sessions, Nov 25 – Dec 1 vs Spanish sessions, Nov 25 – Dec 1".
+  const sides = groupSides(explanation);
+  if (sides) return `${sides.before} vs ${sides.after}`;
   const shown = shownPreviousDays(explanation, view);
   if (shown) {
     const found = changeDayWindows(explanation);
@@ -234,6 +253,8 @@ function ReleaseList({
   previousDays,
   custom = "",
   onCustom = null,
+  grouped = "",
+  onGroups = null,
   onClose,
   onPick,
   onAdd,
@@ -260,7 +281,7 @@ function ReleaseList({
       {/* The change found in the series: what every explanation compares
           unless it was asked around a release or over the last 7 days. */}
       <MenuItem
-        selected={!current && !previous}
+        selected={!current && !previous && !grouped}
         data-testid="why-compare-auto"
         onClick={() => onPick(null)}
       >
@@ -289,6 +310,19 @@ function ReleaseList({
           {itemText(
             custom ? `${CUSTOM_LABEL}: ${custom}` : CUSTOM_LABEL,
             "Pick the day to compare before and after",
+          )}
+        </MenuItem>
+      )}
+      {/* Two groups of sessions over the same days: Spanish vs English. */}
+      {onGroups && (
+        <MenuItem
+          selected={Boolean(grouped)}
+          data-testid="why-compare-groups"
+          onClick={onGroups}
+        >
+          {itemText(
+            grouped ? `${GROUPS_LABEL}: ${grouped}` : GROUPS_LABEL,
+            "Compare one group with another over the same days",
           )}
         </MenuItem>
       )}
@@ -342,6 +376,10 @@ ReleaseList.propTypes = {
   custom: PropTypes.string,
   /** Opens the day picker, or null where no day can be picked. */
   onCustom: PropTypes.func,
+  /** The two groups compared now ("Spanish vs English"), or "". */
+  grouped: PropTypes.string,
+  /** Opens the groups picker, or null where groups cannot be compared. */
+  onGroups: PropTypes.func,
   onClose: PropTypes.func.isRequired,
   onPick: PropTypes.func.isRequired,
   onAdd: PropTypes.func.isRequired,
@@ -358,6 +396,10 @@ function choiceToast(choice, explanation) {
   if (choice?.day) {
     const at = Date.parse(`${choice.day}T00:00:00Z`);
     return `Comparing the days before ${dayRange(at, at)} with the days from it.`;
+  }
+  if (choice?.groups) {
+    const { a, b } = choice.groups;
+    return `Comparing ${a.trim()} with ${b.trim()} over the same days.`;
   }
   if (!choice) return "Comparing from when it started, found in the series.";
   return "";
@@ -409,8 +451,11 @@ export default function CompareMenu({
   const canRun = useCanStartRuns();
   const [anchorEl, setAnchorEl] = useState(null);
   const close = () => setAnchorEl(null);
+  // Two groups compared now, or null; a group comparison is never read
+  // over the last 7 days in place, as it times no change.
+  const groups = compareGroups(explanation);
   // "Previous 7 days" read on this explanation in place, from the address.
-  const inPlace = previousDaysInPlace(explanation);
+  const inPlace = !groups && previousDaysInPlace(explanation);
   const view = params.get(COMPARE_VIEW_PARAM);
   const lastWeek = Boolean(shownPreviousDays(explanation, view));
   const setView = (next) => {
@@ -435,8 +480,24 @@ export default function CompareMenu({
   // The day picker for Custom, open or not, and the day in it.
   const [picking, setPicking] = useState(false);
   const [day, setDay] = useState("");
+  // The groups picker, open or not, and what is typed in it.
+  const [grouping, setGrouping] = useState(false);
+  const [typed, setTyped] = useState(NO_GROUPS);
+  const typedGroups = {
+    key: groupKey(typed.attribute),
+    a: typed.a,
+    b: typed.b,
+  };
+  const typedOk = Boolean(groupsRequest({}, typedGroups));
+  const type = (field) => (event) =>
+    setTyped((now) => ({ ...now, [field]: event.target.value }));
+  const openGroups = () => {
+    close();
+    setTyped(typedFrom(groups));
+    setGrouping(true);
+  };
   // `choice` is a release, PREVIOUS for "Previous 7 days", `{ day }` for a
-  // custom day, or null for "When it started".
+  // custom day, `{ groups }` for two groups, or null for "When it started".
   const pick = async (choice) => {
     close();
     // A change found in the series reads the last 7 days in place, and
@@ -462,7 +523,13 @@ export default function CompareMenu({
     // What it compares already starts nothing: "When it started" unless it
     // was asked around a release, over the last 7 days or across a custom
     // day, and "Previous 7 days" once it was.
-    if (!choice && !releaseCompare(explanation) && !previous && !custom) {
+    if (
+      !choice &&
+      !releaseCompare(explanation) &&
+      !previous &&
+      !custom &&
+      !groups
+    ) {
       return;
     }
     if (choice === PREVIOUS && previous) return;
@@ -471,6 +538,7 @@ export default function CompareMenu({
     let body;
     if (choice === PREVIOUS) body = previousDaysRequest(build(null));
     else if (choice?.day) body = customDayRequest(build(null), choice.day);
+    else if (choice?.groups) body = groupsRequest(build(null), choice.groups);
     else body = build(choice?.id ?? null);
     if (!body) return;
     setBusy(true);
@@ -538,7 +606,7 @@ export default function CompareMenu({
           current={comparedMarkerId(explanation)}
           previous={previous || lastWeek}
           found={
-            !comparedMarkerId(explanation) && !previous
+            !comparedMarkerId(explanation) && !previous && !groups
               ? changeDayWindows(explanation)
               : null
           }
@@ -553,6 +621,8 @@ export default function CompareMenu({
                 }
               : null
           }
+          grouped={groups ? `${groups.a} vs ${groups.b}` : ""}
+          onGroups={canCompareGroups(explanation) ? openGroups : null}
           onClose={close}
           onPick={pick}
           onAdd={() => {
@@ -607,6 +677,66 @@ export default function CompareMenu({
           </DialogActions>
         </ClosableDialog>
       )}
+      <ClosableDialog
+        open={grouping}
+        onClose={() => setGrouping(false)}
+        aria-labelledby="why-compare-groups-title"
+        fullWidth
+        maxWidth="xs"
+      >
+        <DialogTitle id="why-compare-groups-title">
+          Compare two groups
+        </DialogTitle>
+        <DialogContent>
+          <TextField
+            size="small"
+            fullWidth
+            label="Attribute"
+            value={typed.attribute}
+            onChange={type("attribute")}
+            helperText="What the groups differ by, such as language"
+            inputProps={{ "data-testid": "why-compare-groups-key" }}
+            sx={{ mt: 1 }}
+          />
+          <TextField
+            size="small"
+            fullWidth
+            label="Group"
+            value={typed.a}
+            onChange={type("a")}
+            helperText="The group to explain, such as Spanish"
+            inputProps={{ "data-testid": "why-compare-groups-a" }}
+            sx={{ mt: 2 }}
+          />
+          <TextField
+            size="small"
+            fullWidth
+            label="Against"
+            value={typed.b}
+            onChange={type("b")}
+            helperText="The group to hold it against, over the same days"
+            inputProps={{ "data-testid": "why-compare-groups-b" }}
+            sx={{ mt: 2 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" onClick={() => setGrouping(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            disabled={!typedOk}
+            data-testid="why-compare-groups-go"
+            onClick={() => {
+              setGrouping(false);
+              pick({ groups: typedGroups });
+            }}
+          >
+            Compare
+          </Button>
+        </DialogActions>
+      </ClosableDialog>
     </>
   );
 }
