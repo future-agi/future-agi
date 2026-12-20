@@ -11,6 +11,7 @@ describe("ConsoleTurn new step kinds", () => {
       <Turn
         turn={builder([
           { id: "s1", kind: "tool", label: "Read", state: "running" },
+          { id: "n1", kind: "note", text: "Checking file" },
           {
             id: "s2",
             kind: "tool",
@@ -24,6 +25,103 @@ describe("ConsoleTurn new step kinds", () => {
     expect(screen.getByText("Read")).toBeInTheDocument();
     expect(screen.getByText("…")).toBeInTheDocument();
     expect(screen.getByText("42 lines")).toBeInTheDocument();
+  });
+
+  it("groups consecutive build activity steps into a collapsed row and expands to show each step", () => {
+    render(
+      <Turn
+        turn={builder([
+          { id: "n1", kind: "note", text: "Starting build" },
+          {
+            id: "s1",
+            kind: "tool",
+            label: "scan_repo",
+            state: "completed",
+            result: "12 files",
+          },
+          {
+            id: "s2",
+            kind: "file",
+            path: "world.json",
+            note: "generated world",
+          },
+          {
+            id: "s3",
+            kind: "tool",
+            label: "check_world",
+            state: "completed",
+            result: "ok",
+          },
+          { id: "n2", kind: "note", text: "Build ready" },
+        ])}
+      />,
+    );
+
+    // Assistant messages always stay visible outside the group.
+    expect(screen.getByText("Starting build")).toBeInTheDocument();
+    expect(screen.getByText("Build ready")).toBeInTheDocument();
+
+    // Consecutive activity steps collapse into one row by default.
+    const toggle = screen.getByRole("button", {
+      name: /Ran 3 steps · check_world/,
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("scan_repo")).toBeNull();
+    expect(screen.queryByText("world.json")).toBeNull();
+
+    // Expanding reveals every step in order.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("scan_repo")).toBeInTheDocument();
+    expect(screen.getByText("world.json")).toBeInTheDocument();
+    expect(screen.getByText("check_world")).toBeInTheDocument();
+  });
+
+  it("shows running state with spinner and surfaces failed step without expanding, keeping questions outside", () => {
+    const question = {
+      prompt: "Which endpoint?",
+      options: [{ label: "Staging" }],
+      multiSelect: false,
+      step: 1,
+      total: 1,
+    };
+    const { rerender } = render(
+      <Turn
+        turn={builder([
+          { id: "s1", kind: "tool", label: "list_files", state: "completed" },
+          { id: "s2", kind: "tool", label: "generate_world", state: "running" },
+          { id: "a1", kind: "ask", question, onSubmit: vi.fn() },
+        ])}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Running 2 steps · generate_world/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByText("Which endpoint?")).toBeInTheDocument();
+
+    rerender(
+      <Turn
+        turn={builder([
+          { id: "s1", kind: "tool", label: "list_files", state: "completed" },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "seed_world",
+            state: "failed",
+            result: "exit 1",
+          },
+          { id: "a1", kind: "ask", question, onSubmit: vi.fn() },
+        ])}
+      />,
+    );
+
+    const failedToggle = screen.getByRole("button", {
+      name: /Ran 2 steps · 1 failed \(seed_world\)/,
+    });
+    expect(failedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Which endpoint?")).toBeInTheDocument();
   });
 
   it("renders an interrupted tool as finalized — its result, not the pulsing ellipsis", () => {

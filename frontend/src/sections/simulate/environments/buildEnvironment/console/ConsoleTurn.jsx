@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Box, Button, Stack, Typography, Collapse } from "@mui/material";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Collapse,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 
 import ViewerLock from "../../components/ViewerLock";
@@ -60,9 +67,171 @@ const STEP_SHAPE = PropTypes.shape({
   onRetry: PropTypes.func,
 });
 
+const ACTIVITY_KINDS = new Set(["tool", "file", "json", "group"]);
+
+function stepDisplayLabel(step) {
+  if (!step) return "";
+  if (step.label) return step.label;
+  if (step.path) return step.path;
+  if (step.kind === "group") {
+    return `${step.count ?? (step.lines || []).length} updates`;
+  }
+  return "";
+}
+
+/**
+ * Fold consecutive build activity steps (tool calls, file writes, json, run
+ * activity groups) between assistant messages / questions into a single
+ * collapsible step group. Single standalone steps, assistant messages,
+ * questions, and terminal rows stay ungrouped and always visible.
+ */
+function groupActivitySteps(steps = []) {
+  const result = [];
+  let buffer = [];
+
+  const flush = () => {
+    if (buffer.length === 0) return;
+    if (buffer.length === 1) {
+      result.push(buffer[0]);
+    } else {
+      result.push({
+        id: `step-group-${buffer[0].id ?? result.length}`,
+        kind: "step-group",
+        steps: buffer,
+      });
+    }
+    buffer = [];
+  };
+
+  for (const step of steps) {
+    if (step && ACTIVITY_KINDS.has(step.kind)) {
+      buffer.push(step);
+    } else {
+      flush();
+      if (step) result.push(step);
+    }
+  }
+  flush();
+  return result;
+}
+
+function ActivityStepGroup({ group }) {
+  const [open, setOpen] = useState(false);
+  const items = group.steps || [];
+  const runningStep = [...items]
+    .reverse()
+    .find((s) => s.state === "running");
+  const failedSteps = items.filter((s) => s.state === "failed");
+  const isRunning = Boolean(runningStep);
+  const hasFailed = failedSteps.length > 0;
+  const role = hasFailed ? "danger" : isRunning ? "info" : "success";
+
+  const activeLabel = runningStep
+    ? stepDisplayLabel(runningStep)
+    : hasFailed
+      ? stepDisplayLabel(failedSteps[0])
+      : stepDisplayLabel(items[items.length - 1]);
+
+  const summary = isRunning
+    ? `Running ${items.length} steps${activeLabel ? ` · ${activeLabel}` : ""}`
+    : hasFailed
+      ? `Ran ${items.length} steps · ${failedSteps.length} failed${activeLabel ? ` (${activeLabel})` : ""}`
+      : `Ran ${items.length} steps${activeLabel ? ` · ${activeLabel}` : ""}`;
+
+  const toggle = () => setOpen((o) => !o);
+
+  return (
+    <Box data-testid="activity-step-group">
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={summary}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+        sx={{
+          cursor: "pointer",
+          borderRadius: 0.5,
+          outline: "none",
+          "&:hover, &:focus-visible": { bgcolor: "action.hover" },
+        }}
+      >
+        <QuietRow role={role} pulse={isRunning}>
+          {isRunning && (
+            <CircularProgress
+              size={12}
+              thickness={5}
+              sx={{ color: "status.info.fg", flexShrink: 0 }}
+            />
+          )}
+          <Typography
+            noWrap
+            sx={{
+              typography: "s1",
+              color: hasFailed ? "status.danger.fg" : "text.secondary",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {summary}
+          </Typography>
+          <Iconify
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
+            width={12}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+        </QuietRow>
+      </Box>
+      <Collapse in={open} unmountOnExit>
+        <Stack
+          spacing={0.5}
+          sx={{
+            ml: 2,
+            mt: 0.5,
+            pl: 1.5,
+            borderLeft: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          {items.map((child, idx) => (
+            <div
+              key={child.id ?? idx}
+              data-message-id={child.id ?? undefined}
+              data-answer-id={child.answerId}
+            >
+              <Step step={child} />
+            </div>
+          ))}
+        </Stack>
+      </Collapse>
+    </Box>
+  );
+}
+ActivityStepGroup.propTypes = {
+  group: PropTypes.shape({
+    id: PropTypes.string,
+    kind: PropTypes.oneOf(["step-group"]),
+    steps: PropTypes.arrayOf(STEP_SHAPE),
+  }).isRequired,
+};
+
 /* ── one turn ────────────────────────────────────────────────────────────── */
 
 export function Turn({ turn }) {
+  const groupedSteps = useMemo(
+    () => groupActivitySteps(turn?.steps || []),
+    [turn?.steps],
+  );
+
   if (!turn) return null;
 
   if (turn.role === "user") {
@@ -115,15 +284,19 @@ export function Turn({ turn }) {
           {turn.title}
         </Typography>
       )}
-      {(turn.steps || []).map((step, i) => (
-        <div
-          key={step.id ?? i}
-          data-message-id={step.id ?? undefined}
-          data-answer-id={step.answerId}
-        >
-          <Step step={step} />
-        </div>
-      ))}
+      {groupedSteps.map((step, i) =>
+        step.kind === "step-group" ? (
+          <ActivityStepGroup key={step.id ?? i} group={step} />
+        ) : (
+          <div
+            key={step.id ?? i}
+            data-message-id={step.id ?? undefined}
+            data-answer-id={step.answerId}
+          >
+            <Step step={step} />
+          </div>
+        ),
+      )}
       {turn.card && (
         <Box
           sx={{

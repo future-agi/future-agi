@@ -596,6 +596,13 @@ describe("BuilderConsole", () => {
     expect(screen.getByText("Let me read the repository")).toBeInTheDocument();
     expect(screen.getByText("a plain note")).toBeInTheDocument();
 
+    // Consecutive activity steps collapse into a step group by default.
+    const groupToggle = screen.getByRole("button", {
+      name: /Ran 3 steps · issue_refund/,
+    });
+    expect(screen.queryByText("list_files")).toBeNull();
+    fireEvent.click(groupToggle);
+
     expect(screen.getByText("list_files")).toBeInTheDocument();
     expect(screen.getByText("42 files scanned")).toBeInTheDocument();
 
