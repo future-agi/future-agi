@@ -68,6 +68,7 @@ vi.mock("src/auth/aws-marketplace-link", () => ({
 
 vi.mock("src/auth/saml-bootstrap", () => ({
   redeemSsoHandoff: vi.fn(),
+  replaceLocationWithout: vi.fn(),
 }));
 
 vi.mock("src/routes/hooks", () => ({
