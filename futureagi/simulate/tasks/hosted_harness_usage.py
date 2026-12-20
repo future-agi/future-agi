@@ -103,7 +103,7 @@ def schedule_builder_turn_billing(conversation_id: str, payload: dict) -> bool:
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             dispatch_timeout_seconds=30,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort enqueue; replay also retries billing
         logger.error(
             "hosted_harness_builder_turn_bill_not_scheduled",
             conversation_id=conversation_id,

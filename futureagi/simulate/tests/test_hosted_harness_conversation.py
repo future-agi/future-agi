@@ -771,9 +771,9 @@ def test_builder_turn_billing_enqueues_durable_retry_on_transient_error(
 ):
     """A transient DB error in on_commit enqueues the Temporal retry, which bills the turn."""
     from django.db import OperationalError
-    from ee.usage.services import emitter
     from temporalio.common import WorkflowIDConflictPolicy
 
+    from ee.usage.services import emitter
     from simulate.tasks import hosted_harness_usage as usage_tasks
 
     billed = []
@@ -859,8 +859,8 @@ def test_replayed_turn_completed_bills_unbilled_builder_turn(
 ):
     """Replaying a chat-only turn_completed event bills it if the prior on_commit failed."""
     from django.db import OperationalError
-    from ee.usage.services import emitter
 
+    from ee.usage.services import emitter
     from simulate.tasks import hosted_harness_usage as usage_tasks
 
     billed = []
@@ -910,7 +910,9 @@ def test_replayed_turn_completed_bills_unbilled_builder_turn(
         _deliver(conversation, capability, 1, "turn_started", {})
 
     # First delivery persists the event, but billing fails transiently.
-    original_get_or_create = HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create
+    original_get_or_create = (
+        HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create
+    )
     monkeypatch.setattr(
         HostedHarnessBuilderTurnUsage.no_workspace_objects,
         "get_or_create",
