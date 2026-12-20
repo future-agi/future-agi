@@ -47,6 +47,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.prompt_template_optimizer",
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
+    "model_hub.tasks.annotation_export",
     "model_hub.tasks.skills_hub_v11",
     "model_hub.services.dataset_imports",
     "model_hub.tasks.sdk_evaluation_reconciler",

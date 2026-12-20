@@ -573,6 +573,8 @@ function normalizeManagementSpec(spec) {
           name === "AttachmentImportRequest" ||
           name === "AttachmentImportResponse" ||
           name.startsWith("HostUpdateStatusResponse") ||
+          // Export job results send explicit nulls for fields that do not apply to the job's state.
+          name === "QueueExportJobResult" ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
           // A populated evaluation graph bucket may have no resolved verdict.

@@ -120,6 +120,13 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Daily annotation digest at user-local morning",
     ),
     ScheduleConfig(
+        schedule_id="annotation-export-cleanup",
+        activity_name="cleanup_expired_export_jobs",
+        interval_seconds=36000,  # 10 hours, like delete-unused-compare-folder
+        queue="default",
+        description="Reclaim finished annotation export jobs past retention",
+    ),
+    ScheduleConfig(
         schedule_id="dataset-import-preview-sweep",
         activity_name="sweep_stale_import_previews",
         interval_seconds=3600,  # 1 hour; previews expire after 24 hours
