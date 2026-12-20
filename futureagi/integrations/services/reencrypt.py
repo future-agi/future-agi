@@ -32,6 +32,7 @@ Covers every store sharing this key set across installed apps:
   - ``simulate.HostedHarnessSecret.encrypted_value``
   - ``simulate.HarnessAgentVersionRuntime.credential_blob``
   - ``simulate.RlSession.sandbox_token``
+  - ``simulate.HarnessAuthoringKey.encrypted_key``
   - ``model_hub.ApiKey.key`` and ``model_hub.SecretModel.key``
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
@@ -101,6 +102,7 @@ from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
 from model_hub.models.version_evaluations import VersionEvaluation
 from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
 from simulate.models.fields import EncryptedTokenField
+from simulate.models.harness_authoring_meter import HarnessAuthoringKey
 from simulate.models.harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -142,6 +144,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (HostedHarnessSecret, ("encrypted_value",)),
     (HarnessAgentVersionRuntime, ("credential_blob",)),
     (RlSession, ("sandbox_token",)),
+    (HarnessAuthoringKey, ("encrypted_key",)),
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),

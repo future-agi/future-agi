@@ -824,7 +824,10 @@ def test_builder_turn_billing_enqueues_durable_retry_on_transient_error(
     assert billed == []
     assert len(queued) == 1
     args, options = queued[0]
-    assert args == [str(conversation.id), ending]
+    lease = capability.lease
+    # The retry carries the lease that ran the turn, so it can tell a metered turn.
+    scope = f"lease:{lease.id}:{lease.fence_hash}"
+    assert args == [str(conversation.id), ending, scope]
     assert options["task_id"] == f"hosted-harness-builder-turn-bill-{command.id}"
     assert options["id_conflict_policy"] == WorkflowIDConflictPolicy.USE_EXISTING
 
