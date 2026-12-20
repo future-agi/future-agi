@@ -16,6 +16,9 @@ from tracer.services.clickhouse.v2.saved_tags_guard import clear_saved_tags_tabl
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     ENTITY_TRACE,
+    SAVED_TAGS_COLUMNS,
+    build_saved_tags_row,
+    database_clock_now,
     write_saved_tags,
 )
 from tracer.tests._ch_seed import seed_ch_spans
@@ -192,3 +195,253 @@ def test_dashboard_raw_and_filtered_tag_queries_execute_on_ch25(saved_ch):
     flt_rows = saved_ch.native.execute(flt_sql, flt_params)
     assert len(flt_rows) == 1
     assert flt_rows[0][1] == 1
+
+
+def _span_row(project_id: str, trace_id: str, span_id: str, tags: list[str]) -> dict:
+    return {
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "id": span_id,
+        "parent_span_id": "",
+        "name": f"span-{span_id[:4]}",
+        "status": "OK",
+        "observation_type": "llm",
+        "service_name": "svc",
+        "start_time": START,
+        "end_time": START + timedelta(milliseconds=50),
+        "created_at": START,
+        "updated_at": START,
+        "tags": tags,
+    }
+
+
+def _tombstone_saved_tags(ch, *, project_id: str, entity_type: str, entity_id: str):
+    """Delete a saved row: a later ``is_deleted = 1`` version of the same key."""
+    row = build_saved_tags_row(
+        project_id=project_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        tags=[],
+        organization_id=ORGANIZATION_ID,
+        version=database_clock_now() + timedelta(seconds=5),
+    )
+    row[-1] = 1
+    ch.http.insert("saved_tags", [row], column_names=list(SAVED_TAGS_COLUMNS))
+
+
+@pytest.fixture
+def latest_state_project(saved_ch):
+    """One project covering each saved-tags rule, plus a second project's
+    saved trace row for a trace id the first project uses."""
+    project_id = str(uuid4())
+    other_project_id = str(uuid4())
+    span_object = uuid4().hex[:16]
+    span_string = uuid4().hex[:16]
+    span_cleared = uuid4().hex[:16]
+    span_tombstoned = uuid4().hex[:16]
+    span_merged = uuid4().hex[:16]
+    traces = [str(uuid4()) for _ in range(5)]
+    seed_ch_spans(
+        [
+            _span_row(project_id, traces[0], span_object, ["ingested-old"]),
+            _span_row(project_id, traces[1], span_string, ["ingested-x"]),
+            _span_row(project_id, traces[2], span_cleared, ["ingested-cleared"]),
+            _span_row(project_id, traces[3], span_tombstoned, ["ingested-keep"]),
+            _span_row(project_id, traces[4], span_merged, ["shared"]),
+        ],
+        client=saved_ch.http,
+        version_from_created_at=True,
+    )
+    saved = (
+        (ENTITY_SPAN, span_object, [{"name": "saved-span", "color": "#22c55e"}]),
+        (ENTITY_SPAN, span_string, ["saved-span"]),
+        (ENTITY_SPAN, span_cleared, []),
+        (ENTITY_SPAN, span_tombstoned, ["gone"]),
+        (ENTITY_TRACE, traces[4], ["shared", "saved-trace"]),
+    )
+    for entity_type, entity_id, tags in saved:
+        write_saved_tags(
+            project_id=project_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            tags=tags,
+            organization_id=ORGANIZATION_ID,
+        )
+    _tombstone_saved_tags(
+        saved_ch,
+        project_id=project_id,
+        entity_type=ENTITY_SPAN,
+        entity_id=span_tombstoned,
+    )
+    write_saved_tags(
+        project_id=other_project_id,
+        entity_type=ENTITY_TRACE,
+        entity_id=traces[4],
+        tags=["leak"],
+        organization_id=ORGANIZATION_ID,
+    )
+    return project_id
+
+
+def _latest_state_builder(project_id: str, **overrides) -> DashboardQueryBuilderV2:
+    config = {
+        "workflow": "observability",
+        "project_ids": [project_id],
+        "organization_id": ORGANIZATION_ID,
+        "workspace_id": str(uuid4()),
+        "time_range": {
+            "custom_start": (START - timedelta(hours=1)).isoformat(),
+            "custom_end": (START + timedelta(hours=1)).isoformat(),
+        },
+        "granularity": "day",
+        "metrics": [
+            {"name": "span_count", "type": "system_metric", "aggregation": "count"}
+        ],
+        "breakdowns": [],
+        "filters": [],
+        **overrides,
+    }
+    builder = DashboardQueryBuilderV2(config)
+    # The trace dashboard view reads latest span state.
+    builder._latest_state_spans_required = True
+    return builder
+
+
+def _tag_filter(value: str) -> dict:
+    return {
+        "source": "traces",
+        "metric_type": "system_metric",
+        "metric_name": "tag",
+        "operator": "equal_to",
+        "value": value,
+    }
+
+
+TAG_BREAKDOWN = [{"type": "system_metric", "name": "tag"}]
+SAVED_COUNTS = {"saved-span": 2, "ingested-keep": 1, "shared": 1, "saved-trace": 1}
+INGESTED_COUNTS = {
+    "ingested-old": 1,
+    "ingested-x": 1,
+    "ingested-cleared": 1,
+    "ingested-keep": 1,
+    "shared": 1,
+}
+
+
+def test_latest_state_tag_breakdown_overlays_saved_tags_on_ch25(
+    saved_ch, latest_state_project
+):
+    builder = _latest_state_builder(latest_state_project, breakdowns=TAG_BREAKDOWN)
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    assert "FROM spans AS finalized FINAL" in sql
+    assert "AS sv_span" in sql
+
+    rows = saved_ch.native.execute(sql, params)
+
+    # Saved string and object tags count by name, a saved [] clears the
+    # ingested tags, a tombstone falls back to them, trace tags merge and
+    # deduplicate, and the other project's saved trace row does not leak.
+    assert {row[1]: row[2] for row in rows} == SAVED_COUNTS
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        ("saved-span", 2),
+        ("saved-trace", 1),
+        ("ingested-keep", 1),
+        ("ingested-old", 0),
+        ("ingested-cleared", 0),
+        ("gone", 0),
+        ("leak", 0),
+    ],
+)
+def test_latest_state_tag_filter_overlays_saved_tags_on_ch25(
+    saved_ch, latest_state_project, tag, expected
+):
+    builder = _latest_state_builder(latest_state_project, filters=[_tag_filter(tag)])
+    sql, params = builder.build_metric_query(builder.metrics[0])
+
+    rows = saved_ch.native.execute(sql, params)
+
+    assert sum(row[1] for row in rows) == expected
+
+
+def test_grouped_metric_queries_overlay_saved_tags_on_ch25(
+    saved_ch, latest_state_project
+):
+    """The view's grouped latest-state plan and the raw grouped scan both run."""
+    metrics = [
+        {"name": "span_count", "type": "system_metric", "aggregation": "count"},
+        {"name": "trace_count", "type": "system_metric", "aggregation": "count"},
+    ]
+    latest = _latest_state_builder(
+        latest_state_project, metrics=metrics, breakdowns=TAG_BREAKDOWN
+    )
+    prepared = tuple(
+        (metric, *latest.build_metric_query(metric)) for metric in latest.metrics
+    )
+    plans = latest.group_prepared_metric_queries(prepared)
+    for indices, plan in plans:
+        if plan is None:
+            for index in indices:
+                _metric, sql, params = prepared[index]
+                rows = saved_ch.native.execute(sql, params)
+                assert {row[1]: row[2] for row in rows} == SAVED_COUNTS
+        else:
+            rows = saved_ch.native.execute(plan.sql, plan.params)
+            for offset in range(len(plan.metrics)):
+                assert {row[1]: row[2 + offset] for row in rows} == SAVED_COUNTS
+
+    raw = _latest_state_builder(
+        latest_state_project, metrics=metrics, breakdowns=TAG_BREAKDOWN
+    ).build_raw_metric_group_query()
+    assert raw is not None
+    assert "FROM spans\n" in raw.sql
+    rows = saved_ch.native.execute(raw.sql, raw.params)
+    for offset in range(len(raw.metrics)):
+        assert {row[1]: row[2 + offset] for row in rows} == SAVED_COUNTS
+
+
+def test_eval_metric_tag_filter_overlay_executes_on_ch25(
+    saved_ch, latest_state_project
+):
+    eval_template_id = str(uuid4())
+    builder = _latest_state_builder(
+        latest_state_project,
+        metrics=[
+            {
+                "name": eval_template_id,
+                "type": "eval_metric",
+                "config_id": eval_template_id,
+                "output_type": "SCORE",
+                "aggregation": "avg",
+            }
+        ],
+        filters=[_tag_filter("saved-span")],
+    )
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    assert "AS sv_span" in sql
+
+    # No eval runs were seeded: the statement must still execute.
+    assert saved_ch.native.execute(sql, params) == []
+
+
+def test_flag_off_latest_state_tag_queries_read_ingested_tags_on_ch25(
+    saved_ch, latest_state_project, settings
+):
+    settings.FI_SAVED_TAGS_ENABLED = False
+    clear_saved_tags_table_cache()
+
+    builder = _latest_state_builder(latest_state_project, breakdowns=TAG_BREAKDOWN)
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    assert "saved_tags" not in sql
+    rows = saved_ch.native.execute(sql, params)
+    assert {row[1]: row[2] for row in rows} == INGESTED_COUNTS
+
+    builder = _latest_state_builder(
+        latest_state_project, filters=[_tag_filter("saved-span")]
+    )
+    sql, params = builder.build_metric_query(builder.metrics[0])
+    assert "saved_tags" not in sql
+    assert sum(row[1] for row in saved_ch.native.execute(sql, params)) == 0
