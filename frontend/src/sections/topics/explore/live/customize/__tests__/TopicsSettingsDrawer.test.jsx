@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(),
   snack: vi.fn(),
   environments: { data: undefined },
+  readEnvironments: vi.fn(),
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -29,6 +30,7 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
   useSaveTopicsConfig: () => ({ mutateAsync: h.save }),
   useEnableTopics: () => ({ mutateAsync: h.enable }),
   useDisableTopics: () => ({ mutateAsync: h.disable }),
+  useProjectEnvironments: (...args) => h.readEnvironments(...args),
 }));
 vi.mock("../../../api/alertsApi", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -39,9 +41,6 @@ vi.mock("../../../api/alertsApi", async (importOriginal) => ({
   refreshAlerts: vi.fn(),
 }));
 vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
-vi.mock("src/hooks/useDashboards", () => ({
-  useDashboardFilterValues: () => h.environments,
-}));
 
 import TopicsSettingsDrawer from "../TopicsSettingsDrawer";
 import {
@@ -118,6 +117,7 @@ beforeEach(() => {
   };
   h.alerts = { data: { alerts: [] } };
   h.environments = { data: undefined };
+  h.readEnvironments.mockImplementation(() => h.environments);
   h.save.mockImplementation(async (body) => ({ ...CONFIG, ...body }));
 });
 
@@ -240,12 +240,15 @@ describe("Topics settings", () => {
   });
 
   // The design's What to read: the project's own unit word on Read, and a
-  // menu of its environments rather than a free-text box.
+  // menu of its environments rather than a free-text box. They come from
+  // the attribute Topics filters on, as on the setup page.
   it("reads with the project's unit word and picks an environment from a menu", async () => {
     h.environments = {
-      data: {
-        pages: [{ values: ["staging", { value: "production" }, "default"] }],
-      },
+      data: [
+        { value: "staging", count: 9 },
+        { value: "production", count: 40 },
+        { value: "default", count: 1 },
+      ],
     };
     setup({
       ...CONFIG,
@@ -254,6 +257,7 @@ describe("Topics settings", () => {
     });
     expect(screen.getByRole("button", { name: "Runs" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Sessions" })).toBeDisabled();
+    expect(h.readEnvironments).toHaveBeenCalledWith("p1");
     const menu = screen.getByRole("combobox", { name: /^Environment/ });
     expect(menu).toHaveTextContent("All environments");
     fireEvent.mouseDown(menu);

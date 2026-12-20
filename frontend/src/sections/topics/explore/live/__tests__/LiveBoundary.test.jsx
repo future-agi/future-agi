@@ -6,10 +6,12 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import LiveBoundary from "../LiveBoundary";
@@ -50,7 +52,10 @@ vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+  closeSnackbar: vi.fn(),
+}));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const ok = (result) => Promise.resolve({ data: { status: true, result } });
@@ -536,6 +541,58 @@ describe("Live Topics workspace", () => {
     expect(
       screen.getByRole("checkbox", { name: "Redact personal data" }),
     ).not.toBeChecked();
+  });
+  // The base re-read the live page's overview and alerts once Topics was
+  // off, and each answered 409: the page goes to setup with no such read.
+  it("turns Topics off without the live page reading again", async () => {
+    serveLive();
+    setup();
+    await ready();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Settings/ }));
+    const drawer = await screen.findByRole("dialog", {
+      name: "Topics settings",
+    });
+    fireEvent.click(
+      within(drawer).getByRole("checkbox", { name: "Topics for this project" }),
+    );
+    state.post.mockImplementation((url) => {
+      if (url.endsWith("/setup/disable/")) {
+        state.config = { ...state.config, status: "off", enabled: false };
+        return ok({ status: "off" });
+      }
+      return ok({ status: "running" });
+    });
+    const before = state.get.mock.calls.length;
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: /Turn off Topics/ }),
+    );
+    expect(
+      await screen.findByText("What users want, where your AI falls short."),
+    ).toBeVisible();
+    const after = state.get.mock.calls.slice(before).map(([url]) => url);
+    const reread = after.filter((url) => /\/(overview|alerts)\/$/.test(url));
+    expect(reread).toEqual([]);
+  });
+  // The design's Alerts toast passes section "alerts": Change in Settings
+  // opens Settings at its Alerts section, not at the top.
+  it("opens Settings at Alerts from the ⋯ menu's Alerts toast", async () => {
+    serveLive();
+    setup();
+    await ready();
+    vi.mocked(enqueueSnackbar).mockClear();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Alerts/ }));
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    const [text, options] = vi.mocked(enqueueSnackbar).mock.calls.at(-1);
+    expect(text).toMatch(/^No Topics alerts are on/);
+    render(options.action("k1"));
+    fireEvent.click(screen.getByRole("button", { name: "Change in Settings" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Topics settings" }),
+    ).toBeVisible();
+    const heading = document.getElementById("settings-alerts");
+    await waitFor(() => expect(heading).toHaveFocus());
   });
   it("turns the list into Edit topics from the ⋯ menu, and leaves it on Done", async () => {
     serveLive();

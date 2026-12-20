@@ -218,6 +218,8 @@ export default function EditTopics({
   if (start.current === null && Number.isFinite(history.data?.version))
     start.current = history.data.version;
   const [changes, setChanges] = useState(0);
+  // Whether you made any change this session, even one you undid.
+  const touched = useRef(false);
   // Whether a new order was saved, so the list stays in it after Done.
   const ordered = useRef(false);
   const [selected, setSelected] = useState([]);
@@ -264,6 +266,7 @@ export default function EditTopics({
       body,
       message,
       onDone: (result) => {
+        touched.current = true;
         setChanges((n) => n + 1);
         extra.onDone?.(result);
       },
@@ -382,8 +385,11 @@ export default function EditTopics({
     }
     setFinishing(false);
     const moved = Number.isFinite(start.current) && version !== start.current;
+    // Your changes all undone leave nothing changed, as the design pops
+    // them, though an undo may have kept the newer version number. A
+    // version moved with no change of yours was moved by someone else.
     onDone({
-      changed: changes > 0 || moved,
+      changed: changes > 0 || (moved && !touched.current),
       version,
       ordered: ordered.current,
     });

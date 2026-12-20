@@ -1297,7 +1297,8 @@ function ReadyDashboard({
         size="small"
         onClick={() => {
           closeSnackbar(key);
-          onSettings();
+          // Opens Settings at its Alerts section, as the design does.
+          onSettings("alerts");
         }}
       >
         Change in Settings

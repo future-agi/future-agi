@@ -61,6 +61,12 @@ export function isTopicsActive(config, projectId) {
 export function isConfigSorting(config) {
   if (!config) return false;
   if (config.status === "backfilling") return true;
+  // A re-sort after an edit (a split, an add) shows its progress on the
+  // toolbar from coverage.sorting: it is read again while it runs, or the
+  // toolbar keeps its first "Sorting 0%" as the rows fill in. A re-sort
+  // only moves while Topics is live: turned off or paused, the open sort
+  // never finishes, so it is not read again.
+  if (config.status === "live" && config.coverage?.sorting != null) return true;
   return (config.lenses ?? []).some((lens) => lens?.sorting != null);
 }
 
@@ -244,13 +250,34 @@ export function useEnableTopics() {
   });
 }
 
-/** E06: `{project_id}` turns Topics off; what was sorted is kept. */
+/**
+ * E06: `{project_id}` turns Topics off; what was sorted is kept. The page
+ * learns it is off at once, so the live page leaves before any of its
+ * reads asks again (a project with Topics off answers them 409). Those
+ * reads are only marked stale; the settings are read back to confirm,
+ * without holding the caller (which closes its drawer first).
+ */
 export function useDisableTopics() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body) =>
       result(await axios.post(apiPath("/tracer/topics/setup/disable/"), body)),
-    onSuccess: (_, body) => invalidateTopics(queryClient, body.project_id),
+    onSuccess: (_, body) => {
+      const configKey = topicsKeys.config(body.project_id);
+      queryClient.setQueryData(configKey, (before) =>
+        before ? { ...before, status: "off", enabled: false } : before,
+      );
+      queryClient.invalidateQueries({
+        queryKey: [...topicsKeys.all, body.project_id],
+        refetchType: "none",
+      });
+      // All projects counts this project too: its reads (any params) load
+      // fresh.
+      queryClient.invalidateQueries({
+        queryKey: topicsKeys.org().slice(0, 2),
+      });
+      queryClient.invalidateQueries({ queryKey: configKey });
+    },
     meta: { errorHandled: true },
   });
 }

@@ -157,6 +157,27 @@ def test_undoing_while_a_topic_still_sorts_makes_a_new_version(
     assert body["taxonomy_version"] == 2
 
 
+def test_a_hidden_topic_still_marked_sorting_does_not_make_undo_a_new_version(
+    auth_client, observe_project
+):
+    refunds = topic(observe_project, "Refunds")
+    # A part of an undone split, left marked sorting before removals ended
+    # their sort: hidden, so nothing the version could stop sorts it.
+    topic(
+        observe_project,
+        "Old part",
+        status=TopicStatus.HIDDEN,
+        sort_progress={"started_at": "2026-12-01"},
+    )
+    change = done(
+        auth_client, observe_project, "rename", topic_ids=ids(refunds), name="A"
+    )
+
+    body = undone(auth_client, observe_project, change)
+
+    assert body["taxonomy_version"] == 1
+
+
 def test_undoing_a_hide_restores_the_status(auth_client, observe_project):
     maybe = topic(observe_project, "Maybe", status=TopicStatus.CANDIDATE)
     change = done(auth_client, observe_project, "hide", topic_ids=ids(maybe))
@@ -213,12 +234,15 @@ def test_undoing_an_add_removes_the_topic_and_sorts_again(
 ):
     change = done(auth_client, observe_project, "add", name="Price match")
     (made_id,) = change["topic_ids"]
+    assert Topic.objects.get(id=made_id).sort_progress.get("started_at")
 
     body = undone(auth_client, observe_project, change)
 
     made = Topic.objects.get(id=made_id)
     assert made.status == TopicStatus.HIDDEN
     assert made.origin_ref["removed"] is True
+    # A removed topic sorts nothing more: it never reads as sorting.
+    assert made.sort_progress.get("finished_at")
     assert body["resort"] == "queued"
     assert resorts.calls[-1]["topic_ids"] == [made_id]
 

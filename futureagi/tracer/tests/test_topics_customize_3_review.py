@@ -282,6 +282,9 @@ def test_merge_needs_a_target_of_the_lens_and_moves_its_sessions_now(
         "resort": "queued",
     }
     edit = TopicEdit.objects.get(project=observe_project, op="accept")
+    # Topic list history names the suggestion and the topic it went into.
+    assert edit.payload["name"] == item.proposed_name
+    assert edit.payload["into_name"] == "Discounts"
     assert starters == [
         (
             str(observe_project.id),
@@ -448,6 +451,8 @@ def test_an_added_topic_is_not_reopened_here(auth_client, observe_project, no_re
     response = decide(auth_client, item, "reopen")
     assert response.status_code == status.HTTP_409_CONFLICT
     assert response.json()["code"] == "cannot_reopen"
+    # It points to the way back that exists (history has no undo for it).
+    assert "Hide it in Edit topics" in response.content.decode()
 
 
 def test_an_open_item_is_not_reopened(auth_client, observe_project):

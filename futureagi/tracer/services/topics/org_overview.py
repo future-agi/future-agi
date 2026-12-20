@@ -368,6 +368,52 @@ def warm(organization_id, now: datetime) -> int:
     return kept
 
 
+def warm_filter_fields(organization_id, now: datetime) -> int:
+    """Reads the Filter panel's fields (E22) ahead for every project set All
+    projects was read for lately, over the hour's window, under the key the
+    view reads (``scope.org_filter_fields_key``): its first read of the hour
+    is not a cold read of every span of the week. A copy already kept is
+    left as it is, so each window is read once. Returns how many were
+    read."""
+    from tracer.models.project import Project
+
+    kept = 0
+    for entry in seen(organization_id):
+        ids = {str(pk) for pk in entry.get("ids") or []}
+        # The view's projects: the caller's Observe projects, by name.
+        found = [
+            str(pk)
+            for pk in Project.no_workspace_objects.filter(
+                id__in=ids,
+                organization_id=organization_id,
+                deleted=False,
+                trace_type="observe",
+            )
+            .order_by("name")
+            .values_list("id", flat=True)
+        ]
+        # A project deleted or moved since: the panel reads on request.
+        if not found or len(found) != len(ids):
+            continue
+        project_ids = found[: scope.ORG_FIELDS_MAX_PROJECTS]
+        for start, end in hour_windows(now):
+            key = scope.org_filter_fields_key(organization_id, project_ids, start, end)
+            try:
+                if cache.get(key) is not None:
+                    continue
+                fields = scope.org_filter_fields(project_ids, (start, end))
+                cache.set(key, fields, scope.ORG_FIELDS_CACHE_S)
+            except Exception:  # noqa: BLE001 - the panel reads on request
+                logger.warning(
+                    "topics_org_filter_fields_warm_failed",
+                    organization_id=str(organization_id),
+                    exc_info=True,
+                )
+                continue
+            kept += 1
+    return kept
+
+
 # ─── One project ─────────────────────────────────────────────────────────────
 def _blank_row(project, config) -> dict:
     status = _status(config)

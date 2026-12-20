@@ -184,6 +184,32 @@ describe("topic list history", () => {
     );
     expect(changeLine(moved)).toBe("Moved “Refunds” to position 2");
   });
+  // A merge from Review names the suggestion and its target (never
+  // "undefined"), and its undo says what was undone.
+  it("words Review merges and their undos", () => {
+    const merged = edit("accept", 7, {
+      action: "merge",
+      topic_id: "t",
+      name: "Flu shot booking",
+      into_name: "Book an appointment",
+    });
+    expect(changeLine(merged)).toBe(
+      "Merged “Flu shot booking” into “Book an appointment” from Review new topics",
+    );
+    const older = edit("accept", 7, { action: "merge", topic_id: "t" });
+    expect(changeLine(older)).toBe(
+      "Merged a new topic into a topic from Review new topics",
+    );
+    expect(changeLine(older)).not.toMatch(/undefined/);
+    const undoMerge = edit("undo", 8, { review_id: "r", undo_of: "merge" });
+    expect(changeLine(undoMerge)).toBe(
+      "Undid a merge from Review new topics; the topic waits there again",
+    );
+    const undoIgnore = edit("undo", 9, { review_id: "r", undo_of: "ignore" });
+    expect(changeLine(undoIgnore)).toBe(
+      "Undid an ignore in Review new topics; the topic waits there again",
+    );
+  });
   it("names the change an undo undid", () => {
     const versions = historyVersions(
       {
@@ -296,7 +322,11 @@ describe("topic list history", () => {
       }),
     ]);
   });
-  it("keeps time order where a version number comes back", () => {
+  // Was: a number that came back was listed again ([3, 2, 3]), so QA saw
+  // "Version 2" twice with different days' changes. A number that rises
+  // again (newest first) was used on a list Topics made again; it and what
+  // is older are left out.
+  it("lists no version twice where the count started over", () => {
     const at = (name, version, time) => ({
       ...edit("rename", version, { from: "A", name }),
       id: `${name}-${time}`,
@@ -304,10 +334,11 @@ describe("topic list history", () => {
     });
     const versions = historyVersions({
       version: 3,
-      edits: [at("c", 3, 5), at("b", 2, 4), at("a", 3, 3)],
+      edits: [at("c", 3, 6), at("b", 2, 5), at("a", 13, 4), at("z", 2, 3)],
     });
-    expect(versions.map((v) => v.version)).toEqual([3, 2, 3]);
-    expect(versions.map((v) => v.current)).toEqual([true, false, false]);
+    expect(versions.map((v) => v.version)).toEqual([3, 2]);
+    expect(versions.map((v) => v.current)).toEqual([true, false]);
     expect(versions[0].changes).toEqual(["Renamed “A” to “c”"]);
+    expect(versions[1].changes).toEqual(["Renamed “A” to “b”"]);
   });
 });

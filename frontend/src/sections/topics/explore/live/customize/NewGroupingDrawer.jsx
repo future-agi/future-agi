@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   Radio,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
@@ -35,6 +36,7 @@ import {
   groupingName,
   groupingPicks,
   previewGroups,
+  seedLabels,
 } from "./lensModel";
 
 // New grouping: (1) what to group by, a starting pick or your own words,
@@ -154,10 +156,13 @@ export default function NewGroupingDrawer({
   onClose,
 }) {
   const units = unitWords(config);
-  // The first pick is chosen when the drawer opens; its preview runs only
-  // once asked for (a preview reads a sample).
+  // The first pick on screen is chosen when the drawer opens; its preview
+  // runs only once asked for (a preview reads a sample).
   const first = GROUPING_PICKS[0];
   const [pick, setPick] = useState(first.id);
+  // You chose a pick, previewed or wrote your own: the selection is yours
+  // and stays, even if the data then leaves that pick out.
+  const [touched, setTouched] = useState(false);
   const [own, setOwn] = useState(false);
   const [question, setQuestion] = useState(first.question);
   const [name, setName] = useState(first.name);
@@ -168,6 +173,8 @@ export default function NewGroupingDrawer({
   // finished preview of what it would create.
   const [previewedFor, setPreviewedFor] = useState(null);
   const [previewError, setPreviewError] = useState("");
+  // The groups or list changed after a preview: it no longer shows them.
+  const [stale, setStale] = useState(false);
   const [examples, setExamples] = useState(null);
   const [error, setError] = useState("");
   const groups = useLensGroupsPreview();
@@ -176,7 +183,21 @@ export default function NewGroupingDrawer({
   const preview = useSetupPreview(previewId);
   const pricing = useLiveRead("pricing", { project_id: projectId });
   const split = useLiveRead("suggestions", { project_id: projectId });
-  const picks = [...groupingPicks(split.data), ...attributePicks(split.data)];
+  const picks = [
+    ...groupingPicks(split.data, touched ? pick : null),
+    ...attributePicks(split.data),
+  ];
+  // The data can leave out the opening pick (it makes a single group):
+  // open on the first pick still on screen instead, so the selection is
+  // always one you can see.
+  const firstShown = picks[0] ?? null;
+  const pickShown = picks.some((item) => item.id === pick);
+  useEffect(() => {
+    if (touched || !split.data || pickShown) return;
+    setPick(firstShown?.id ?? null);
+    setQuestion(firstShown?.question ?? "");
+    setName(firstShown?.name ?? "");
+  }, [touched, split.data, pickShown, firstShown]);
   const asked = question.trim();
   const listEmpty = mode === "list" && !chips.length;
   const ready = Boolean(asked) && !listEmpty;
@@ -194,8 +215,10 @@ export default function NewGroupingDrawer({
     const list = next.chips ?? chips;
     const labels = m === "list" ? list : [];
     if (!q || (m === "list" && !labels.length)) return;
+    setTouched(true);
     setPreviewError("");
     setExamples(null);
+    setStale(false);
     try {
       const started = await groups.mutateAsync({
         project_id: projectId,
@@ -212,6 +235,7 @@ export default function NewGroupingDrawer({
     }
   };
   const choose = (item) => {
+    setTouched(true);
     setPick(item.id);
     setOwn(false);
     setQuestion(item.question);
@@ -301,7 +325,9 @@ export default function NewGroupingDrawer({
     // The heading's Preview is the next step: a preview reads a sample.
     shown = (
       <Typography variant="s1" color="text.secondary">
-        {`Preview to see the groups on a sample of ${PREVIEW_SAMPLE} ${units.many} before you create it.`}
+        {stale
+          ? `Your groups changed. Preview again to see them on a sample of ${PREVIEW_SAMPLE} ${units.many}.`
+          : `Preview to see the groups on a sample of ${PREVIEW_SAMPLE} ${units.many} before you create it.`}
       </Typography>
     );
   else
@@ -315,7 +341,7 @@ export default function NewGroupingDrawer({
             sx={{ px: 1.5, pt: 1.25, pb: 1 }}
           >
             <Typography variant="s1" sx={{ fontWeight: 500 }}>
-              {`${title} · ${found.length} groups`}
+              {`${title} · ${found.length} ${found.length === 1 ? "group" : "groups"}`}
             </Typography>
             <Box sx={{ flex: 1 }} />
             <Typography variant="s3" color="text.secondary">
@@ -422,29 +448,36 @@ export default function NewGroupingDrawer({
               gap: 1,
             }}
           >
+            {/* Where a pick comes from shows on hover and focus; the button
+                keeps its name and is described by it. */}
             {picks.map((item) => (
-              <ButtonBase
+              <Tooltip
                 key={item.id}
-                aria-pressed={pick === item.id}
-                onClick={() => choose(item)}
-                sx={card(pick === item.id)}
                 title={item.tip ?? item.question}
+                describeChild
+                arrow
               >
-                <Iconify
-                  icon={item.icon ?? "solar:widget-4-linear"}
-                  width={14}
-                />
-                <span>{item.name}</span>
-                {item.meta && (
-                  <Typography
-                    component="span"
-                    variant="s3"
-                    color="text.secondary"
-                  >
-                    {`· ${item.meta}`}
-                  </Typography>
-                )}
-              </ButtonBase>
+                <ButtonBase
+                  aria-pressed={pick === item.id}
+                  onClick={() => choose(item)}
+                  sx={card(pick === item.id)}
+                >
+                  <Iconify
+                    icon={item.icon ?? "solar:widget-4-linear"}
+                    width={14}
+                  />
+                  <span>{item.name}</span>
+                  {item.meta && (
+                    <Typography
+                      component="span"
+                      variant="s3"
+                      color="text.secondary"
+                    >
+                      {`· ${item.meta}`}
+                    </Typography>
+                  )}
+                </ButtonBase>
+              </Tooltip>
             ))}
           </Box>
           {own ? (
@@ -482,7 +515,10 @@ export default function NewGroupingDrawer({
               size="small"
               color="inherit"
               startIcon={<Iconify icon="solar:pen-linear" width={14} />}
-              onClick={() => setOwn(true)}
+              onClick={() => {
+                setTouched(true);
+                setOwn(true);
+              }}
               sx={{ mt: 1 }}
             >
               Write your own
@@ -504,6 +540,12 @@ export default function NewGroupingDrawer({
                 aria-checked={mode === id}
                 title={note}
                 onClick={() => {
+                  if (id === mode) return;
+                  // Your list starts from the groups the last preview
+                  // found (Other aside), as in the design.
+                  if (id === "list" && !chips.length && found.length)
+                    setChips(seedLabels(found));
+                  if (previewId) setStale(true);
                   setMode(id);
                   setPreviewId(null);
                 }}
@@ -527,6 +569,7 @@ export default function NewGroupingDrawer({
                 many={capitalised(units.many)}
                 onChange={(next) => {
                   setChips(next);
+                  if (previewId) setStale(true);
                   setPreviewId(null);
                 }}
               />

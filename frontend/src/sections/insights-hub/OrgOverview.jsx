@@ -144,11 +144,12 @@ export default function OrgOverview({
   const measures = projects
     .filter((row) => row.measure?.label)
     .map((row) => `${row.name} · ${row.measure.label}`);
+  // An open from All projects says how to get back to it.
   const open = (projectId, name, to) => {
     rememberProject(currentWorkspaceId, projectId);
     navigate(to ?? hubPath(projectId, HUB_TABS.TOPICS));
     enqueueSnackbar(
-      `Switched to ${name}. Everything on this page now uses its data.`,
+      `Showing ${name}. The selector above switches back to All projects.`,
       { variant: "info" },
     );
   };

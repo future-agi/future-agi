@@ -4,7 +4,8 @@
 - every grouping's map build for the hour (``map_read.warm_project``), for
   a live project with the map on whose Topics landing was read in the last
   7 days;
-- All projects for the hour (``org_overview.warm``), for every set of
+- All projects for the hour (``org_overview.warm``), and its Filter
+  panel's fields (``org_overview.warm_filter_fields``), for every set of
   projects it was read for in the last 7 days;
 - the topic pages read lately without filters (``detail_warm.warm``), so
   a topic opened again after the hour turns is not read cold.
@@ -117,6 +118,7 @@ def warm_ahead(project, config, now: datetime) -> int:
     organization_id = project.organization_id
     if org_due(project) and _claim(_org_key(organization_id), now):
         kept += org_overview.warm(organization_id, now)
+        kept += org_overview.warm_filter_fields(organization_id, now)
     if details_due(project) and _claim(_details_key(project.pk), now):
         kept += detail_warm.warm(project, now)
     return kept

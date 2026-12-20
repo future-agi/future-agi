@@ -505,6 +505,20 @@ def _one_pass(
         if str(topic.id) not in vectors and str(topic.id) not in by_sub
     }
     total = min(_count(store.facts(project, unit=unit, window=window)), MAX_FACTS)
+    # A pass that only fills split parts (with the topics split into them)
+    # counts what the split topics hold from its first write, as its sort
+    # pass does, not every unit of the lens (the rows read 4,426 before
+    # turning to 512).
+    if tracked and all(
+        _ref(topic).get("split_from") or _split_parts(topic) for topic in tracked
+    ):
+        scope = {str(topic.id) for topic in tracked}
+        scope |= {
+            str(_ref(topic)["split_from"])
+            for topic in tracked
+            if _ref(topic).get("split_from")
+        }
+        total = _held_count(store, project, lens, window, scope)
     started = now.isoformat()
     for topic in tracked:
         if _sorting(topic):

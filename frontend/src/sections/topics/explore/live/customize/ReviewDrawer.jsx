@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   Chip,
+  LinearProgress,
   List,
   ListItemButton,
   ListItemText,
@@ -229,7 +230,9 @@ MiniMap.propTypes = {
 };
 
 // Merge into ▾: the suggested topic first, then every topic, searchable.
-function MergeMenu({ anchor, item, topics, onPick, onClose }) {
+// While every topic is still being read it says so, never "No matching
+// topic".
+function MergeMenu({ anchor, item, topics, loading, onPick, onClose }) {
   const [query, setQuery] = useState("");
   const { suggested, others } = mergeTargets(item, topics, query);
   const row = (topic) => (
@@ -260,11 +263,19 @@ function MergeMenu({ anchor, item, topics, onPick, onClose }) {
       <List dense sx={{ maxHeight: 300, overflowY: "auto" }}>
         {suggested && <ListSubheader disableSticky>Suggested</ListSubheader>}
         {suggested && row(suggested)}
-        {suggested && others.length > 0 && (
+        {suggested && (others.length > 0 || loading) && (
           <ListSubheader disableSticky>All topics</ListSubheader>
         )}
         {others.map(row)}
-        {!suggested && !others.length && (
+        {loading && !others.length && (
+          <Stack role="status" gap={0.75} sx={{ p: 1 }}>
+            <Typography variant="s1" color="text.secondary">
+              Reading all topics…
+            </Typography>
+            <LinearProgress aria-label="Reading all topics" />
+          </Stack>
+        )}
+        {!loading && !suggested && !others.length && (
           <Typography variant="s1" color="text.secondary" sx={{ p: 1 }}>
             No matching topic
           </Typography>
@@ -277,6 +288,8 @@ MergeMenu.propTypes = {
   anchor: PropTypes.object,
   item: PropTypes.object.isRequired,
   topics: PropTypes.array.isRequired,
+  // Whether every topic is still being read.
+  loading: PropTypes.bool,
   onPick: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
 };
@@ -286,6 +299,7 @@ function Suggestion({
   projectId,
   canWrite,
   topics,
+  topicsLoading = false,
   units,
   flash,
   map,
@@ -452,6 +466,7 @@ function Suggestion({
           anchor={anchor}
           item={item}
           topics={topics}
+          loading={topicsLoading}
           onPick={merge}
           onClose={() => setAnchor(null)}
         />
@@ -464,6 +479,7 @@ Suggestion.propTypes = {
   projectId: PropTypes.string.isRequired,
   canWrite: PropTypes.bool,
   topics: PropTypes.array.isRequired,
+  topicsLoading: PropTypes.bool,
   units: PropTypes.object.isRequired,
   flash: PropTypes.bool,
   // Whether to read and draw its mini-map (the first few cards only).
@@ -547,8 +563,13 @@ export default function ReviewDrawer({
   const [flash, setFlash] = useState(null);
   const [ignored, setIgnored] = useState(null);
   const ready = items.some((item) => item.id === focusId);
+  // The focused card's mini-map (the read its card makes, shared): the
+  // cards above it grow once theirs land, so the scroll and the mark wait
+  // for it, and the mark is seen where the card settles.
+  const focusMap = useReviewMiniMap(projectId, ready ? focusId : null);
+  const settled = ready && !focusMap.isLoading;
   useEffect(() => {
-    if (!focusId || !ready) return undefined;
+    if (!focusId || !settled) return undefined;
     // The drawer's body mounts in a portal a render later: look then.
     const look = setTimeout(() => {
       const card = body.current?.querySelector(`[data-review-id="${focusId}"]`);
@@ -560,7 +581,7 @@ export default function ReviewDrawer({
       clearTimeout(look);
       clearTimeout(timer);
     };
-  }, [focusId, ready]);
+  }, [focusId, settled]);
   const totals = reviewTotals(items);
   const span = sharedSpan(items);
   const note = ignored && (
@@ -632,6 +653,7 @@ export default function ReviewDrawer({
             projectId={projectId}
             canWrite={canWrite}
             topics={topics}
+            topicsLoading={want.isLoading}
             units={units}
             flash={flash === item.id}
             map={i < MAX_MAPS || item.id === focusId}

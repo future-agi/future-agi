@@ -187,6 +187,11 @@ export function changeLine(edit, byId = null) {
     const undone = byId?.get(String(p.edit_id ?? ""));
     if (undone && undone.op !== "undo")
       return `Undid: ${lowerFirst(changeLine(undone))}`;
+    // Undone from Review new topics: the suggestion waits there again.
+    if (p.undo_of === "merge")
+      return "Undid a merge from Review new topics; the topic waits there again";
+    if (p.undo_of === "ignore")
+      return "Undid an ignore in Review new topics; the topic waits there again";
     return UNDONE[p.op] ? `Undid ${UNDONE[p.op]}` : "Undid a change";
   }
   switch (edit?.op) {
@@ -213,9 +218,15 @@ export function changeLine(edit, byId = null) {
     case "add":
       return `Added ${quoted(names)}`;
     case "accept":
-      return p.action === "merge"
-        ? `Merged a new topic into “${p.name}” from Review new topics`
-        : `Added “${p.name}” from Review new topics`;
+      // A merge names the suggestion and its target; one recorded before
+      // the names were kept says only what happened.
+      if (p.action === "merge")
+        return p.into_name
+          ? `Merged ${p.name ? `“${p.name}”` : "a new topic"} into “${p.into_name}” from Review new topics`
+          : "Merged a new topic into a topic from Review new topics";
+      return p.name
+        ? `Added “${p.name}” from Review new topics`
+        : "Added a topic from Review new topics";
     case "ignore":
       return "Ignored a new topic in Review new topics";
     case "reorder":
@@ -255,9 +266,23 @@ export function historyVersions(history, userId = null) {
   const first = history?.first ?? null;
   const since = timeOf(first?.at);
   const top = Number.isFinite(history?.version) ? history.version : Infinity;
-  const kept = (edit) =>
-    !(timeOf(edit.at) < since) && !(edit.taxonomy_version > top);
-  const edits = (history?.edits ?? []).filter(kept);
+  // Newest first, the numbers only fall. One that rises again was used on
+  // a list Topics has since made again (the count started over), so it and
+  // everything older belong to that list and are left out: no version is
+  // listed twice. So is a change numbered past the current version.
+  const edits = [];
+  let floor = Infinity;
+  const dated = (history?.edits ?? []).filter(
+    (edit) => !(timeOf(edit.at) < since),
+  );
+  for (const edit of dated) {
+    const v = edit.taxonomy_version;
+    if (Number.isFinite(v)) {
+      if (v > floor) break;
+      floor = v;
+    }
+    if (!(v > top)) edits.push(edit);
+  }
   const byId = new Map(edits.map((edit) => [String(edit.id), edit]));
   const versions = [];
   edits.forEach((edit) => {

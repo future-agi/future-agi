@@ -297,10 +297,13 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
                 )
             version = next_version(project, lens)
             topic_id = target.id
+            # The names, so Topic list history can say what went where.
             payload = {
                 "review_id": str(item.id),
                 "action": action,
                 "topic_id": str(topic_id),
+                "name": item.proposed_name,
+                "into_name": target.name,
             }
         else:
             named = (data.get("name") or "").strip()
@@ -374,9 +377,12 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
             )
         if item.state == TopicReviewState.ACCEPTED:
             raise _Refused(
+                # An added topic is a topic of the list now: Edit topics
+                # hides it, which is the way back that exists.
                 _conflict(
                     self._gm,
-                    "Undo an added topic from Topic list history.",
+                    "An added topic is part of your topic list now. Hide it "
+                    "in Edit topics if you don't want it.",
                     CANNOT_REOPEN,
                 )
             )

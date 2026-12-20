@@ -48,6 +48,7 @@ import {
   previewGroups,
   questionKey,
   readyText,
+  seedLabels,
   sortingPct,
   useLensReady,
 } from "../lensModel";
@@ -217,6 +218,73 @@ describe("New grouping", () => {
     });
   });
 
+  // The design seeds "Use my list" from the groups found (Other aside), and
+  // a changed list no longer matches the preview, which says so.
+  it("starts your list from the groups a preview found, and marks it stale", async () => {
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [
+          { lens: "preview", name: "Other", sessions: 40 },
+          { lens: "preview", name: "Billing", sessions: 260 },
+          { lens: "preview", name: "Shipping", sessions: 200 },
+        ],
+      },
+    };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText("Product area · 3 groups")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "Use my list" }));
+    expect(screen.getByText("Billing")).toBeVisible();
+    expect(screen.getByText("Shipping")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Your groups changed. Preview again to see them on a sample of 500 sessions.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Create grouping" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(2));
+    expect(h.start.mock.calls[1][0]).toMatchObject({
+      mode: "list",
+      labels: ["Billing", "Shipping"],
+    });
+  });
+
+  // The live stack's mock model found one group: "1 groups" read wrong.
+  it("counts one group in the singular", async () => {
+    h.preview = {
+      data: {
+        status: "done",
+        sampled: 500,
+        topics: [{ lens: "preview", name: "orders", sessions: 500 }],
+      },
+    };
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(await screen.findByText("Product area · 1 group")).toBeVisible();
+  });
+
+  it("says where a pick comes from on hover, keeping its name", async () => {
+    h.pricing = {
+      data: {
+        suggested: [
+          { key: "ide", label: "IDE", type: "attribute", distinct: 4 },
+        ],
+      },
+    };
+    setup();
+    const ide = screen.getByRole("button", { name: /IDE/ });
+    fireEvent.mouseOver(ide);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "From your attribute “IDE” · 4 values",
+    );
+    expect(ide).toHaveAccessibleName(/IDE/);
+  });
+
   // No model can read sessions on this install: trying again can't help,
   // and the grouping would sort with the same models.
   it("says a preview needs a model, with no retry, and keeps Create off", async () => {
@@ -346,6 +414,81 @@ describe("lensModel", () => {
     );
   });
 
+  // A preview of Product area found one group, so the data leaves that
+  // pick out: the drawer opens on the first pick still on screen, never on
+  // a hidden one with its question filled in.
+  it("opens on the first pick on screen when the data leaves one out", async () => {
+    h.pricing = {
+      data: {
+        groupings: [
+          {
+            key: "",
+            question: "which product area is it about",
+            groups: 1,
+            source: "preview",
+          },
+        ],
+      },
+    };
+    setup();
+    expect(screen.queryByRole("button", { name: /Product area/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Language/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    expect(h.start.mock.calls[0][0]).toMatchObject({
+      name: "Language",
+      question: "Which language does the user write in?",
+    });
+  });
+
+  // The pick you chose stays on screen and selected when its own preview
+  // then finds a single group.
+  it("keeps the pick you chose when the data then leaves it out", async () => {
+    h.pricing = { data: { groupings: [] } };
+    // A new element each time, so the rerender reads the new data.
+    const drawer = () => (
+      <ThemeProvider theme={theme}>
+        <NewGroupingDrawer
+          projectId="p1"
+          config={CONFIG}
+          onCreated={() => {}}
+          onClose={() => {}}
+        />
+      </ThemeProvider>
+    );
+    const { rerender } = render(drawer());
+    fireEvent.click(screen.getByRole("button", { name: /Product area/ }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(1));
+    h.pricing = {
+      data: {
+        groupings: [
+          {
+            key: "",
+            question: "which product area is it about",
+            groups: 1,
+            source: "preview",
+          },
+        ],
+      },
+    };
+    rerender(drawer());
+    const area = screen.getByRole("button", { name: /Product area/ });
+    expect(area).toHaveAttribute("aria-pressed", "true");
+    expect(area).toHaveTextContent("· 1 group");
+    const kept = groupingPicks(
+      { groupings: [{ key: "language", groups: 1 }] },
+      "language",
+    );
+    expect(kept.map((pick) => pick.id)).toEqual([
+      "area",
+      "language",
+      "urgency",
+    ]);
+  });
+
   it("offers the project's own attributes as picks, with their values", () => {
     const picks = attributePicks({
       suggested: [
@@ -372,6 +515,30 @@ describe("lensModel", () => {
         tip: "From your attribute “IDE”",
       },
     ]);
+  });
+  it("leaves out picks the data shows make a single group", () => {
+    const picks = groupingPicks({
+      groupings: [
+        { key: "language", question: "", groups: 1, source: "readings" },
+      ],
+    });
+    expect(picks.map((pick) => pick.id)).toEqual(["area", "urgency"]);
+    expect(
+      attributePicks({
+        suggested: [
+          { key: "tier", label: "tier", type: "attribute", distinct: 1 },
+          { key: "ide", label: "IDE", type: "attribute", distinct: 4 },
+        ],
+      }).map((pick) => pick.id),
+    ).toEqual(["attr:ide"]);
+    expect(
+      seedLabels([
+        { name: "Billing" },
+        { name: "Other" },
+        { name: " " },
+        { name: "Shipping" },
+      ]),
+    ).toEqual(["Billing", "Shipping"]);
   });
   it("never lists a suggestion named like a fixed pick twice", () => {
     const picks = attributePicks({

@@ -50,9 +50,9 @@ const UNSET_ENVIRONMENT = "default";
 const MAX_ENVIRONMENT = 32;
 
 /**
- * The environments the What to read menu offers: the project's own, read
- * as Observe's environment picker reads them (pages of `{values}`), sorted,
- * with the one saved kept even before (or without) a read.
+ * The environments the What to read menu offers: the project's own, from
+ * pages of `{values}` (plain values or `{value}` rows), sorted, with the
+ * one saved kept even before (or without) a read.
  */
 export function environmentChoices(pages, saved = "") {
   const seen = new Set();

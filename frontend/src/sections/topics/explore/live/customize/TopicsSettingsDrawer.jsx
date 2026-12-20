@@ -19,13 +19,13 @@ import {
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { useDashboardFilterValues } from "src/hooks/useDashboards";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import {
   errorMessage,
   unitWords,
   useDisableTopics,
   useEnableTopics,
+  useProjectEnvironments,
   useSaveTopicsConfig,
 } from "../../api/configApi";
 import {
@@ -161,14 +161,12 @@ export default function TopicsSettingsDrawer({
   const enable = useEnableTopics();
   const disable = useDisableTopics();
   const pricing = useLiveRead("pricing", { project_id: projectId });
-  const environmentRead = useDashboardFilterValues({
-    metricName: "environment",
-    metricType: "system_metric",
-    projectIds: projectId ? [projectId] : [],
-    enabled: Boolean(projectId),
-  });
+  // The environments the spans name in the attribute Topics filters on
+  // (deployment.environment), as the setup page reads them: Observe's own
+  // environment list is another field, so its values matched nothing here.
+  const environmentRead = useProjectEnvironments(projectId);
   const environments = environmentChoices(
-    environmentRead.data?.pages,
+    [{ values: environmentRead.data ?? [] }],
     config.environment,
   );
   const existing = useTopicAlerts(projectId);

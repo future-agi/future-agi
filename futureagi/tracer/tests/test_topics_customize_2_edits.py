@@ -351,6 +351,45 @@ def test_split_keeps_the_source_sorting_and_makes_its_parts(
     assert [p["name"] for p in payload["parts"]] == ["late refunds", "Refund status"]
 
 
+def test_split_parts_count_only_what_the_source_holds(
+    auth_client, observe_project, facts, monkeypatch
+):
+    """The progress denominator is the split topic's own units from the
+    first write (QA saw the whole lens, 4,426, before 512)."""
+    source = topic(observe_project, "Add an endpoint")
+    other = topic(observe_project, "Orders")
+    for i in range(3):
+        facts.add_fact(f"s{i}", source.id)
+    for i in range(5):
+        facts.add_fact(f"o{i}", other.id)
+    every = facts.assignments
+
+    def held(project, lens, *, topic_ids=None, **kwargs):
+        rows = every(project, lens, **kwargs)
+        return [r for r in rows if topic_ids is None or r.topic_id in topic_ids]
+
+    monkeypatch.setattr(store, "assignments", held)
+
+    result = ok(
+        edit(
+            auth_client,
+            observe_project,
+            "split",
+            topic_ids=ids(source),
+            parts=[
+                {"name": "REST route", "unit_ids": ["s0"]},
+                {"name": "Webhook receiver", "unit_ids": ["s1"]},
+            ],
+        )
+    )
+
+    source.refresh_from_db()
+    assert source.sort_progress["total"] == 3
+    for part in Topic.objects.filter(id__in=result["topic_ids"]):
+        assert part.sort_progress["total"] == 3
+        assert part.sort_progress["done"] == 0
+
+
 def test_a_topic_still_sorting_cannot_be_split(auth_client, observe_project):
     source = topic(observe_project, "Refunds", sort_progress=SORTING)
     refused(

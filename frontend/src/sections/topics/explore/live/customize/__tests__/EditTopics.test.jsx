@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -249,6 +255,40 @@ describe("Edit topics", () => {
       expect(onDone).toHaveBeenCalledWith({
         changed: true,
         version: 4,
+        ordered: false,
+      }),
+    );
+  });
+
+  // The design pops an undone change: a rename and its Undo leave nothing
+  // changed, though the undo kept the version the rename made (4).
+  it("says on Done that nothing changed when every change was undone", async () => {
+    const { onDone } = setup();
+    h.history.refetch.mockResolvedValue({ data: { version: 4 } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename Refunds" }));
+    const field = screen.getByRole("textbox", { name: "New name" });
+    fireEvent.change(field, { target: { value: "Refund status" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(h.run).toHaveBeenCalled());
+    act(() => lastEdit().onUndone());
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith({
+        changed: false,
+        version: 4,
+        ordered: false,
+      }),
+    );
+  });
+
+  it("says on Done that the list changed when someone else changed it", async () => {
+    const { onDone } = setup();
+    h.history.refetch.mockResolvedValue({ data: { version: 5 } });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(onDone).toHaveBeenCalledWith({
+        changed: true,
+        version: 5,
         ordered: false,
       }),
     );

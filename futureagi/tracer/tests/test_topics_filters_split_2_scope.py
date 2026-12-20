@@ -512,7 +512,9 @@ def test_the_org_values_read_is_one_capped_statement_without_a_fold(monkeypatch)
     assert rows == [value_row("a", "model", "m", 2)]
     [(sql, params, kwargs)] = asked
     assert "argMax" not in sql and "GROUP BY project_id, trace_id" not in sql
-    assert "uniqExact(trace_id)" in sql and "LIMIT 50 BY project_id, field" in sql
+    # The counts are a guide: uniq, a quarter of uniqExact's memory.
+    assert "uniq(trace_id)" in sql and "uniqExact" not in sql
+    assert "LIMIT 50 BY project_id, field" in sql
     assert params["project_ids"] == ("a", "b")
     assert kwargs["server_execution_cap_ms"] == scope.ORG_READ_CAP_MS
 

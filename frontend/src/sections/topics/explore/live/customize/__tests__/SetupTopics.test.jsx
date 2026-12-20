@@ -33,7 +33,12 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
 }));
 
 import SetupTopics from "../SetupTopics";
-import { PREVIEW_PATIENCE_MS, setupFound, setupWeek } from "../setupModel";
+import {
+  PREVIEW_PATIENCE_MS,
+  setupFound,
+  setupWeek,
+  topicCount,
+} from "../setupModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
 const outcomes = (resolved, unresolved) => ({
@@ -381,5 +386,10 @@ describe("setupModel", () => {
       total: 70,
     });
     expect(setupWeek({})).toEqual({ daily: [], total: null });
+  });
+  // The live stack's coding preview found one topic: "1 topics" read wrong.
+  it("counts one topic in the singular", () => {
+    expect(topicCount(1)).toBe("1 topic");
+    expect(topicCount(3)).toBe("3 topics");
   });
 });

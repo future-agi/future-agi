@@ -27,6 +27,9 @@ export function setupFound(preview) {
   return [...named, ...rows.filter((t) => isOther(t.name))];
 }
 
+/** "1 topic", "3 topics": the preview's count of what it found. */
+export const topicCount = (n) => `${n} ${n === 1 ? "topic" : "topics"}`;
+
 /** The last 7 days of units per day, and their total (null unread). */
 export function setupWeek(preview) {
   const days = (preview?.daily ?? []).slice(-7).map((d) => d.sessions ?? 0);
