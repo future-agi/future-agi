@@ -1301,9 +1301,18 @@ class LLM:
         priced.update(current)
         return added
 
+    def _cost_is_unknown(self) -> bool:
+        """A call on this object (or a judge sharing its cost) had an unknown
+        price: no price in the catalogue and no cost in its response."""
+        return (
+            self.cost.get("pricing_source") == "unknown"
+            and self.cost.get("total_cost") is None
+        )
+
     def _add_cost(self, catalog: dict[str, Any]) -> None:
         if catalog.get("total_cost") is None:
-            # Unknown pricing marks the cost unknown, as before.
+            # An unknown price marks the whole cost unknown, so billing flags
+            # it; _update_cost keeps it so whatever comes after.
             self.cost.update(catalog)
             return
         for key, value in catalog.items():
@@ -1319,13 +1328,20 @@ class LLM:
         The running usage is never priced again, so earlier calls keep their
         own rates and models. Each pricing rounds to six decimals, so a sum of
         calls can differ in its last decimals from one pricing of the total.
+
+        Once a call's price is unknown, the cost stays unknown (total, prompt
+        and completion None, source "unknown") whatever the later calls on
+        this object or its judges, in any order; their tokens still count.
         """
         with self._accounting()[1]:
             self._price_new_usage(response, model_name)
 
     def _price_new_usage(self, response: Any, model_name: str | None) -> None:
+        added = self._unpriced_usage()
+        if self._cost_is_unknown():
+            return
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(effective_model, self._unpriced_usage())
+        catalog = calculate_total_cost(effective_model, added)
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
             self._add_cost(catalog)

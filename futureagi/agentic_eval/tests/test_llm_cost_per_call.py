@@ -198,3 +198,81 @@ def test_a_cost_added_while_another_is_being_added_is_kept(clock):
     assert llm.cost["total_cost"] == pytest.approx(
         _price(MODEL, FIRST, DECEMBER) + _price(MODEL, SECOND, DECEMBER)
     )
+
+
+# Once a call's price is unknown, the object's cost stays unknown whatever
+# comes after it, so billing flags it instead of charging part of it.
+
+UNKNOWN_MODEL = "unknown-vendor/custom-unlisted-model-999"
+NONE = {"prompt_tokens": 0, "completion_tokens": 0}
+
+
+def _priced_by_its_response(llm, tokens, cost):
+    response = _response(tokens)
+    response._hidden_params = {"response_cost": cost}
+    llm._update_token_usage(response)
+    llm._update_cost(response, model_name=UNKNOWN_MODEL)
+
+
+def _assert_unknown(cost):
+    assert cost["total_cost"] is None
+    assert cost["prompt_cost"] is None
+    assert cost["completion_cost"] is None
+    assert cost["pricing_source"] == "unknown"
+
+
+def test_a_priced_call_after_an_unknown_one_keeps_the_cost_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=UNKNOWN_MODEL)
+    _call(llm, SECOND)
+
+    _assert_unknown(llm.cost)
+    assert llm.token_usage["prompt_tokens"] == (
+        FIRST["prompt_tokens"] + SECOND["prompt_tokens"]
+    )
+
+
+def test_a_response_priced_call_after_an_unknown_one_keeps_the_cost_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=UNKNOWN_MODEL)
+    _priced_by_its_response(llm, SECOND, 0.0125)
+
+    _assert_unknown(llm.cost)
+
+
+def test_a_priced_call_with_no_usage_after_an_unknown_one_keeps_it_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST, model_name=UNKNOWN_MODEL)
+    _call(llm, NONE)
+
+    _assert_unknown(llm.cost)
+
+
+@pytest.mark.parametrize("unknown_on", ["parent", "judge"])
+def test_an_unknown_call_on_a_judge_or_its_parent_marks_both(clock, unknown_on):
+    llm = _llm()
+    judge = llm.as_judge()
+    first, second = (llm, judge) if unknown_on == "parent" else (judge, llm)
+    _call(first, FIRST, model_name=UNKNOWN_MODEL)
+    _call(second, SECOND)
+
+    _assert_unknown(llm.cost)
+    _assert_unknown(judge.cost)
+
+
+# Pins, green before the rule: they hold as they did.
+
+
+def test_an_unknown_call_after_a_priced_one_makes_the_cost_unknown(clock):
+    llm = _llm()
+    _call(llm, FIRST)
+    _call(llm, SECOND, model_name=UNKNOWN_MODEL)
+
+    _assert_unknown(llm.cost)
+
+
+def test_a_lone_unknown_call_with_no_usage_is_unknown(clock):
+    llm = _llm()
+    _call(llm, NONE, model_name=UNKNOWN_MODEL)
+
+    _assert_unknown(llm.cost)
