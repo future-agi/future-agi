@@ -695,6 +695,24 @@ const systemNameKey = (name) =>
   SYSTEM_NAME_TWINS[plainName(name)] ?? plainName(name);
 const isSystemField = (property) => property.category === "system";
 
+// Search text as the design's picker reads it: case aside, with _ - . as
+// spaces ("trace_id" finds Trace ID, "request model" gen_ai.request.model).
+const searchWords = (text) =>
+  String(text ?? "")
+    .toLowerCase()
+    .replace(/[\s_.-]+/g, " ")
+    .trim();
+
+/** Whether a property's name or key holds the searched words. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function propertySearchMatches(property, search) {
+  const term = searchWords(search);
+  if (!term) return true;
+  return [property?.name, property?.id].some((text) =>
+    searchWords(text).includes(term),
+  );
+}
+
 /**
  * The Insights hub's properties: each system field once, and the trace id
  * first, named "Trace ID". The catalog names some fields the panel already
@@ -6880,7 +6898,19 @@ const TraceFilterPanel = ({
     ]);
     // The hub's Query lists the properties Basic lists: a catalog search
     // brings back "Trace Id" as Basic's "Trace ID", each System field once.
-    return designedPicker ? designedPickerProperties(merged) : merged;
+    // While a search runs, the fields Basic already lists that the search
+    // names stay offered too ("trace" and "trace_id" find Trace ID), as a
+    // catalog page may leave them out.
+    if (!designedPicker) return merged;
+    const listed = new Set(merged.map((property) => property.id));
+    const kept = queryCatalogSearchOwnsResults
+      ? properties.filter(
+          (property) =>
+            !listed.has(property.id) &&
+            propertySearchMatches(property, trimmedQueryFieldSearch),
+        )
+      : [];
+    return designedPickerProperties([...merged, ...kept]);
   }, [
     designedPicker,
     pinnedQueryAttributeProperties,

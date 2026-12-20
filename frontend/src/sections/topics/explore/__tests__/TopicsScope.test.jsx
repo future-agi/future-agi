@@ -6,6 +6,7 @@ import {
   NoMatches,
   ScopeChips,
   ScopeFilter,
+  annotationValueLabels,
   hubAiPlaceholder,
   hubFilterConfig,
 } from "../TopicsScope";
@@ -85,6 +86,35 @@ Scope.propTypes = {
   filters: PropTypes.array,
   onApply: PropTypes.func,
 };
+
+describe("a thumbs annotation's chip", () => {
+  it("names the value as its picker does, not the stored value", () => {
+    const helpful = {
+      column_id: "label-helpful",
+      display_name: "Helpful",
+      filter_config: {
+        filter_type: "text",
+        filter_op: "in",
+        filter_value: ["thumbs_up"],
+        col_type: "ANNOTATION",
+      },
+    };
+    const row = {
+      field: "label-helpful",
+      fieldName: "Helpful",
+      operator: "in",
+      value: ["thumbs_up"],
+    };
+    render(<Scope rows={[row]} filters={[helpful]} />);
+    const chips = screen.getByTestId("topics-filter-chips");
+    expect(chips).toHaveTextContent("Thumbs Up");
+    expect(chips).not.toHaveTextContent("thumbs_up");
+    expect(annotationValueLabels([helpful])).toEqual({
+      "label-helpful": { thumbs_up: "Thumbs Up", thumbs_down: "Thumbs Down" },
+    });
+    expect(annotationValueLabels(FILTERS)).toEqual({});
+  });
+});
 
 describe("the Filter pill", () => {
   it("shows a red dot while filters apply, and no count text", () => {

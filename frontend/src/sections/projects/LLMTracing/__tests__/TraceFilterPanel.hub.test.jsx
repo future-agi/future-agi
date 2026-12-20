@@ -14,6 +14,7 @@ import TraceFilterPanel, {
   aiSchemaAccepts,
   buildQueryPropertyEntries,
   designedPickerProperties,
+  propertySearchMatches,
   queryTokenFieldMap,
 } from "../TraceFilterPanel";
 
@@ -576,6 +577,21 @@ describe("the designed property picker", () => {
       catalog("session_id", "Session ID"),
     ]);
     expect(both.map((p) => p.id)).toEqual(["session_id"]);
+  });
+
+  it("finds a property by its words, with _ - . read as spaces", () => {
+    const traceId = { id: "trace_id", name: "Trace ID", category: "system" };
+    const model = {
+      id: "gen_ai.request.model",
+      name: "gen_ai.request.model",
+      category: "attribute",
+    };
+    expect(propertySearchMatches(traceId, "trace_id")).toBe(true);
+    expect(propertySearchMatches(traceId, "Trace")).toBe(true);
+    expect(propertySearchMatches(model, "request model")).toBe(true);
+    expect(propertySearchMatches(model, "Request-Model")).toBe(true);
+    expect(propertySearchMatches(model, "trace")).toBe(false);
+    expect(propertySearchMatches(model, "")).toBe(true);
   });
 
   it("lists the Skills fields after System, Evals, Annotations and Attributes", () => {

@@ -36,10 +36,30 @@ describe("an attribute the topics hold no values for", () => {
     ).toBe(NO_VALUES_REASON);
   });
 
+  it("keeps the keys the server never lists, which may hold values", () => {
+    const recorded = recordedAttributeKeys(read(["metadata.plan_tier"]));
+    const version = {
+      id: "prompt_version",
+      name: "prompt_version",
+      category: "attribute",
+    };
+    const helpful = {
+      id: "annotation.helpful",
+      name: "annotation.helpful",
+      category: "attribute",
+    };
+    const { usable } = splitPickerProperties([version, helpful], recorded);
+    expect(usable.map((p) => p.id)).toEqual(
+      expect.arrayContaining(["prompt_version", "annotation.helpful"]),
+    );
+  });
+
   it("is not ruled out while the key list is unread, failed or cut short", () => {
     expect(recordedAttributeKeys(undefined)).toBeNull();
     expect(recordedAttributeKeys({ data: undefined })).toBeNull();
-    expect(recordedAttributeKeys(read([], { isError: true }))).toBeNull();
+    expect(recordedAttributeKeys(read(["a"], { isError: true }))).toBeNull();
+    // An empty list (a cached answer, a filter matching nothing) says nothing.
+    expect(recordedAttributeKeys(read([]))).toBeNull();
     const many = Array.from({ length: RECORDED_KEYS_MAX }, (_, i) => `k${i}`);
     expect(recordedAttributeKeys(read(many))).toBeNull();
     const { usable } = splitPickerProperties([userId], null);

@@ -51,6 +51,7 @@ import {
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";
+import { useLiveRead } from "../live/liveApi";
 import {
   useTopicDetail,
   fetchTopicUnits,
@@ -457,6 +458,24 @@ ChangeChip.propTypes = {
   unfilteredUnits: PropTypes.string,
 };
 
+/**
+ * The topic page's filter panel count: `{matched, total, many}` from the
+ * filtered read of the project's units, `{pending: true}` while it reads,
+ * null with no filters (or when the read gave no totals).
+ */
+function topicPanelCount(filtered, read, many) {
+  if (!filtered) return null;
+  if (read?.isLoading || (read?.isFetching && !read?.data))
+    return { pending: true };
+  const totals = read?.data?.totals;
+  if (!totals) return null;
+  return {
+    matched: totals.matched_sessions,
+    total: totals.sessions,
+    many: read.data.unit_label?.many || many,
+  };
+}
+
 // The time range and filters live here, outside the part keyed on the
 // selection, so they stay put while the topic reads again and a filter
 // panel stays open across an apply.
@@ -477,6 +496,22 @@ export default function LiveTopicDetail() {
   const [initial] = useState(() => reportWindow(DEFAULT_PERIOD, nextHour()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
+  // The filter panel's footer counts what the filters keep of the project's
+  // units in this window ("752 / 8,410"), as the Topics list's panel does:
+  // the same read, kept from the list when it was just shown.
+  const compare = params.get("compare");
+  const scopeRead = useLiveRead(
+    "overview",
+    {
+      project_id: projectId,
+      lens,
+      start,
+      end,
+      filters,
+      ...(compare && { compare }),
+    },
+    filters.length > 0,
+  );
   // The preset whose window this is (Yesterday, not Past 24h, for a whole
   // day before today).
   const shownPeriod = periodOfWindow(start, end);
@@ -570,6 +605,11 @@ export default function LiveTopicDetail() {
             voice={voice}
             anchor={filterAnchor}
             onAnchor={setFilterAnchor}
+            matchCount={topicPanelCount(
+              filters.length > 0,
+              scopeRead,
+              config.data?.unit_label?.many || "sessions",
+            )}
           />
         </TopicsActionSlot>
       </Box>

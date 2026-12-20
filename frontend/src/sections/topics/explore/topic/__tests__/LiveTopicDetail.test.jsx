@@ -2926,6 +2926,47 @@ describe("live topic scope controls", () => {
       expect.not.objectContaining({ cohort: expect.anything() }),
     );
   });
+
+  it("counts what the filters keep in the panel's footer, as the list does", () => {
+    h.live.mockImplementation((kind, params) =>
+      kind === "overview" && params.filters?.length
+        ? { data: { totals: { sessions: 8410, matched_sessions: 752 } } }
+        : { data: { topics: LENS_TOPICS } },
+    );
+    const store = createLiveCohorts("p1", "ws");
+    const id = store.save([{ ...panelRow }]);
+    mount({ store, cohort: id });
+    expect(h.live).toHaveBeenCalledWith(
+      "overview",
+      expect.objectContaining({
+        project_id: "p1",
+        lens: "want",
+        filters: [expect.objectContaining({ column_id: "tenant" })],
+      }),
+      true,
+    );
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toEqual({
+      matched: 752,
+      total: 8410,
+      many: "sessions",
+    });
+  });
+
+  it("says it is counting while that read runs, and nothing with no filters", () => {
+    h.live.mockImplementation((kind, params) =>
+      kind === "overview" && params.filters?.length
+        ? { isLoading: true }
+        : { data: { topics: LENS_TOPICS } },
+    );
+    const store = createLiveCohorts("p1", "ws");
+    const id = store.save([{ ...panelRow }]);
+    mount({ store, cohort: id });
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toEqual({
+      pending: true,
+    });
+    act(() => h.filter.mock.calls.at(-1)[0].onApply([]));
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toBeNull();
+  });
 });
 
 describe("live topic why it happens", () => {

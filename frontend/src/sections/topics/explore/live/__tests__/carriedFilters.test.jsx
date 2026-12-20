@@ -261,6 +261,53 @@ describe("useCarriedFilters", () => {
     read.mockRestore();
   });
 
+  it("follows the list's empty pages to rule a Model value out", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    // Two slices with nothing yet, then the whole list without the value.
+    const read = vi
+      .spyOn(axios, "post")
+      .mockResolvedValueOnce({
+        data: { result: { values: [], has_more: true, next_cursor: "c2" } },
+      })
+      .mockResolvedValueOnce({
+        data: { result: { values: [], has_more: true, next_cursor: "c3" } },
+      })
+      .mockResolvedValueOnce(codingModels(["gpt-5.1-codex"]));
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [MODEL_ROW],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        "Filters that coding-agent does not have were removed.",
+        { variant: "info" },
+      ),
+    );
+    expect(onApply).not.toHaveBeenCalled();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenLastCalledWith(
+      expect.stringContaining("filter_values"),
+      expect.objectContaining({ cursor: "c3", search: "gpt-5.1-mini" }),
+      expect.anything(),
+    );
+    read.mockRestore();
+  });
+
   it("keeps a Model value the project sees, or can't rule out", async () => {
     for (const page of [
       codingModels(["gpt-5.1-mini"]),

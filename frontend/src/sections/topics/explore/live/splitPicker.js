@@ -57,19 +57,42 @@ export const NO_VALUES_REASON = "No values recorded: can’t be split";
 export function recordedAttributeKeys(suggestions) {
   if (!suggestions || suggestions.isError) return null;
   const attributes = suggestions.data?.attributes;
-  if (!Array.isArray(attributes) || attributes.length >= RECORDED_KEYS_MAX)
+  // None listed reads the same as a list not kept (a cached answer, a
+  // filter that matches nothing): it rules nothing out.
+  if (
+    !Array.isArray(attributes) ||
+    attributes.length === 0 ||
+    attributes.length >= RECORDED_KEYS_MAX
+  )
     return null;
   return new Set(
     attributes.filter((item) => item?.key).map((item) => String(item.key)),
   );
 }
 
+// Keys the server never lists among the topics' attributes though they may
+// hold values (split.py attribute_keys): its own System split keys, the
+// ones it never groups by, and annotations.
+const NEVER_LISTED = new Set([
+  "model",
+  "provider",
+  "prompt_version",
+  "service_version",
+  "environment",
+  "user_id",
+  "tool_name",
+  "status",
+  "error_rate",
+]);
+
 // An attribute the topics' units never hold: a split by it would always
 // answer "No values recorded", so it is listed as one that can't split.
 function emptyReason(property, recorded) {
   if (!recorded || lowerCategory(property) !== "attribute") return null;
   const key = String(property.id ?? property.key ?? "");
-  return key && !recorded.has(key) ? NO_VALUES_REASON : null;
+  if (!key || NEVER_LISTED.has(key) || key.startsWith("annotation."))
+    return null;
+  return recorded.has(key) ? null : NO_VALUES_REASON;
 }
 
 // A property's name as the picker compares names: "User Id Type" and

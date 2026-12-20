@@ -572,6 +572,12 @@ const editText = (fieldDef, value) =>
 // Category chips read "Scenario", not "scenario"; the chip itself can't restyle text.
 const sentenceCase = (str) => str.charAt(0).toUpperCase() + str.slice(1);
 
+// A field name as a search reads it: _ - . and runs of spaces as one space.
+const fieldWords = (text) =>
+  String(text ?? "")
+    .replace(/[\s_.-]+/g, " ")
+    .trim();
+
 const QueryInput = forwardRef(function QueryInput(
   {
     filterFields,
@@ -772,11 +778,16 @@ const QueryInput = forwardRef(function QueryInput(
               phase === "value"
                 ? optionTexts(option, fieldMap[partialField])
                 : [option.label];
-            return candidates.some((candidate) =>
-              String(candidate ?? "")
-                .toLowerCase()
-                .includes(query),
-            );
+            // A field's name is found as the property picker finds it,
+            // with _ - . read as spaces ("trace_id" finds Trace ID).
+            const words = phase === "value" ? null : fieldWords(query);
+            return candidates.some((candidate) => {
+              const text = String(candidate ?? "").toLowerCase();
+              return (
+                text.includes(query) ||
+                Boolean(words && fieldWords(text).includes(words))
+              );
+            });
           })
         : options,
     [inputValue, options, phase, fieldMap, partialField],
