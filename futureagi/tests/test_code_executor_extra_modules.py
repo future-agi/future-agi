@@ -128,6 +128,4 @@ def test_boot_logs_the_missing_modules(monkeypatch, caplog):
 def test_boot_logs_nothing_when_all_modules_are_installed(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="gunicorn.error"):
         load_server(monkeypatch, "json")
-    assert not any(
-        "CODE_EVAL_EXTRA_MODULES" in r.getMessage() for r in caplog.records
-    )
+    assert not any("CODE_EVAL_EXTRA_MODULES" in r.getMessage() for r in caplog.records)
