@@ -530,16 +530,23 @@ class TestSample:
         assert review_queries
         assert all(reviewed in sql and unrelated not in sql for sql in review_queries)
 
-    @pytest.mark.parametrize("error_cls", ["clickhouse", "timeout"])
+    @pytest.mark.parametrize(
+        "error_cls", ["clickhouse", "clickhouse_connect", "timeout"]
+    )
     def test_member_units_raises_retryable_503_on_clickhouse_failure(
         self, issue, environment, error_cls
     ):
+        from clickhouse_connect.driver.exceptions import ClickHouseError
+
         from tracer.services.clickhouse.client import CHError
 
         traces = _members(issue, 2)
-        exc = (
-            CHError("clickhouse down") if error_cls == "clickhouse" else TimeoutError()
-        )
+        if error_cls == "clickhouse":
+            exc: Exception = CHError("clickhouse down")
+        elif error_cls == "clickhouse_connect":
+            exc = ClickHouseError("http transport down")
+        else:
+            exc = TimeoutError()
         with _roots(_sdk(traces)) as reader:
             reader.return_value.trace_units.side_effect = exc
             with pytest.raises(HostedHarnessError) as refused:
@@ -550,6 +557,19 @@ class TestSample:
             refused.value.status_code,
             refused.value.retryable,
         ) == ("fix_traces_unreadable", 503, True)
+
+    def test_member_units_does_not_mask_unrelated_errors_when_ch_driver_unavailable(
+        self, issue, environment
+    ):
+        traces = _members(issue, 2)
+        with (
+            patch("tracer.services.clickhouse.client.CLICKHOUSE_AVAILABLE", False),
+            patch("tracer.services.clickhouse.client.CHError", Exception),
+            _roots(_sdk(traces)) as reader,
+        ):
+            reader.return_value.trace_units.side_effect = RuntimeError("bug")
+            with pytest.raises(RuntimeError, match="bug"):
+                reads.issue_sample(issue, environment)
 
     @pytest.mark.parametrize("stored_title", ["", None])
     def test_issue_view_normalises_blank_title_to_none(self, project, stored_title):
