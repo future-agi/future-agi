@@ -87,9 +87,7 @@ def _read_secret(path):
     return secret
 
 
-def _read_keyring_secret(
-    path: str, preferred_key_id: str = ""
-) -> tuple[str, bytes]:
+def _read_keyring_secret(path: str, preferred_key_id: str = "") -> tuple[str, bytes]:
     raw = _read_private_bytes(path)
     try:
         parsed = json.loads(raw.decode("utf-8"))
