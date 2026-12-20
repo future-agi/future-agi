@@ -952,22 +952,20 @@ def _cards_body(
         # hundreds): none of them is a before either.
         before_group = prev.get(tid) or {}
         fallback = False
-        if (
-            unit_ids is not None
-            and compared["start"] is not None
-            and (
-                n0 < MIN_N
-                or (
-                    bool(pinned_versions)
-                    and _release_kept(
-                        _attributed_marker(
-                            project, lens, tid, release_span, measure_id
-                        ),
-                        pinned_versions,
-                    )
-                )
+        comparable = unit_ids is not None and compared["start"] is not None
+        after_release = False
+        if comparable and n0 >= MIN_N and pinned_versions:
+            # The release is looked up only for a topic worse than every
+            # unit before, the only kind this can make a card of.
+            trial = _rate_change(
+                agg_measure, now.get(tid) or {}, prev_all().get(tid) or {}
             )
-        ):
+            if trial["delta"] is not None and analytics.is_worse(trial["delta"], hib):
+                after_release = _release_kept(
+                    _attributed_marker(project, lens, tid, release_span, measure_id),
+                    pinned_versions,
+                )
+        if comparable and (n0 < MIN_N or after_release):
             before_group = prev_all().get(tid) or {}
             fallback = True
         if int(before_group.get("n") or 0) < MIN_N:
