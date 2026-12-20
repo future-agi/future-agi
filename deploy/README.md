@@ -396,8 +396,10 @@ optionally lowers its deliberation (for example `minimal`) where the model suppo
 
 Each hosted sandbox launch first mints its own short-lived gateway key through
 `AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
-ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` (default `false`) decides what happens when that
-key cannot be minted:
+ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
+minted. Unset or blank, it is `false` on a self-hosted install and `true` when
+`CLOUD_DEPLOYMENT` names a Future AGI Cloud region; an explicit value wins either way, so
+`false` turns it off on Cloud.
 
 - Off: the launch still starts. Normal builds, certify/prove validations and release runs
   fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
@@ -407,7 +409,7 @@ key cannot be minted:
   `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
   back to `AGENTCC_HARNESS_API_KEY`.
 
-Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control
+Turn it on for multi-tenant self-hosted installs, where sandboxes run code you do not control
 and must never hold the long-lived platform key. Set it on the backend and on every worker
 that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
 
