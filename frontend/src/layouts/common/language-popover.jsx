@@ -55,9 +55,7 @@ export default function LanguagePopover() {
           minWidth: 0,
           px: 1.25,
           py: 0.5,
-          fontSize: "12px",
           lineHeight: 1.2,
-          textTransform: "none",
           color: "var(--ds-fg-secondary, inherit)",
           borderColor: "var(--ds-border-default, currentColor)",
           bgcolor: "transparent",
@@ -99,7 +97,6 @@ export default function LanguagePopover() {
             onClick={() => handleChangeLang(option.value)}
             sx={{
               gap: 1.25,
-              color: "inherit",
               "&:hover": {
                 bgcolor: "var(--ds-bg-hover, action.hover)",
               },
