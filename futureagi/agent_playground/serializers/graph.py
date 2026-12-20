@@ -12,7 +12,6 @@ from tfc.temporal.agent_playground.types import (
     MAX_CONCURRENT_NODES_LIMIT,
     MAX_CONCURRENT_NODES_TOO_LARGE_ERROR,
 )
-from tfc.utils.error_codes import get_error_message
 
 
 def max_concurrent_nodes_error_message(errors) -> str:
@@ -21,8 +20,8 @@ def max_concurrent_nodes_error_message(errors) -> str:
         getattr(detail, "code", None) for detail in errors.get("max_concurrent_nodes")
     }
     if "max_value" in codes:
-        return get_error_message("MAX_CONCURRENT_NODES_TOO_LARGE")
-    return get_error_message("MAX_CONCURRENT_NODES_NOT_POSITIVE")
+        return MAX_CONCURRENT_NODES_TOO_LARGE_ERROR
+    return MAX_CONCURRENT_NODES_ERROR
 
 
 class UserBriefSerializer(serializers.Serializer):

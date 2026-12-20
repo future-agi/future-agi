@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // Pinned from futureagi/agent_playground/urls.py and e2e/flows/agents/saved-agent-node-position.spec.ts.
@@ -37,7 +37,9 @@ test('AGENT-E2E-025: a developer sets how many steps of an agent run at once and
       'A developer changes the Concurrent steps value next to Run in Agent Builder; the new value is saved on the agent, survives a reload, and a zero is refused without changing the saved value',
     steps: [
       'seed an agent with one prompt node through the public API',
-      'open the agent in Agent Builder and see Concurrent steps at the default of 10',
+      'sign in through the sign-in page',
+      'open Agents from the sidebar, then the Agent Playground tab, and click the seeded agent',
+      'see Concurrent steps at the default of 10 in Agent Builder',
       'set Concurrent steps to 3 and confirm it with Enter',
       'reload Agent Builder and see Concurrent steps still at 3',
       'enter 0 and confirm it with Enter',
@@ -50,8 +52,8 @@ test('AGENT-E2E-025: a developer sets how many steps of an agent run at once and
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // 4 * UI_READY + 60s API/storage headroom.
-  test.setTimeout(4 * UI_READY + 60_000);
+  // Sign-in + open + 3 steps, each UI_READY, plus 60s API/storage headroom.
+  test.setTimeout(5 * UI_READY + 60_000);
   page.setDefaultTimeout(UI_READY);
 
   const name = `e2e-agent-concurrency-${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -89,13 +91,21 @@ test('AGENT-E2E-025: a developer sets how many steps of an agent run at once and
     return rows[0].max_concurrent_nodes;
   };
 
-  // frontend/src/routes/sections/dashboard.jsx: AgentPlayground > AgentBuilder.
-  const builderRoute = `/dashboard/agents/playground/${created.id}/build`;
   // StepConcurrencyControl.jsx: the input's aria-label.
   const control = page.getByLabel('Concurrent steps');
 
-  await test.step('open Agent Builder and see the default step concurrency', async () => {
-    await page.goto(builderRoute, { waitUntil: 'domcontentloaded' });
+  await test.step('sign in through the sign-in page', async () => {
+    await signInThroughPage(page, actor, { timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('open the agent from the Agent Playground list and see the default step concurrency', async () => {
+    await page.getByRole('navigation').getByRole('link', { name: 'Agents', exact: true }).click();
+    // frontend/src/sections/agent-playground/AgentsLanding.jsx: the Agent Playground tab.
+    await page.getByRole('tab', { name: 'Agent Playground', exact: true }).click();
+    // AgentListView.jsx: the name cell's test id; the list is newest first (GraphViewSet.get_queryset).
+    await page.getByTestId('agent-name-link').filter({ hasText: name }).click();
+    // AgentListView.jsx handleRowClick opens /dashboard/agents/playground/<id>/build.
+    await expect(page).toHaveURL(new RegExp(`/dashboard/agents/playground/${created.id}/build`), { timeout: UI_READY });
     await expect(page.locator(`.react-flow__node[data-id="${nodeId}"]`)).toBeVisible({ timeout: UI_READY });
     await expect(control).toBeEnabled({ timeout: UI_READY });
     await expect(control).toHaveValue(String(DEFAULT_CONCURRENCY));
