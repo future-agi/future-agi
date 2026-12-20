@@ -114,12 +114,15 @@ export const ROW_ACTION = { RUN: "run", DELETE: "delete" };
 
 export const ROW_ACTION_LABEL = {
   open: "Open",
+  retryBuild: "Retry build",
   run: "Run simulation",
   rerun: "Re-run simulation",
   delete: "Delete",
 };
 
 export const BUILDING_TOOLTIP = "Wait for setup to finish";
+export const STALE_BUILD_TOOLTIP =
+  "No build progress for over 24 hours. Open to retry.";
 export const AWAITING_APPROVAL_TOOLTIP = "Approve its design first";
 export const READING_AGENT_TOOLTIP =
   "Wait for the agent to finish being read";

@@ -378,6 +378,12 @@ PreflightCard.propTypes = {
  * pick a checked version and starting scenario count, attach files or a
  * Knowledge Base, review preflight, and build.
  */
+export function defaultEnvironmentName(agentName) {
+  const base = String(agentName ?? "").trim();
+  if (!base) return "Environment";
+  return /(?:^|\s)environment$/i.test(base) ? base : `${base} environment`;
+}
+
 export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -441,7 +447,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     return newest?.check === "pending" ? newest : null;
   }, [allVersions, versions.length]);
   const [versionId, setVersionId] = useState(agent.activeVersionId || "");
-  const [name, setName] = useState(`${agent.name} environment`);
+  const [name, setName] = useState(() => defaultEnvironmentName(agent.name));
   const [scenarioText, setScenarioText] = useState(
     String(DEFAULT_SCENARIO_COUNT),
   );

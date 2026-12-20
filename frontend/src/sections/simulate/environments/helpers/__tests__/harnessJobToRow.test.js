@@ -5,6 +5,8 @@ import {
   buildStatusFor,
   jobStatusFor,
   envStatusFor,
+  isStaleInProgress,
+  STALE_IN_PROGRESS_MS,
 } from "../harnessJobToRow";
 import {
   ENV_STATUS,
@@ -112,11 +114,64 @@ describe("harnessEnvToRow", () => {
       name: "Support Line",
       description: "Handles inbound billing calls",
       status: ENV_STATUS.READY,
+      staleBuild: false,
       agentType: "voice",
       tools: 4,
       scenarios: 12,
       updatedAt: "2026-09-15T09:00:00Z",
     });
+  });
+
+  it("marks stale in-progress builds (>24h with no progress) as failed", () => {
+    const baseMs = Date.parse("2026-09-15T09:00:00Z");
+    const staleIso = new Date(
+      Date.now() - STALE_IN_PROGRESS_MS - 60_000,
+    ).toISOString();
+    const freshIso = new Date(Date.now() - 60_000).toISOString();
+
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.BUILDING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS + 1000,
+      ),
+    ).toBe(true);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.FINALIZING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS - 1000,
+      ),
+    ).toBe(false);
+    expect(
+      isStaleInProgress(
+        ENV_STATUS.READY,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS * 10,
+      ),
+    ).toBe(false);
+
+    const staleBuilding = harnessEnvToRow(
+      env({ status: "building", stage: "building", last_updated: staleIso }),
+    );
+    expect(staleBuilding.status).toBe(ENV_STATUS.FAILED);
+    expect(staleBuilding.staleBuild).toBe(true);
+
+    const staleFinalizing = harnessEnvToRow(
+      env({
+        status: "building",
+        stage: "finalizing",
+        last_updated: staleIso,
+      }),
+    );
+    expect(staleFinalizing.status).toBe(ENV_STATUS.FAILED);
+    expect(staleFinalizing.staleBuild).toBe(true);
+
+    const freshBuilding = harnessEnvToRow(
+      env({ status: "building", stage: "building", last_updated: freshIso }),
+    );
+    expect(freshBuilding.status).toBe(ENV_STATUS.BUILDING);
+    expect(freshBuilding.staleBuild).toBe(false);
   });
 
   it("maps chat to the text agent type and falls back to created_at", () => {

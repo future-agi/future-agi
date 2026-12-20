@@ -191,17 +191,40 @@ const agentTypeFor = (connectors = []) => {
     : AGENT_TYPES.CHAT;
 };
 
+export const STALE_IN_PROGRESS_MS = 24 * 60 * 60 * 1000;
+
+const IN_PROGRESS_BUILD_STATUSES = new Set([
+  ENV_STATUS.BUILDING,
+  ENV_STATUS.FINALIZING,
+  ENV_STATUS.CANCELLING,
+  ENV_STATUS.READING,
+  ENV_STATUS.READING_SOURCES,
+  ENV_STATUS.APPLYING_SOURCES,
+  ENV_STATUS.ADDING_SOURCES,
+]);
+
+export function isStaleInProgress(status, updatedAt, nowMs = Date.now()) {
+  if (!IN_PROGRESS_BUILD_STATUSES.has(status) || !updatedAt) return false;
+  const updatedMs = Date.parse(updatedAt);
+  if (!Number.isFinite(updatedMs)) return false;
+  return nowMs - updatedMs >= STALE_IN_PROGRESS_MS;
+}
+
 // Map one harness-jobs list item ({ job, status, credentials }) to the flat row
 // the My Environments table reads. The list payload carries no description,
 // tools, scenarios, sub-goals, run count or build progress, so those are left
 // as placeholders until the real environments endpoint lands.
 export function harnessJobToRow(item) {
+  const rawStatus = jobStatusFor(item?.status, item?.job);
+  const updatedAt = item?.status?.updated_at ?? null;
+  const staleBuild = isStaleInProgress(rawStatus, updatedAt);
   return {
     id: item?.job?.job_id,
     name: environmentName(item?.job),
-    status: jobStatusFor(item?.status, item?.job),
+    status: staleBuild ? ENV_STATUS.FAILED : rawStatus,
+    staleBuild,
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    updatedAt: item?.status?.updated_at ?? null,
+    updatedAt,
     description: null,
     tools: null,
     scenarios: null,
@@ -244,10 +267,13 @@ const versionLabelOf = (version) =>
 // the four-state pill value.
 export function harnessEnvToRow(item) {
   const adapting = item?.source_kind === "adaptation_run";
-  const status =
+  const rawStatus =
     adapting && item?.stage !== HARNESS_STAGE.CANCELED
       ? item?.status
       : envStatusFor(item?.stage, item?.status);
+  const updatedAt = item?.last_updated ?? item?.created_at ?? null;
+  const staleBuild = isStaleInProgress(rawStatus, updatedAt);
+  const status = staleBuild ? ENV_STATUS.FAILED : rawStatus;
   return {
     id: item?.id,
     name: item?.name,
@@ -258,12 +284,13 @@ export function harnessEnvToRow(item) {
     // rather than defaulted — inventing "building"/"chat" for a missing value
     // would hide a real data gap. `agent_type` is voice, chat or browser.
     status,
+    staleBuild,
     // Waiting on the person to approve its sources or design; never true while
     // sources are still reading, failed, or being accepted.
     awaitingApproval: !adapting && status === ENV_STATUS.AWAITING_APPROVAL,
     designing: item?.status === DESIGN_STATE.DESIGNING,
     agentType: ENV_AGENT_TYPE[item?.agent_type],
-    updatedAt: item?.last_updated ?? item?.created_at ?? null,
+    updatedAt,
     description: item?.description ?? null,
     domain: item?.domain ?? null,
     tools: item?.tools_count ?? null,
