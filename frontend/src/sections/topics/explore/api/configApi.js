@@ -66,8 +66,7 @@ export function isConfigSorting(config) {
   // toolbar keeps its first "Sorting 0%" as the rows fill in. A re-sort
   // only moves while Topics is live: turned off or paused, the open sort
   // never finishes, so it is not read again.
-  if (config.status === "live" && config.coverage?.sorting != null)
-    return true;
+  if (config.status === "live" && config.coverage?.sorting != null) return true;
   return (config.lenses ?? []).some((lens) => lens?.sorting != null);
 }
 
