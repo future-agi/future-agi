@@ -18,6 +18,7 @@ from model_hub.models.pairwise_judges import PairwiseJudgeItem, PairwiseJudgeJob
 from model_hub.models.pairwise_preferences import PairwisePreference
 from model_hub.models.score import Score
 from model_hub.services.eval_group import filter_eval_templates_for_group_scope
+from model_hub.services.experiment_run_writes import same_dataset_snapshot
 from model_hub.services.results_catalog import bounded_list, live_runs
 from tfc.routers import primary_required
 
@@ -84,7 +85,7 @@ def require_version(version_id, organization, workspace):
 def comparable_items(pair):
     a, b = pair["run_a"], pair["run_b"]
     if (
-        a.dataset_version_id != b.dataset_version_id
+        not same_dataset_snapshot(a, b)
         or a.status != "completed"
         or b.status != "completed"
     ):
@@ -97,7 +98,7 @@ def comparable_items(pair):
         )
         members = set(
             DatasetVersionItem.no_workspace_objects.filter(
-                dataset_version_id=a.dataset_version_id,
+                dataset_version_id=run.dataset_version_id,
                 deleted=False,
                 example_id__in=[item.example_id for item in items],
             ).values_list("example_id", flat=True)

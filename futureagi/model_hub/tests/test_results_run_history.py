@@ -240,3 +240,49 @@ def test_sdk_explicit_uploads_with_identical_content_share_group_and_compare_cle
         format="json",
     )
     assert bad_cmp.status_code == 400, bad_cmp.content
+
+    # 4. Results Analysis (Summary & verdicts) accepts content-identical v1/v2,
+    # while edited v3 stays refused (409) and incompatible in build_analysis.
+    from model_hub.services.results_analysis import build_analysis
+
+    ok_analysis = read(
+        auth_client,
+        dataset,
+        "dataset-results-analysis",
+        runs=f"{run_v1.id},{run_v2.id}",
+        baseline=str(run_v1.id),
+    )
+    assert ok_analysis.status_code == 200, ok_analysis.content
+    analysis_payload = result(ok_analysis)
+    metric_entry = next(
+        m for m in analysis_payload["metrics"] if m["key"] == str(binding.metric.id)
+    )
+    vs_base = next(
+        c for c in metric_entry["vs_baseline"] if c["run_id"] == str(run_v2.id)
+    )
+    assert vs_base["availability"]["state"] == "available"
+    assert vs_base["delta"] == pytest.approx(0.35)
+
+    bad_analysis = read(
+        auth_client,
+        dataset,
+        "dataset-results-analysis",
+        runs=f"{run_v1.id},{run_v3.id}",
+        baseline=str(run_v1.id),
+    )
+    assert bad_analysis.status_code == 409, bad_analysis.content
+
+    v1_v3_direct = build_analysis(
+        dataset,
+        [run_v1, run_v3],
+        {"example_ids": v1_ids, "examples_total": len(v1_ids), "complete": True},
+        {"baseline": str(run_v1.id)},
+    )
+    bad_metric_entry = next(
+        m for m in v1_v3_direct["metrics"] if m["key"] == str(binding.metric.id)
+    )
+    bad_vs_base = next(
+        c for c in bad_metric_entry["vs_baseline"] if c["run_id"] == str(run_v3.id)
+    )
+    assert bad_vs_base["availability"]["state"] == "incompatible"
+    assert bad_vs_base["delta"] is None
