@@ -5156,9 +5156,7 @@ _QUIET_EXPORT_REASONS = frozenset(
         "not_instrumented",
     }
 )
-_MARK_NAME = re.compile(
-    r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*"
-)
+_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*")
 # Credentials ride as sandbox secrets; a document that named them would put them in job.json.
 _MARK_FORBIDDEN_NAMES = frozenset(
     {
