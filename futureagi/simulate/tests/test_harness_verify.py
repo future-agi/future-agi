@@ -67,10 +67,7 @@ from simulate.services.hosted_harness_gateway import (
     FailureCause,
 )
 from simulate.services.run_compare import wilson_interval
-from simulate.services.run_reliability_v3 import (
-    MIN_INTERVAL_SCENARIOS,
-    scenario_interval,
-)
+from simulate.services.run_reliability_v3 import MIN_INTERVAL_SCENARIOS
 from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -861,31 +858,22 @@ class TestVerifyApi:
         assert (small["passed"], small["failed"], small["total"]) == (10, 0, 10)
         assert small["held_back_pass_rate"] is None
 
-        # MIN_INTERVAL_SCENARIOS decided cases × 2 trials + 1 undecided case.
+        # MIN_INTERVAL_SCENARIOS (10) decided cases with unequal trial counts
+        # (8 × 1/1, 1 × 3/4, 1 × 0/4) + 1 undecided case:
+        # per-case mean = 8.75 / 10 (0.875) vs pooled trials = 11 / 16 (0.6875).
+        assert MIN_INTERVAL_SCENARIOS == 10
         large_execs = []
-        clusters = []
-        for idx in range(MIN_INTERVAL_SCENARIOS):
-            if idx < MIN_INTERVAL_SCENARIOS - 2:
-                outcomes = (True, True)
-                clusters.append((2, 2))
-            elif idx == MIN_INTERVAL_SCENARIOS - 2:
-                outcomes = (True, False)
-                clusters.append((1, 2))
-            else:
-                outcomes = (False, False)
-                clusters.append((0, 2))
-            for outcome in outcomes:
-                large_execs.append(_exec(f"case-{idx}", outcome))
+        for idx in range(8):
+            large_execs.append(_exec(f"case-{idx}", True))
+        for outcome in (True, True, True, False):
+            large_execs.append(_exec("case-8", outcome))
+        for _ in range(4):
+            large_execs.append(_exec("case-9", False))
         large_execs.append(_exec("case-undecided", None))
 
-        large = _run_with(large_execs, MIN_INTERVAL_SCENARIOS + 1, 2)
-        expected = scenario_interval(clusters)
-        assert expected is not None
-        expected_rate = [
-            round(expected["low"] / 100, 4),
-            round(expected["high"] / 100, 4),
-        ]
-        assert large["held_back_pass_rate"] == expected_rate
+        large = _run_with(large_execs, MIN_INTERVAL_SCENARIOS + 1, 4)
+        assert (large["passed"], large["failed"]) == (11, 5)
+        assert large["held_back_pass_rate"] == [0.568, 0.9739]
         decided = large["passed"] + large["failed"]
         trial_rate = [
             round(bound, 4) for bound in wilson_interval(large["passed"], decided)
