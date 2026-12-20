@@ -499,3 +499,56 @@ class TestPopulatePlaceholders:
         )
 
         assert _text(rendered) == "hello"
+
+    def test_strict_with_escape_mustache_false_refuses_missing_and_keeps_present_unescaped(
+        self, organization, workspace, user
+    ):
+        raw_value = '{"a": "1 < 2 & 3"}'
+        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
+            render_template(
+                "Value: {{notes}} {{missing}}",
+                {"notes": raw_value},
+                template_format=TEMPLATE_FORMAT_MUSTACHE,
+                strict=True,
+                escape_mustache=False,
+            )
+        assert exc.value.placeholders == ["missing"]
+
+        assert (
+            render_template(
+                "Value: {{notes}}",
+                {"notes": raw_value},
+                template_format=TEMPLATE_FORMAT_MUSTACHE,
+                strict=True,
+                escape_mustache=False,
+            )
+            == f"Value: {raw_value}"
+        )
+
+        dataset, row, output = _dataset_with_row(
+            organization, workspace, user, {"notes": raw_value}
+        )
+        with pytest.raises(UnresolvedPromptPlaceholdersError) as exc:
+            populate_placeholders(
+                [{"role": "user", "content": "{{notes}} {{missing}}"}],
+                dataset.id,
+                row.id,
+                output.id,
+                "gpt-4o",
+                template_format=TEMPLATE_FORMAT_MUSTACHE,
+                strict=True,
+                escape_mustache=False,
+            )
+        assert exc.value.placeholders == ["missing"]
+
+        rendered = populate_placeholders(
+            [{"role": "user", "content": "{{notes}}"}],
+            dataset.id,
+            row.id,
+            output.id,
+            "gpt-4o",
+            template_format=TEMPLATE_FORMAT_MUSTACHE,
+            strict=True,
+            escape_mustache=False,
+        )
+        assert _text(rendered) == raw_value

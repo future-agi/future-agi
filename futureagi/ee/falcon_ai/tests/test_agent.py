@@ -14,7 +14,7 @@ import contextvars
 import json
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import httpx
 import pytest
@@ -1460,3 +1460,21 @@ class TestBackgroundAnalysisTools:
         [call] = result["tool_calls"]
         assert (call["tool_name"], call["status"]) == (tool.name, "error")
         assert tool.name in call["result_full"]
+
+
+class TestAgentLoopProviderRouting:
+    def test_env_provider_disables_managed_gateway(self, monkeypatch):
+        """A configured provider must reach the client the agent actually builds."""
+        monkeypatch.setenv("FALCON_AI_PROVIDER", "openai")
+
+        agent = AgentLoop(MagicMock(), MagicMock())
+
+        assert agent.llm_client.use_managed_gateway is False
+        assert agent.llm_client.provider == "openai"
+
+    def test_no_env_provider_keeps_managed_gateway(self, monkeypatch):
+        monkeypatch.delenv("FALCON_AI_PROVIDER", raising=False)
+
+        agent = AgentLoop(MagicMock(), MagicMock())
+
+        assert agent.llm_client.use_managed_gateway is True

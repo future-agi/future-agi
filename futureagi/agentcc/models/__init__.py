@@ -32,6 +32,7 @@ from agentcc.models.hosted_connect import (
     AgentccHostedConnectSettings,
 )
 from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
+from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
 from agentcc.models.mcp_connect_generation import (
@@ -112,6 +113,7 @@ __all__ = [
     "AgentccMCPUpstreamClient",
     "AgentccMCPUpstreamTokenAudit",
     "ManagedToolPriceRate",
+    "AgentccManagedUpstreamKey",
     "AgentccMCPRegistryEntry",
     "AgentccMCPOAuthClient",
     "AgentccMCPOAuthConsent",

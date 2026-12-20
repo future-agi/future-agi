@@ -39,7 +39,6 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
-    provider_key_error_message,
 )
 from model_hub.constants import (
     EVAL_PLAYGROUND_CURL_CODE,
@@ -3649,17 +3648,31 @@ class EvalTemplateCreateV2View(APIView):
                 choices_list = []
                 choices_map = {}
 
+            config: dict[str, Any]
             if req.eval_type == "code":
+                from model_hub.utils.code_eval_signature import (
+                    derive_function_params_schema,
+                )
+
+                code_language = req.code_language or "python"
+                code_params_schema = derive_function_params_schema(
+                    req.code, code_language
+                )
                 config = {
                     "output": output_value,
                     "eval_type_id": "CustomCodeEval",
                     "code": req.code,
-                    "language": req.code_language or "python",
+                    "language": code_language,
+                    # Row variables come from the live-parsed signature in the
+                    # picker; shared mapping validators read this list, so a
+                    # code eval keeps declaring none.
                     "required_keys": [],
                     "custom_eval": True,
                     # Keep cross-type restore from leaking stale FE state.
                     "few_shot_examples": [],
                 }
+                if code_params_schema:
+                    config["function_params_schema"] = code_params_schema
                 criteria = req.code or ""
                 choices_list = (
                     ["Passed", "Failed"] if req.output_type == "pass_fail" else []
@@ -4692,6 +4705,26 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["language"] = req.code_language
+
+                if (
+                    (req.code is not None or req.code_language is not None)
+                    and isinstance(template.config, dict)
+                    and template.config.get("eval_type_id") == "CustomCodeEval"
+                ):
+                    from model_hub.utils.code_eval_signature import (
+                        derive_function_params_schema,
+                    )
+
+                    code_params_schema = derive_function_params_schema(
+                        template.config.get("code"),
+                        template.config.get("language") or "python",
+                        template.config.get("function_params_schema"),
+                    )
+                    # None: evaluate(...) could not be parsed; keep what is stored.
+                    if code_params_schema:
+                        template.config["function_params_schema"] = code_params_schema
+                    elif code_params_schema is not None:
+                        template.config.pop("function_params_schema", None)
 
                 # LLM-as-a-judge fields
                 if req.messages is not None:
@@ -6222,6 +6255,13 @@ def _persist_composite_evaluation(
                 "aggregate_score": outcome.aggregate_score,
                 "aggregate_pass": outcome.aggregate_pass,
                 "summary": outcome.summary,
+                # The read-only jury report reads this stored run.
+                **(
+                    {"jury": jury_report}
+                    if (jury_report := getattr(outcome, "jury_report", None))
+                    is not None
+                    else {}
+                ),
             },
             reason=outcome.summary or "",
             value=(
@@ -8279,181 +8319,6 @@ class EvalFeedbackListView(APIView):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Evaluation feedback could not be loaded")
-
-
-class TraceEvalView(APIView):
-    """
-    POST /model-hub/eval-templates/<id>/run-on-trace/
-
-    Run an eval against a trace's data. Extracts input/output from the trace
-    and passes it to the eval template.
-    """
-
-    _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, template_id, *args, **kwargs):
-        from model_hub.types import TraceEvalRequest, TraceEvalResponse
-        from model_hub.utils.scoring import determine_pass_fail, normalize_score
-
-        try:
-            try:
-                req = TraceEvalRequest(**request.data)
-            except Exception as e:
-                from tfc.utils.errors import format_request_error
-
-                return self._gm.bad_request(format_request_error(e))
-
-            try:
-                template = _get_accessible_eval_template_for_request(
-                    template_id, request
-                )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found.")
-
-            # Get trace data
-            from tracer.models.trace import Trace
-
-            try:
-                trace = Trace.objects.get(id=req.trace_id, deleted=False)
-            except Trace.DoesNotExist:
-                return self._gm.not_found("Trace not found.")
-
-            # Extract trace input/output for eval context
-            trace_input = trace.input if hasattr(trace, "input") else {}
-            trace_output = trace.output if hasattr(trace, "output") else {}
-
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-            resolved_version = None
-            from evaluations.engine import instance as eval_instance_module
-            from evaluations.engine.version_switch import build_from_version_enabled
-            from model_hub.services.eval_template_as_of import template_as_of_version
-
-            if build_from_version_enabled():
-                resolved_version = eval_instance_module.resolve_version(
-                    template, organization=organization
-                )
-                template = template_as_of_version(template, resolved_version)
-
-            # Build mapping from trace data
-            config = template.config or {}
-            required_keys = config.get("required_keys", [])
-            mapping = {}
-
-            if req.pass_context:
-                # Pass full trace context without explicit mapping
-                mapping = {
-                    "input": str(trace_input) if trace_input else "",
-                    "output": str(trace_output) if trace_output else "",
-                    "trace_id": str(trace.id),
-                }
-            else:
-                # Try to map required keys from trace input/output
-                for key in required_keys:
-                    if isinstance(trace_input, dict) and key in trace_input:
-                        mapping[key] = str(trace_input[key])
-                    elif isinstance(trace_output, dict) and key in trace_output:
-                        mapping[key] = str(trace_output[key])
-
-            # Run eval via existing playground infrastructure
-            try:
-                from model_hub.views.utils.evals import run_eval_func
-
-                runtime_config = {"mapping": mapping}
-
-                result = run_eval_func(
-                    runtime_config,
-                    mapping,
-                    template,
-                    organization,
-                    model=req.model,
-                    resolved_version=resolved_version,
-                )
-
-                output = result.get("output", {}) if isinstance(result, dict) else {}
-                raw_value = output.get("output") if isinstance(output, dict) else result
-
-                score = normalize_score(
-                    raw_value,
-                    template.output_type_normalized or "pass_fail",
-                    choice_scores=template.choice_scores,
-                )
-                threshold = template.pass_threshold or 0.5
-                passed = determine_pass_fail(score, threshold)
-                reason = output.get("reason") if isinstance(output, dict) else None
-
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    score=score,
-                    passed=passed,
-                    reason=str(reason) if reason else None,
-                    status="completed",
-                )
-
-            except EvaluationDenied as denial:
-                logger.warning("trace_evaluation_denied", code=denial.code)
-                return denial.response(self._gm)
-            except (
-                EvalConfigError,
-                MissingProviderKeyError,
-                UnavailableModelError,
-            ) as eval_error:
-                from tfc.ee_gates import jev_error_message
-
-                # Trace runs keep their explicit failed-result contract (HTTP 200).
-                # The shared runner already emitted the configuration warning.
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    status="failed",
-                    reason=(
-                        jev_error_message(eval_error)
-                        or (
-                            provider_key_error_message(eval_error)
-                            if isinstance(eval_error, MissingProviderKeyError)
-                            else str(eval_error)
-                        )
-                    ),
-                )
-            except CodeEvalUserScriptError as eval_error:
-                # Trace runs keep their explicit failed-result contract (HTTP 200)
-                # with a narrow fixed reason; the runner already logged at WARNING.
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    status="failed",
-                    reason=eval_error.public_message,
-                )
-            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
-                from tfc.ee_gates import jev_error_message
-
-                logger.error(
-                    "trace_evaluation_execution_failed",
-                    error_type=type(eval_error).__name__,
-                    exception_traceback=sanitized_exception_traceback(eval_error),
-                )
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    status="failed",
-                    reason=(
-                        jev_error_message(eval_error)
-                        or "Evaluation could not be completed. Please retry."
-                    ),
-                )
-
-            return self._gm.success_response(response.model_dump())
-
-        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
-            logger.error(
-                "trace_evaluation_request_failed",
-                error_type=type(exc).__name__,
-                exception_traceback=sanitized_exception_traceback(exc),
-            )
-            return self._gm.bad_request("Trace evaluation could not be completed")
 
 
 class VersionCompareView(APIView):

@@ -24,6 +24,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
+  - ``agentcc.AgentccManagedUpstreamKey.encrypted_key``
   - ``agentcc.AgentccMCPOAuthSigningKey.encrypted_private``
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
   - ``simulate.HarnessCredentialFile.encrypted_content``
@@ -77,6 +78,7 @@ from agentcc.models.account_pool import (
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
@@ -127,6 +129,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (AgentccSIEMDestination, ("encrypted_secret",)),
     (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
+    (AgentccManagedUpstreamKey, ("encrypted_key",)),
     (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
     (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
     (AgentccMCPConnectState, ("encrypted_verifier",)),

@@ -1,5 +1,6 @@
 import json
 import traceback
+from types import SimpleNamespace
 
 import structlog
 from django.db import close_old_connections
@@ -49,6 +50,33 @@ def _scoped_eval_template(request, eval_template_id):
         getattr(request, "workspace", None),
     )
     return templates.get(id=eval_template_id)
+
+
+def _missing_required_mapping_error(eval_template, mapping, config):
+    """The error naming the template's required inputs that ``mapping`` leaves
+    unmapped, or None when every required input is mapped.
+
+    Runtime resolves only the keys a config maps, so an unmapped required
+    input would never reach the evaluator. Same rule as dataset evals: a
+    user-built custom eval (unless composite) and a full-row data injection
+    are exempt, and optional keys may stay unmapped.
+    """
+    from model_hub.utils.eval_validators import validate_metric_required_mapping
+
+    config = config if isinstance(config, dict) else {}
+    binding = SimpleNamespace(
+        template=eval_template,
+        config={
+            "mapping": mapping if isinstance(mapping, dict) else {},
+            "config": config,
+            "run_config": config.get("run_config") or {},
+        },
+    )
+    try:
+        validate_metric_required_mapping(binding)
+    except ValueError as e:
+        return str(e)
+    return None
 
 
 class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
@@ -115,6 +143,12 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     if key in mapping and (mapping[key] is None or mapping[key] == ""):
                         mapping.pop(key)
 
+            missing_error = _missing_required_mapping_error(
+                eval_template, mapping, serializer.validated_data.get("config")
+            )
+            if missing_error:
+                return self._gm.bad_request(missing_error)
+
             serializer.validated_data["mapping"] = mapping
             custom_eval_config = serializer.save()
 
@@ -177,6 +211,24 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     if key in mapping and (mapping[key] is None or mapping[key] == ""):
                         mapping.pop(key)
                 serializer.validated_data["mapping"] = mapping
+
+            # Check the mapping the config will run with when this edit
+            # changes the mapping or the template. Edits to other fields leave
+            # an older config's mapping as it was saved.
+            if "mapping" in serializer.validated_data or eval_template_id:
+                missing_error = _missing_required_mapping_error(
+                    (
+                        eval_template
+                        if eval_template_id
+                        else custom_eval_config.eval_template
+                    ),
+                    serializer.validated_data.get(
+                        "mapping", custom_eval_config.mapping
+                    ),
+                    serializer.validated_data.get("config", custom_eval_config.config),
+                )
+                if missing_error:
+                    return self._gm.bad_request(missing_error)
 
             serializer.save()
 

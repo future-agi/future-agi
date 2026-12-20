@@ -11,6 +11,7 @@ import { Box, IconButton, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
+import { subscribeComposerScaffold } from "../buildEnvironment/console/composerScaffoldBus";
 import { ENV_TAB_RAIL_HEIGHT } from "../environmentOptions";
 import { subscribeBuilderChatFocus } from "../buildEnvironment/console/builderChatFocusBus";
 import {
@@ -167,6 +168,9 @@ export default function ChatSplitPane({
 
   const collapse = useCallback(() => setOpen(false), [setOpen]);
   const expand = useCallback(() => setOpen(true), [setOpen]);
+  // A message pinned in the chat from elsewhere on the page needs the chat shown.
+  useEffect(() => subscribeComposerScaffold(expand), [expand]);
+
   // Asked to show one of its messages, the chat opens.
   useEffect(() => subscribeBuilderChatFocus(expand), [expand]);
 

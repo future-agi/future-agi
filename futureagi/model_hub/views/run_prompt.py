@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import chevron
+import chevron.tokenizer
 import litellm
 import structlog
 import yaml
@@ -995,6 +996,7 @@ def render_template(
     template_format: str | None = None,
     *,
     strict: bool = False,
+    escape_mustache: bool = True,
 ) -> str:
     """
     Render a template string with the given context.
@@ -1008,6 +1010,8 @@ def render_template(
             prints a name ``context`` does not have, instead of rendering it
             as an empty string. f-string always does this. Only the template
             is checked: text inside a value is never read as a placeholder.
+        escape_mustache: HTML-escape Mustache variables. Experiments pass False
+            so cell values (JSON, quotes, <, &) reach the model as written.
 
     Returns:
         Rendered string
@@ -1039,7 +1043,14 @@ def render_template(
             missing = _missing_mustache_names(template_str, context)
             if missing:
                 raise UnresolvedPromptPlaceholdersError(missing)
-        rendered = str(chevron.render(template_str, context, partials_path=None))
+        template: str | list = template_str
+        if not escape_mustache:
+            # {{name}} renders like {{{name}}}: the value is inserted raw.
+            template = [
+                ("no escape", key) if tag == "variable" else (tag, key)
+                for tag, key in chevron.tokenizer.tokenize(template_str)
+            ]
+        rendered = str(chevron.render(template, context, partials_path=None))
         if len(rendered) > _MAX_JINJA_RENDER_CHARS:
             raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
         return rendered
@@ -1137,6 +1148,7 @@ def populate_placeholders(
     template_format=None,
     *,
     strict: bool = True,
+    escape_mustache: bool = True,
 ):
     """Fill a prompt's placeholders with this row's values.
 
@@ -1249,6 +1261,7 @@ def populate_placeholders(
                     template_format=template_format,
                     prepared_texts=prepared_texts,
                     strict=strict,
+                    escape_mustache=escape_mustache,
                 )
             elif isinstance(content, str):
                 processed_content = process_string_content(
@@ -1260,6 +1273,7 @@ def populate_placeholders(
                     template_format=template_format,
                     prepared_texts=prepared_texts,
                     strict=strict,
+                    escape_mustache=escape_mustache,
                 )
 
             if not processed_content and template_format != TEMPLATE_FORMAT_FSTRING:
@@ -1315,6 +1329,7 @@ def process_list_content(
     *,
     prepared_texts=None,
     strict=False,
+    escape_mustache=True,
 ):
     """Process list-type content with proper media handling"""
     processed_content = []
@@ -1331,6 +1346,7 @@ def process_list_content(
                 template_format=template_format,
                 prepared_texts=prepared_texts,
                 strict=strict,
+                escape_mustache=escape_mustache,
             )
             processed_content.extend(text_segments)
         else:
@@ -1358,6 +1374,7 @@ def process_string_content(
     *,
     prepared_texts=None,
     strict=False,
+    escape_mustache=True,
 ):
     """Process string-type content with proper media handling."""
     return process_text_with_media(
@@ -1369,6 +1386,7 @@ def process_string_content(
         template_format=template_format,
         prepared_texts=prepared_texts,
         strict=strict,
+        escape_mustache=escape_mustache,
     )
 
 
@@ -1506,6 +1524,7 @@ def process_text_with_media(
     *,
     prepared_texts=None,
     strict=False,
+    escape_mustache=True,
 ):
     """Process text content, handling both templates and media placeholders."""
     part = _PreparedText(text) if prepared_texts is None else prepared_texts[text]
@@ -1523,6 +1542,7 @@ def process_text_with_media(
                 context,
                 template_format=effective_format,
                 strict=strict,
+                escape_mustache=escape_mustache,
             )
         except PromptRenderLimitError:
             raise
