@@ -1549,9 +1549,7 @@ def ships_only_with_a_reason(candidate: AgentFixCandidate) -> bool:
     )
 
 
-def _archive_tree_digest(
-    organization_id: Any, archive_artifact_id: Any
-) -> str | None:
+def _archive_tree_digest(organization_id: Any, archive_artifact_id: Any) -> str | None:
     """The content digest of an uploaded archive, from its stored metadata or by
     reading the archive when metadata has none. Returns None when the upload cannot
     be read or hashed."""
