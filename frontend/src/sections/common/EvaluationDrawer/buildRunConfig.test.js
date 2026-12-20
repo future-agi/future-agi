@@ -82,4 +82,21 @@ describe("buildRunConfig", () => {
     expect(runConfig.multi_choice).toBe(false);
     expect(runConfig.check_internet).toBe(false);
   });
+
+  it("seeds from a base (decision overrides) and applies editor values over it", () => {
+    const base = { output_type: "score", jev_mapping: { q: 1 }, model: "old" };
+    const runConfig = buildRunConfig(
+      { model: "decision/openrouter/x", pass_threshold: 0.7 },
+      { isComposite: false, base },
+    );
+
+    expect(runConfig).toMatchObject({
+      output_type: "score",
+      jev_mapping: { q: 1 },
+      model: "decision/openrouter/x",
+      pass_threshold: 0.7,
+    });
+    // The caller's base object is not mutated.
+    expect(base.model).toBe("old");
+  });
 });
