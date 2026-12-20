@@ -1,0 +1,716 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.arcgis.com/rest/",
+    "sha256": "176267b4ae0608ac1877815d14c1dfff8e4fba873446545f45d92d873d7d6055"
+  },
+  "tools": [
+    {
+      "name": "list_feature_layers",
+      "title": "List Esri ArcGIS feature layers",
+      "description": "Retrieve a paginated list of feature layers from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/content/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feature layers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feature_layer",
+      "title": "Get Esri ArcGIS feature layer",
+      "description": "Fetch full details for one Esri ArcGIS feature layer by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/content/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Esri ArcGIS feature layer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_feature_layers",
+      "title": "Search Esri ArcGIS feature layers",
+      "description": "Search and filter Esri ArcGIS feature layers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/content/items/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for feature layers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feature_layer",
+      "title": "Create Esri ArcGIS feature layer",
+      "description": "Create a new feature layer record in Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sharing/rest/content/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Hosted GIS feature layer title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Feature Service or Web Map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "title",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_feature_layer",
+      "title": "Update Esri ArcGIS feature layer",
+      "description": "Update fields on an existing Esri ArcGIS feature layer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sharing/rest/content/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Esri ArcGIS feature layer identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Hosted GIS feature layer title"
+          },
+          "type": {
+            "type": "string",
+            "description": "Feature Service or Web Map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_feature_layer",
+      "title": "Delete Esri ArcGIS feature layer",
+      "description": "Permanently delete a feature layer from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sharing/rest/content/items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Esri ArcGIS feature layer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_spatial_groups",
+      "title": "List Esri ArcGIS spatial groups",
+      "description": "Retrieve a paginated list of spatial groups from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/community/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum spatial groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_spatial_group",
+      "title": "Get Esri ArcGIS spatial group",
+      "description": "Fetch full details for one Esri ArcGIS spatial group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/community/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Esri ArcGIS spatial group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_spatial_group",
+      "title": "Create Esri ArcGIS spatial group",
+      "description": "Create a new spatial group record in Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sharing/rest/community/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "GIS collaboration group name"
+          },
+          "access": {
+            "type": "string",
+            "description": "org, private, or public"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "title",
+          "access"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_spatial_group",
+      "title": "Update Esri ArcGIS spatial group",
+      "description": "Update fields on an existing Esri ArcGIS spatial group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sharing/rest/community/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Esri ArcGIS spatial group identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "GIS collaboration group name"
+          },
+          "access": {
+            "type": "string",
+            "description": "org, private, or public"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_spatial_group",
+      "title": "Delete Esri ArcGIS spatial group",
+      "description": "Permanently delete a spatial group from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sharing/rest/community/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Esri ArcGIS spatial group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_geoprocess_jobs",
+      "title": "List Esri ArcGIS geoprocess jobs",
+      "description": "Retrieve a paginated list of geoprocess jobs from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/analysis/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum geoprocess jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_geoprocess_job",
+      "title": "Get Esri ArcGIS geoprocess job",
+      "description": "Fetch full details for one Esri ArcGIS geoprocess job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/analysis/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Esri ArcGIS geoprocess job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_geoprocess_job",
+      "title": "Create Esri ArcGIS geoprocess job",
+      "description": "Create a new geoprocess job record in Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sharing/rest/analysis/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tool_name": {
+            "type": "string",
+            "description": "CreateBuffers, OverlayLayers, or EnrichLayer"
+          },
+          "input_layer": {
+            "type": "string",
+            "description": "Source feature service URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "tool_name",
+          "input_layer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tile_packages",
+      "title": "List Esri ArcGIS tile packages",
+      "description": "Retrieve a paginated list of tile packages from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/content/tiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tile packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tile_package",
+      "title": "Get Esri ArcGIS tile package",
+      "description": "Fetch full details for one Esri ArcGIS tile package by tile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/content/tiles/{tile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tile_id": {
+            "type": "string",
+            "description": "Esri ArcGIS tile package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "tile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tile_package",
+      "title": "Create Esri ArcGIS tile package",
+      "description": "Create a new tile package record in Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sharing/rest/content/tiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Vector or raster tile cache title"
+          },
+          "min_zoom": {
+            "type": "integer",
+            "description": "Minimum LOD zoom level"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "title",
+          "min_zoom"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tile_package",
+      "title": "Delete Esri ArcGIS tile package",
+      "description": "Permanently delete a tile package from Esri ArcGIS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sharing/rest/content/tiles/{tile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tile_id": {
+            "type": "string",
+            "description": "Esri ArcGIS tile package identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "tile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "geocode_arcgis_address",
+      "title": "Geocode place via ArcGIS World",
+      "description": "Resolve street addresses or POIs into high-accuracy WGS84 coordinates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sharing/rest/geocode/findAddressCandidates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "SingleLine": {
+            "type": "string",
+            "description": "Single-line street address"
+          },
+          "maxLocations": {
+            "type": "integer",
+            "description": "Max candidate matches"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "SingleLine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrich_geodemographics",
+      "title": "Enrich polygon with ArcGIS Tapestry",
+      "description": "Pull census population, income, and Tapestry lifestyle variables for an area.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/sharing/rest/geoenrich/enrich"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "studyAreas": {
+            "type": "array",
+            "description": "GeoJSON polygons or drive-time rings",
+            "items": {
+              "type": "string"
+            }
+          },
+          "analysisVariables": {
+            "type": "array",
+            "description": "Demographic variable codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.arcgis.com",
+        "required": [
+          "studyAreas",
+          "analysisVariables"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

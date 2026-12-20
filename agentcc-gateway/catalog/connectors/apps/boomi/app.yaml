@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "boomi"
+version: "1.0.1"
+name: "Boomi"
+description: "Enterprise AtomSphere iPaaS managing integration processes, Atoms, and packages."
+vendor:
+  name: "Boomi"
+  domains:
+    - "boomi.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "enterprise-ipaas"
+  - "integration"
+  - "middleware"
+tags:
+  - "boomi"
+  - "atomsphere"
+  - "processes"
+  - "ipaas"
+docsUrl: "https://help.boomi.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.boomi.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

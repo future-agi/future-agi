@@ -5,14 +5,21 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
+	"unicode/utf8"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // CreateSpeech handles POST /v1/audio/speech.
@@ -23,6 +30,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "speech"
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
@@ -41,7 +49,7 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 
 	var req models.SpeechRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
 	}
 	if req.Model == "" {
@@ -59,9 +67,14 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 
 	rc.Model = req.Model
 	rc.SpeechRequest = &req
+	// The checks on the request read its text (rc.PassThrough, in the chat
+	// shape), and a check's rewrite of it goes into the input, which the provider
+	// gets; X-Guardrail-Policy applies here as on chat.
+	rc.PassThrough = requestview.Speech(&req)
 
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
+	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
 	timeout := h.resolveTimeout(rc, r)
@@ -76,24 +89,50 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, req.Model); orgP != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
+				req.Model = upstream
 				err = nil
 			}
 		}
 		if err != nil {
-			models.WriteErrorFromError(w, err)
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 			return
 		}
-	} else if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	} else {
+		req.Model = upstreamModel
+		if shouldApplyOrgProviderOverride(rc) {
+			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 
 	// Type-assert to SpeechProvider.
@@ -107,6 +146,13 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
+
+	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	var audioData []byte
 	var contentType string
@@ -119,20 +165,30 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 
 		data, err := io.ReadAll(audioStream)
 		if err != nil {
-			return models.ErrInternal(fmt.Sprintf("reading speech response: %v", err))
+			switch {
+			case errors.Is(err, context.Canceled):
+				return models.ErrInternal("speech response read canceled")
+			case common.ReadTimedOut(err):
+				return models.ErrGatewayTimeout("speech response read timed out")
+			default:
+				return models.ErrUpstreamProvider(http.StatusBadGateway, "failed to read speech response")
+			}
 		}
 
 		audioData = data
 		contentType = ct
-		rc.ResolvedModel = rc.Model
-		rc.SetMetadata("input_characters", strconv.Itoa(len(rc.SpeechRequest.Input)))
+		// The model sent, not rc.Model: a route may have replaced the
+		// requested one, and this is the model the request is reported,
+		// logged and priced (implicitAttempt) on.
+		rc.ResolvedModel = rc.SpeechRequest.Model
+		rc.SetMetadata("input_characters", strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input)))
 		rc.SetMetadata("response_content_type", ct)
 		rc.SetMetadata("response_size_bytes", strconv.Itoa(len(data)))
 		return nil
 	}
 
-	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+	if err := h.processInputInspection(ctx, rc, "audio.speech", providerCall); err != nil {
+		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 
@@ -151,6 +207,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "translation"
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	const maxAudioSize = 25 << 20
 	if err := r.ParseMultipartForm(maxAudioSize); err != nil {
@@ -186,19 +243,32 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	temperature, err := formTemperature(r)
+	if err != nil {
+		models.WriteError(w, models.ErrBadRequest("invalid_temperature", "temperature must be a number"))
+		return
+	}
+
 	req := models.TranslationRequest{
 		Model:          model,
 		FileData:       fileData,
 		FileName:       header.Filename,
 		Prompt:         r.FormValue("prompt"),
 		ResponseFormat: r.FormValue("response_format"),
+		Temperature:    temperature,
 	}
 
 	rc.Model = req.Model
 	rc.TranslationReq = &req
+	// The checks on the request read the prompt (rc.PassThrough); the audio
+	// file is not text they can read, so a check that would block or
+	// rewrite the request refuses it before the provider (request_unavailable).
+	// X-Guardrail-Policy applies here as on chat.
+	rc.PassThrough = requestview.Translation(&req)
 
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
+	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
 	timeout := h.resolveTimeout(rc, r)
@@ -212,36 +282,76 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, req.Model); orgP != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
+				req.Model = upstream
 				err = nil
 			}
 		}
 		if err != nil {
-			models.WriteErrorFromError(w, err)
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 			return
 		}
-	} else if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	} else {
+		req.Model = upstreamModel
+		if shouldApplyOrgProviderOverride(rc) {
+			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 
 	// Type-assert to TranslationProvider.
 	tp, ok := provider.(providers.TranslationProvider)
 	if !ok {
+		if rc.FallbackModel != "" && rc.FallbackRefusal != nil {
+			slog.Warn("fallback provider does not support audio translation",
+				"provider", rc.Provider,
+				"fallback_model", rc.FallbackModel,
+				"request_id", rc.RequestID,
+			)
+			models.WriteErrorFromError(w, rc.FallbackRefusal)
+			return
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
 			Message: fmt.Sprintf("Provider %q does not support audio translation", rc.Provider),
 		})
+		return
+	}
+	if refusal := h.callCapGate(ctx, r, rc, nil, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
 
@@ -251,15 +361,13 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		rc.TranslationResp = resp
-		rc.ResolvedModel = rc.Model
-		if secs, ok := wavDurationSeconds(rc.TranslationReq.FileData); ok {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
-		}
+		rc.ResolvedModel = rc.TranslationReq.Model // the model sent (see CreateSpeech)
+		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranslationReq.FileData)
 		return nil
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 
@@ -268,10 +376,7 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.setAgentccHeaders(w, rc)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.TranslationResp)
+	h.writeTranscript(w, rc, rc.TranslationResp)
 }
 
 // CreateTranscription handles POST /v1/audio/transcriptions.
@@ -282,6 +387,7 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "transcription"
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	const maxAudioSize = 25 << 20
 	if err := r.ParseMultipartForm(maxAudioSize); err != nil {
@@ -317,19 +423,34 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	temperature, err := formTemperature(r)
+	if err != nil {
+		models.WriteError(w, models.ErrBadRequest("invalid_temperature", "temperature must be a number"))
+		return
+	}
+
 	req := models.TranscriptionRequest{
-		Model:          model,
-		FileData:       fileData,
-		FileName:       header.Filename,
-		Language:       r.FormValue("language"),
-		ResponseFormat: r.FormValue("response_format"),
+		Model:                  model,
+		FileData:               fileData,
+		FileName:               header.Filename,
+		Language:               r.FormValue("language"),
+		Prompt:                 r.FormValue("prompt"),
+		ResponseFormat:         r.FormValue("response_format"),
+		Temperature:            temperature,
+		TimestampGranularities: r.MultipartForm.Value["timestamp_granularities[]"],
 	}
 
 	rc.Model = req.Model
 	rc.TranscriptionReq = &req
+	// The checks on the request read the prompt (rc.PassThrough); the audio
+	// file is not text they can read, so a check that would block or
+	// rewrite the request refuses it before the provider (request_unavailable).
+	// X-Guardrail-Policy applies here as on chat.
+	rc.PassThrough = requestview.Transcription(&req)
 
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
+	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
 	timeout := h.resolveTimeout(rc, r)
@@ -343,36 +464,76 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
+	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, req.Model); orgP != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
+				req.Model = upstream
 				err = nil
 			}
 		}
 		if err != nil {
-			models.WriteErrorFromError(w, err)
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 			return
 		}
-	} else if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	} else {
+		req.Model = upstreamModel
+		if shouldApplyOrgProviderOverride(rc) {
+			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 
 	// Type-assert to TranscriptionProvider.
 	tp, ok := provider.(providers.TranscriptionProvider)
 	if !ok {
+		if rc.FallbackModel != "" && rc.FallbackRefusal != nil {
+			slog.Warn("fallback provider does not support transcription",
+				"provider", rc.Provider,
+				"fallback_model", rc.FallbackModel,
+				"request_id", rc.RequestID,
+			)
+			models.WriteErrorFromError(w, rc.FallbackRefusal)
+			return
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusNotImplemented,
 			Type:    models.ErrTypeServer,
 			Code:    "not_supported",
 			Message: fmt.Sprintf("Provider %q does not support transcription", rc.Provider),
 		})
+		return
+	}
+	if refusal := h.callCapGate(ctx, r, rc, nil, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
 
@@ -382,15 +543,13 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		rc.TranscriptionResp = resp
-		rc.ResolvedModel = rc.Model
-		if secs, ok := wavDurationSeconds(rc.TranscriptionReq.FileData); ok {
-			rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
-		}
+		rc.ResolvedModel = rc.TranscriptionReq.Model // the model sent (see CreateSpeech)
+		setAudioSecondsMetadata(rc, resp.AudioSeconds, rc.TranscriptionReq.FileData)
 		return nil
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 
@@ -399,10 +558,57 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.writeTranscript(w, rc, rc.TranscriptionResp)
+}
+
+// recordAudioSeconds records the upload's length, which the cost plugin
+// prices a transcription or translation on, when the gateway can read it (a
+// WAV), and otherwise clears audio_seconds, so an upload the gateway did not
+// measure is never priced on a number someone else put there; it stays
+// unpriced, as any unmeasurable upload is. A caller cannot set the key
+// (isBlockedMetadataKey); this holds even if a value got there another way.
+func recordAudioSeconds(rc *models.RequestContext, upload []byte) {
+	if secs, ok := wavDurationSeconds(upload); ok {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
+		return
+	}
+	rc.DeleteMetadata("audio_seconds")
+}
+
+// formTemperature reads the optional multipart temperature field.
+func formTemperature(r *http.Request) (*float64, error) {
+	raw := r.FormValue("temperature")
+	if raw == "" {
+		return nil, nil
+	}
+	temperature, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return nil, err
+	}
+	return &temperature, nil
+}
+
+// writeTranscript returns the upstream transcription body as received, so
+// verbose_json keeps its segments and text, srt and vtt keep their format.
+func (h *Handlers) writeTranscript(w http.ResponseWriter, rc *models.RequestContext, resp *models.TranscriptionResponse) {
+	contentType := resp.ContentType
+	if contentType == "" {
+		contentType = "application/json"
+	}
 	h.setAgentccHeaders(w, rc)
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.TranscriptionResp)
+	w.Write(resp.Body)
+}
+
+func setAudioSecondsMetadata(rc *models.RequestContext, providerSeconds float64, fileData []byte) {
+	if providerSeconds > 0 && !math.IsInf(providerSeconds, 0) {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(providerSeconds))
+	} else if secs, ok := wavDurationSeconds(fileData); ok {
+		rc.SetMetadata("audio_seconds", formatAudioSeconds(secs))
+	} else {
+		rc.DeleteMetadata("audio_seconds")
+	}
 }
 
 func formatAudioSeconds(seconds float64) string {
@@ -468,6 +674,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "speech_stream"
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
@@ -486,7 +693,7 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 
 	var req models.SpeechRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
 	}
 	if req.Model == "" {
@@ -504,9 +711,14 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 
 	rc.Model = req.Model
 	rc.SpeechRequest = &req
+	// The checks on the request read its text (rc.PassThrough, in the chat
+	// shape), and a check's rewrite of it goes into the input, which the provider
+	// gets; X-Guardrail-Policy applies here as on chat.
+	rc.PassThrough = requestview.Speech(&req)
 
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
+	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
 	timeout := h.resolveTimeout(rc, r)
@@ -521,24 +733,50 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
 
 	// Resolve provider.
-	provider, err := h.resolveProvider(ctx, rc, req.Model)
+	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, req.Model); orgP != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
+				req.Model = upstream
 				err = nil
 			}
 		}
 		if err != nil {
-			models.WriteErrorFromError(w, err)
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 			return
 		}
-	} else if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+	} else {
+		req.Model = upstreamModel
+		if shouldApplyOrgProviderOverride(rc) {
+			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 
 	// Type-assert to SpeechProvider.
@@ -552,69 +790,104 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-
-	// Get the audio stream from the provider.
-	audioStream, contentType, err := sp.CreateSpeech(ctx, rc.SpeechRequest)
-	if err != nil {
-		models.WriteErrorFromError(w, err)
+	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
 	}
-	defer audioStream.Close()
 
-	// Set up SSE streaming.
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	sse := streaming.NewSSEWriter(w)
+	if sse == nil {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
 	}
 
+	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
+
+	// Post-plugins run once the stream has ended, when the audio size is known.
+	rc.IsStream = true
+	var audioStream io.ReadCloser
+	var contentType string
+	if err := h.processInputInspection(ctx, rc, "audio.speech.stream", func(ctx context.Context, rc *models.RequestContext) error {
+		var callErr error
+		audioStream, contentType, callErr = sp.CreateSpeech(ctx, rc.SpeechRequest)
+		return callErr
+	}); err != nil {
+		models.WriteErrorFromError(w, err)
+		return
+	}
+	if audioStream == nil {
+		// A pre-plugin short-circuited without an error; speech has nothing cached to serve.
+		models.WriteError(w, models.ErrInternal("no audio stream from provider"))
+		return
+	}
+	defer audioStream.Close()
+
+	rc.ResolvedModel = rc.SpeechRequest.Model
+	rc.SetMetadata("input_characters", strconv.Itoa(utf8.RuneCountInString(rc.SpeechRequest.Input)))
+	rc.SetMetadata("response_content_type", contentType)
 	h.setAgentccHeaders(w, rc)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	sse.WriteHeaders()
 
-	// Read audio in chunks and send as base64-encoded SSE events.
-	const chunkSize = 16 * 1024 // 16KB chunks
-	buf := make([]byte, chunkSize)
+	sent := 0
+	finalize := func(detach bool) {
+		rc.SetMetadata("response_size_bytes", strconv.Itoa(sent))
+		pluginCtx := ctx
+		if detach {
+			pluginCtx = context.Background()
+		}
+		h.engine.RunPostPlugins(pluginCtx, rc)
+	}
+
+	buf := make([]byte, 16*1024)
 	index := 0
-
 	for {
 		n, readErr := audioStream.Read(buf)
 		if n > 0 {
-			chunk := models.AudioStreamChunk{
+			data, _ := json.Marshal(models.AudioStreamChunk{
 				Index:       index,
 				ContentType: contentType,
 				Data:        base64.StdEncoding.EncodeToString(buf[:n]),
-			}
-			data, marshalErr := json.Marshal(chunk)
-			if marshalErr != nil {
-				slog.Warn("error marshaling audio chunk", "error", marshalErr)
+			})
+			if writeErr := sse.WriteRaw(data); writeErr != nil {
+				// Client gone, audio still synthesized — detach from its context.
+				finalize(true)
 				return
 			}
-			if _, writeErr := fmt.Fprintf(w, "data: %s\n\n", data); writeErr != nil {
-				slog.Warn("error writing audio stream chunk", "error", writeErr)
-				return
-			}
-			flusher.Flush()
+			sent += n
 			index++
 		}
-		if readErr != nil {
-			if readErr != io.EOF {
-				slog.Warn("error reading audio stream", "error", readErr)
-			}
+		if readErr == io.EOF {
 			break
+		}
+		if readErr != nil {
+			if ctx.Err() != nil {
+				// The client left, or the request reached its deadline; only
+				// the second has anyone to tell (streamDeadlineError).
+				if apiErr := streamDeadlineError(ctx, ctx, rc); apiErr != nil {
+					rc.AddError(apiErr)
+					sse.WriteError(apiErr)
+				}
+				finalize(true)
+				return
+			}
+			// Headers are already sent, so a cut-off clip is reported in-band
+			// instead of being closed out as complete, and recorded as the
+			// upstream failure it is (502), not the read error's 200. The
+			// client gets a fixed message; the read error can name the URL
+			// the provider was called with, so only the operator log keeps
+			// it, with its credentials removed.
+			slog.Warn("error reading audio stream", "request_id", rc.RequestID, "error", rc.LoggedError(readErr))
+			apiErr := models.ErrUpstreamProvider(0, "failed to read speech stream")
+			rc.AddError(apiErr)
+			sse.WriteError(apiErr)
+			finalize(false)
+			return
 		}
 	}
 
-	// Send done event.
-	doneChunk := models.AudioStreamChunk{
-		Index: index,
-		Done:  true,
-	}
-	doneData, _ := json.Marshal(doneChunk)
-	fmt.Fprintf(w, "data: %s\n\n", doneData)
-	fmt.Fprint(w, "data: [DONE]\n\n")
-	flusher.Flush()
+	done, _ := json.Marshal(models.AudioStreamChunk{Index: index, Done: true})
+	sse.WriteRaw(done)
+	sse.WriteDone()
+	finalize(false)
 }

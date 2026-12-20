@@ -181,7 +181,7 @@ const AgentBehaviourStepRightSection = ({ control }) => {
 
   const formatValue = (field, value) => {
     if (field === "observabilityEnabled") {
-      return value ? "ON" : "OFF";
+      return "Calls imported from connected voice providers and spans from agents run in hosted sandboxes aren't stored in Observe in this release.";
     }
 
     if (field === "languages") {
@@ -209,11 +209,9 @@ const AgentBehaviourStepRightSection = ({ control }) => {
       if (value === AGENT_TYPES.VOICE) return "Voice";
     }
 
-    if (field === "livekitApiKey") {
-      if (!value) return "-";
-      // Show first/last two chars; the actual secret is never rendered.
-      if (value.length <= 6) return "••••••";
-      return `${value.slice(0, 2)}••••${value.slice(-2)}`;
+    if (field === "apiKey" || field === "livekitApiKey") {
+      // Review is not a reveal surface. Keep the credential in form state only.
+      return value ? "••••••" : "-";
     }
 
     if (field === "livekitConfigJson") {

@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.semaphoreci.com/reference/api-v1alpha/",
+    "sha256": "23013927c797439ceae9ea8a85c501b7aedcae4b684d6397357618f2cf2985b4"
+  },
+  "tools": [
+    {
+      "name": "list_sem_projects",
+      "title": "List Semaphore CI sem projects",
+      "description": "Retrieve a paginated list of sem projects from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sem projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sem_project",
+      "title": "Get Semaphore CI sem project",
+      "description": "Fetch full details for one Semaphore CI sem project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Semaphore CI sem project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sem_project",
+      "title": "Create Semaphore CI sem project",
+      "description": "Create a new sem project record in Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Project name metadata"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Repository and scheduler spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sem_project",
+      "title": "Update Semaphore CI sem project",
+      "description": "Update fields on an existing Semaphore CI sem project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1alpha/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Semaphore CI sem project identifier"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Project name metadata"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Repository and scheduler spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sem_project",
+      "title": "Delete Semaphore CI sem project",
+      "description": "Permanently delete a sem project from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1alpha/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Semaphore CI sem project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sem_workflows",
+      "title": "List Semaphore CI sem workflows",
+      "description": "Retrieve a paginated list of sem workflows from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/plumber-workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sem workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sem_workflow",
+      "title": "Get Semaphore CI sem workflow",
+      "description": "Fetch full details for one Semaphore CI sem workflow by wf_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/plumber-workflows/{wf_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wf_id": {
+            "type": "string",
+            "description": "Semaphore CI sem workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "wf_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sem_workflow",
+      "title": "Create Semaphore CI sem workflow",
+      "description": "Create a new sem workflow record in Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha/plumber-workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Git branch or tag"
+          },
+          "pipeline_file": {
+            "type": "string",
+            "description": "Path to semaphore.yml"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "project_id",
+          "reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sem_secrets",
+      "title": "List Semaphore CI sem secrets",
+      "description": "Retrieve a paginated list of sem secrets from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sem secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sem_secret",
+      "title": "Get Semaphore CI sem secret",
+      "description": "Fetch full details for one Semaphore CI sem secret by secret_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_name": {
+            "type": "string",
+            "description": "Semaphore CI sem secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sem_secret",
+      "title": "Create Semaphore CI sem secret",
+      "description": "Create a new sem secret record in Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Secret name metadata"
+          },
+          "data": {
+            "type": "object",
+            "description": "Env vars and secret files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "metadata",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sem_secret",
+      "title": "Update Semaphore CI sem secret",
+      "description": "Update fields on an existing Semaphore CI sem secret.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1alpha/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_name": {
+            "type": "string",
+            "description": "Semaphore CI sem secret identifier"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Secret name metadata"
+          },
+          "data": {
+            "type": "object",
+            "description": "Env vars and secret files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sem_secret",
+      "title": "Delete Semaphore CI sem secret",
+      "description": "Permanently delete a sem secret from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1alpha/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "secret_name": {
+            "type": "string",
+            "description": "Semaphore CI sem secret identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sem_agent_types",
+      "title": "List Semaphore CI sem agent types",
+      "description": "Retrieve a paginated list of sem agent types from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/self_hosted_agent_types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sem agent types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sem_agent_type",
+      "title": "Get Semaphore CI sem agent type",
+      "description": "Fetch full details for one Semaphore CI sem agent type by agent_type_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha/self_hosted_agent_types/{agent_type_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_type_name": {
+            "type": "string",
+            "description": "Semaphore CI sem agent type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "agent_type_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sem_agent_type",
+      "title": "Create Semaphore CI sem agent type",
+      "description": "Create a new sem agent type record in Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha/self_hosted_agent_types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "s1-* agent type name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Token rotation config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "metadata"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sem_agent_type",
+      "title": "Delete Semaphore CI sem agent type",
+      "description": "Permanently delete a sem agent type from Semaphore CI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1alpha/self_hosted_agent_types/{agent_type_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_type_name": {
+            "type": "string",
+            "description": "Semaphore CI sem agent type identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "agent_type_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sem_promotion",
+      "title": "Trigger Semaphore promotion",
+      "description": "Promote a passing Semaphore CI pipeline to staging or production.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha/promotions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Completed pipeline UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Promotion target name"
+          },
+          "override": {
+            "type": "boolean",
+            "description": "Bypass branch condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "pipeline_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_sem_pipeline",
+      "title": "Stop Semaphore CI pipeline",
+      "description": "Gracefully terminate a running Semaphore CI pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1alpha/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline UUID"
+          },
+          "terminate_request": {
+            "type": "boolean",
+            "description": "Set true to terminate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.semaphoreci.com",
+        "required": [
+          "pipeline_id",
+          "terminate_request"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

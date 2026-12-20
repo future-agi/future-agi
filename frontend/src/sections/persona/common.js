@@ -1,6 +1,9 @@
 import _ from "lodash";
 import { AGENT_TYPES } from "../agents/constants";
 
+export const PERSONAS_DOCS_URL =
+  "https://docs.futureagi.com/docs/simulation/concepts/personas";
+
 const toArray = (val) => {
   if (val == null) return [];
   if (Array.isArray(val)) return val;
@@ -53,6 +56,7 @@ export const extractGenderAgeLocationTagsFromPersona = (persona) => {
   tags.push(["Gender", toArray(persona?.gender).map(_.capitalize).join(", ")]);
   tags.push(["Age", toArray(persona?.ageGroup).join(", ")]);
   tags.push(["Location", toArray(persona?.location).join(", ")]);
+  tags.push(["Languages", toArray(persona?.languages).join(", ")]);
 
   return tags.filter(([_label, value]) => Boolean(value));
 };

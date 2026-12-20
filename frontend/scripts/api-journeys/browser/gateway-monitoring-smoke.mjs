@@ -7,6 +7,7 @@ import {
   assert,
   createAuthenticatedContext,
 } from "../lib/api-client.mjs";
+import { providerDisplayName } from "../../../src/sections/gateway/providers/providerDisplayName.js";
 
 const require = createRequire(import.meta.url);
 const puppeteer = require("puppeteer-core");
@@ -29,11 +30,19 @@ async function main() {
   let cleanup = null;
   let cleanupEvidence = null;
   let evidence = {};
+  // Kept out of `evidence`, which is printed: a display name is free text.
+  let sampleProviderLabel = null;
 
   try {
     const baseline = await prepareOrgConfigRestorer(auth.client);
     cleanup = baseline.cleanup;
-    evidence = await preflightMonitoring(auth.client, auth.runId, baseline);
+    const preflight = await preflightMonitoring(
+      auth.client,
+      auth.runId,
+      baseline,
+    );
+    evidence = preflight.evidence;
+    sampleProviderLabel = preflight.sampleProviderLabel;
 
     browser = await puppeteer.launch({
       executablePath: browserExecutablePath(),
@@ -107,8 +116,8 @@ async function main() {
     ]) {
       await waitForVisibleText(page, label, { exact: true });
     }
-    if (evidence.sample_provider_name) {
-      await waitForVisibleText(page, evidence.sample_provider_name, {
+    if (sampleProviderLabel) {
+      await waitForVisibleText(page, sampleProviderLabel, {
         exact: true,
       });
     } else {
@@ -329,26 +338,33 @@ async function preflightMonitoring(client, runId, baseline) {
     }),
   ]);
   const providerList = normalizeProviderList(providerHealth?.providers);
+  const sampleProvider = providerList[0] || null;
 
   return {
-    gateway_id: gatewayId,
-    original_org_config_id: baseline.originalActiveConfig.id,
-    original_org_config_version: baseline.originalActiveConfig.version,
-    update_config_version: updateResult.version,
-    update_config_gateway_synced: updateResult.gateway_synced,
-    rule_name: ruleName,
-    rule_description: ruleDescription,
-    channel_name: channelName,
-    channel_description: channelDescription,
-    health_status: health?.status,
-    health_provider_count: health?.provider_count,
-    health_model_count: health?.model_count,
-    provider_count: providerList.length,
-    sample_provider_name: providerList[0]?.name || null,
-    analytics_total_requests: unwrapAnalyticsValue(overview?.total_requests),
-    analytics_error_rate: unwrapAnalyticsValue(overview?.error_rate),
-    analytics_avg_latency_ms: unwrapAnalyticsValue(overview?.avg_latency_ms),
-    analytics_total_cost: unwrapAnalyticsValue(overview?.total_cost),
+    evidence: {
+      gateway_id: gatewayId,
+      original_org_config_id: baseline.originalActiveConfig.id,
+      original_org_config_version: baseline.originalActiveConfig.version,
+      update_config_version: updateResult.version,
+      update_config_gateway_synced: updateResult.gateway_synced,
+      rule_name: ruleName,
+      rule_description: ruleDescription,
+      channel_name: channelName,
+      channel_description: channelDescription,
+      health_status: health?.status,
+      health_provider_count: health?.provider_count,
+      health_model_count: health?.model_count,
+      provider_count: providerList.length,
+      // The provider ID only: the label shown can be a display name.
+      sample_provider_name: sampleProvider?.name || null,
+      analytics_total_requests: unwrapAnalyticsValue(overview?.total_requests),
+      analytics_error_rate: unwrapAnalyticsValue(overview?.error_rate),
+      analytics_avg_latency_ms: unwrapAnalyticsValue(overview?.avg_latency_ms),
+      analytics_total_cost: unwrapAnalyticsValue(overview?.total_cost),
+    },
+    sampleProviderLabel: sampleProvider
+      ? providerDisplayName(sampleProvider, 0)
+      : null,
   };
 }
 

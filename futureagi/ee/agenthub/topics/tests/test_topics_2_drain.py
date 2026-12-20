@@ -1,0 +1,491 @@
+"""``drain_units`` end to end (CONTRACT §2.2.14, C3, Q2): units read, stored
+and sorted; their numbers, attributes and evals merged in; billing only for
+model reads; a project out of credits paused before reading; live units
+read only when finished and with new activity; basic reading when the model
+may not be used or fails three times in a row; a new grouping merged into
+stored readings.
+
+The unit loader, the unit data reads, the model call, the embedding and
+billing are fakes; facts, assignments and centroids are real rows."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+import numpy as np
+import pytest
+from django.utils import timezone
+
+from ee.agenthub.insights.llm import InsightModelError
+from ee.agenthub.insights.units import UnitText
+from ee.agenthub.topics import drain, read, summarise
+from model_hub.models.ai_model import AIModel
+from tracer.models.project import Project
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicConfig,
+    TopicConfigStatus,
+    TopicSessionFact,
+)
+from tracer.services.topics import store
+
+E1 = [1.0, 0.0, 0.0]
+TEXT = (
+    "[Turn 1] User: Where is my refund?\n"
+    "Assistant: It is on its way.\n\n"
+    "[Turn 2] User: Thanks, that helps."
+)
+WANT_ANSWER = "Know where their refund is"
+
+
+def model_reading(lenses) -> dict:
+    return {
+        "lenses": {
+            lens["id"]: (
+                {"answer": WANT_ANSWER, "label": "Refund status"}
+                if lens["id"] == "want"
+                else {"answer": "On the pro plan", "label": "Pro"}
+            )
+            for lens in lenses
+        },
+        "summary": "The user asked about a refund.",
+        "outcome": "resolved",
+        "sentiment": 4,
+        "failure_present": False,
+        "failure_basis": "none",
+        "failure_mode": "none",
+        "language": "English",
+        "evidence": [{"quote": "Thanks, that helps.", "supports": "summary"}],
+        "signals": {"reasked": 1, "corrected": 0, "left_mid": 0, "asked_human": 0},
+        "no_tool": False,
+        "silent_failure": False,
+        "feeling": "satisfied",
+        "broke_turn": None,
+    }
+
+
+class Billing:
+    """``ee.agenthub.topics.billing`` as the drain calls it."""
+
+    def __init__(self, *, cap=False, applies=True):
+        self.cap = cap
+        self.on = applies
+        self.charged = []
+        self.paused = []
+
+    def applies(self, organization):
+        return self.on
+
+    def cap_reached(self, organization, project, *, n_units=50):
+        return self.cap
+
+    def charge_units(self, organization, project, n_units, spend, source_id):
+        self.charged.append((n_units, source_id))
+        return 0.25 * n_units
+
+    def pause_for_credits(self, config):
+        self.paused.append(str(config.pk))
+
+
+class World:
+    def __init__(self, monkeypatch):
+        self.now = timezone.now()
+        self.gate_denied = False
+        self.billing = None
+        self.fail: set[str] = set()
+        self.numbers: dict[str, dict] = {}
+        self.loaded = []
+        self.data_calls = []
+        self.read_calls = []
+        self.embedded = []
+        monkeypatch.setattr(drain, "WORKERS", 1)
+        monkeypatch.setattr(drain, "_map_on", lambda organization: False)
+        monkeypatch.setattr(
+            drain, "_gate_denied", lambda organization_id: self.gate_denied
+        )
+        monkeypatch.setattr(drain, "_billing", lambda: self.billing)
+        monkeypatch.setattr(drain, "_load_units", self.load)
+        monkeypatch.setattr(drain, "_unit_data", self.unit_data)
+        monkeypatch.setattr(read, "read_unit", self.read_unit)
+        monkeypatch.setattr(drain.embed, "embed_texts", self.embed_texts)
+
+    def load(self, project_id, unit, unit_ids, redact_pii):
+        self.loaded.append((unit, list(unit_ids)))
+        return {
+            unit_id: UnitText(
+                unit_id=unit_id,
+                content=TEXT,
+                user_id=f"user-{unit_id}",
+                time=self.now - timedelta(hours=2),
+                source_created_at=self.now - timedelta(hours=2),
+            )
+            for unit_id in unit_ids
+        }
+
+    def numbers_of(self, unit_id) -> dict:
+        return self.numbers.get(
+            unit_id,
+            {
+                "cost_usd": 0.02,
+                "latency_ms": 900,
+                "tokens": 1200,
+                "started_at": (self.now - timedelta(hours=2)).isoformat(),
+                "last_seen_at": (self.now - timedelta(hours=1)).isoformat(),
+            },
+        )
+
+    def unit_data(self, project_id, unit, unit_ids, window):
+        self.data_calls.append(list(unit_ids))
+        return (
+            {unit_id: self.numbers_of(unit_id) for unit_id in unit_ids},
+            {unit_id: {"model": "gpt-5.1-mini", "plan": "pro"} for unit_id in unit_ids},
+            {
+                unit_id: {"eval-1": {"passed": True, "score": 1.0, "label": None}}
+                for unit_id in unit_ids
+            },
+        )
+
+    def read_unit(self, unit_text, lenses, **kwargs):
+        self.read_calls.append(unit_text.unit_id)
+        if unit_text.unit_id in self.fail:
+            raise InsightModelError("The model returned nothing")
+        return model_reading(lenses), "model"
+
+    def embed_texts(self, texts, *, model=None, local_only=False):
+        self.embedded.append((list(texts), model))
+        return np.array([E1 for _ in texts], dtype=float), model or "hash-v1"
+
+
+@pytest.fixture
+def world(monkeypatch):
+    return World(monkeypatch)
+
+
+@pytest.fixture
+def project(organization, workspace):
+    return Project.objects.create(
+        name="Support bot",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+@pytest.fixture
+def config(project):
+    return TopicConfig.objects.create(
+        project=project,
+        enabled=True,
+        status=TopicConfigStatus.LIVE,
+        lenses=["want", {"id": "c1", "question": "Which plan?", "mode": "auto"}],
+        readiness_s=600,
+    )
+
+
+@pytest.fixture
+def refund(project):
+    topic = Topic.objects.create(project=project, lens="want", name="Refund status")
+    store.write_centroids(
+        project, "want", 1, [{"topic_id": str(topic.pk), "vector": E1}], "hash-v1"
+    )
+    return topic
+
+
+def _fact(project, unit_id):
+    return TopicSessionFact.objects.get(project=project, unit_id=unit_id, deleted=False)
+
+
+def _stored(project):
+    return sorted(
+        TopicSessionFact.objects.filter(project=project, deleted=False).values_list(
+            "unit_id", flat=True
+        )
+    )
+
+
+# ─── Reading, storing, sorting and billing ───────────────────────────────────
+@pytest.mark.django_db
+def test_units_are_read_stored_sorted_and_billed(project, config, refund, world):
+    world.billing = Billing()
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert result == {
+        "read": 2,
+        "summarised": 2,
+        "basic": 0,
+        "failed": 0,
+        "billed_credits": 0.5,
+        "paused": False,
+    }
+    fact = _fact(project, "s1")
+    assert fact.unit == "sessions"
+    assert fact.summary == "The user asked about a refund."
+    assert fact.lens_readings == {
+        "want": {"answer": WANT_ANSWER, "label": "Refund status"},
+        "c1": {"answer": "On the pro plan", "label": "Pro"},
+    }
+    assert fact.outcome == "resolved"
+    assert fact.sentiment == 4 and fact.feeling == "satisfied"
+    assert fact.failure_present is False and fact.failure_mode == ""
+    assert fact.signals == {
+        "reasked": 1,
+        "corrected": 0,
+        "left_mid": 0,
+        "asked_human": 0,
+    }
+    assert fact.quotes == [{"quote": "Thanks, that helps.", "turn": 2}]
+    assert fact.user_id == "user-s1"
+    # The unit's numbers, attributes and evals are merged into its reading.
+    assert fact.metrics == {"cost_usd": 0.02, "latency_ms": 900, "tokens": 1200}
+    assert fact.attrs == {"model": "gpt-5.1-mini", "plan": "pro"}
+    assert fact.evals == {"eval-1": {"passed": True, "score": 1.0, "label": None}}
+    assert fact.started_at == world.now - timedelta(hours=2)
+    assert fact.last_seen_at == world.now - timedelta(hours=1)
+    assert fact.embeddings == {"want": E1, "c1": E1}
+    assert fact.embed_model == "hash-v1"
+    assert fact.reading_mode == "model"
+    assert fact.reads == 1
+    row = TopicAssignment.objects.get(fact=fact, lens="want", deleted=False)
+    assert row.topic_id == refund.pk and row.assigned_by == "centroid"
+    # Each free answer is embedded as "label. answer", in one call per batch.
+    ((texts, pinned),) = world.embedded
+    assert texts[0] == f"Refund status. {WANT_ANSWER}" and len(texts) == 4
+    assert pinned is None
+    config.refresh_from_db()
+    assert config.embed_model == "hash-v1" and config.reading_mode == "model"
+    ((units, source_id),) = world.billing.charged
+    assert units == 2 and source_id.startswith(f"topics:{project.id}:live:")
+
+
+@pytest.mark.django_db
+def test_the_projects_embedding_model_is_kept(project, config, world):
+    TopicConfig.objects.filter(pk=config.pk).update(embed_model="serving:minilm")
+    drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert world.embedded[0][1] == "serving:minilm"
+    assert _fact(project, "s1").embed_model == "serving:minilm"
+
+
+@pytest.mark.django_db
+def test_without_billing_nothing_is_charged(project, config, world):
+    world.billing = Billing(applies=False)
+    result = drain.drain_units(str(project.id), ["s1"], reason="live")
+    assert result["read"] == 1 and result["billed_credits"] == 0.0
+    assert world.billing.charged == []
+
+
+@pytest.mark.django_db
+def test_a_model_the_organization_may_not_use_reads_basic_and_bills_nothing(
+    project, config, refund, world
+):
+    world.gate_denied = True
+    world.billing = Billing()
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert result == {
+        "read": 2,
+        "summarised": 0,
+        "basic": 2,
+        "failed": 0,
+        "billed_credits": 0.0,
+        "paused": False,
+    }
+    assert world.read_calls == []
+    assert world.billing.charged == []
+    fact = _fact(project, "s1")
+    assert fact.reading_mode == "basic"
+    assert fact.summary == "refund"
+    assert fact.outcome == "unclear" and fact.sentiment is None and fact.feeling == ""
+    config.refresh_from_db()
+    assert config.reading_mode == "basic"
+
+
+@pytest.mark.django_db
+def test_a_project_out_of_credits_is_paused_before_reading(project, config, world):
+    world.billing = Billing(cap=True)
+    result = drain.drain_units(str(project.id), ["s1", "s2"], reason="live")
+    assert result["paused"] is True and result["read"] == 0
+    assert world.billing.paused == [str(config.pk)]
+    assert world.loaded == [] and world.read_calls == []
+    assert _stored(project) == []
+
+
+def test_an_unknown_project_reads_nothing(db, world):
+    assert drain.drain_units(str(uuid.uuid4()), ["s1"], reason="live") == {
+        "read": 0,
+        "summarised": 0,
+        "basic": 0,
+        "failed": 0,
+        "billed_credits": 0.0,
+        "paused": False,
+    }
+
+
+# ─── When a live unit is read ────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_live_units_are_read_when_finished_with_new_activity(project, config, world):
+    earlier = world.now - timedelta(hours=3)
+    # s1 is still going: its last activity is within readiness_s.
+    world.numbers["s1"] = {
+        "started_at": earlier.isoformat(),
+        "last_seen_at": (world.now - timedelta(minutes=1)).isoformat(),
+    }
+    # s2 was read as often as it may be.
+    store.upsert_fact(project, "sessions", "s2", last_seen_at=earlier, reads=2)
+    # s3 has nothing new since its reading.
+    store.upsert_fact(project, "sessions", "s3", last_seen_at=world.now, reads=1)
+    # s4 went on after it was read.
+    store.upsert_fact(project, "sessions", "s4", last_seen_at=earlier, reads=1)
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2", "s3", "s4", "s5"], reason="live"
+    )
+    assert world.read_calls == ["s4", "s5"]
+    assert result["read"] == 2
+    assert _fact(project, "s4").reads == 2
+
+
+@pytest.mark.django_db
+def test_a_backfill_reads_without_the_readiness_wait(project, config, world):
+    world.numbers["s1"] = {
+        "started_at": world.now.isoformat(),
+        "last_seen_at": (world.now - timedelta(minutes=1)).isoformat(),
+    }
+    drain.drain_units(str(project.id), ["s1"], reason="backfill")
+    assert world.read_calls == ["s1"]
+
+
+# ─── Failed model calls ──────────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_three_failed_calls_in_a_row_read_the_rest_in_basic_mode(
+    project, config, world
+):
+    world.fail = {"s1", "s2", "s3", "s4", "s5"}
+    world.billing = Billing()
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2", "s3", "s4", "s5"], reason="backfill"
+    )
+    assert world.read_calls == ["s1", "s2", "s3"]
+    assert result == {
+        "read": 5,
+        "summarised": 0,
+        "basic": 5,
+        "failed": 0,
+        "billed_credits": 0.0,
+        "paused": False,
+    }
+    assert {_fact(project, f"s{i}").reading_mode for i in range(1, 6)} == {"basic"}
+
+
+@pytest.mark.django_db
+def test_a_success_resets_the_count_and_failed_units_wait(project, config, world):
+    world.fail = {"s1", "s2", "s4", "s5"}
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2", "s3", "s4", "s5"], reason="backfill"
+    )
+    assert world.read_calls == ["s1", "s2", "s3", "s4", "s5"]
+    assert result["failed"] == 4 and result["summarised"] == 1 and result["basic"] == 0
+    assert _stored(project) == ["s3"]
+
+
+# ─── A new grouping on a live project ────────────────────────────────────────
+@pytest.mark.django_db
+def test_a_new_grouping_merges_into_stored_readings(project, config, world):
+    TopicConfig.objects.filter(pk=config.pk).update(embed_model="hash-v1")
+    before = store.upsert_fact(
+        project,
+        "sessions",
+        "s1",
+        summary="Kept",
+        lens_readings={"want": {"answer": WANT_ANSWER, "label": "Refund status"}},
+        embeddings={"want": E1},
+        embed_model="hash-v1",
+    )
+    result = drain.drain_units(
+        str(project.id), ["s1", "s2"], reason="backfill", lenses=["c1"]
+    )
+    assert result["read"] == 1
+    # Units without a reading are left to the sweep; no unit data is read.
+    assert world.loaded == [("sessions", ["s1"])]
+    assert world.data_calls == []
+    assert _stored(project) == ["s1"]
+    fact = _fact(project, "s1")
+    assert fact.pk == before.pk
+    assert fact.summary == "Kept"
+    assert fact.lens_readings == {
+        "want": {"answer": WANT_ANSWER, "label": "Refund status"},
+        "c1": {"answer": "On the pro plan", "label": "Pro"},
+    }
+    assert fact.embeddings == {"want": E1, "c1": E1}
+    # A merge is not a read.
+    assert fact.reads == 1
+
+
+# ─── Pieces ──────────────────────────────────────────────────────────────────
+def test_enabled_lenses():
+    custom = {"id": "c1", "question": "Which plan?", "enabled": True}
+    assert drain.enabled_lenses([]) == ["want", "short", "feel"]
+    assert drain.enabled_lenses(
+        [{"id": "want", "enabled": False}, "short", custom, "did", "short"]
+    ) == ["short", custom]
+
+
+def test_a_batch_bills_under_one_id_on_a_retry():
+    first = drain.batch_source_id("p1", "live", ["b", "a"])
+    assert first == drain.batch_source_id("p1", "live", ["a", "b"])
+    assert first != drain.batch_source_id("p1", "live", ["a"])
+    assert first.startswith("topics:p1:live:")
+
+
+def test_a_quote_is_placed_in_its_turn():
+    reading = {
+        "evidence": [
+            {"quote": "Thanks, that helps."},
+            {"quote": "Where is my refund?"},
+            {"quote": "not in the text"},
+            {"quote": "never reached"},
+        ]
+    }
+    assert drain._quotes(reading, TEXT) == [
+        {"quote": "Thanks, that helps.", "turn": 2},
+        {"quote": "Where is my refund?", "turn": 1},
+        {"quote": "not in the text", "turn": 0},
+    ]
+    assert drain._quotes({"evidence": [{"quote": "hi"}]}, "User: hi") == [
+        {"quote": "hi", "turn": 1}
+    ]
+    assert drain._quotes({"evidence": [{"quote": "hi", "turn": 4}]}, TEXT) == [
+        {"quote": "hi", "turn": 4}
+    ]
+
+
+def test_fact_fields_for_a_trace_and_a_session():
+    lenses = summarise.resolve_lenses(["want"])
+    unit_text = UnitText(unit_id="t1", content="User: hi")
+    reading = {
+        **model_reading(lenses),
+        "failure_present": True,
+        "failure_mode": "said done while pending",
+        "broke_turn": 3,
+        "sentiment": 7,
+        "evidence": [{"quote": "x" * 300}] * 4,
+    }
+    common = {
+        "numbers": None,
+        "attrs": None,
+        "evals": None,
+        "vectors": None,
+        "embed_model": "hash-v1",
+        "now": timezone.now(),
+    }
+    trace = drain.fact_fields(
+        reading, "model", unit_text, lenses, unit="traces", **common
+    )
+    session = drain.fact_fields(
+        reading, "model", unit_text, lenses, unit="sessions", **common
+    )
+    # A trace is one exchange: when it broke, it broke there.
+    assert trace["broke_turn"] == 1 and session["broke_turn"] == 3
+    assert session["failure_mode"] == "said done while pending"
+    assert session["sentiment"] is None
+    assert len(session["quotes"]) == 3
+    assert {len(q["quote"]) for q in session["quotes"]} == {drain.QUOTE_CHARS}

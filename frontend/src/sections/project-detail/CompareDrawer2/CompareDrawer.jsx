@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Drawer, Box, Tabs, Tab } from "@mui/material";
+import { Box, Tabs, Tab } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import CompareDrawerSkeleton from "src/sections/project-detail/CompareDrawer/Skeletons/CompareDrawerSkeleton";
 import { useQuery } from "@tanstack/react-query";
@@ -187,8 +188,8 @@ const CompareRunsDrawerChild = ({
             height: "6px !important",
           },
           "&::-webkit-scrollbar-thumb": {
-            backgroundColor: "rgba(0, 0, 0, 0.3)",
-            borderRadius: "3px",
+            backgroundColor: "border.strong",
+            borderRadius: "4px",
           },
           "&::-webkit-scrollbar-track": {
             backgroundColor: "transparent",
@@ -390,14 +391,6 @@ const CompareRunsDrawerChild = ({
                     value={activeTab}
                     onChange={(e, newValue) => setActiveTab(newValue)}
                     aria-label="compare tabs"
-                    sx={{
-                      "& .Mui-selected": {
-                        color: "primary.main",
-                      },
-                      "& .MuiTabs-indicator": {
-                        backgroundColor: "primary.main",
-                      },
-                    }}
                   >
                     <Tab label="Traces" />
                     <Tab label="Annotations" />
@@ -421,9 +414,14 @@ CompareRunsDrawerChild.propTypes = {
 
 const CompareRunsDrawer = ({ open, onClose, selectedRows, projectDetail }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
+      PaperProps={{
+        sx: {
+          width: "100vw",
+        },
+      }}
       ModalProps={{
         BackdropProps: {
           style: { backgroundColor: "transparent" },
@@ -436,7 +434,7 @@ const CompareRunsDrawer = ({ open, onClose, selectedRows, projectDetail }) => {
         selectedRows={selectedRows}
         projectDetail={projectDetail}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

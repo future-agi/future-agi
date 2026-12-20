@@ -3,7 +3,8 @@
 ``resolved_config_hash`` answers one question: would re-running this eval on a
 row right now give a different result than the one already stored? It rolls the
 config instance, its template, the template's composite children (recursively),
-and any pinned child versions into a single sha256 — covering everything that
+and any pinned versions (the config's own and its children's) into a single
+sha256 — covering everything that
 determines output and nothing cosmetic.
 """
 
@@ -14,7 +15,7 @@ import json
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from model_hub.models.evals_metric import CompositeEvalChild
+from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplateVersion
 
 if TYPE_CHECKING:
     from model_hub.models.evals_metric import EvalTemplate
@@ -50,6 +51,20 @@ def resolved_config_hash(config: CustomEvalConfig) -> str:
     }
     payload["kb"] = str(config.kb_id_id) if config.kb_id_id else None
     payload["template"] = _template_component(config.eval_template)
+    live_pin = getattr(config, "live_pinned_version", None)
+    pinned = live_pin() if callable(live_pin) else None
+    if isinstance(pinned, EvalTemplateVersion):
+        from evaluations.engine.instance import with_version_config
+
+        # Versions are immutable, so the id fingerprints the pinned prompt,
+        # model and config. The template is hashed as the pin runs it, so an
+        # edit to a row setting the pin replaces leaves the hash alone. Only
+        # when a pin runs, so an unpinned config (or one whose pin no longer
+        # applies) keeps its hash.
+        payload["template"] = _template_component(
+            with_version_config(config.eval_template, pinned)
+        )
+        payload["pinned_version"] = str(pinned.id)
     return _sha256_canonical(payload)
 
 

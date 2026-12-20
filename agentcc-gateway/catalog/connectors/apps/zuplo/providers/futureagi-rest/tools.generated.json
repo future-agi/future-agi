@@ -1,0 +1,887 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://zuplo.com/docs/api",
+    "sha256": "a7d68fd3e67616f81d4dd984031bf7cc92d7d9573865e2ff6245335268badc55"
+  },
+  "tools": [
+    {
+      "name": "list_zuplo_consumers",
+      "title": "List Zuplo zuplo consumers",
+      "description": "Retrieve a paginated list of zuplo consumers from Zuplo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/key-buckets/{bucket}/consumers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Zuplo account slug"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Key bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuplo consumers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "bucket"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuplo_consumer",
+      "title": "Get Zuplo zuplo consumer",
+      "description": "Fetch full details for one Zuplo zuplo consumer by consumer_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/key-buckets/{bucket}/consumers/{consumer_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Zuplo account slug"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Key bucket name"
+          },
+          "consumer_name": {
+            "type": "string",
+            "description": "Zuplo zuplo consumer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "bucket",
+          "consumer_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuplo_consumer",
+      "title": "Create Zuplo zuplo consumer",
+      "description": "Create a new zuplo consumer record in Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account}/key-buckets/{bucket}/consumers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Zuplo account slug"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Key bucket name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Unique consumer key name"
+          },
+          "managers": {
+            "type": "array",
+            "description": "Authorized manager emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Rate-limit tier metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "bucket",
+          "name",
+          "managers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zuplo_consumer",
+      "title": "Update Zuplo zuplo consumer",
+      "description": "Update fields on an existing Zuplo zuplo consumer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account}/key-buckets/{bucket}/consumers/{consumer_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Zuplo account slug"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Key bucket name"
+          },
+          "consumer_name": {
+            "type": "string",
+            "description": "Zuplo zuplo consumer identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Unique consumer key name"
+          },
+          "managers": {
+            "type": "array",
+            "description": "Authorized manager emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Rate-limit tier metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "bucket",
+          "consumer_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zuplo_consumer",
+      "title": "Delete Zuplo zuplo consumer",
+      "description": "Permanently delete a zuplo consumer from Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account}/key-buckets/{bucket}/consumers/{consumer_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Zuplo account slug"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Key bucket name"
+          },
+          "consumer_name": {
+            "type": "string",
+            "description": "Zuplo zuplo consumer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "bucket",
+          "consumer_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zuplo_env_vars",
+      "title": "List Zuplo zuplo env vars",
+      "description": "Retrieve a paginated list of zuplo env vars from Zuplo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/projects/{project}/environments/{env}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuplo env vars per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuplo_env_var",
+      "title": "Get Zuplo zuplo env var",
+      "description": "Fetch full details for one Zuplo zuplo env var by var_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/projects/{project}/environments/{env}/variables/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Zuplo zuplo env var identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "env",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuplo_env_var",
+      "title": "Create Zuplo zuplo env var",
+      "description": "Create a new zuplo env var record in Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account}/projects/{project}/environments/{env}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "isSecret": {
+            "type": "boolean",
+            "description": "Encrypt as secret"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "env",
+          "name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zuplo_env_var",
+      "title": "Update Zuplo zuplo env var",
+      "description": "Update fields on an existing Zuplo zuplo env var.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account}/projects/{project}/environments/{env}/variables/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Zuplo zuplo env var identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment variable key"
+          },
+          "value": {
+            "type": "string",
+            "description": "Variable value"
+          },
+          "isSecret": {
+            "type": "boolean",
+            "description": "Encrypt as secret"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "env",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zuplo_env_var",
+      "title": "Delete Zuplo zuplo env var",
+      "description": "Permanently delete a zuplo env var from Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account}/projects/{project}/environments/{env}/variables/{var_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "var_name": {
+            "type": "string",
+            "description": "Zuplo zuplo env var identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "env",
+          "var_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zuplo_deployments",
+      "title": "List Zuplo zuplo deployments",
+      "description": "Retrieve a paginated list of zuplo deployments from Zuplo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/projects/{project}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuplo deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuplo_deployment",
+      "title": "Get Zuplo zuplo deployment",
+      "description": "Fetch full details for one Zuplo zuplo deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/projects/{project}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Zuplo zuplo deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zuplo_deployment",
+      "title": "Delete Zuplo zuplo deployment",
+      "description": "Permanently delete a zuplo deployment from Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account}/projects/{project}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Zuplo zuplo deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zuplo_tunnels",
+      "title": "List Zuplo zuplo tunnels",
+      "description": "Retrieve a paginated list of zuplo tunnels from Zuplo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/tunnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zuplo tunnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zuplo_tunnel",
+      "title": "Get Zuplo zuplo tunnel",
+      "description": "Fetch full details for one Zuplo zuplo tunnel by tunnel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/tunnels/{tunnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "tunnel_id": {
+            "type": "string",
+            "description": "Zuplo zuplo tunnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "tunnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zuplo_tunnel",
+      "title": "Create Zuplo zuplo tunnel",
+      "description": "Create a new zuplo tunnel record in Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account}/tunnels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "WireGuard backend tunnel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zuplo_tunnel",
+      "title": "Delete Zuplo zuplo tunnel",
+      "description": "Permanently delete a zuplo tunnel from Zuplo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account}/tunnels/{tunnel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "tunnel_id": {
+            "type": "string",
+            "description": "Zuplo zuplo tunnel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "tunnel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "roll_zuplo_consumer_key",
+      "title": "Roll Zuplo API consumer key",
+      "description": "Issue a replacement API key with an optional expiration window for rotation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account}/key-buckets/{bucket}/consumers/{consumer_name}/roll-key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "bucket": {
+            "type": "string",
+            "description": "Key bucket name"
+          },
+          "consumer_name": {
+            "type": "string",
+            "description": "Consumer name"
+          },
+          "expiresOn": {
+            "type": "string",
+            "description": "Old key ISO expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "bucket",
+          "consumer_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_zuplo_openapi",
+      "title": "Fetch Zuplo deployed OpenAPI spec",
+      "description": "Download the live OpenAPI JSON contract for a deployed Zuplo gateway.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account}/projects/{project}/environments/{env}/openapi"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "Account slug"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project slug"
+          },
+          "env": {
+            "type": "string",
+            "description": "Environment name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://dev.zuplo.com",
+        "required": [
+          "account",
+          "project",
+          "env"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

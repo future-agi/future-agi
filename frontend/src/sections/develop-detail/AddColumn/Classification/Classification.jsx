@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -8,6 +9,8 @@ import {
   AccordionSummary,
 } from "../../AccordianElements";
 import PropTypes from "prop-types";
+import RerunScopeField from "../RerunScopeField";
+import { withRerunScope } from "../rerunScope";
 import ConfigureKeys from "../../Common/ConfigureKeys/ConfigureKeys";
 import AddLabelInput from "./AddLabelInput";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -27,6 +30,8 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { transformDynamicColumnConfig } from "../common";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
+import { rerunResultToast } from "../rerunResult";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -55,6 +60,7 @@ export const ClassificationChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
 
   useEffect(() => {
     if (initialData) {
@@ -103,21 +109,27 @@ export const ClassificationChild = ({
         endpoints.develop.addColumns.updateDynamicColumn(editId),
         data,
       ),
-    onSuccess: () => {
-      enqueueSnackbar("Classification column updated successfully", {
-        variant: "success",
-      });
+    onSuccess: (res) => {
+      const toast = rerunResultToast("Classification", res);
+      enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },
   });
 
+  const [rerunScope, setRerunScope] = useState("all");
   const onSubmit = (formValues) => {
     if (editId) {
-      updateColumn({
-        config: formValues,
-        operation_type: "classify",
-      });
+      updateColumn(
+        withRerunScope(
+          {
+            config: formValues,
+            operation_type: "classify",
+          },
+          rerunScope,
+        ),
+      );
       return;
     }
     if (onFormSubmit) {
@@ -158,17 +170,18 @@ export const ClassificationChild = ({
             mb: 2,
           }}
         >
-          <Typography fontWeight={700} color="text.secondary">
+          <Typography fontWeight={600} color="text.secondary">
             {editId ? "Edit Classification" : "Classification"}
           </Typography>
           <IconButton
+            aria-label="Close classification"
             onClick={() => {
               reset();
               onClose();
             }}
             size="small"
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
         <Box
@@ -205,7 +218,7 @@ export const ClassificationChild = ({
           />
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontSize="12px" fontWeight={700}>
+              <Typography fontSize="12px" fontWeight={600}>
                 Labels
               </Typography>
             </AccordionSummary>
@@ -254,6 +267,9 @@ export const ClassificationChild = ({
             fieldType="number"
           />
         </Box>
+        {editId && (
+          <RerunScopeField value={rerunScope} onChange={setRerunScope} />
+        )}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {!onFormSubmit && (
             <LoadingButton
@@ -312,19 +328,20 @@ const Classification = ({ initialData, onFormSubmit }) => {
   });
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openClassification}
       onClose={onClose}
-      variant="persistent"
+      variant="temporary"
       PaperProps={{
+        "aria-label": "Classification",
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -350,7 +367,7 @@ const Classification = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

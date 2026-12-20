@@ -69,7 +69,7 @@ const FilterItems = forwardRef(
             type: columnType[originType || dataType],
           };
         }) || [];
-  
+
       return newData?.filter((item) => {
         return filterItem.includes(item.type);
       });
@@ -93,7 +93,6 @@ const FilterItems = forwardRef(
       const dataType = col.data_type;
       if (originType === "run_prompt") {
         return (
-
           <SvgColor
             src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
             sx={{ width: 20, height: 20, color: "info.main" }}
@@ -102,7 +101,7 @@ const FilterItems = forwardRef(
       } else if (originType === "evaluation") {
         return (
           <Iconify
-            icon="material-symbols:check-circle-outline"
+            icon="solar:check-circle-linear"
             sx={{ color: "info.success" }}
           />
         );
@@ -117,23 +116,23 @@ const FilterItems = forwardRef(
           />
         );
       } else if (originType === "annotation_label") {
-        return <Iconify icon="jam:write" sx={iconStyle} />;
+        return <Iconify icon="solar:pen-linear" sx={iconStyle} />;
       } else if (dataType === "text") {
-        return <Iconify icon="material-symbols:notes" sx={iconStyle} />;
+        return <Iconify icon="solar:notes-linear" sx={iconStyle} />;
       } else if (dataType === "array") {
-        return <Iconify icon="material-symbols:data-array" sx={iconStyle} />;
+        return <Iconify icon="solar:brackets-linear" sx={iconStyle} />;
       } else if (dataType === "integer") {
-        return <Iconify icon="material-symbols:tag" sx={iconStyle} />;
+        return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
       } else if (dataType === "float") {
-        return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+        return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
       } else if (dataType === "boolean") {
         return (
-          <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+          <Iconify icon="solar:settings-minimalistic-linear" sx={iconStyle} />
         );
       } else if (dataType === "datetime") {
-        return <Iconify icon="tabler:calendar" sx={iconStyle} />;
+        return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
       } else if (dataType === "json") {
-        return <Iconify icon="material-symbols:data-object" sx={iconStyle} />;
+        return <Iconify icon="solar:braces-linear" sx={iconStyle} />;
       } else if (dataType === "image") {
         return (
           <SvgColor
@@ -177,8 +176,6 @@ const FilterItems = forwardRef(
           mt: 0.2,
           "& .MuiPaper-root": {
             bgcolor: "background.paper",
-            border: "1px solid",
-            borderColor: "divider",
             p: "12px",
             borderRadius: "4px !important",
             width: "350px",
@@ -194,12 +191,12 @@ const FilterItems = forwardRef(
           <Box display={"flex"} gap={1}>
             <Button
               size="small"
-              variant={allSelected ? "contained" : "outlined"}
-              {...(allSelected ? { color: "primary" } : {})}
+              variant="outlined"
+              aria-pressed={allSelected}
               sx={{
-                borderColor: "divider",
-                borderRadius: "4px",
-                color: allSelected ? "background.paper" : "text.secondary",
+                borderColor: allSelected ? "text.primary" : "divider",
+                bgcolor: allSelected ? "action.selected" : "transparent",
+                color: allSelected ? "text.primary" : "text.secondary",
               }}
               onClick={() =>
                 setFilterItem((pre) =>
@@ -217,13 +214,12 @@ const FilterItems = forwardRef(
                 <Button
                   key={item.value}
                   size="small"
-                  variant={active ? "contained" : "outlined"}
-                  {...(active ? { color: "primary" } : {})}
+                  variant="outlined"
+                  aria-pressed={active}
                   sx={{
-                    // backgroundColor: active ? "primary.main" : "transparent",
-                    borderRadius: "4px",
-                    color: active ? "background.paper" : "text.secondary",
-                    borderColor: "divider",
+                    borderColor: active ? "text.primary" : "divider",
+                    bgcolor: active ? "action.selected" : "transparent",
+                    color: active ? "text.primary" : "text.secondary",
                   }}
                   onClick={() =>
                     setFilterItem((pre) =>
@@ -272,7 +268,7 @@ const FilterItems = forwardRef(
                   fontWeight={"fontWeightRegular"}
                   sx={{
                     cursor: "pointer",
-                    borderRadius: 0.5,
+                    borderRadius: "4px",
                     "&:hover": {
                       backgroundColor: "action.hover",
                       "& div p": { fontWeight: "fontWeightMedium" },

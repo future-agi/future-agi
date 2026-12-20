@@ -34,6 +34,21 @@ QUEUE_XL = "tasks_xl"
 # - Polled by the dedicated simulation-runner worker, which spawns the
 #   released Agent Learning Kit as a child process (plan §9.1)
 QUEUE_RUNNER = "simulation_runner"
+QUEUE_RUNNER_LAUNCH = "simulation_runner_launch"
+QUEUE_RUNNER_POLL = "simulation_runner_poll"
+
+HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS = 45 * 60
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS = 120
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR = 4
+
+HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS = 15
+HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS = 60
+HOSTED_HARNESS_POLL_QUIET_THRESHOLD = 1
+HOSTED_HARNESS_POLL_DEADLINE_ACTIVE_WINDOW_SECONDS = 120
+
+# How long one agent reading or scan activity may run: sandbox, upload, the
+# reading itself and clean-up.
+READING_ACTIVITY_TIMEOUT_SECONDS = 3000
 
 
 # =============================================================================
@@ -66,13 +81,42 @@ DISPATCHER_CONTINUE_AS_NEW_THRESHOLD = 2000
 # Temporal recommends max ~1000 child workflows per parent
 MAX_CALLS_PER_ORCHESTRATOR = 500
 
-# Hosted SDK jobs execute dataset rows sequentially inside one child process.
-# Ten voice cases can legitimately consume almost an hour when each reaches its
-# readiness/conversation ceiling, so the supervising activity must not inherit
-# the single-call deadline.
-HOSTED_RUNNER_MAX_DURATION_SECONDS = int(
-    os.getenv("HOSTED_RUNNER_MAX_DURATION_SECONDS", str(65 * 60))
+# D15: the run budget belongs to the child (its own summed deadline, mirrored
+# in child_run_seconds); this only covers spawn/lease/upload around it, so a
+# parent timeout never becomes the binding limit on a job's own row budget.
+HOSTED_RUNNER_PARENT_SLACK_SECONDS = int(
+    os.getenv("HOSTED_RUNNER_PARENT_SLACK_SECONDS", "600")
 )
+
+# Chat jobs carry no voice params, so there's no child deadline to derive
+# from (D15); kept as its own constant, not env-driven (C9 forbids a second
+# hosted-runner timeout env var), so it can't silently re-widen via env.
+HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS = 65 * 60
+
+# Mirrors services.hosted_runner._CHAT_MODE. Duplicated here (rather than
+# imported) because the workflow sandbox must not import the Django-backed
+# services module; this module has no such import, so it's safe there.
+HOSTED_RUNNER_CHAT_MODE = "chat"
+
+
+# "Fix my agent": the fallback wait between looks at the engine. Terminal transitions wake the
+# workflow immediately via the ``ended`` signal; this timer is the liveness safety net for
+# silent engine deaths, budget exhaustion, deadlines, and sandbox lease renewal
+# (LEASE_SECONDS = 1200s). Worst-case budget/deadline detection moves from 120s to 240s.
+AGENT_FIX_WATCH_TICK_SECONDS = 240
+# A fix's first step on a run with too few failing cases: the builder writes the variations
+# within the first cap, then the base version's run on them ends within that run's own time
+# limit and the grace, for the run to start and report. The step's time is its own, not
+# the fix's.
+AGENT_FIX_VARIATIONS_WRITE_MINUTES = 60
+AGENT_FIX_VARIATIONS_RUN_GRACE_MINUTES = 15
+AGENT_FIX_VARIATIONS_TICK_SECONDS = 60
+# Run Epoch from an Error Feed issue: the wait between looks at its baseline run.
+AGENT_FIX_ISSUE_TICK_SECONDS = 60
+# Sandbox-free verify-change run: wait between looks at its check run.
+AGENT_FIX_VERIFY_TICK_SECONDS = 15
+# Evidence import private reproduce run: wait between looks at chunk runs.
+EVIDENCE_REPRODUCE_TICK_SECONDS = 30
 
 
 # =============================================================================

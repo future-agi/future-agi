@@ -1,0 +1,674 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.joinforma.com/",
+    "sha256": "623423aa0bf64a04829b93d2dfd3cd957c06ca5d8d5fa700eaa57ccd0e3a44e4"
+  },
+  "tools": [
+    {
+      "name": "list_forma_members",
+      "title": "List Forma forma members",
+      "description": "Retrieve a paginated list of forma members from Forma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forma members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forma_member",
+      "title": "Get Forma forma member",
+      "description": "Fetch full details for one Forma forma member by member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Forma forma member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_forma_members",
+      "title": "Search Forma forma members",
+      "description": "Search and filter Forma forma members by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/members/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for forma members"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_forma_member",
+      "title": "Create Forma forma member",
+      "description": "Create a new forma member record in Forma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "email",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forma_member",
+      "title": "Update Forma forma member",
+      "description": "Update fields on an existing Forma forma member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Forma forma member identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_benefit_wallets",
+      "title": "List Forma benefit wallets",
+      "description": "Retrieve a paginated list of benefit wallets from Forma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit wallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_wallet",
+      "title": "Get Forma benefit wallet",
+      "description": "Fetch full details for one Forma benefit wallet by wallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/wallets/{wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Forma benefit wallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_wallet",
+      "title": "Create Forma benefit wallet",
+      "description": "Create a new benefit wallet record in Forma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wallets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_name": {
+            "type": "string",
+            "description": "Wellness, Family, or Commuter wallet"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "program_name",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_benefit_wallet",
+      "title": "Update Forma benefit wallet",
+      "description": "Update fields on an existing Forma benefit wallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/wallets/{wallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Forma benefit wallet identifier"
+          },
+          "program_name": {
+            "type": "string",
+            "description": "Wellness, Family, or Commuter wallet"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_forma_claims",
+      "title": "List Forma forma claims",
+      "description": "Retrieve a paginated list of forma claims from Forma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum forma claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_forma_claim",
+      "title": "Get Forma forma claim",
+      "description": "Fetch full details for one Forma forma claim by claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Forma forma claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_forma_claims",
+      "title": "Search Forma forma claims",
+      "description": "Search and filter Forma forma claims by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/claims/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for forma claims"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_forma_claim",
+      "title": "Update Forma forma claim",
+      "description": "Update fields on an existing Forma forma claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Forma forma claim identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "APPROVED, DENIED, or PENDING"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_benefit_enrollments",
+      "title": "List Forma benefit enrollments",
+      "description": "Retrieve a paginated list of benefit enrollments from Forma.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum benefit enrollments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_benefit_enrollment",
+      "title": "Get Forma benefit enrollment",
+      "description": "Fetch full details for one Forma benefit enrollment by enrollment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Forma benefit enrollment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_benefit_enrollment",
+      "title": "Create Forma benefit enrollment",
+      "description": "Create a new benefit enrollment record in Forma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "description": "Forma member UUID"
+          },
+          "wallet_id": {
+            "type": "string",
+            "description": "Benefit wallet UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "member_id",
+          "wallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_benefit_enrollment",
+      "title": "Delete Forma benefit enrollment",
+      "description": "Permanently delete a benefit enrollment from Forma.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/enrollments/{enrollment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enrollment_id": {
+            "type": "string",
+            "description": "Forma benefit enrollment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "enrollment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_wallet_grant",
+      "title": "Credit Forma employee stipend",
+      "description": "Deposit a recurring or special-event benefit allowance into a member wallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/wallets/{wallet_id}/grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wallet_id": {
+            "type": "string",
+            "description": "Wallet UUID"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Member UUID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Grant amount in wallet currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com",
+        "required": [
+          "wallet_id",
+          "member_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_forma_utilization",
+      "title": "Fetch Forma benefits utilization",
+      "description": "Retrieve global employee benefit adoption and budget spend metrics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reports/utilization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_name": {
+            "type": "string",
+            "description": "Optional benefit program filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.joinforma.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

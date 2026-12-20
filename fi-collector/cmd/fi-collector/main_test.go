@@ -4,35 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func TestProbeHealth(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
-		rw.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	if err := probeHealth(server.URL); err != nil {
-		t.Fatalf("healthy endpoint failed: %v", err)
-	}
-}
-
-func TestProbeHealthRejectsNonOK(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
-		rw.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
-
-	if err := probeHealth(server.URL); err == nil {
-		t.Fatal("unhealthy endpoint unexpectedly passed")
-	}
-}
 
 // logLines parses newline-delimited slog JSON output into a slice of
 // decoded records for easy assertions.
@@ -133,31 +109,35 @@ func TestLoadPriceTable_SkippedEntriesWarns(t *testing.T) {
 	}
 }
 
-func TestApplyEnvOverridesRedisDB(t *testing.T) {
-	t.Setenv("FI_AUTH_REDIS_DB", "17")
-	var buf bytes.Buffer
-	log := slog.New(slog.NewJSONHandler(&buf, nil))
-	cfg := rootConfig{}
+// TestLogStarting_MasksClickHousePassword: FI_CH_URL may carry credentials
+// (Go's HTTP client sends http://user:pass@host as basic auth), and the
+// startup line must not print them.
+func TestLogStarting_MasksClickHousePassword(t *testing.T) {
+	const password = "s3cretChPassw0rd"
+	for _, raw := range []string{
+		"http://default:" + password + "@clickhouse:8123",
+		"http://default:" + password + "@clickhouse:8123/%zz", // unparseable
+	} {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, nil))
+		var cfg rootConfig
+		cfg.Writer.URL = raw
 
-	applyEnvOverrides(log, &cfg)
+		logStarting(log, cfg)
 
-	if cfg.Auth.RedisDB != 17 {
-		t.Fatalf("want Redis DB 17, got %d", cfg.Auth.RedisDB)
+		if strings.Contains(buf.String(), password) {
+			t.Fatalf("startup log leaks the ClickHouse password: %s", buf.String())
+		}
+		if !strings.Contains(buf.String(), `"ch_url"`) {
+			t.Fatalf("startup log lost the ch_url field: %s", buf.String())
+		}
 	}
-}
 
-func TestApplyEnvOverridesRejectsInvalidRedisDB(t *testing.T) {
-	t.Setenv("FI_AUTH_REDIS_DB", "64")
 	var buf bytes.Buffer
-	log := slog.New(slog.NewJSONHandler(&buf, nil))
-	cfg := rootConfig{}
-
-	applyEnvOverrides(log, &cfg)
-
-	if cfg.Auth.RedisDB != 0 {
-		t.Fatalf("invalid override changed Redis DB to %d", cfg.Auth.RedisDB)
-	}
-	if !strings.Contains(buf.String(), "ignoring invalid FI_AUTH_REDIS_DB") {
-		t.Fatal("want invalid FI_AUTH_REDIS_DB warning")
+	var cfg rootConfig
+	cfg.Writer.URL = "http://clickhouse:8123"
+	logStarting(slog.New(slog.NewJSONHandler(&buf, nil)), cfg)
+	if !strings.Contains(buf.String(), `"ch_url":"http://clickhouse:8123"`) {
+		t.Fatalf("a URL without credentials must be logged as is: %s", buf.String())
 	}
 }

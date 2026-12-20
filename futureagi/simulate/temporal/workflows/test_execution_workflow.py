@@ -21,6 +21,7 @@ from typing import Optional
 
 from temporalio import workflow
 from temporalio.common import WorkflowIDReusePolicy
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.workflow import ParentClosePolicy
 
 from simulate.temporal.constants import (
@@ -29,6 +30,7 @@ from simulate.temporal.constants import (
     LAUNCH_BATCH_SIZE,
     LAUNCH_SUB_BATCH_DELAY_SECONDS,
     LAUNCH_SUB_BATCH_SIZE,
+    MAX_CALLS_PER_ORCHESTRATOR,
     QUEUE_L,
     QUEUE_S,
 )
@@ -61,6 +63,16 @@ with workflow.unsafe.imports_passed_through():
     from simulate.models.test_execution import TestExecution as TestExecutionModel
 
 
+# Patch id for skipping a call whose call-exec child already exists.
+SKIP_EXISTING_CALL_CHILD_PATCH = "test-execution-skip-existing-call-child"
+# Patch id for resuming from the checkpoint's pending call list.
+RESUME_FROM_PENDING_LIST_PATCH = "test-execution-resume-from-pending-list"
+# Patch id for adding the checkpoint counters to signals already counted.
+ADD_CHECKPOINT_COUNTS_PATCH = "test-execution-add-checkpoint-counts"
+# Patch id for keeping setup/create/page payloads bounded by MAX_CALLS_PER_ORCHESTRATOR.
+BOUNDED_CALL_PAYLOAD_PATCH = "test-execution-bounded-call-payload"
+
+
 @workflow.defn
 class TestExecutionWorkflow:
     """
@@ -75,6 +87,8 @@ class TestExecutionWorkflow:
     3. RUNNING: Wait for children to complete (via signals)
     4. FINALIZING: Update status, trigger post-processing
     """
+
+    __test__ = False
 
     def __init__(self):
         self._status = "PENDING"
@@ -91,6 +105,9 @@ class TestExecutionWorkflow:
 
         # Child workflow tracking
         self._pending_call_ids: list[str] = []
+        self._paged_launch = False
+        self._last_fetched_call_id: str | None = None
+        self._has_more_calls = False
 
         # Cancellation
         self._cancelled = False
@@ -106,7 +123,13 @@ class TestExecutionWorkflow:
 
         # Restore state if continuing from checkpoint
         if input.state:
-            self._restore_state(input.state)
+            # Signals that arrived between runs are applied before this body
+            # runs, so the checkpoint counters must be added, not assigned.
+            # Runs recorded before the patch keep the old assignment.
+            self._restore_state(
+                input.state,
+                additive=workflow.patched(ADD_CHECKPOINT_COUNTS_PATCH),
+            )
             workflow.logger.info(
                 f"Restored from checkpoint: launched={self._launched_calls}, "
                 f"completed={self._completed_calls}, failed={self._failed_calls}"
@@ -118,6 +141,7 @@ class TestExecutionWorkflow:
             # ========================================
             if not input.state:
                 self._status = "INITIALIZING"
+                bounded_payload = workflow.patched(BOUNDED_CALL_PAYLOAD_PATCH)
 
                 # Setup and validate
                 setup_result = await workflow.execute_activity(
@@ -127,6 +151,7 @@ class TestExecutionWorkflow:
                         run_test_id=input.run_test_id,
                         scenario_ids=input.scenario_ids,
                         simulator_id=input.simulator_id,
+                        include_row_ids=not bounded_payload,
                     ),
                     start_to_close_timeout=timedelta(minutes=2),
                     retry_policy=DB_RETRY_POLICY,
@@ -142,20 +167,35 @@ class TestExecutionWorkflow:
                 # Store workspace_id from setup (from run_test.workspace)
                 self._workspace_id = setup_result.workspace_id
 
-                # Create call records
-                create_result = await workflow.execute_activity(
-                    "create_call_execution_records",
-                    CreateCallRecordsInput(
-                        test_execution_id=input.test_execution_id,
-                        scenarios=setup_result.scenarios,
-                        simulator_agent=setup_result.simulator_agent,
-                    ),
-                    start_to_close_timeout=timedelta(minutes=5),
-                    heartbeat_timeout=timedelta(minutes=1),
-                    retry_policy=DB_RETRY_POLICY,
-                    task_queue=QUEUE_L,
-                    result_type=CreateCallRecordsOutput,
+                # Create call records (versioned activity name when bounded so older
+                # workers during a rolling deploy cannot misread empty row_ids; use
+                # explicit string literals so static Temporal call-name checks pass)
+                create_input = CreateCallRecordsInput(
+                    test_execution_id=input.test_execution_id,
+                    scenarios=setup_result.scenarios,
+                    simulator_agent=setup_result.simulator_agent,
+                    return_call_ids=not bounded_payload,
                 )
+                if bounded_payload:
+                    create_result = await workflow.execute_activity(
+                        "create_call_execution_records_bounded",
+                        create_input,
+                        start_to_close_timeout=timedelta(minutes=5),
+                        heartbeat_timeout=timedelta(minutes=1),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                        result_type=CreateCallRecordsOutput,
+                    )
+                else:
+                    create_result = await workflow.execute_activity(
+                        "create_call_execution_records",
+                        create_input,
+                        start_to_close_timeout=timedelta(minutes=5),
+                        heartbeat_timeout=timedelta(minutes=1),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                        result_type=CreateCallRecordsOutput,
+                    )
 
                 if create_result.error:
                     return await self._fail(
@@ -163,7 +203,15 @@ class TestExecutionWorkflow:
                     )
 
                 self._total_calls = create_result.total_created
-                self._pending_call_ids = create_result.call_ids
+                if create_result.call_ids:
+                    self._pending_call_ids = create_result.call_ids
+                elif bounded_payload and self._total_calls > 0:
+                    self._pending_call_ids = []
+                    self._paged_launch = True
+                    self._last_fetched_call_id = None
+                    self._has_more_calls = True
+                else:
+                    self._pending_call_ids = []
 
                 workflow.logger.info(f"Created {self._total_calls} call records")
 
@@ -172,8 +220,20 @@ class TestExecutionWorkflow:
             # ========================================
             self._status = "LAUNCHING"
 
-            # If resumed, get unlaunched calls from DB
-            if input.state and not self._pending_call_ids:
+            # If resumed from a checkpoint that predates pending_call_ids, get
+            # unlaunched calls from DB. Newer checkpoints carry the exact list
+            # (possibly empty): the DB keeps started children PENDING until
+            # they get a slot, so asking it would start them a second time.
+            # A run that a worker from before this patch resumed asked the DB
+            # even with the list present, and replays that way.
+            if (
+                input.state
+                and not self._paged_launch
+                and (
+                    input.state.pending_call_ids is None
+                    or not workflow.patched(RESUME_FROM_PENDING_LIST_PATCH)
+                )
+            ):
                 unlaunched = await workflow.execute_activity(
                     "get_unlaunched_call_ids",
                     GetUnlaunchedCallsInput(test_execution_id=input.test_execution_id),
@@ -184,20 +244,47 @@ class TestExecutionWorkflow:
                 )
                 self._pending_call_ids = unlaunched.call_ids
 
-            # Launch children in batches
-            while self._pending_call_ids:
+            # Launch children in batches (fetching bounded pages when paged_launch is active)
+            while self._pending_call_ids or (
+                self._paged_launch and self._has_more_calls
+            ):
                 # Check for continue-as-new
                 if self._event_count >= CONTINUE_AS_NEW_THRESHOLD:
                     return await self._checkpoint(input)
+
+                if (
+                    not self._pending_call_ids
+                    and self._paged_launch
+                    and self._has_more_calls
+                ):
+                    page = await workflow.execute_activity(
+                        "get_unlaunched_call_ids",
+                        GetUnlaunchedCallsInput(
+                            test_execution_id=input.test_execution_id,
+                            after_call_id=self._last_fetched_call_id,
+                            limit=MAX_CALLS_PER_ORCHESTRATOR,
+                        ),
+                        start_to_close_timeout=timedelta(minutes=1),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                        result_type=GetUnlaunchedCallsOutput,
+                    )
+                    self._pending_call_ids = list(page.call_ids)
+                    self._has_more_calls = page.has_more
+                    if page.next_after_call_id is not None:
+                        self._last_fetched_call_id = page.next_after_call_id
+                    self._event_count += 1
+                    if not self._pending_call_ids:
+                        break
 
                 # Get next batch
                 batch = self._pending_call_ids[:LAUNCH_BATCH_SIZE]
                 self._pending_call_ids = self._pending_call_ids[LAUNCH_BATCH_SIZE:]
 
                 # Launch batch
-                await self._launch_batch(input, batch)
+                started = await self._launch_batch(input, batch)
 
-                self._launched_calls += len(batch)
+                self._launched_calls += started
                 self._event_count += len(batch)
 
             # ========================================
@@ -380,22 +467,42 @@ class TestExecutionWorkflow:
 
     async def _launch_batch(
         self, input: TestExecutionInput, call_ids: list[str]
-    ) -> None:
+    ) -> int:
         """Launch a batch of CallExecutionWorkflow children.
 
         Launches in sub-batches of LAUNCH_SUB_BATCH_SIZE with a short delay
         between each sub-batch to prevent thundering-herd 503s from LiveKit
         agent workers when many calls are initiated simultaneously.
+
+        A call whose call-exec child already exists, running or finished, is
+        skipped: it was started before (e.g. before a continue-as-new).
+        Returns the number of children started by this call.
         """
         try:
             from ee.voice.temporal.workflows.call_execution_workflow import (
                 CallExecutionWorkflow,
             )
         except ImportError as exc:
-            raise RuntimeError(
-                "Voice call execution workflow is unavailable without Enterprise Edition."
+            raise ApplicationError(
+                "Voice call execution workflow is unavailable in this build "
+                "(requires the `voice` extra / Enterprise Edition).",
+                type="VOICE_EXTRA_UNAVAILABLE",
+                non_retryable=True,
             ) from exc
 
+        # Runs recorded before this patch failed on a call whose child already
+        # existed, and could start a finished call's child again; they replay
+        # that way. Newer runs reject a second child for the same call and
+        # skip it. Only this workflow starts "call-exec-{id}" children (reruns
+        # use their own prefix), and every fresh run starts new call ids.
+        # patched() is memoized per run: a run recorded before the patch keeps
+        # the old behaviour until its next continue-as-new. A skip can only
+        # meet a finished child after a resume from such an old checkpoint;
+        # a child that ended without signalling (terminated or timed out)
+        # is then not counted, as it would not have been before either.
+        skip_existing = workflow.patched(SKIP_EXISTING_CALL_CHILD_PATCH)
+
+        started = 0
         for i, call_id in enumerate(call_ids):
             # Stagger: pause between sub-batches to let agent workers accept dispatches
             if i > 0 and i % LAUNCH_SUB_BATCH_SIZE == 0:
@@ -403,21 +510,38 @@ class TestExecutionWorkflow:
 
             workflow_id = f"{CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}"
 
-            await workflow.start_child_workflow(
-                CallExecutionWorkflow.run,
-                CallExecutionInput(
-                    call_id=call_id,
-                    org_id=input.org_id,
-                    workspace_id=self._workspace_id or "",
-                    test_workflow_id=workflow.info().workflow_id,
-                    test_execution_id=input.test_execution_id,
-                ),
-                id=workflow_id,
-                task_queue=QUEUE_L,
-                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-                # ABANDON allows children to continue running when parent does continue-as-new
-                parent_close_policy=ParentClosePolicy.ABANDON,
-            )
+            try:
+                await workflow.start_child_workflow(
+                    CallExecutionWorkflow.run,
+                    CallExecutionInput(
+                        call_id=call_id,
+                        org_id=input.org_id,
+                        workspace_id=self._workspace_id or "",
+                        test_workflow_id=workflow.info().workflow_id,
+                        test_execution_id=input.test_execution_id,
+                    ),
+                    id=workflow_id,
+                    task_queue=QUEUE_L,
+                    id_reuse_policy=(
+                        WorkflowIDReusePolicy.REJECT_DUPLICATE
+                        if skip_existing
+                        else WorkflowIDReusePolicy.ALLOW_DUPLICATE
+                    ),
+                    # ABANDON allows children to continue running when the
+                    # parent does continue-as-new
+                    parent_close_policy=ParentClosePolicy.ABANDON,
+                )
+            except WorkflowAlreadyStartedError:
+                if not skip_existing:
+                    raise
+                # This call's child already exists, running or finished: it
+                # was started before a continue-as-new. Do not start it again
+                # and do not fail the whole run.
+                workflow.logger.info("Call already started, skipping: %s", workflow_id)
+                continue
+            started += 1
+
+        return started
 
     def _is_complete(self) -> bool:
         """Check if all calls have completed."""
@@ -516,14 +640,25 @@ class TestExecutionWorkflow:
             failed_calls=self._failed_calls,
         )
 
-    def _restore_state(self, state: TestExecutionState) -> None:
+    def _restore_state(self, state: TestExecutionState, additive: bool = False) -> None:
         """Restore state from continue-as-new checkpoint."""
         self._status = state.status
         self._total_calls = state.total_calls
-        self._completed_calls = state.completed_calls
-        self._failed_calls = state.failed_calls
         self._launched_calls = state.launched_calls
-        self._analyzing_calls = state.analyzing_calls
+        if additive:
+            self._completed_calls += state.completed_calls
+            self._failed_calls += state.failed_calls
+            self._analyzing_calls += state.analyzing_calls
+        else:
+            self._completed_calls = state.completed_calls
+            self._failed_calls = state.failed_calls
+            self._analyzing_calls = state.analyzing_calls
+        self._workspace_id = state.workspace_id
+        if state.pending_call_ids is not None:
+            self._pending_call_ids = list(state.pending_call_ids)
+        self._paged_launch = state.paged_launch
+        self._last_fetched_call_id = state.last_fetched_call_id
+        self._has_more_calls = state.has_more_calls
 
     async def _checkpoint(self, input: TestExecutionInput) -> TestExecutionOutput:
         """Checkpoint state and continue-as-new."""
@@ -539,6 +674,12 @@ class TestExecutionWorkflow:
             failed_calls=self._failed_calls,
             launched_calls=self._launched_calls,
             analyzing_calls=self._analyzing_calls,
+            workspace_id=self._workspace_id,
+            # Exact ids not started yet; bounded to at most MAX_CALLS_PER_ORCHESTRATOR when paged.
+            pending_call_ids=list(self._pending_call_ids),
+            paged_launch=self._paged_launch,
+            last_fetched_call_id=self._last_fetched_call_id,
+            has_more_calls=self._has_more_calls,
         )
 
         # Continue with preserved state
