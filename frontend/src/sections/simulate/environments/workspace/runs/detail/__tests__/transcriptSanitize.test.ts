@@ -3,6 +3,7 @@ import {
   sanitizeToolPayload,
   sanitizeTranscriptContent,
   sanitizeTranscriptDetailed,
+  stripLeakedSignatures,
 } from "../transcriptSanitize";
 import {
   callTranscript,
@@ -350,5 +351,131 @@ describe("transcriptSanitize", () => {
     expect(shipped).toBeGreaterThan(0);
     expect(reply).toBeGreaterThan(shipped);
     expect(rows[shipped].role).toBe("tool");
+  });
+
+  it("extracts tool-call-only messages without content key instead of leaking raw JSON", () => {
+    const raw = {
+      id: "call-tool-calls-only",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          id: "t-agent",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              tool_calls: [
+                {
+                  id: "call_1",
+                  type: "function",
+                  function: {
+                    name: "lookup_order",
+                    arguments: '{"order_id":"123"}',
+                  },
+                },
+              ],
+            },
+            { role: "tool", content: '{"status":"packed"}' },
+            { role: "assistant", content: "Your order is packed." },
+          ],
+          start_time_seconds: 1,
+        },
+        {
+          id: "t-only-call",
+          speaker_role: "assistant",
+          content: [
+            {
+              role: "assistant",
+              tool_calls: [
+                {
+                  id: "call_2",
+                  type: "function",
+                  function: {
+                    name: "send_receipt",
+                    arguments: '{"order_id":"123"}',
+                  },
+                },
+              ],
+            },
+          ],
+          start_time_seconds: 2,
+        },
+      ],
+    };
+
+    const detail = mapCallDetail(raw);
+    expect(detail?.turns).toHaveLength(2);
+    expect(detail?.turns[0].text).toBe(
+      '{"status":"packed"}\nYour order is packed.',
+    );
+    expect(detail?.turns[0].text).not.toContain('"tool_calls"');
+    expect(detail?.turns[0].toolCalls).toEqual([
+      { name: "lookup_order", arguments: '{"order_id":"123"}' },
+    ]);
+
+    expect(detail?.turns[1].text).toBe("");
+    expect(detail?.turns[1].toolCalls).toEqual([
+      { name: "send_receipt", arguments: '{"order_id":"123"}' },
+    ]);
+
+    const voiceRows = callTranscript(raw);
+    expect(voiceRows[0].content).toBe(
+      '{"status":"packed"}\nYour order is packed.',
+    );
+    expect(voiceRows[1].content).toContain("Function call · send_receipt");
+    expect(voiceRows[1].content).not.toContain('"role":"assistant"');
+  });
+
+  it("skips typed non-text blocks such as image_url instead of stringifying raw JSON", () => {
+    const raw = {
+      id: "call-image-block",
+      simulation_call_type: "text",
+      transcript: [
+        {
+          id: "t-mixed",
+          speaker_role: "assistant",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: "https://example.com/receipt.png" },
+            },
+            { type: "text", text: "Here is your receipt." },
+          ],
+          start_time_seconds: 1,
+        },
+        {
+          id: "t-image-only",
+          speaker_role: "assistant",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: "https://example.com/only.png" },
+            },
+          ],
+          start_time_seconds: 2,
+        },
+      ],
+    };
+
+    const detail = mapCallDetail(raw);
+    expect(detail?.turns).toHaveLength(1);
+    expect(detail?.turns[0].text).toBe("Here is your receipt.");
+    expect(detail?.turns[0].text).not.toContain("image_url");
+
+    const reprDetail = sanitizeTranscriptDetailed(
+      `AIMessage(content=[{'type': 'image_url', 'image_url': {'url': 'https://example.com/a.png'}}, {'type': 'text', 'text': 'Caption text.'}])`,
+    );
+    expect(reprDetail).toEqual({
+      handled: true,
+      messages: [{ role: "agent", text: "Caption text." }],
+    });
+  });
+
+  it("handles long whitespace runs in stripLeakedSignatures in linear time", () => {
+    const input = `{'type': 'text'}${" ".repeat(20000)}`;
+    const t0 = performance.now();
+    const out = stripLeakedSignatures(input);
+    expect(performance.now() - t0).toBeLessThan(200);
+    expect(out).toBe("{'type': 'text'}");
   });
 });

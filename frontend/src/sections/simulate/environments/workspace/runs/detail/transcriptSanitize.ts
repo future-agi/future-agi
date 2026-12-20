@@ -490,6 +490,13 @@ function extractBlocks(content: unknown): {
         }
         return;
       }
+      if (Array.isArray(item.tool_calls)) {
+        toolCalls.push(...extractToolCalls(item.tool_calls));
+        if ("content" in item) {
+          visit(item.content, depth + 1);
+        }
+        return;
+      }
       if (
         typeof item.text === "string" &&
         (blockType === "text" || !blockType)
@@ -499,6 +506,11 @@ function extractBlocks(content: unknown): {
       }
       if ("content" in item) {
         visit(item.content, depth + 1);
+        return;
+      }
+      if (blockType) {
+        // Skip typed non-text blocks (e.g. image_url, input_audio) rather than
+        // stringifying raw JSON into chat bubbles.
         return;
       }
       const cleaned = stripSecretsDeep(item);
@@ -581,7 +593,7 @@ export function stripLeakedSignatures(text: string): string {
   // Remove quoted `'signature': '...'` / `"signature": "..."` cryptographic blobs
   // (including unterminated truncated blobs reaching EOF).
   out = out.replace(
-    /,?\s*(['"])signature\1\s*:\s*(['"])((?:\\[\s\S]|(?!\2)[^\\])*)(?:\2|$)\s*,?/g,
+    /(?:,\s*)?(['"])signature\1\s*:\s*(['"])((?:\\[\s\S]|(?!\2)[^\\])*)(?:\2|$)\s*,?/g,
     (match, _kQuote, _vQuote, val: string) => {
       if (!isCryptographicSignature(val)) return match;
       const hasLeading = match.trimStart().startsWith(",");
@@ -591,7 +603,7 @@ export function stripLeakedSignatures(text: string): string {
   );
   // Remove Python kwarg `signature='...'` / `signature="..."` cryptographic blobs.
   out = out.replace(
-    /,?\s*\bsignature\s*=\s*(['"])((?:\\[\s\S]|(?!\1)[^\\])*)(?:\1|$)\s*,?/g,
+    /(?:,\s*)?\bsignature\s*=\s*(['"])((?:\\[\s\S]|(?!\1)[^\\])*)(?:\1|$)\s*,?/g,
     (match, _quote, val: string) => {
       if (!isCryptographicSignature(val)) return match;
       const hasLeading = match.trimStart().startsWith(",");
@@ -741,6 +753,7 @@ function isWrapperRecord(item: Record<string, unknown>): boolean {
   }
   return (
     "content" in item ||
+    Array.isArray(item.tool_calls) ||
     (typeof item.text === "string" && (blockType === "text" || !blockType))
   );
 }
