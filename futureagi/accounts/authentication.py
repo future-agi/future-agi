@@ -85,8 +85,8 @@ from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
-# Cache-outage warnings of the auth rate limiter. They fire inside sign-up and
-# password-reset requests, so this logger is one of the auth-flow loggers whose
+# Cache-outage warnings of the auth rate limiter. They fire inside anonymous
+# login-form requests, so this logger is one of the auth-flow loggers whose
 # events drop the request identity (tfc.logging.processors.AUTH_FLOW_LOGGERS).
 rate_limit_logger = structlog.get_logger("accounts.auth_rate_limit")
 

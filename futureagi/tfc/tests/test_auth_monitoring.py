@@ -11,6 +11,7 @@ from structlog.testing import capture_logs
 
 from accounts import authentication
 from accounts.models import User
+from accounts.services import auth_security_rate
 from tfc.logging.config import get_logging_config, get_processors
 from tfc.logging.middleware import CallbackRequestMiddleware
 from tfc.logging.processors import (
@@ -150,6 +151,44 @@ def test_rate_limit_cache_warning_omits_request_identity(rf, fallback):
         assert value not in str(record)
     # Positive control: the context was bound and the scrub is scoped. The
     # chain drops user_email from every logger, so it is not checked here.
+    (control,) = [e for e in logs if e["event"] == "control"]
+    for key in ("client_ip", "ip", "http_path"):
+        assert control[key] == _BOUND_IDENTITY[key]
+
+
+@pytest.mark.unit
+def test_signup_admission_outage_log_omits_request_identity(rf, settings):
+    """Sign-up and password-reset POSTs pass admission first. Its outage
+    warning drops the bound request identity like the sign-up events do."""
+    settings.AUTH_SECURITY_RATE_LIMIT_ENABLED = True
+    request = rf.post("/accounts/signup/", data="{}", content_type="application/json")
+    chain = [p for p in get_processors() if p is not structlog.stdlib.filter_by_level]
+
+    def run():
+        structlog.contextvars.bind_contextvars(**_BOUND_IDENTITY)
+        response = auth_security_rate.admit(
+            request, "signup", lambda _: HttpResponse(status=200)
+        )
+        structlog.get_logger("tfc.tests.request_identity_control").info("control")
+        return response
+
+    with (
+        patch.object(
+            auth_security_rate, "_reserve", side_effect=RuntimeError("store down")
+        ),
+        capture_logs(processors=chain) as logs,
+    ):
+        response = copy_context().run(run)
+
+    assert response.status_code == 503
+    (record,) = [e for e in logs if e["event"] == "auth_admission_unavailable"]
+    assert record["logger"] == "accounts.services.auth_security_rate"
+    assert record["route"] == "signup"
+    assert record["error_type"] == "RuntimeError"
+    for key in REQUEST_IDENTITY_KEYS:
+        assert key not in record
+    for value in _BOUND_IDENTITY.values():
+        assert value not in str(record)
     (control,) = [e for e in logs if e["event"] == "control"]
     for key in ("client_ip", "ip", "http_path"):
         assert control[key] == _BOUND_IDENTITY[key]
