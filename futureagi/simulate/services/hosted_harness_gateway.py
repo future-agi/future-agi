@@ -10512,6 +10512,7 @@ class HostedHarnessGateway:
         conversation_id: Any,
         sandbox: Any,
         *,
+        provider_ref: str | None = None,
         job: HostedHarnessJob | None = None,
         attempt: HostedHarnessAttempt | None = None,
     ) -> None:
@@ -10543,12 +10544,16 @@ class HostedHarnessGateway:
             attempt_number = (
                 latest_attempt.attempt_number if latest_attempt is not None else 1
             )
+            sandbox_ref = (
+                str(provider_ref or getattr(sandbox, "id", "") or "").strip()
+                or str(conversation_id)
+            )
             target = SimpleNamespace(
                 id=f"chat-{conversation_id}",
                 job_id=target_job.id,
                 attempt_number=attempt_number,
             )
-            _read_harness_spend(target, sandbox)
+            _read_harness_spend(target, sandbox, source_prefix=f"chat:{sandbox_ref}")
         except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
             logger.exception(
                 "chat sandbox spend could not be read conversation=%s",
@@ -10588,7 +10593,9 @@ class HostedHarnessGateway:
             sandbox = self.client.get(
                 provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
             )
-            self._read_chat_sandbox_spend(conversation_id, sandbox)
+            self._read_chat_sandbox_spend(
+                conversation_id, sandbox, provider_ref=provider_ref
+            )
             deleted = bool(self.client.delete(sandbox, timeout=120, wait=True))
         except SandboxNotFoundError:
             deleted = True
@@ -14656,6 +14663,7 @@ class HostedHarnessGateway:
                     self._read_chat_sandbox_spend(
                         conversation.id,
                         sandbox,
+                        provider_ref=provider_ref,
                         job=job,
                         attempt=lease.attempt,
                     )
@@ -15881,7 +15889,9 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
     return attempt.usage_report != previous_usage
 
 
-def _read_harness_spend(attempt: Any, sandbox: Any) -> None:
+def _read_harness_spend(
+    attempt: Any, sandbox: Any, *, source_prefix: str | None = None
+) -> None:
     """Record the guest's ledgers from a sandbox that is about to go away.
 
     Never raises: a leaked sandbox costs more than the figure it was holding.
@@ -15893,7 +15903,17 @@ def _read_harness_spend(attempt: Any, sandbox: Any) -> None:
         return
     try:
         job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
-        _record_harness_spend(job, attempt.attempt_number, cli=cli, builder=builder)
+        if source_prefix:
+            extra_sources: dict[str, Any] = {}
+            if cli is not None:
+                extra_sources[f"{source_prefix}:cli"] = cli
+            if builder is not None:
+                extra_sources[f"{source_prefix}:builder"] = builder
+            _record_harness_spend(
+                job, attempt.attempt_number, extra_sources=extra_sources
+            )
+        else:
+            _record_harness_spend(job, attempt.attempt_number, cli=cli, builder=builder)
     except Exception:  # noqa: BLE001 - see above
         logger.exception("harness ledger could not be recorded attempt=%s", attempt.id)
 
@@ -16030,18 +16050,24 @@ def _record_harness_spend(
     *,
     cli: Any = None,
     builder: Any = None,
+    extra_sources: dict[str, Any] | None = None,
 ) -> bool:
     """Keep the harness's own cost on the job, per attempt, and total across attempts.
 
     Per attempt because a retry's ledger starts at zero, so attempts are summed rather than
-    maxed. The build CLI's ledger and the builder chat's are kept apart (``sources``): a read
-    that fails or finds no ledger leaves that ledger's last good snapshot, and within an
-    attempt each ledger only grows, so a reset ledger cannot erase an earlier read. The
-    attempt's figure combines the two snapshots.
+    maxed. The build CLI's ledger, the attempt builder ledger, and any chat-only sandbox
+    ledgers are kept apart (``sources``): a read that fails or finds no ledger leaves that
+    ledger's last good snapshot, and within each source a reset ledger cannot erase an
+    earlier read. The attempt's figure combines all recorded sources.
     """
+    raw_entries: list[tuple[str, Any]] = [("cli", cli), ("builder", builder)]
+    if isinstance(extra_sources, dict):
+        raw_entries.extend(
+            (str(name), ledger) for name, ledger in extra_sources.items() if name
+        )
     fresh = {
         name: snapshot
-        for name, ledger in (("cli", cli), ("builder", builder))
+        for name, ledger in raw_entries
         if (snapshot := _ledger_snapshot(ledger)) is not None
     }
     if not fresh:
@@ -16090,9 +16116,14 @@ def _record_harness_spend(
         cli_merged = _merge_source_ledgers(
             completed_sources.get("cli") or [], sources.get("cli")
         )
-        builder_merged = _merge_source_ledgers(
-            completed_sources.get("builder") or [], sources.get("builder")
-        )
+        builder_ledgers: list[dict[str, Any]] = []
+        for src_name in sorted((set(sources) | set(completed_sources)) - {"cli"}):
+            merged = _merge_source_ledgers(
+                completed_sources.get(src_name) or [], sources.get(src_name)
+            )
+            if merged is not None:
+                builder_ledgers.append(merged)
+        builder_merged = _merge_source_ledgers(builder_ledgers, None)
         spend = _combined_spend(cli_merged, builder_merged)
         if spend is None:
             return False

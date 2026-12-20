@@ -534,3 +534,167 @@ def test_delete_chat_sandbox_reads_spend_before_deleting_retired_sandbox(
     assert "exec" in events
     assert events[-1] == "delete"
     assert _spend(job)["total_usd"] == 0.19
+
+
+@pytest.mark.django_db
+def test_chat_sandbox_spend_adds_to_attempt_builder_spend_without_overwriting(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversation
+    from simulate.services import hosted_harness_gateway as gateway
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    gateway._record_harness_spend(
+        job,
+        1,
+        builder={
+            "total_usd": 0.50,
+            "unpriced_turns": 0,
+            "stages": [{"stage": "builder", "usd": 0.50, "turns": 2}],
+        },
+    )
+    assert _spend(job)["total_usd"] == 0.50
+
+    chat_ledger = (
+        b'{"total_usd": 0.80, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "usd": 0.80, "turns": 3}]}'
+    )
+    sandbox = SimpleNamespace(
+        id="sbx-chat-additive",
+        process=SimpleNamespace(
+            exec=reading_exec({"/work/builder-cost.json": chat_ledger})
+        ),
+    )
+
+    class _Client:
+        name = "fake"
+
+        def get(self, ref, request_timeout=None):
+            return sandbox
+
+        def delete(self, sbx, timeout=120, wait=True):
+            return True
+
+    monkeypatch.setattr(gateway, "release_slot_by_provider_ref", lambda *a, **kw: None)
+    gw = object.__new__(gateway.HostedHarnessGateway)
+    gw.client = _Client()
+
+    assert gw._delete_chat_sandbox(
+        "sbx-chat-additive", conversation.id, revoke_key=False
+    )
+    assert _spend(job)["total_usd"] == 1.30
+    sources = _spend(job)["attempts"]["1"]["sources"]
+    assert sources["builder"]["total_usd"] == 0.50
+    assert sources["chat:sbx-chat-additive:builder"]["total_usd"] == 0.80
+
+
+@pytest.mark.django_db
+def test_overlapping_attempt_poll_and_chat_sandbox_read_neither_double_counts_nor_drops(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversation
+    from simulate.services import hosted_harness_gateway as gateway
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+
+    # Attempt sandbox poll S = 0.60
+    gateway._record_harness_spend(
+        job,
+        1,
+        builder={
+            "total_usd": 0.60,
+            "unpriced_turns": 0,
+            "stages": [{"stage": "builder", "usd": 0.60, "turns": 2}],
+        },
+    )
+    # Chat sandbox read C = 0.25 (< S) must not archive S or overwrite builder.
+    chat_ledger = (
+        b'{"total_usd": 0.25, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "usd": 0.25, "turns": 1}]}'
+    )
+    sandbox = SimpleNamespace(
+        id="sbx-chat-overlap",
+        process=SimpleNamespace(
+            exec=reading_exec({"/work/builder-cost.json": chat_ledger})
+        ),
+    )
+    gateway.HostedHarnessGateway._read_chat_sandbox_spend(
+        conversation.id, sandbox, provider_ref="sbx-chat-overlap"
+    )
+    assert _spend(job)["total_usd"] == 0.85
+
+    # Next attempt sandbox poll S' = 0.90 updates builder without double-counting S.
+    gateway._record_harness_spend(
+        job,
+        1,
+        builder={
+            "total_usd": 0.90,
+            "unpriced_turns": 0,
+            "stages": [{"stage": "builder", "usd": 0.90, "turns": 3}],
+        },
+    )
+    assert _spend(job)["total_usd"] == 1.15
+    assert "completed_sources" not in _spend(job)["attempts"]["1"]
+
+
+@pytest.mark.django_db
+def test_repeated_read_of_same_chat_sandbox_is_idempotent(organization):
+    from simulate.models import HostedHarnessConversation
+    from simulate.services import hosted_harness_gateway as gateway
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    chat_ledger = (
+        b'{"total_usd": 0.44, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "usd": 0.44, "turns": 2}]}'
+    )
+    sandbox = SimpleNamespace(
+        id="sbx-chat-idem",
+        process=SimpleNamespace(
+            exec=reading_exec({"/work/builder-cost.json": chat_ledger})
+        ),
+    )
+
+    gateway.HostedHarnessGateway._read_chat_sandbox_spend(
+        conversation.id, sandbox, provider_ref="sbx-chat-idem"
+    )
+    gateway.HostedHarnessGateway._read_chat_sandbox_spend(
+        conversation.id, sandbox, provider_ref="sbx-chat-idem"
+    )
+    assert _spend(job)["total_usd"] == 0.44
+
+
+@pytest.mark.django_db
+def test_delete_chat_sandbox_still_deletes_when_spend_read_raises(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessConversation
+    from simulate.services import hosted_harness_gateway as gateway
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    deleted_refs: list[str] = []
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("guest exec failed")
+
+    sandbox = SimpleNamespace(id="sbx-chat-err", process=SimpleNamespace(exec=boom))
+
+    class _Client:
+        name = "fake"
+
+        def get(self, ref, request_timeout=None):
+            return sandbox
+
+        def delete(self, sbx, timeout=120, wait=True):
+            deleted_refs.append(sbx.id)
+            return True
+
+    monkeypatch.setattr(gateway, "release_slot_by_provider_ref", lambda *a, **kw: None)
+    gw = object.__new__(gateway.HostedHarnessGateway)
+    gw.client = _Client()
+
+    assert gw._delete_chat_sandbox("sbx-chat-err", conversation.id, revoke_key=False)
+    assert deleted_refs == ["sbx-chat-err"]
