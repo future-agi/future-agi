@@ -130,6 +130,7 @@ func (c *Config) validateHosted() error {
 		{adminTokenProblem(c.internalBackendKey) == "", "valid AGENTCC_INTERNAL_API_KEY"},
 		{adminTokenProblem(c.ControlPlane.WebhookSecret) == "", "valid control_plane.webhook_secret"},
 		{validServiceURL(c.ControlPlane.URL), "control_plane.url without embedded credentials"},
+		{strings.TrimSpace(c.ControlPlane.LogsWebhookURL) == "" || validServiceURL(strings.TrimSpace(c.ControlPlane.LogsWebhookURL)), "control_plane.logs_webhook_url without embedded credentials"},
 		{c.ControlPlane.SyncOnStartup, "control_plane.sync_on_startup=true"},
 		{c.ControlPlane.SyncInterval > 0 && c.ControlPlane.SyncInterval <= 5*time.Minute, "control_plane.sync_interval in (0,5m]"},
 		{c.Guardrails.Enabled, "guardrails.enabled=true"},
