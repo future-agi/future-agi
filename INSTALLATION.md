@@ -1037,6 +1037,12 @@ things:
    `https://files.example.com` (or `http://localhost:9005` with the tunnel), in
    `.env`, followed by `docker compose up -d`.
 
+The UI also reads some stored files itself (the PDF preview and its Download
+file), so the object store answers browsers on one origin: the UI's, taken
+from `FRONTEND_URL`, else `APP_URL`, else `http://localhost:<FRONTEND_PORT>`.
+Open the UI at that address; a UI reached at another one (`127.0.0.1` in place
+of `localhost`, say) cannot preview stored PDFs until one of them names it.
+
 Setting `MINIO_URL` alone is not enough: the port it names must be reachable
 from the browser. Publishing 9005 on all interfaces instead is possible with a
 `docker-compose.override.yml`, but then anyone who can reach the port can try
