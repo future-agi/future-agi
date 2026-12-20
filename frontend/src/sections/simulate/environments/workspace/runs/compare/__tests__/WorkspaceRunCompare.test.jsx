@@ -636,6 +636,23 @@ describe("RunCompare", () => {
     );
   });
 
+  it("brings the row's drawer back when its call is closed", async () => {
+    renderCompare();
+    await loaded();
+    fireEvent.click(screen.getAllByText("refund-double-charge · Trial 1")[0]);
+    await screen.findByText(`Hello from ${CALL.aRefund1}`);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Open call" })[0]);
+    await waitFor(() =>
+      expect(screen.queryByText(/Comparing \d runs/)).toBeNull(),
+    );
+    fireEvent.keyDown(await screen.findByText("Couldn’t load this call."), {
+      key: "Escape",
+    });
+
+    expect(await screen.findByText(/Comparing \d runs/)).toBeInTheDocument();
+  });
+
   it("folds and unfolds a group from the keyboard", async () => {
     const user = userEvent.setup();
     renderCompare();

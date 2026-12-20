@@ -10,7 +10,6 @@ import { useLLMTracingStoreShallow } from "src/sections/projects/LLMTracing/stat
 import LLMTracingTraceDetailDrawer from "src/sections/projects/LLMTracing/LLMTracingTraceDetailDrawer";
 import EmptyState from "../../../components/EmptyState";
 import { CALL_TRACES_COPY } from "./callTraces.constants";
-import { linkSx } from "./participants/sequenceLayout";
 
 const MONO = "ui-monospace, Menlo, monospace";
 const MISSING_ROOT_POLL_MS = 3000;
@@ -232,14 +231,14 @@ function RefreshFailed({ onRetry }) {
         {CALL_TRACES_COPY.refreshError}
       </Typography>
       {onRetry ? (
-        <Typography
-          component="button"
-          type="button"
+        <Button
+          variant="outlined"
+          color="inherit"
+          size="small"
           onClick={onRetry}
-          sx={linkSx}
         >
           {CALL_TRACES_COPY.retry}
-        </Typography>
+        </Button>
       ) : null}
     </Stack>
   );

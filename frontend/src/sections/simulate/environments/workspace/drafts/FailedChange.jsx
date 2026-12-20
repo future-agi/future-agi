@@ -60,6 +60,7 @@ export default function FailedChange({ failed, canEdit, onFix, onDismiss }) {
             </OverflowTooltip>
           </Button>
           <Button
+            variant="outlined"
             size="small"
             color="inherit"
             data-review-focus
@@ -111,7 +112,7 @@ export function DismissedChanges({ dismissed, canEdit, onBringBack }) {
                 </Typography>
               </OverflowTooltip>
               {canEdit && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => onBringBack(one.id)}

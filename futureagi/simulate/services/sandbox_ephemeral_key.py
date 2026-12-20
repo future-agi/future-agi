@@ -30,6 +30,9 @@ _DEFAULT_SANDBOX_KEY_TTL_SECONDS = 7200
 _MIN_SANDBOX_KEY_TTL_SECONDS = 60
 _MAX_SANDBOX_KEY_TTL_SECONDS = 86400
 _DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
+_DEFAULT_SANDBOX_KEY_MAX_RPM = 120
+_DEFAULT_SANDBOX_KEY_MAX_TPM = 200_000
+_DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS = 16
 _CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
 _CHAT_REF_ALIAS_PREFIX = "chat-ref-"
 
@@ -81,6 +84,10 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
+    # Off by default: non-calling launches switch to a per-run
+    # ``reading_model_credentials`` token on ``None``, while calling launches
+    # fall back to ``AGENTCC_HARNESS_API_KEY`` unless this flag is enabled to
+    # fail closed with HTTP 503.
     return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
@@ -294,6 +301,19 @@ def _resolve_platform_org_id() -> str:
     return str(getattr(org, "id", "") or "").strip()
 
 
+def _positive_int_setting(name: str, default: int, override: int | None = None) -> int:
+    if override is not None:
+        return max(1, int(override))
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        raw = getattr(settings, name, default)
+        return max(1, int(raw if raw is not None else default))
+    except (ImproperlyConfigured, TypeError, ValueError):
+        return default
+
+
 def _issue_with_client(
     *,
     client: Any,
@@ -307,6 +327,10 @@ def _issue_with_client(
     extra_metadata: Mapping[str, str] | None = None,
     speech_relay: bool = False,
     platform_funded: bool = False,
+    max_rpm: int | None = None,
+    max_tpm: int | None = None,
+    max_concurrent_requests: int | None = None,
+    fairness_organization_id: Any = None,
 ) -> EphemeralSandboxKey | None:
     from simulate.services.hosted_harness import HostedHarnessError
 
@@ -354,6 +378,20 @@ def _issue_with_client(
     # (keyscope): the key stops at spend_cap for its whole life. No "scopes"
     # entry: a scoped key could not reach /v1/messages, which the Claude
     # harness gateway (ALK_CLAUDE_GATEWAY_URL) calls with this key.
+    resolved_rpm = _positive_int_setting(
+        "AGENTCC_SANDBOX_KEY_MAX_RPM", _DEFAULT_SANDBOX_KEY_MAX_RPM, max_rpm
+    )
+    resolved_tpm = _positive_int_setting(
+        "AGENTCC_SANDBOX_KEY_MAX_TPM", _DEFAULT_SANDBOX_KEY_MAX_TPM, max_tpm
+    )
+    resolved_concurrent = _positive_int_setting(
+        "AGENTCC_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS",
+        _DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS,
+        max_concurrent_requests,
+    )
+    resolved_fairness_org_id = (
+        str(fairness_organization_id or "").strip() or resolved_org_id
+    )
     metadata.update(
         {
             "budget_limit_usd": f"{spend_cap:.2f}",
@@ -364,7 +402,11 @@ def _issue_with_client(
             "expires_at": expires_at.isoformat(),
             "ttl_seconds": str(clamped_ttl),
             "max_spend_usd": f"{spend_cap:.2f}",
+            "max_rpm": str(resolved_rpm),
+            "max_tpm": str(resolved_tpm),
+            "max_concurrent_requests": str(resolved_concurrent),
             "org_id": resolved_org_id,
+            "organization_id": resolved_fairness_org_id,
             "user_id": resolved_user_id,
         }
     )
@@ -438,6 +480,9 @@ def issue_ephemeral_sandbox_key(
     extra_metadata: Mapping[str, str] | None = None,
     speech_relay: bool = False,
     platform_funded: bool = False,
+    max_rpm: int | None = None,
+    max_tpm: int | None = None,
+    max_concurrent_requests: int | None = None,
 ) -> EphemeralSandboxKey | None:
     """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
 
@@ -448,10 +493,11 @@ def issue_ephemeral_sandbox_key(
     ``speech_relay`` and ``platform_funded`` are explicit server-side flags; any
     reserved keys in ``extra_metadata`` are stripped.
     Returns ``None`` when the key cannot be created and
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
-    caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
-    ``HostedHarnessError`` (503) when that setting is true and the key cannot
-    be created.
+    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default);
+    non-calling sandbox launches switch to a per-run ``reading_model_credentials``
+    token on ``None`` while calling launches keep the deployment's
+    ``AGENTCC_HARNESS_API_KEY``. Raises ``HostedHarnessError`` (503) directly
+    when that setting is true and the key cannot be created.
     """
     if not _ephemeral_keys_enabled():
         return None
@@ -472,6 +518,9 @@ def issue_ephemeral_sandbox_key(
         extra_metadata=extra_metadata,
         speech_relay=speech_relay,
         platform_funded=platform_funded,
+        max_rpm=max_rpm,
+        max_tpm=max_tpm,
+        max_concurrent_requests=max_concurrent_requests,
     )
 
 
@@ -483,6 +532,9 @@ def issue_platform_sandbox_key(
     customer_workspace_id: Any = None,
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
+    max_rpm: int | None = None,
+    max_tpm: int | None = None,
+    max_concurrent_requests: int | None = None,
 ) -> EphemeralSandboxKey | None:
     """Mint a per-run sandbox key owned by the platform's own organization.
 
@@ -516,6 +568,10 @@ def issue_platform_sandbox_key(
         extra_metadata=attribution or None,
         speech_relay=True,
         platform_funded=True,
+        max_rpm=max_rpm,
+        max_tpm=max_tpm,
+        max_concurrent_requests=max_concurrent_requests,
+        fairness_organization_id=customer_org or None,
     )
 
 

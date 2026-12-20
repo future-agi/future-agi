@@ -128,6 +128,20 @@ class HelmKindInstallReadinessTests(unittest.TestCase):
             token_failures,
         )
 
+        broken_probe = copy.deepcopy(docs)
+        for doc in broken_probe:
+            if doc["kind"] == "Deployment" and checks.component(doc) == "backend":
+                for container in checks.containers(doc):
+                    if container.get("name") == "backend":
+                        container["readinessProbe"]["httpGet"]["path"] = "/readyz/"
+        probe_failures = checks.check_bundled_gateway_bootstrap_readiness(
+            "broken-probe", broken_probe
+        )
+        self.assertTrue(
+            any("must probe /health/" in msg for msg in probe_failures),
+            probe_failures,
+        )
+
     def test_backend_and_gateway_share_migrations_pending_handshake_contract(
         self,
     ) -> None:
@@ -137,6 +151,12 @@ class HelmKindInstallReadinessTests(unittest.TestCase):
         )
         self.assertIn('MIGRATIONS_PENDING_CODE = "migrations_pending"', middleware)
         self.assertIn("schema_readiness.has_no_migrations_table()", middleware)
+
+        checker = (ROOT / "futureagi/tfc/schema_readiness.py").read_text()
+        self.assertIn("def has_no_migrations_table(self) -> bool:", checker)
+        self.assertIn(
+            "with self._lock:", checker.split("def has_no_migrations_table")[1]
+        )
         self.assertIn("_is_gateway_admin_token(request)", middleware)
 
         gateway_sync = (ROOT / "agentcc-gateway/internal/auth/sync.go").read_text()

@@ -399,7 +399,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 <Alert
                   severity="success"
                   action={
-                    <Button size="small" color="inherit" onClick={openCopy}>
+                    <Button variant="outlined" size="small" color="inherit" onClick={openCopy}>
                       Use with my agent
                     </Button>
                   }
@@ -415,7 +415,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                       locked={!canEdit}
                       title={WORKSPACE_COPY.viewer.create}
                     >
-                      <Button
+                      <Button variant="outlined"
                         size="small"
                         color="inherit"
                         disabled={!canEdit || resume.isPending}

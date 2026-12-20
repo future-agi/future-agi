@@ -243,7 +243,7 @@ export default function SourcesSection({ env, locked }) {
       action={
         <Stack direction="row" spacing={1}>
           {(pendingReview || resumable) && (
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={() => {
                 if (!pendingReview) setReviewId(resumable);
@@ -442,10 +442,10 @@ export default function SourcesSection({ env, locked }) {
                 </Fade>
                 {file.status === "failed" && (
                   <>
-                    <Button onClick={() => sources.uploads.retry(file.id)}>
+                    <Button variant="outlined" onClick={() => sources.uploads.retry(file.id)}>
                       Retry
                     </Button>
-                    <Button onClick={() => sources.uploads.remove(file.id)}>
+                    <Button variant="outlined" onClick={() => sources.uploads.remove(file.id)}>
                       Remove
                     </Button>
                   </>
@@ -461,7 +461,7 @@ export default function SourcesSection({ env, locked }) {
               <Alert
                 severity="error"
                 action={
-                  <Button
+                  <Button variant="outlined"
                     onClick={() => {
                       create.reset();
                       closeReview();
@@ -478,7 +478,7 @@ export default function SourcesSection({ env, locked }) {
               <Alert
                 severity="error"
                 action={
-                  <Button
+                  <Button variant="outlined"
                     onClick={() => {
                       request.current.sent = false;
                       create.reset();

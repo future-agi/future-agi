@@ -309,13 +309,11 @@ lane NEW:ENCRYPTION); NetworkPolicies decide who may connect. */}}
 - name: omega-tls
   image: {{ include "futureagi.image" (dict "root" . "image" $t.image) }}
   imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $t.image) }}
-  {{- if not (dig "enabled" false (.Values.hosted | default dict)) }}
   # The API Deployment carries the startup schema guard on every container
   # (hack/rendered_checks.py); the TLS proxy itself does not read it.
   env:
     - name: STARTUP_SCHEMA_GUARD_ENABLED
       value: "true"
-  {{- end }}
   args:
     - server
     - --listen=0.0.0.0:{{ $t.port }}

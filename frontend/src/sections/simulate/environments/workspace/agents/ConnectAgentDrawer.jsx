@@ -851,7 +851,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
                         severity="error"
                         sx={T12}
                         action={
-                          <Button
+                          <Button variant="outlined"
                             size="small"
                             color="inherit"
                             onClick={() => fitQuery.retry()}

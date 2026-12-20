@@ -75,8 +75,7 @@ export function buildRestSnippet(
   };
 }
 
-const shellSingleQuote = (value) =>
-  `'${String(value).replace(/'/g, "'\\''")}'`;
+const shellSingleQuote = (value) => `'${String(value).replace(/'/g, "'\\''")}'`;
 
 // eslint-disable-next-line react-refresh/only-export-components -- shared snippet builder for this modal's tests.
 export function buildSnippets(
@@ -92,7 +91,16 @@ export function buildSnippets(
     canCreate,
   });
   const pythonBaseUrl = JSON.stringify(resolvedBaseUrl);
-  const cliBaseUrlExport = `export FI_BASE_URL=${shellSingleQuote(resolvedBaseUrl)}`;
+  const pythonEnvSetup = [
+    `os.environ["FI_BASE_URL"] = ${pythonBaseUrl}`,
+    'os.environ.setdefault("FI_API_KEY", "<your-api-key>")',
+    'os.environ.setdefault("FI_SECRET_KEY", "<your-secret-key>")',
+  ].join("\n");
+  const cliEnvSetup = [
+    `export FI_BASE_URL=${shellSingleQuote(resolvedBaseUrl)}`,
+    'export FI_API_KEY="${FI_API_KEY:-<your-api-key>}"',
+    'export FI_SECRET_KEY="${FI_SECRET_KEY:-<your-secret-key>}"',
+  ].join("\n");
   if (sandboxId) {
     return {
       python: {
@@ -100,7 +108,7 @@ export function buildSnippets(
         install: "pip install futureagi",
         code: `import os
 
-os.environ["FI_BASE_URL"] = ${pythonBaseUrl}
+${pythonEnvSetup}
 
 from fi.sandbox import Sandbox
 
@@ -112,7 +120,7 @@ print(res.stdout)  # 42`,
       cli: {
         label: "CLI",
         install: "pip install futureagi",
-        code: `${cliBaseUrlExport}
+        code: `${cliEnvSetup}
 # Run a command inside this sandbox (requires sandbox ID)
 futureagi sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
       },
@@ -124,7 +132,7 @@ futureagi sandbox exec ${shellSingleQuote(sandboxId)} -- "python3 main.py"`,
       install: "pip install futureagi",
       code: `import os
 
-os.environ["FI_BASE_URL"] = ${pythonBaseUrl}
+${pythonEnvSetup}
 
 from fi.sandbox import Sandbox
 
@@ -138,7 +146,7 @@ with Sandbox.create(
     cli: {
       label: "CLI",
       install: "pip install futureagi",
-      code: `${cliBaseUrlExport}
+      code: `${cliEnvSetup}
 # Create an isolated sandbox and capture its sandbox ID
 SBX_ID=$(futureagi sandbox create --template base --format id)
 futureagi sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,

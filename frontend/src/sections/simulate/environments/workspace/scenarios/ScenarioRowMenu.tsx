@@ -113,7 +113,6 @@ export default function ScenarioRowMenu({
               backdropFilter: "none",
               WebkitBackdropFilter: "none",
               "& .MuiMenuItem-root": { minHeight: 30, typography: "s2" },
-              "& .MuiMenuItem-root .MuiListItemIcon-root": { minWidth: 26 },
             },
           },
         }}

@@ -118,3 +118,9 @@ def epoch_updates_group(organization_id) -> str:
     """Return the Channels group name carrying Epoch updates for ``organization_id``."""
 
     return f"epoch_updates_{organization_id}"
+
+
+def epoch_updates_environment_group(organization_id, environment_id) -> str:
+    """Return the Channels group name carrying Epoch updates for one environment."""
+
+    return f"epoch_updates_{organization_id}_env_{environment_id}"

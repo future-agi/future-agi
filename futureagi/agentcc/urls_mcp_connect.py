@@ -18,10 +18,15 @@ from agentcc.views.mcp_connect import (
     client_metadata_document,
     connect_callback,
 )
-from agentcc.views.mcp_internal_tokens import upstream_token
+from agentcc.views.mcp_internal_tokens import poll_targets, upstream_token
 from agentcc.views.mcp_personal_keys import MCPPersonalKeyView
 
 urlpatterns = [
+    path(
+        "internal/mcp/connector-triggers/poll-targets/",
+        poll_targets,
+        name="agentcc-mcp-internal-poll-targets",
+    ),
     path(
         "internal/mcp/upstream-token/",
         upstream_token,

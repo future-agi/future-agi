@@ -1555,7 +1555,7 @@ class LoaderChildTests(unittest.TestCase):
             file_map = {type(v[0]): str(v[1]) for v in migrations_by_key.values()}
             seen_states = []
 
-            def fake_risks(op, app, state, registry, fresh):
+            def fake_risks(op, app, state, registry, fresh, *_args, **_kwargs):
                 seen_states.append((op.label, list(state.applied)))
                 if op.label == fail_on:
                     raise gate.GateError(f"{op.label}: fixture failure")
@@ -1655,7 +1655,7 @@ class LoaderChildTests(unittest.TestCase):
                     replay_calls.append(tuple(parents))
                     return FakeProjectState(self.unmigrated_apps)
 
-            def fake_risks(op, app, state, registry, fresh):
+            def fake_risks(op, app, state, registry, fresh, *_args, **_kwargs):
                 seen.append(set(state.real_apps))
                 return []
 

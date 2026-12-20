@@ -556,7 +556,7 @@ export default function FilesTab({ sandbox }) {
   }, [listing.data]);
 
   const fileWatch = useFileWatch(sandbox.id, dir, {
-    enabled: live && watchActive && !listing.isLoading && !listing.error,
+    enabled: live && watchActive && !listing.error,
     onEvent: (event) => {
       const summary = formatWatchEventSummary(event);
       if (summary) setWatchEvent(summary);
@@ -730,15 +730,21 @@ export default function FilesTab({ sandbox }) {
                 width: 8,
                 height: 8,
                 borderRadius: "50%",
-                bgcolor: watchActive ? "success.main" : "text.disabled",
+                bgcolor:
+                  !watchActive || fileWatch.mode === "idle"
+                    ? "text.disabled"
+                    : fileWatch.mode === "reconnecting"
+                      ? "warning.main"
+                      : "success.main",
                 flexShrink: 0,
               }}
             />
             <Typography typography="s3" color="text.secondary" noWrap>
               {watchActive
-                ? watchEvent
+                ? watchEvent &&
+                  (fileWatch.mode === "live" || fileWatch.mode === "polling")
                   ? `files.watch · ${watchEvent}`
-                  : `files.watch ${fileWatch.mode === "polling" ? "polling" : "live"} · ${entries.length.toLocaleString()} item${entries.length === 1 ? "" : "s"}${truncated ? " (truncated)" : ""}`
+                  : `files.watch ${fileWatch.mode === "live" ? "live" : fileWatch.mode === "polling" ? "polling" : fileWatch.mode === "reconnecting" ? "reconnecting" : "idle"} · ${entries.length.toLocaleString()} item${entries.length === 1 ? "" : "s"}${truncated ? " (truncated)" : ""}`
                 : "files.watch paused"}
             </Typography>
           </Box>

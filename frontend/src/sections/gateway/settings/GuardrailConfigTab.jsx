@@ -1275,7 +1275,7 @@ const GuardrailConfigTab = ({
               <Iconify icon="solar:pen-linear" width={18} />
             </IconButton>
             {isCustom && (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() =>

@@ -32,18 +32,10 @@ export function MCPClientsBlockedNotice({
           }}
         >
           <Typography>{CLIENTS_OFF_ADMIN_LINE}</Typography>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mt: 0.5 }}
-          >
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {CLIENTS_OFF_ADMIN_REMEDY}
           </Typography>
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mt: 0.5 }}
-          >
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
             {CLIENTS_SETUP_DOCS}
           </Typography>
         </Box>
@@ -62,7 +54,9 @@ export function MCPClientsBlockedNotice({
         !unreachable &&
         fetchStatus === "idle" &&
         refetchStatus && (
-          <Button onClick={() => refetchStatus()}>Try again</Button>
+          <Button variant="outlined" onClick={() => refetchStatus()}>
+            Try again
+          </Button>
         )}
     </>
   );

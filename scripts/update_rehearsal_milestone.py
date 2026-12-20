@@ -896,15 +896,47 @@ class TargetMilestone(SnapshotMilestone):
                 row['HostConfig']['ReadonlyRootfs'] and row['HostConfig']['NetworkMode']=='none' and
                 row['HostConfig']['RestartPolicy']['Name']=='no' and
                 not any(m['Type']!='tmpfs' for m in row['Mounts']), 'unsafe target loader')
-            result = self.runner([*self.installation.docker,'start','-a','-i',cid],
-                input=p.canonical_json(self.loader_input()),
-                cwd=str(self.root),env=env,capture_output=True,timeout=180)
+            from deploy.update.processes import ProcessError, ReasonCode, stderr_class
+            from scripts.update_rehearsal_shipping import loader_failure_from
+
+            def closed_fields(stderr, returncode, state, error_class):
+                # Closed values only: the exit code (the container's own when it
+                # is not zero, else the CLI's, which holds a docker start error
+                # or a signal), the OOM flag, a stderr class and the program's
+                # own marker line. Never the container's text. A value that was
+                # not observed (state is None when the container could not be
+                # inspected; error_class is None when none was classified) is
+                # None, and the projection leaves it out.
+                container_exit = state.get('ExitCode') if isinstance(state, dict) else None
+                exit_code = container_exit if type(container_exit) is int and container_exit != 0 else returncode
+                oom = bool(state.get('OOMKilled')) if isinstance(state, dict) else None
+                return loader_failure_from(stderr, exit_code=exit_code, oom_killed=oom, stderr_class=error_class)
+            try:
+                result = self.runner([*self.installation.docker,'start','-a','-i',cid],
+                    input=p.canonical_json(self.loader_input()),
+                    cwd=str(self.root),env=env,capture_output=True,timeout=180)
+            except ProcessError as error:
+                # The child closed its input early: its stderr text is gone, but
+                # its exit status, OOM flag and stderr class are closed values.
+                if error.reason_code != ReasonCode.PROCESS_FAILED:
+                    raise
+                try:
+                    state = self._json('inspect',cid)[0]['State']
+                except Exception:
+                    # A daemon that cannot inspect must not hide the original
+                    # refusal: the error's own exit status and class still hold.
+                    state = None
+                error.loader_failure = closed_fields(b'', error.returncode, state, error.stderr_class)
+                raise
             row = self._json('inspect',cid)[0]
-            if result.returncode or row['State'].get('OOMKilled'):
+            if not (result.returncode==0 and not row['State']['Running'] and
+                    row['State']['ExitCode']==0 and not row['State'].get('OOMKilled')):
                 self._record_product_failure('offline_target_loader', result)
-            p.need(result.returncode==0 and not row['State']['Running'] and
-                   row['State']['ExitCode']==0 and not row['State'].get('OOMKilled'),
-                   'target loader failed')
+                error = p.RehearsalError('target loader failed')
+                error.fixed_assertion_detail = 'target loader failed'
+                error.loader_failure = closed_fields(result.stderr, result.returncode, row['State'],
+                                                     stderr_class(result.stderr))
+                raise error
             return decode_product_output(result.stdout)
         finally:
             # Reconcile this random name even if create timed out. Never adopt
@@ -1751,6 +1783,7 @@ def run(args):
             failure['interruption_boundary'] = boundary
             driver._diagnostic_data['interruption_boundary'] = boundary
         if 'refusal_site' in diagnosed: failure['refusal_site'] = diagnosed['refusal_site']
+        if 'loader_failure' in diagnosed: failure['loader_failure'] = diagnosed['loader_failure']
         # Only fixed producer assertions, never raw product/subprocess errors.
         if isinstance(exc,p.RehearsalError): failure['detail'] = str(exc)[:512]
     finally:

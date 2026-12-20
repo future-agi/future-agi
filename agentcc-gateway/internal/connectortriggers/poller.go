@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	defaultPollInterval    = 30 * time.Second
-	defaultPollMaxBackoff  = 15 * time.Minute
-	defaultPollConcurrency = 8
-	defaultPollTick        = 1 * time.Second
+	defaultPollInterval          = 30 * time.Second
+	defaultPollMaxBackoff        = 15 * time.Minute
+	defaultPollConcurrency       = 8
+	defaultPollTick              = 1 * time.Second
+	defaultTargetRefreshInterval = 60 * time.Second
 )
 
 // PollCursor tracks the durable checkpoint and backoff state for one poll target.
@@ -84,12 +85,13 @@ type PollControlPlane interface {
 
 // PollResult summarizes one PollOnce execution.
 type PollResult struct {
-	Accepted      int
-	Duplicates    int
-	Seeded        bool
-	Reseeded      bool
-	NextCursor    string
-	SkippedNotDue bool
+	Accepted       int
+	Duplicates     int
+	Seeded         bool
+	Reseeded       bool
+	NextCursor     string
+	SkippedNotDue  bool
+	SkippedUnbound bool
 }
 
 // PollBackoff computes bounded exponential backoff for consecutive poll failures.
@@ -122,14 +124,15 @@ func PollBackoff(failures int, base, maxBackoff time.Duration) time.Duration {
 // Poller executes delivery="poll" triggers, persists durable cursors, applies
 // bounded backoff on upstream errors, and dispatches verified events into Service.Accept.
 type Poller struct {
-	Service        *Service
-	Adapters       map[string]PollAdapter
-	Targets        PollTargetSource
-	Interval       time.Duration
-	MaxBackoff     time.Duration
-	MaxConcurrency int
-	TickInterval   time.Duration
-	Now            func() time.Time
+	Service               *Service
+	Adapters              map[string]PollAdapter
+	Targets               PollTargetSource
+	Interval              time.Duration
+	MaxBackoff            time.Duration
+	MaxConcurrency        int
+	TickInterval          time.Duration
+	TargetRefreshInterval time.Duration
+	Now                   func() time.Time
 }
 
 func (p *Poller) now() time.Time {
@@ -157,6 +160,48 @@ func (p *Poller) maxBackoff() time.Duration {
 		return p.MaxBackoff
 	}
 	return defaultPollMaxBackoff
+}
+
+func (p *Poller) targetRefreshInterval() time.Duration {
+	if p != nil && p.TargetRefreshInterval > 0 {
+		return p.TargetRefreshInterval
+	}
+	return defaultTargetRefreshInterval
+}
+
+func hasActivePollSubscription(state *State, ep Endpoint) bool {
+	if state == nil {
+		return false
+	}
+	if bound, ok := state.Endpoints[ep.ID]; !ok || bound != ep {
+		return false
+	}
+	for _, r := range state.Subscriptions {
+		if r.DTO.Enabled && r.Binding.Active && r.Binding.Endpoint == ep {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Poller) recordPollFailure(ctx context.Context, target PollTarget, cursorKey string, cur PollCursor, now time.Time, baseInterval time.Duration, err error) {
+	failures := cur.ConsecutiveFailures + 1
+	wait := PollBackoff(failures, baseInterval, p.maxBackoff())
+	var pe *PollError
+	if errors.As(err, &pe) && pe.RetryAfter > wait {
+		wait = pe.RetryAfter
+		if wait > p.maxBackoff() {
+			wait = p.maxBackoff()
+		}
+	}
+	nextState := PollCursor{
+		Cursor:              cur.Cursor, // Preserve last known good cursor on failure.
+		UpdatedAt:           now,
+		ConsecutiveFailures: failures,
+		NextPollAt:          now.Add(wait),
+		LastError:           sanitizePollErrorCode(err),
+	}
+	_ = p.Service.SetPollCursor(ctx, target.Endpoint.Org, cursorKey, nextState)
 }
 
 func (p *Poller) adapterFor(target PollTarget) (PollAdapter, bool) {
@@ -216,34 +261,24 @@ func (p *Poller) pollTarget(ctx context.Context, target PollTarget, force bool) 
 	}
 
 	now := p.now()
-	cur, hasCursor, err := p.Service.GetPollCursor(ctx, target.Endpoint.Org, cursorKey)
+	state, err := p.Service.Snapshot(ctx, target.Endpoint.Org)
 	if err != nil {
 		return PollResult{}, err
 	}
+	cur, hasCursor := state.PollCursors[cursorKey]
 	if !force && hasCursor && !cur.NextPollAt.IsZero() && now.Before(cur.NextPollAt) {
 		return PollResult{SkippedNotDue: true, NextCursor: cur.Cursor}, nil
+	}
+	// Never fetch tokens or read upstream mailboxes for endpoints without an
+	// active bound trigger subscription.
+	if !hasActivePollSubscription(state, target.Endpoint) {
+		return PollResult{SkippedUnbound: true, NextCursor: cur.Cursor}, nil
 	}
 
 	baseInterval := p.interval(target)
 	batch, pollErr := adapter.Poll(ctx, target, cur.Cursor)
 	if pollErr != nil {
-		failures := cur.ConsecutiveFailures + 1
-		wait := PollBackoff(failures, baseInterval, p.maxBackoff())
-		var pe *PollError
-		if errors.As(pollErr, &pe) && pe.RetryAfter > wait {
-			wait = pe.RetryAfter
-			if wait > p.maxBackoff() {
-				wait = p.maxBackoff()
-			}
-		}
-		nextState := PollCursor{
-			Cursor:              cur.Cursor, // Preserve last known good cursor on failure.
-			UpdatedAt:           now,
-			ConsecutiveFailures: failures,
-			NextPollAt:          now.Add(wait),
-			LastError:           sanitizePollErrorCode(pollErr),
-		}
-		_ = p.Service.SetPollCursor(ctx, target.Endpoint.Org, cursorKey, nextState)
+		p.recordPollFailure(ctx, target, cursorKey, cur, now, baseInterval, pollErr)
 		return PollResult{NextCursor: cur.Cursor}, pollErr
 	}
 
@@ -253,10 +288,13 @@ func (p *Poller) pollTarget(ctx context.Context, target PollTarget, force bool) 
 	}
 	// Dispatch all events into Service.Accept before advancing the cursor so a
 	// transient Accept failure retries cleanly while already-accepted events are
-	// idempotently deduplicated by Service.Accept replay keys.
+	// idempotently deduplicated by Service.Accept replay keys. Always record
+	// bounded backoff on Accept failures (including trigger_not_found) so a
+	// rejected event never causes a tight per-tick re-read loop.
 	for _, ev := range batch.Events {
 		ids, dup, err := p.Service.Accept(ctx, target.Endpoint, ev)
 		if err != nil {
+			p.recordPollFailure(ctx, target, cursorKey, cur, now, baseInterval, err)
 			return result, err
 		}
 		if dup {
@@ -333,19 +371,47 @@ func (p *Poller) Run(ctx context.Context) {
 		}(t, key)
 	}
 
+	refreshInterval := p.targetRefreshInterval()
+	var cachedTargets []PollTarget
+	var nextRefresh time.Time
+	refreshFailures := 0
+
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		if targets, err := p.Targets.PollTargets(ctx); err == nil {
-			for _, t := range targets {
-				if ctx.Err() != nil {
-					return
+		now := p.now()
+		if nextRefresh.IsZero() || !now.Before(nextRefresh) {
+			fetched, err := p.Targets.PollTargets(ctx)
+			if err == nil {
+				cachedTargets = fetched
+				refreshFailures = 0
+				nextRefresh = now.Add(refreshInterval)
+			} else {
+				refreshFailures++
+				wait := PollBackoff(refreshFailures, refreshInterval, p.maxBackoff())
+				var pe *PollError
+				if errors.As(err, &pe) {
+					if pe.RetryAfter > wait {
+						wait = pe.RetryAfter
+						if wait > p.maxBackoff() {
+							wait = p.maxBackoff()
+						}
+					}
+					if pe.StatusCode == 401 || pe.StatusCode == 403 {
+						cachedTargets = nil
+					}
 				}
-				dispatch(t)
+				nextRefresh = now.Add(wait)
 			}
+		}
+		for _, t := range cachedTargets {
+			if ctx.Err() != nil {
+				return
+			}
+			dispatch(t)
 		}
 		select {
 		case <-ctx.Done():

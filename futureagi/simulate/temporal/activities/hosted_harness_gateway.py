@@ -428,6 +428,11 @@ async def record_hosted_harness_launch_failure(
                 *checkpoint_fields,
             ]
         )
+        from simulate.services.hosted_harness_key_retirement import (
+            schedule_job_sandbox_key_retirement,
+        )
+
+        schedule_job_sandbox_key_retirement(job.id)
         # Keep the launch diagnostic on a person's open calls, independently
         # of the retry guidance that the projection writes to ended_reason.
         metadata = (job.payload or {}).get("metadata") or {}

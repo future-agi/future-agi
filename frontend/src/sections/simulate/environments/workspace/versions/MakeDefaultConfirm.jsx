@@ -58,10 +58,7 @@ export default function MakeDefaultConfirm({
           {back
             ? pending
               ? COPY.rollBack.pending
-              : COPY.rollBack.confirm(
-                  COPY.rollBack.shortPieces[shown.current.piece],
-                  label,
-                )
+              : COPY.rollBack.confirm
             : pending
               ? COPY.pending
               : COPY.confirm}

@@ -316,7 +316,7 @@ const BatchJobsView = ({
             <Alert
               severity="warning"
               action={
-                <Button
+                <Button variant="outlined"
                   color="inherit"
                   size="small"
                   onClick={() => onRetryConfig?.()}
@@ -1073,13 +1073,13 @@ const BatchDetailDialog = ({
                   metadata, then one result per line.
                 </Typography>
                 <Stack direction="row" gap={1} flexWrap="wrap">
-                  <Button onClick={() => exportResults("json")}>
+                  <Button variant="outlined" onClick={() => exportResults("json")}>
                     Download JSON
                   </Button>
-                  <Button onClick={() => exportResults("jsonl")}>
+                  <Button variant="outlined" onClick={() => exportResults("jsonl")}>
                     Download JSONL
                   </Button>
-                  <Button onClick={() => exportResults("copy")}>
+                  <Button variant="outlined" onClick={() => exportResults("copy")}>
                     Copy results
                   </Button>
                 </Stack>
@@ -1224,11 +1224,11 @@ const BatchDetailDialog = ({
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={copyLink}>Copy job link</Button>
+        <Button variant="outlined" onClick={copyLink}>Copy job link</Button>
         <CopyButton text={batchId} label="Copy reference" />
         {!error && !isLoading && isRunning && (
           <GatewayAdminOnly allowed={canCancel}>
-            <Button
+            <Button variant="outlined"
               color="error"
               disabled={!canCancel || !gatewayId || cancelling}
               onClick={() => onCancel(batchId)}
@@ -1238,7 +1238,7 @@ const BatchDetailDialog = ({
           </GatewayAdminOnly>
         )}
         {canRetry && (
-          <Button onClick={() => refetch()} disabled={!gatewayId || isFetching}>
+          <Button variant="outlined" onClick={() => refetch()} disabled={!gatewayId || isFetching}>
             Try again
           </Button>
         )}

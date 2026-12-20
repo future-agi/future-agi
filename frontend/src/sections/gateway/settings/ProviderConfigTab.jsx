@@ -94,7 +94,7 @@ const ProviderConfigTab = ({
         <Alert
           severity="warning"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={() => refetch()}
               disabled={isFetching || !gatewayId}

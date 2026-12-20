@@ -71,6 +71,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # Re-stamps the project of trace_session queue items left NULL when
+        # ClickHouse was unreachable during 0117; safe to re-run.
+        "rebackfill_queueitem_session_project",
         "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",

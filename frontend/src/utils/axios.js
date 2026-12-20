@@ -1748,6 +1748,14 @@ export const endpoints = {
       // sections/common/Analysis/workbench/w5Api.js.
       // GET two runs' rows matched by a key
       resultsMatch: apiPath("/model-hub/results/match/"),
+      // POST promote a dataset preview evaluation into a persisted ranked ExperimentRun
+      promotePreviewRun: (datasetId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/",
+          {
+            dataset_id: datasetId,
+          },
+        ),
       // GET · POST leaderboards across datasets
       leaderboards: apiPath("/model-hub/leaderboards/"),
       // GET · PATCH · DELETE one leaderboard
@@ -1980,6 +1988,7 @@ export const endpoints = {
     updateSessionListColumnVisibility: () =>
       apiPath("/tracer/project/update_project_session_config/"),
     traceSession: apiPath("/tracer/trace-session/"),
+    scoreAnalytics: () => apiPath("/tracer/score-analytics/"),
     traceSessionQuery: (id) =>
       apiPath("/tracer/trace-session/{id}/query/", { id }),
     projectExperimentDetail: (projectId) =>
@@ -1999,6 +2008,8 @@ export const endpoints = {
       apiPath("/tracer/project-version/get_project_version_ids/"),
     compareTraces: apiPath("/tracer/trace/compare_traces/"),
     getTrace: (traceId) => apiPath("/tracer/trace/{id}/", { id: traceId }),
+    bookmarkTrace: (traceId) =>
+      apiPath("/tracer/trace/{id}/bookmark/", { id: traceId }),
     getTraceList: () => apiPath("/tracer/trace/list_traces/"),
     getSpanList: () => apiPath("/tracer/observation-span/list_spans/"),
     getProjectById: (id) => apiPath("/tracer/project/{id}/", { id }),
@@ -2062,6 +2073,12 @@ export const endpoints = {
     instantEvalExport: () => apiPath("/tracer/instant-eval/export/"),
     instantEvalControl: () => apiPath("/tracer/instant-eval/control/"),
     getAgentGraph: () => apiPath("/tracer/trace/agent_graph/"),
+    // Soft-deletes up to 1,000 of the project's traces; the body confirms
+    // the count ({ trace_ids, confirm_count }).
+    deleteTraces: (projectId) =>
+      apiPath("/tracer/project/{project_id}/traces/delete/", {
+        project_id: projectId,
+      }),
     getTraceForObserveExport: apiPath("/tracer/trace/get_trace_export_data/"),
     getSpansForObserveProject: () =>
       apiPath("/tracer/observation-span/list_spans_observe/"),
@@ -2917,11 +2934,20 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/set-budget/", { id: id }),
     removeBudget: (id) =>
       apiPath("/agentcc/gateways/{id}/remove-budget/", { id: id }),
+    updateAlertChannel: (id) =>
+      apiPath("/agentcc/gateways/{id}/update-alert-channel/", { id: id }),
+    testAlertChannel: (id) =>
+      apiPath("/agentcc/gateways/{id}/test-alert-channel/", { id: id }),
     mcpStatus: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
     mcpServedTools: (id) =>
       uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
+    // Public RFC 8414 metadata of the MCP client OAuth server; the Universal
+    // MCP dialog reads its authorize and token URLs for the Omega CLI command.
+    mcpOAuthServerMetadata: uncontractedApiPath(
+      "/agentcc/mcp-oauth/.well-known/openid-configuration",
+    ),
     updateMcpServer: (id) =>
       apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: id }),
     removeMcpServer: (id) =>

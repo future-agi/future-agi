@@ -266,13 +266,13 @@ export function useNavData() {
         title: "Connectors",
         path: paths.dashboard.gateway.integrations,
         icon: ICONS.connectors,
-        info: OPENS_AI_GATEWAY,
+        ...OPENS_AI_GATEWAY_INFO,
       },
       {
         title: "Models",
         path: paths.dashboard.gateway.models,
         icon: ICONS.models,
-        info: OPENS_AI_GATEWAY,
+        ...OPENS_AI_GATEWAY_INFO,
       },
     );
     const sections = [
@@ -528,10 +528,22 @@ addIcon("solar:arrow-right-up-linear", {
 export const OPENS_AI_GATEWAY_TEXT = "Opens AI Gateway";
 export const AI_GATEWAY_CUE = "In AI Gateway";
 
+// Settings paths whose route redirects into AI Gateway (routes/sections/
+// dashboard.jsx: LegacyConnectorsRedirect sends both to Gateway Connectors).
+// An item linking to one of them lands in AI Gateway, so it carries the cue
+// as a direct /dashboard/gateway link does.
+export const SETTINGS_PATHS_OPENING_AI_GATEWAY = [
+  "/dashboard/settings/connectors",
+  "/dashboard/settings/falcon-ai-connectors",
+];
+
 export function isGatewaySettingsPath(path) {
+  if (typeof path !== "string") return false;
+  const pathname = path.split(/[?#]/)[0].replace(/\/+$/, "");
   return (
-    typeof path === "string" &&
-    (path === "/dashboard/gateway" || path.startsWith("/dashboard/gateway/"))
+    pathname === "/dashboard/gateway" ||
+    pathname.startsWith("/dashboard/gateway/") ||
+    SETTINGS_PATHS_OPENING_AI_GATEWAY.includes(pathname)
   );
 }
 
@@ -560,13 +572,23 @@ export const OPENS_AI_GATEWAY = (
   </Box>
 );
 
+// The visible cue is decorative (aria-hidden) so the link keeps its title as
+// its name; `infoDescription` gives the link the accessible description
+// "Opens AI Gateway" (nav-section/vertical/nav-item.jsx).
+export const OPENS_AI_GATEWAY_INFO = {
+  info: OPENS_AI_GATEWAY,
+  infoDescription: OPENS_AI_GATEWAY_TEXT,
+};
+
+// Every Settings item that leads into AI Gateway carries the cue, whatever
+// other mark it had: where the user lands matters more.
 export function annotateGatewaySettingsItem(item) {
-  if (!item || !isGatewaySettingsPath(item.path) || item.info) {
+  if (!item || !isGatewaySettingsPath(item.path)) {
     return item;
   }
   return {
     ...item,
-    info: OPENS_AI_GATEWAY,
+    ...OPENS_AI_GATEWAY_INFO,
   };
 }
 
@@ -612,7 +634,6 @@ export function useNavSettingsData() {
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
   const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
-  const connectorsDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -690,13 +711,13 @@ export function useNavSettingsData() {
         icon: SettingsIcons.Providers,
       });
     }
-    // Connectors (tools for Chat) — same access as integrations
+    // Connectors: the route redirects to AI Gateway Connectors, so
+    // annotateGatewaySettingsItem gives this item the "In AI Gateway" cue.
     if (canAccess(RoutesName.integrations)) {
       wsSettingsItems.push({
         title: "Connectors",
         path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
-        ...(connectorsDenied && { info: <EnterpriseMark /> }),
       });
     }
     if (wsSettingsItems.length > 0) {
@@ -822,7 +843,6 @@ export function useNavSettingsData() {
     workspaces,
     isCloud,
     hostUpdatesAllowed,
-    connectorsDenied,
     showEarlyAccess,
   ]);
 

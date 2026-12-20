@@ -56,7 +56,7 @@ export default function SyncVersionButton({ agent, onSynced }) {
   return (
     <Tooltip title={next.hint}>
       <span>
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={sync}

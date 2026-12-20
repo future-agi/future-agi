@@ -597,6 +597,8 @@ class Updater:
         self.active_record: Optional[Dict[str, Any]] = None
         self._pending_pepper_changes: Optional[Dict[str, envfile.Literal]] = None
         self._pending_pepper_found: Optional[Dict[str, Optional[str]]] = None
+        self._pending_executor_token_changes: Optional[Dict[str, envfile.Literal]] = None
+        self._pending_executor_token_found: Optional[Dict[str, Optional[str]]] = None
         self.active_plan: Optional[Dict[str, Any]] = None
         self.automatic_ledger = None
         self.automatic_outcome = None
@@ -1124,6 +1126,8 @@ class Updater:
         commit_changes: Dict[str, Any] = dict(record["env_changes"])
         if self._pending_pepper_changes:
             commit_changes.update(self._pending_pepper_changes)
+        if self._pending_executor_token_changes:
+            commit_changes.update(self._pending_executor_token_changes)
         approved = self._approved_env_sha256()
         if approved is None:
             env_recovery = envfile.recovery_record(self._env_path(), commit_changes)
@@ -1157,7 +1161,7 @@ class Updater:
             with signals_as_interrupt():
                 envfile.write_changes(self._env_path(), commit_changes, recovery=record["env_recovery"])
                 installation.reload_env()
-                if self._pending_pepper_changes:
+                if self._pending_pepper_changes or self._pending_executor_token_changes:
                     self.state.secrets = secret_values(installation.env)
                 advance("env_written")
                 config, services = self._check_config(expected_tags)
@@ -1543,47 +1547,43 @@ class Updater:
     def _executor_token_refusal(self, *, stage: bool = False) -> None:
         """Refuse a blank or conflicting shell export of CODE_EXECUTOR_API_TOKEN before the plan."""
 
-        if self.installation.production or stage or self.automation_guard is not None:
+        if stage:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            try:
+                executor_token.decide(self.installation.env, self.installation.environ)
+            except executor_token.ExecutorTokenRefused:
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING) from None
             return
         try:
             executor_token.decide(self.installation.env, self.installation.environ)
         except executor_token.ExecutorTokenRefused as exc:
             raise Blocked(f"{exc}. Nothing was changed") from None
 
-    def _executor_token_note(self) -> None:
-        """One line naming the variable when a production or unattended run leaves it missing."""
+    def _prepare_automatic_executor_token(self) -> None:
+        """Compute an in-memory CODE_EXECUTOR_API_TOKEN fill for an unattended run (never persisted to receipts)."""
 
-        environ = self.installation.environ
-        value = (
-            environ.get(executor_token.NAME)
-            if executor_token.NAME in environ
-            else self.installation.env.get(executor_token.NAME)
-        )
-        if not executor_token.missing(value):
+        self._pending_executor_token_changes = None
+        self._pending_executor_token_found = None
+        decision = executor_token.decide(self.installation.env, self.installation.environ)
+        if decision == executor_token.SHELL:
+            self.say(executor_token.shell_text(self._env_name()))
+        if decision != executor_token.GENERATE:
             return
-        env_name = self._env_name()
-        if self.installation.production:
-            if env_name == PRODUCTION_ENV:
-                how = f"run `{cd_prefix(self.installation)}./deploy/setup.sh --skip-up` to add one"
-            else:
-                how = (
-                    f"set one in {env_name} (`openssl rand -hex 32`); deploy/setup.sh "
-                    "adds one only when it is missing"
-                )
-            self.say(executor_token.unwritten_text("production", how))
-            return
-        self.say(
-            executor_token.unwritten_text(
-                "unattended",
-                f"run `{self._command('apply')}` by hand once; it generates one in {env_name}",
-            )
-        )
+        value = executor_token.new_token()
+        self._pending_executor_token_changes = {
+            executor_token.NAME: envfile.Literal(value)
+        }
+        self._pending_executor_token_found = {
+            executor_token.NAME: self.installation.env.get(executor_token.NAME)
+        }
+        self.say(f"Generated {executor_token.NAME} in the update env commit before the rollout")
 
     def _set_executor_token(self) -> bool:
-        """Generate CODE_EXECUTOR_API_TOKEN when absent/empty, after refusal and backup, next to pepper rotation."""
+        """Generate CODE_EXECUTOR_API_TOKEN when absent/empty, after refusal and backup (standard and production)."""
 
-        if self.installation.production or self.automation_guard is not None:
-            self._executor_token_note()
+        if self.automation_guard is not None:
             return False
         try:
             decision = executor_token.decide(self.installation.env, self.installation.environ)
@@ -2139,6 +2139,8 @@ class Updater:
         finally:
             self._pending_pepper_changes = None
             self._pending_pepper_found = None
+            self._pending_executor_token_changes = None
+            self._pending_executor_token_found = None
             supervisor.deadline = original_deadline
 
     @contextmanager
@@ -2175,6 +2177,8 @@ class Updater:
         commit_changes: Dict[str, Any] = dict(record['env_changes'])
         if self._pending_pepper_changes:
             commit_changes.update(self._pending_pepper_changes)
+        if self._pending_executor_token_changes:
+            commit_changes.update(self._pending_executor_token_changes)
         try:
             inverse = envfile.recovery_record(self._env_path(), commit_changes,
                 expected_before_sha256=guard.approved_env_sha256)
@@ -2188,7 +2192,7 @@ class Updater:
             postconditions={'env_sha256': record['env_recovery']['after_sha256']})
         envfile.write_changes(self._env_path(), commit_changes, recovery=record['env_recovery'])
         self.installation.reload_env()
-        if self._pending_pepper_changes:
+        if self._pending_pepper_changes or self._pending_executor_token_changes:
             self.state.secrets = secret_values(self.installation.env)
         record['stage'] = 'env_written'
         self.state.write_journal(record)
@@ -2256,6 +2260,7 @@ class Updater:
                 previous_images=self._snapshot_images(['app', 'code-executor'], containers),
                 automatic_transaction=True, stage='prepare', status='running')
             self._prepare_automatic_pepper()
+            self._prepare_automatic_executor_token()
             self.active_record = record
             self._guard('before_backup')  # reserves attempt + run + ledger BEFORE any stop
             ledger = self.automatic_ledger
@@ -2416,6 +2421,7 @@ class Updater:
                 return None
             if self.automation_guard is not None and not stage:
                 self._prepare_automatic_pepper()
+                self._prepare_automatic_executor_token()
             self._guard('before_backup')
             target = plan["target_version"]
             items = plan["components"]
@@ -2507,6 +2513,8 @@ class Updater:
             finally:
                 self._pending_pepper_changes = None
                 self._pending_pepper_found = None
+                self._pending_executor_token_changes = None
+                self._pending_executor_token_found = None
             if stage:
                 self.say(self._staged_text(target, expected, path))
                 if release_binding and record['stage_binding'].get('backup_proof_state') != 'verified':

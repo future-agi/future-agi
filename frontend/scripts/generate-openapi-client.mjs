@@ -350,6 +350,9 @@ const NULLABLE_FIELDS_ONLY = {
   OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
+  // Status always includes the device timestamp and recovery count, even when null.
+  TOTPStatus: [],
+  TwoFactorStatus: [],
   // A checking or paused adaptation has no final proof, failure, or composition yet.
   HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
@@ -414,6 +417,10 @@ const NULLABLE_REFS = {
   RlUiSupport: ["lock"],
   RlUiCompareTraining: [],
   RlUiCompareHeadline: [],
+  // Dataset table columns and upload progress carry null for unset column
+  // flags/scores and unreached lifecycle timestamps or error messages.
+  DatasetTableColumn: [],
+  DatasetCreationProgressResult: [],
 };
 
 function hasNullableFields(name) {
