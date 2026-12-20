@@ -714,8 +714,11 @@ function SharedDashboardView({ dashboard }) {
               gap: 2,
             }}
           >
-            {widgets.map((widget) => (
-              <DashboardWidgetPreview key={widget.id} widget={widget} />
+            {widgets.map((widget, index) => (
+              <DashboardWidgetPreview
+                key={`${widget.name || "widget"}-${index}`}
+                widget={widget}
+              />
             ))}
           </Box>
         ) : (

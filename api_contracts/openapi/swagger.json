@@ -375661,7 +375661,6 @@
         "SharedLinkResolveResponse": {
             "required": [
                 "resource_type",
-                "resource_id",
                 "access_type",
                 "data"
             ],
@@ -375683,6 +375682,7 @@
                 },
                 "resource_id": {
                     "title": "Resource id",
+                    "description": "Identifier of the resolved resource; omitted for dashboard links.",
                     "type": "string",
                     "minLength": 1
                 },
