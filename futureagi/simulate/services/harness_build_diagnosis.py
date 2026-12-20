@@ -430,48 +430,6 @@ def diagnose_build_failure(
             "code": code,
         }
 
-    from simulate.services.harness_failure_attribution import (
-        parse_world_seed_failure,
-        render_code_sentence,
-    )
-
-    combined_seed_text = "\n".join(s for s in raw_sources if s)
-    has_psql_error = bool(re.search(r"psql:.*ERROR:\s+.*", combined_seed_text))
-    seed_fields = (
-        None
-        if has_psql_error
-        else parse_world_seed_failure(
-            *raw_sources,
-            harness_failure=harness_failure,
-            code=code,
-        )
-    )
-    if seed_fields is not None:
-        seed_excerpt = None
-        for src in raw_sources:
-            for line in src.splitlines():
-                stripped = line.strip()
-                if stripped and (
-                    "seed_failed" in stripped
-                    or "generic_world_import_failed" in stripped
-                ):
-                    seed_excerpt = _sanitize_excerpt(stripped, secrets)[:400]
-                    break
-            if seed_excerpt:
-                break
-        return {
-            "owner": "environment",
-            "title": "The world's starting data couldn't be loaded",
-            "message": render_code_sentence("world_seed_failed", seed_fields),
-            "action_hint": (
-                "Update the starting data for this environment so all values match "
-                "the expected column types, then rebuild."
-            ),
-            "evidence_excerpt": seed_excerpt,
-            "cause": "world_seed_failed",
-            "code": "world_seed_failed",
-        }
-
     if cause in _CAUSE_DIAGNOSES:
         owner, title, default_msg, action_hint = _CAUSE_DIAGNOSES[cause]
         message = friendly_code_msg or default_msg
@@ -483,6 +441,30 @@ def diagnose_build_failure(
             "evidence_excerpt": excerpt,
             "cause": cause,
             "code": code or cause,
+        }
+
+    from simulate.services.harness_failure_attribution import (
+        parse_world_seed_failure,
+        render_code_sentence,
+    )
+
+    seed_fields = parse_world_seed_failure(
+        *raw_sources,
+        harness_failure=harness_failure,
+        code=code,
+    )
+    if seed_fields is not None:
+        return {
+            "owner": "environment",
+            "title": "The world's starting data couldn't be loaded",
+            "message": render_code_sentence("world_seed_failed", seed_fields),
+            "action_hint": (
+                "Update the starting data for this environment so all values match "
+                "the expected column types, then rebuild."
+            ),
+            "evidence_excerpt": None,
+            "cause": "world_seed_failed",
+            "code": "world_seed_failed",
         }
 
     if (

@@ -4268,13 +4268,14 @@ def _apply_failure_attribution(
     preflight_reason: str | None = None,
 ):
     from simulate.services.harness_failure_attribution import (
-        AUTHORING_VALIDATION_FAILED,
         Attribution,
         agent_domain_failure,
         attribute,
         attribution_enabled,
+        authoring_validation_log_tail,
         enrich_guest_from_failure_dict,
         harness_owned_failure,
+        is_authoring_validation_code,
         new_incident_ref,
         strip_untrusted_public_keys,
     )
@@ -4283,9 +4284,14 @@ def _apply_failure_attribution(
         return None, []
 
     failure = attempt.terminal_failure
+    raw_code = str(failure.get("code") or "").strip()
     raw_details = failure.get("details")
     details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
-    is_authoring_validation = failure.get("code") == AUTHORING_VALIDATION_FAILED
+    raw_harness_failure = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] | None = (
+        raw_harness_failure if isinstance(raw_harness_failure, Mapping) else None
+    )
+    is_authoring_validation = is_authoring_validation_code(raw_code)
     verdict = attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
@@ -4295,12 +4301,12 @@ def _apply_failure_attribution(
             str(failure.get("message") or "") if is_authoring_validation else None
         ),
         log_tail=(
-            str(details.get("guest_log_tail") or "")
-            if is_authoring_validation
-            else None
+            authoring_validation_log_tail(failure) if is_authoring_validation else None
         ),
         harness_owned=harness_owned_failure(failure),
         agent_domain=agent_domain_failure(failure),
+        code=raw_code or None,
+        harness_failure=harness_failure if is_authoring_validation else None,
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature
