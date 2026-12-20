@@ -10,6 +10,14 @@ on:
     branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
+      - "futureagi/**"
+      - "scripts/openapi-v3/**"
+      - "package.json"
+      - "yarn.lock"
+      - "frontend/package.json"
+      - "frontend/yarn.lock"
+      - ".github/workflows/api-contracts-sync.yml"
+      - ".github/workflows/contracts-regen.yml"
       - "frontend/src/api/contracts/**"
       - "frontend/src/generated/api-contracts/**"
       - "frontend/src/api/annotation-queues/**"
@@ -199,6 +207,14 @@ jobs:
           # Compare the event trees, including deletions, against the push paths.
           contract_paths=(
             'api_contracts/**'
+            'futureagi/**'
+            'scripts/openapi-v3/**'
+            'package.json'
+            'yarn.lock'
+            'frontend/package.json'
+            'frontend/yarn.lock'
+            '.github/workflows/api-contracts-sync.yml'
+            '.github/workflows/contracts-regen.yml'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
             'frontend/src/api/annotation-queues/**'
@@ -304,6 +320,8 @@ jobs:
             exit 0
           fi
           swagger_paths=(
+            'scripts/openapi-v3/**'
+            'scripts/generate-openapi-schema.sh'
             'api_contracts/**'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
@@ -660,6 +678,19 @@ jobs:
           --ch-user default
           --ch-database test_tfc
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/openapi-v3/go.mod
+          cache: false
+      - name: Verify checked-in OpenAPI pair before regeneration
+        working-directory: scripts/openapi-v3
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          node --test generate.test.mjs
+
       # Generation and the check are separate steps so the stale output is set
       # by a step that succeeded, whatever the check then decides.
       - name: Generate Swagger schema
@@ -675,12 +706,18 @@ jobs:
             echo "stale=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Generate OpenAPI 3.0 and compile the client
+        working-directory: scripts/openapi-v3
+        run: |
+          node generate.mjs
+          bash check-go.sh
+
       - name: Check generated Swagger schema
         working-directory: .
         env:
           STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_swagger_check }}
         run: |
-          if ! git diff --exit-code api_contracts/openapi/swagger.json; then
+          if ! git diff --exit-code -- api_contracts/openapi/swagger.json api_contracts/openapi/openapi.json; then
             if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
               echo "::notice::OpenAPI schema generated cleanly; committed api_contracts/openapi/swagger.json differs from dev and will be reconciled post-merge by api-contracts-sync.yml."
             else
@@ -701,12 +738,12 @@ jobs:
           fi
 
       # The Swagger check leaves the regenerated schema in the working tree;
-      # refresh the MCP manifest from it and publish only those two files.
+      # refresh the MCP manifest from it and publish only those three files.
       - name: Collect regenerated backend contracts
         if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         run: |
           uv run python ../scripts/generate-mcp-tools.py > /dev/null 2>&1 || true
-          git diff --binary -- ../api_contracts/openapi/swagger.json mcp_server/catalog/tools.generated.json > "$RUNNER_TEMP/backend-contracts.patch"
+          git diff --binary -- ../api_contracts/openapi/swagger.json ../api_contracts/openapi/openapi.json mcp_server/catalog/tools.generated.json > "$RUNNER_TEMP/backend-contracts.patch"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         with:
@@ -884,10 +921,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # No private checkout or credentials on forks. Compare the PR merge tree
+  # with its first parent before installing tools for relevant changes.
+  fork-openapi:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- futureagi api_contracts scripts/openapi-v3 scripts/generate-openapi-schema.sh package.json yarn.lock frontend/package.json frontend/yarn.lock .github/workflows; then
+            echo 'check=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.check == 'true'
+        with:
+          node-version-file: frontend/.nvmrc
+      - uses: actions/setup-go@v5
+        if: steps.scope.outputs.check == 'true'
+        with:
+          go-version-file: scripts/openapi-v3/go.mod
+          cache: false
+      - name: Check the full committed contract and build a Go client
+        if: steps.scope.outputs.check == 'true'
+        working-directory: scripts/openapi-v3
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          node --test generate.test.mjs
+          bash check-go.sh
+
   contracts-pass:
     name: API Contracts Pass
     if: ${{ always() }}
-    needs: [changes, frontend-contracts, backend-contracts]
+    needs: [changes, frontend-contracts, backend-contracts, fork-openapi]
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -897,7 +969,9 @@ jobs:
           CONTRACTS: ${{ needs.changes.outputs.contracts }}
           FRONTEND: ${{ needs.frontend-contracts.result }}
           BACKEND: ${{ needs.backend-contracts.result }}
+          FORK: ${{ needs.fork-openapi.result }}
         run: |
+          [[ "$FORK" == success || "$FORK" == skipped ]] || exit 1
           echo "changes=$CHANGES contracts=$CONTRACTS frontend=$FRONTEND backend=$BACKEND"
           case "$CHANGES:$CONTRACTS:$FRONTEND:$BACKEND" in
             success:true:success:success|success:false:skipped:skipped) exit 0 ;;

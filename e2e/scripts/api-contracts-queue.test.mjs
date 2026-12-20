@@ -338,16 +338,29 @@ test('a timed-out uv sync gets one bounded retry in the queue, and a retried env
 test('the final check accepts only successful work or an intentional skip', () => {
   const verdict = jobs['contracts-pass'];
   assert.equal(verdict.if, '${{ always() }}');
-  assert.deepEqual(verdict.needs, ['changes', ...workers]);
+  assert.deepEqual(verdict.needs, ['changes', ...workers, 'fork-openapi']);
   for (const [changes, contracts, frontend, backend, expected] of [
     ['success', 'false', 'skipped', 'skipped', 0], ['success', 'true', 'success', 'success', 0],
     ['success', 'true', 'success', 'skipped', 1], ['success', 'true', 'failure', 'success', 1],
     ['success', 'true', 'success', 'cancelled', 1], ['failure', '', 'skipped', 'skipped', 1],
   ]) {
     const result = spawnSync('bash', ['-c', verdict.steps[0].run], { env: {
-      ...process.env, CHANGES: changes, CONTRACTS: contracts, FRONTEND: frontend, BACKEND: backend,
+      ...process.env, FORK: 'skipped', CHANGES: changes, CONTRACTS: contracts, FRONTEND: frontend, BACKEND: backend,
     } });
     assert.equal(result.status, expected, result.stdout.toString());
+  }
+});
+
+test('fork validation is read-only and a failed client build blocks the aggregate', () => {
+  const fork = jobs['fork-openapi'];
+  assert.equal(fork.permissions.contents, 'read');
+  assert.doesNotMatch(JSON.stringify(fork), /secrets\.|checkout-ee/);
+  assert.match(fork.steps.at(-1).run, /node --test generate.test.mjs/);
+  assert.match(fork.steps.at(-1).run, /bash check-go.sh/);
+  const run = jobs['contracts-pass'].steps[0].run;
+  for (const [FORK, expected] of [['success', 0], ['failure', 1], ['cancelled', 1]]) {
+    const env = { ...process.env, CHANGES: 'success', CONTRACTS: 'false', FRONTEND: 'skipped', BACKEND: 'skipped', FORK };
+    assert.equal(spawnSync('bash', ['-c', run], { env }).status, expected);
   }
 });
 
@@ -356,11 +369,15 @@ test('a stale backend schema regenerates the frontend contracts in the same run'
   const regen = jobs['frontend-contracts-regen'];
   const generate = backend.steps.find(step => step.id === 'swagger');
   const check = backend.steps.find(step => step.name === 'Check generated Swagger schema');
-  assert.match(check.run, /git diff --exit-code api_contracts\/openapi\/swagger\.json/);
+  assert.match(check.run, /git diff --exit-code -- api_contracts\/openapi\/swagger\.json/);
   assert.equal(check.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_swagger_check }}');
   const mcpCheck = backend.steps.find(step => step.name === 'Check generated MCP tool manifest');
   assert.equal(mcpCheck.env.STRICT_CONTRACT_CHECK, '${{ needs.changes.outputs.strict_mcp_check }}');
-  assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(generate) + 1);
+  const convert = backend.steps[backend.steps.indexOf(generate) + 1];
+  assert.match(convert.run, /node generate.mjs/);
+  assert.match(convert.run, /bash check-go.sh/);
+  assert.match(check.run, /api_contracts\/openapi\/openapi\.json/);
+  assert.equal(backend.steps.indexOf(check), backend.steps.indexOf(convert) + 1);
   assert.equal(backend.outputs.swagger_stale, '${{ steps.swagger.outputs.stale }}');
 
   // Both steps, in order, against a stand-in generator that writes GENERATED.
