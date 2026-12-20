@@ -409,8 +409,10 @@ const TestRunDetailGrid = () => {
 
       let status;
       // Rows read while the run was still making calls keep that state until a
-      // later poll reads them again; blocks already read finished are skipped.
+      // later poll reads them again; blocks already read finished are skipped
+      // once no block in the sweep is still running.
       let everyBlockFinished = true;
+      let sawRunningBlock = false;
       for (let pageNumber = 0; pageNumber < totalPages; pageNumber++) {
         if (finishedBlocksRef.current.has(pageNumber)) continue;
         try {
@@ -432,8 +434,11 @@ const TestRunDetailGrid = () => {
             status?.toLowerCase(),
           );
           if (blockFinished) {
-            finishedBlocksRef.current.add(pageNumber);
+            if (!sawRunningBlock) {
+              finishedBlocksRef.current.add(pageNumber);
+            }
           } else {
+            sawRunningBlock = true;
             everyBlockFinished = false;
             finishedBlocksRef.current.clear();
           }
