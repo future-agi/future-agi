@@ -1102,6 +1102,7 @@ export type SpanAttributeTopValueApiValue = JsonValueApi;`,
       "DashboardFilterValueOptionApiValue",
       "TraceSessionTableRowApiFirstMessage",
       "TraceSessionTableRowApiLastMessage",
+      "TraceListTableRowApiTags",
       "TraceListTableRowApiInput",
       "TraceListTableRowApiOutput",
       "SpanListColumnConfigApiSettings",
@@ -1748,6 +1749,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       ["total_tokens", "number"],
       ["prompt_tokens", "number"],
       ["completion_tokens", "number"],
+      ["tags", "TraceListTableRowApiTags"],
       ["input", "TraceListTableRowApiInput"],
       ["output", "TraceListTableRowApiOutput"],
     ]) {
@@ -1759,13 +1761,6 @@ export type ${jsonAlias} = JsonValueApi;`,
         `TraceListTableRowApi.${field} nullable`,
       );
     }
-    schemas = assertReplaceInNamedBlock(
-      schemas,
-      "export interface TraceListTableRowApi {",
-      "tags?: string[];",
-      "tags?: (string | null)[] | null;",
-      "TraceListTableRowApi.tags nullable",
-    );
     schemas = assertReplaceInNamedBlock(
       schemas,
       "export interface TraceListTableRowApi {",
