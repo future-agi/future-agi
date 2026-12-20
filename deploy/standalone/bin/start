@@ -83,13 +83,18 @@ prepare_object_store_dirs() {
 # the UI can fetch() a stored file from :9005 (the PDF preview and its
 # Download file). FRONTEND_URL, else APP_URL, else
 # http://localhost:${FRONTEND_PORT:-3000}, as bin/bootstrap.py's public_url
-# names the UI, cut to scheme://host[:port] as a browser sends it in Origin.
+# names the UI (http:// when it has no scheme), cut to scheme://host[:port] as
+# a browser sends it in Origin.
 # Never "*": VersityGW answers with this one origin, so a page on any other
 # origin cannot read the files.
 object_store_cors_origin() {
   local url origin
   for url in "${FRONTEND_URL:-}" "${APP_URL:-}"; do
     url=$(printf '%s' "$url" | tr -d '[:space:]')
+    # docker-compose.yml's default APP_URL is localhost:<FRONTEND_PORT>, with no scheme.
+    if printf '%s' "$url" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$'; then
+      url="http://$url"
+    fi
     origin=$(printf '%s' "$url" | sed -nE 's#^([Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.-]+(:[0-9]{1,5})?)([/?\#].*)?$#\1#p' | tr '[:upper:]' '[:lower:]')
     if [ -n "$origin" ]; then
       origin=$(printf '%s' "$origin" | sed -E 's#^(http://[^/]+):80$#\1#; s#^(https://[^/]+):443$#\1#')

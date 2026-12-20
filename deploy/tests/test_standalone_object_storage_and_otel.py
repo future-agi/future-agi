@@ -680,13 +680,16 @@ class StandaloneObjectStoreCorsOriginTests(unittest.TestCase):
             ({"FRONTEND_URL": "", "APP_URL": "https://App.Example.com:8443/path?q=1"}, "https://app.example.com:8443"),
             ({"APP_URL": "http://ui.example.com:80/"}, "http://ui.example.com"),
             ({"APP_URL": "https://ui.example.com:443"}, "https://ui.example.com"),
+            # docker-compose.yml's default: no scheme.
+            ({"APP_URL": "localhost:3100"}, "http://localhost:3100"),
+            ({"APP_URL": "ui.example.com/app"}, "http://ui.example.com"),
         )
         for env, expected in cases:
             with self.subTest(env=env):
                 self.assertEqual(self.origin(FRONTEND_PORT="3100", **env), expected + "\n")
 
     def test_never_a_wildcard_or_a_value_that_is_not_an_origin(self):
-        for value in ("*", "ui.example.com", "ftp://ui.example.com", "http://*", "javascript:alert(1)"):
+        for value in ("*", "ftp://ui.example.com", "http://*", "javascript:alert(1)", "http://"):
             with self.subTest(value=value):
                 self.assertEqual(
                     self.origin(FRONTEND_URL=value, APP_URL=value, FRONTEND_PORT="3100"),
