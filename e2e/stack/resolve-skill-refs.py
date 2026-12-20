@@ -12,6 +12,10 @@ REPOSITORIES = {"sdk": "futureagi-sdk", "traceai": "traceAI"}
 # release-please opens version pull requests from this head in every repository,
 # so the satellites have their own, unrelated branches of the same name.
 RELEASE_HEAD = re.compile(r"release-please--\S+")
+RELEASE_LINE = re.compile(r"release/v[0-9]+\.[0-9]+")
+RELEASE_TAG = re.compile(
+    r"(?:release/)?v[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[A-Za-z0-9.]+)?"
+)
 POINTER = re.compile(r"release/dev-[0-9a-f]{9}")
 RETRY_DELAYS = (5, 15, 45)  # seconds between attempts at listing one repository
 
@@ -46,10 +50,14 @@ def advertised_heads(repository):
 def candidates_for(head, base, pointer=""):
     """Branch names to try, in order: head, base, dev, main. A release-please
     branch name is never a candidate, as head or base, because each satellite has
-    its own branch of that name. A release-please pull request into main pairs
-    only with the release pointer of main's tip, and fails if there is none."""
+    its own branch of that name. A release/vX.Y release line is refused as head
+    and left out of the chain when used as base. A release-please pull request
+    into main pairs only with the release pointer of main's tip, and fails if
+    there is none."""
     if pointer and not POINTER.fullmatch(pointer):
         raise ValueError(f"Invalid release pointer: {pointer!r}")
+    if RELEASE_LINE.fullmatch(head or ""):
+        raise ValueError(f"Release line {head} cannot pair Skills satellites by branch name")
     if RELEASE_HEAD.fullmatch(head or "") and base == "main":
         if not pointer:
             raise ValueError(f"{head} into main needs the release pointer of main's tip; none was derived")
@@ -57,7 +65,9 @@ def candidates_for(head, base, pointer=""):
     if pointer:
         raise ValueError("A release pointer applies only to a release-please pull request into main")
     return list(dict.fromkeys(
-        branch for branch in (head, base, "dev", "main") if branch and not RELEASE_HEAD.fullmatch(branch)
+        branch
+        for branch in (head, base, "dev", "main")
+        if branch and not RELEASE_HEAD.fullmatch(branch) and not RELEASE_LINE.fullmatch(branch)
     ))
 
 
