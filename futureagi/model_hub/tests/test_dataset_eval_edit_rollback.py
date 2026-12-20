@@ -237,9 +237,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "save_as_template": True,
                 "model": "gpt-4o-mini",
                 "config": {
-                    "config": {
-                        "rule_prompt": "Updated criteria"
-                    },
+                    "config": {"rule_prompt": "Updated criteria"},
                     "mapping": {"output": "Alternate Output"},
                 },
             },
@@ -277,9 +275,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "save_as_template": False,
                 "model": "gpt-4o-mini",
                 "config": {
-                    "config": {
-                        "rule_prompt": "Updated criteria"
-                    },
+                    "config": {"rule_prompt": "Updated criteria"},
                     "mapping": {"output": "Alternate Output"},
                 },
             },
@@ -315,9 +311,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "model": "gpt-4o-mini",
                 "pinned_version_id": str(uuid.uuid4()),
                 "config": {
-                    "config": {
-                        "rule_prompt": "Updated criteria"
-                    },
+                    "config": {"rule_prompt": "Updated criteria"},
                     "mapping": {
                         "output": "Alternate Output",
                         "expected": "Expected Column",
@@ -374,9 +368,7 @@ class TestDatasetEvalEditRollbackPaths:
                 "model": "gpt-4o-mini",
                 "pinned_version_id": str(foreign_version.id),
                 "config": {
-                    "config": {
-                        "rule_prompt": "Updated criteria"
-                    },
+                    "config": {"rule_prompt": "Updated criteria"},
                     "mapping": {
                         "output": "Alternate Output",
                         "expected": "Expected Column",
