@@ -1238,11 +1238,16 @@ function Side({
     Number.isFinite(topic.measure.value);
   const story = [topic.tooltip, topic.filteredNote].filter(Boolean).join(" ");
   // The card's one chip, from the server; the drop itself is the delta chip.
-  const chips = topic.chip
-    ? shownChips([topic.chip], ["got_worse"])
-    : topic.chips.includes("new")
-      ? ["new"]
-      : [];
+  // A live cost card shows none: its title says the cost ("…on a cheaper
+  // route"), and the design drops a kind chip that repeats it.
+  const chips =
+    live && kind === "cost"
+      ? []
+      : topic.chip
+        ? shownChips([topic.chip], ["got_worse"])
+        : topic.chips.includes("new")
+          ? ["new"]
+          : [];
   const menu = Boolean(live) && topic.action?.id === "copy_request";
   let figure;
   let chart;
@@ -1280,9 +1285,13 @@ function Side({
   const group = concentrated
     ? String(topic.cardTitle ?? "").split(": worst on ")[1] || "This group"
     : null;
+  // The cheaper route says what it proposes, as the design's card line does:
+  // "Same answers for less: <topic> on a cheaper route (estimated N% lower
+  // cost)", the estimate only where a cheaper model already serves it.
+  const route = live && kind === "cost" && topic.cardTitle;
   const title = drop
     ? dropTitle(topic.name, drop)
-    : concentrated && topic.cardTitle
+    : (concentrated || route) && topic.cardTitle
       ? topic.cardTitle
       : topic.name;
   // What the big number is, for its tooltip.
@@ -1297,9 +1306,13 @@ function Side({
     ];
     chart = <PeakBars peak={peak} />;
     // What the big number counts: the share of that ask's units this
-    // topic holds, against its share of all ("…peaks on refund status").
+    // topic holds, against its share of all. The server's line names the
+    // ask as the topic list does ("…of Fix CI runs…"); the title lowers it
+    // only to read as a sentence ("…peaks on fix ci").
     const ask = String(topic.cardTitle ?? "").split(" peaks on ")[1];
-    figureTip = `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
+    figureTip =
+      String(topic.tooltip ?? "").replace(/\.$/, "") ||
+      `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
   } else if (concentrated) {
     const unit = concentrated.unit || measure.unit;
     figure = [
@@ -1825,9 +1838,10 @@ export default function TopicAttention({
           .filter(Boolean)
           .join(" · ");
   // The title already says a drop, a cost or where it is concentrated.
-  const chips = lead.chip
-    ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
-    : [];
+  const chips =
+    lead.chip && lead.kind !== "cost"
+      ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
+      : [];
   const story = [lead.tooltip, lead.filteredNote].filter(Boolean).join(" ");
   const name = (
     <>

@@ -539,6 +539,7 @@ describe("Worth your attention on live Topics", () => {
       action: { id: "open_topic", label: "Open topic" },
       cardTitle: "Ignored request for a human peaks on talk to a human",
       cardValue: { now: 0.42, before: 0.05, unit: "pct", delta: null },
+      tooltip: null,
     };
     renderCards({ ranked: [refund, peak] });
     const card = screen.getByRole("button", {
@@ -550,6 +551,33 @@ describe("Worth your attention on live Topics", () => {
         screen.queryAllByRole("tooltip").map((tip) => tip.textContent),
       ).toContain(
         "42% of talk to a human sessions end ignored request for a human, against 5% across all sessions",
+      ),
+    );
+  });
+
+  // QA: the number's tooltip read "10% of fix ci runs…" while the title's
+  // tooltip kept "Fix CI": it now names the ask as the server's line does.
+  it("keeps the ask's own name in a peak's number tooltip", async () => {
+    const peak = {
+      ...address,
+      id: "frustrated",
+      name: "Frustrated",
+      lens: "feel",
+      kind: "peaks",
+      chip: "concentrated",
+      action: { id: "open_topic", label: "Open topic" },
+      cardTitle: "Frustrated peaks on fix ci",
+      cardValue: { now: 0.1, before: 0.03, unit: "pct", delta: null },
+      tooltip: "10% of Fix CI runs end frustrated, against 3% across all runs.",
+    };
+    renderCards({ ranked: [refund, peak] });
+    const card = screen.getByRole("button", { name: "Open topic: Frustrated" });
+    fireEvent.mouseOver(within(card).getByTestId("card-number"));
+    await waitFor(() =>
+      expect(
+        screen.queryAllByRole("tooltip").map((tip) => tip.textContent),
+      ).toContain(
+        "10% of Fix CI runs end frustrated, against 3% across all runs",
       ),
     );
   });
@@ -753,6 +781,57 @@ describe("Worth your attention on live Topics", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       /^Up \$0\.012 from /,
     );
+  });
+
+  // QA: the cost card's line showed only the topic name, without the
+  // design's "Same answers for less: … on a cheaper route" headline.
+  it("titles the cost card with its cheaper route", () => {
+    const route = {
+      ...refund,
+      id: "status",
+      name: "Order status",
+      hero: false,
+      kind: "cost",
+      chip: "cheaper",
+      goal: null,
+      marker: null,
+      cardTitle:
+        "Same answers for less: Order status on a cheaper route (estimated 43% lower cost)",
+      cardValue: { now: 0.07, before: 0.04, unit: "usd", delta: null },
+    };
+    renderCards({ ranked: [refund, route] });
+    expect(
+      screen.getByText(
+        "Same answers for less: Order status on a cheaper route (estimated 43% lower cost)",
+      ),
+    ).toBeInTheDocument();
+    // The design drops a kind chip that repeats the title (overview.js
+    // chipRepeats): a cost card shows none, whichever the server sent.
+    expect(screen.queryByText("Could run cheaper")).not.toBeInTheDocument();
+    expect(screen.queryByText("Costs the most")).not.toBeInTheDocument();
+  });
+
+  it("shows no Costs the most chip on a cost card", () => {
+    const route = {
+      ...refund,
+      id: "status",
+      name: "Order status",
+      hero: false,
+      kind: "cost",
+      chip: "costs_most",
+      chips: ["costs_most"],
+      goal: null,
+      marker: null,
+      cardTitle: "Same answers for less: Order status on a cheaper route",
+      cardValue: { now: 0.07, before: null, unit: "usd", delta: null },
+    };
+    renderCards({ ranked: [refund, route] });
+    expect(
+      screen.getByText(
+        "Same answers for less: Order status on a cheaper route",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Costs the most")).not.toBeInTheDocument();
   });
 
   it("labels the days the chart spans, days with no reading included", () => {

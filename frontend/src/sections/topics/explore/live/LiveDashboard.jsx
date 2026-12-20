@@ -981,7 +981,13 @@ function ReadyDashboard({
     with_why: why.on ? 1 : 0,
     ...(dailyMeasure && { daily_measure: 1 }),
   };
-  const overview = useLiveRead("overview", overviewParams, enabled && grid);
+  // View › Map reads the list too: its Explore tiles draw from it, as on
+  // the hub (overview.js renderExploreTiles), not their bare icons.
+  const overview = useLiveRead(
+    "overview",
+    overviewParams,
+    enabled && (grid || map),
+  );
   // Opening Measure starts the slower measures' reads (cost and latency are
   // read by themselves, not from the rates' counts), so a switch to one is
   // served from what was read while the menu was open.
@@ -1128,7 +1134,8 @@ function ReadyDashboard({
       max_points: 100,
     },
     // A grouping a person added is not on the map (the read answers 400).
-    enabled && !map && fields(config) && !basic && MAPPED_LENSES.has(lensId),
+    // View › Map reads it too, for its Map tile.
+    enabled && fields(config) && !basic && MAPPED_LENSES.has(lensId),
   );
   const mapClusters =
     mapTile.data?.meta?.state === "ok" ? mapTile.data.clusters : null;

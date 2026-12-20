@@ -18,6 +18,8 @@ import { NamePopover, PickMenu } from "./MapPanelActions";
 import { explainTarget, useMapExplain } from "./mapExplainApi";
 import { valueLabel } from "./mapScale";
 import {
+  attrValueName,
+  badShare,
   factText,
   namedValue,
   overallShare,
@@ -29,11 +31,18 @@ import {
 // How much more common than on the whole map a value must be to show.
 const STANDS_OUT = 0.05;
 
+// A value that is a name and a version ("Agent 1.8", "Concierge 3.1",
+// "Prompt v2.4") already says what it is.
+const NAMED_VERSION = /^[A-Za-z][\w-]*\s+v?\d[\w.-]*$/;
+
 // The chip's value, short: "Prompt v2.4" where the value's own label names
-// its attribute, else "Repo language Go".
+// its attribute, or "Agent 1.8" where the value itself does, else "Repo
+// language Go".
 function chipValue(row) {
   const label = valueLabel(row.key, row.v);
-  return row.v != null && label !== String(row.v) ? label : namedValue(row);
+  if (row.v != null && label !== String(row.v)) return label;
+  const name = attrValueName(row);
+  return NAMED_VERSION.test(name) ? name : namedValue(row);
 }
 
 /**
@@ -52,12 +61,21 @@ export default function MapSelectionBar({
   lens,
   layoutVersion = null,
   week = "this",
+  counted = null,
   onClear,
 }) {
   const [more, setMore] = useState(null);
   const [naming, setNaming] = useState(null);
   const [adding, setAdding] = useState(null);
-  const sum = useMemo(() => summarizeDots(points), [points]);
+  const drawn = useMemo(() => summarizeDots(points), [points]);
+  // A failing part picked whole by its Select it reads the number its box
+  // shows, not its dots' weights.
+  const sum = counted
+    ? {
+        sessions: counted.size,
+        bad: counted.mix ? badShare(counted.mix) : drawn.bad,
+      }
+    : drawn;
   // The same read as the selection's panel (one request for both): its
   // suggested name and the value that stands out most.
   const target = useMemo(
@@ -141,7 +159,25 @@ export default function MapSelectionBar({
             {formatCount(sum.sessions)}
           </Box>{" "}
           {sum.sessions === 1 ? unit.one : unit.many}
-          {where && ` · ${where}`} · {pct(sum.bad)} failed
+          {where && " · "}
+          {where && (
+            // A long group name gives way here, so the standout chip keeps
+            // its words ("mostly Called a library function that…").
+            <Box
+              component="span"
+              data-testid="selection-where"
+              sx={{
+                display: "inline-block",
+                maxWidth: 220,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                verticalAlign: "bottom",
+              }}
+            >
+              {where}
+            </Box>
+          )}{" "}
+          · {pct(sum.bad)} failed
         </Typography>
       </Tooltip>
       {top && (
@@ -268,5 +304,7 @@ MapSelectionBar.propTypes = {
   layoutVersion: PropTypes.string,
   // The weeks the read covers, as the selection's panel reads them.
   week: PropTypes.string,
+  // A failing part selected whole: {size, mix} as its box counts it.
+  counted: PropTypes.object,
   onClear: PropTypes.func.isRequired,
 };

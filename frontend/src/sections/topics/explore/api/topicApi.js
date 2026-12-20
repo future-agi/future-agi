@@ -108,6 +108,28 @@ const headKey = (projectId, topicId, params) => [
   HEAD_PART,
 ];
 
+// How often the topic page reads again while its topic sorts in, and how
+// many times before a sort that never finishes stops being polled: the
+// Topics list's own pace (liveApi SORTING_POLL_MS, about four minutes).
+export const DETAIL_SORTING_POLL_MS = 4000;
+const DETAIL_SORTING_POLLS = 60;
+
+/**
+ * The topic page's refetchInterval. While its topic sorts in (just added,
+ * or split into parts still sorting) the page reads again as the Topics
+ * list does, so a split's "keeps its place" note, or the sorting card,
+ * gives way to what the list shows once it finishes, without a reload.
+ * Otherwise `fallback`, the project's auto refresh.
+ */
+export function detailPoll(state, fallback) {
+  const topic = state?.data?.topic;
+  const sorting =
+    Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
+  const polls = state?.dataUpdateCount ?? 0;
+  const due = sorting && !state?.error && polls < DETAIL_SORTING_POLLS;
+  return due ? DETAIL_SORTING_POLL_MS : fallback;
+}
+
 /**
  * The live topic page (E10). `opts = {start, end, compare, filters,
  * measure, enabled}`; off without a project or topic.
@@ -138,7 +160,7 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
       fetchTopicDetail(projectId, topicId, params, signal),
     enabled: on,
     retryOnMount: !gone,
-    refetchInterval,
+    refetchInterval: (query) => detailPoll(query.state, refetchInterval),
     retry: topicRetry,
     meta: { errorHandled: true },
   });

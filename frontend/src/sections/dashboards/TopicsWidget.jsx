@@ -37,6 +37,8 @@ const ROW = { cursor: "pointer" };
 const DAY = 86400000;
 const MAP_DAYS = 14;
 const MAP_POINTS = 100;
+// The small map's height: its 100 dots, under the answer.
+const MAP_HEIGHT = 160;
 
 // A number with its change beside it, muted ("183.1k +7%").
 function Figure({ value, change }) {
@@ -187,7 +189,11 @@ function ViewAnswer({ projectId, view, params }) {
   return (
     <Stack gap={1}>
       {text}
-      <MapTilePreview clusters={read.data?.clusters ?? []} />
+      <MapTilePreview
+        clusters={read.data?.clusters ?? []}
+        points={read.data?.points ?? []}
+        height={MAP_HEIGHT}
+      />
     </Stack>
   );
 }

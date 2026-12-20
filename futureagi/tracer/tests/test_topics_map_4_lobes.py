@@ -219,6 +219,23 @@ def test_the_week_before_dates_a_part_from_the_day_it_began():
     assert lobe["dots"] == 20
 
 
+def test_a_part_is_dated_by_its_first_units_own_date():
+    # QA: Refund's v2.4 part (released 23:59 on Dec 12) read "since Dec 14",
+    # the name of the map's day that runs from the evening of Dec 13, where
+    # its first units started. It is dated by those units' own date.
+    points = base_cluster(s_day=lambda i: 7 + i % 7, r_day=lambda i: 7 + i % 7)
+    earlier = _earlier(v24_days=(6, 6))
+    for point, date in zip(earlier["A"][:2], ("2026-11-23", "2026-11-24"), strict=True):
+        point["date"] = date
+
+    found = map_lobes.lobes_for(None, "want", {"A": points}, days=DAYS, earlier=earlier)
+
+    (lobe,) = found["A"]
+    assert lobe["since_day"] == 6
+    assert lobe["since_date"] == "2026-11-23"
+    assert lobe["why"].endswith(" · since Nov 23")
+
+
 def test_a_stray_early_dot_never_dates_a_part():
     # Two lone v2.4 dots last week: the part still begins this week, the
     # first day its share reaches half its share now, two days running.

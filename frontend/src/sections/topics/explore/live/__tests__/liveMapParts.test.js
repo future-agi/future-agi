@@ -29,12 +29,14 @@ import { capNewHalos } from "../mapDisplay";
 import { drawerMoves, reviewDecisions } from "../reviewDecisions";
 import {
   DOUBLE_CLICK_MS,
+  LATE_DOUBLE_MS,
   cardSpot,
   clickGate,
   dotLayers,
   floorFade,
   groupCount,
   labelCandidates,
+  lateDouble,
   lobeRings,
   lowMatchIds,
   morphPoints,
@@ -535,6 +537,55 @@ describe("labels and marks", () => {
     expect(part).toMatchObject({ count: 400, x: 301.5, kind: "sub" });
   });
 
+  // QA: zoomed into Confused, Cancel subscription (one of its three biggest
+  // requests, and also a failing part) had no label: the part's ring and
+  // the feeling's own halo blocked it.
+  it("names all three of a feeling's requests, over its own rings", () => {
+    const asks = [
+      ["r", "Track an order", 200],
+      ["c", "Cancel subscription", 300],
+      ["h", "Talk to a human", 400],
+    ];
+    const feeling = {
+      ...group("f", 300, 200, {
+        size: 1000,
+        parts: asks.map(([id, name]) => ({
+          id: `f:want:${id}`,
+          topic_id: id,
+          name,
+          share: 0.1,
+        })),
+      }),
+      radius: 180,
+      points: asks.flatMap(([id, , x]) =>
+        [0, 1, 2, 3].map((i) => ({
+          id: `${id}${i}`,
+          x: x + i,
+          y: 200,
+          links: { want: id },
+        })),
+      ),
+    };
+    const candidates = labelCandidates({
+      projected: [feeling],
+      width: 900,
+      height: 400,
+      zoom: 3,
+    }).filter((c) => c.kind === "sub");
+    expect(candidates).toHaveLength(3);
+    expect(candidates.every((c) => c.owner === "f" && c.keep)).toBe(true);
+    const obstacles = [
+      { id: "f", x: 300, y: 200, r: 180 },
+      { id: "lobe:f:fail", owner: "f", x: 301.5, y: 200, r: 40, ring: true },
+    ];
+    const shown = placeLabels(candidates, obstacles, 900, 400, new Map());
+    expect(shown.map((l) => l.name).sort()).toEqual([
+      "Cancel subscription",
+      "Talk to a human",
+      "Track an order",
+    ]);
+  });
+
   it("keeps labels in the frame, apart, and on the side they had", () => {
     const groups = [group("a", 200, 200), group("b", 260, 200)];
     const candidates = labelCandidates({
@@ -860,6 +911,22 @@ describe("labels and marks", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // QA: with 300-450 ms between the clicks (still a double-click to the
+  // system) the held click had already opened the dot's drawer, and the
+  // second click landed there with no fly-in.
+  it("takes a slower double-click on the opened drawer as a double-click", () => {
+    const opened = 10_000;
+    const late = (gap, detail = 2) =>
+      lateDouble({ detail }, opened, opened + gap);
+    expect(late(100)).toBe(true);
+    expect(late(LATE_DOUBLE_MS)).toBe(true);
+    // A single click, or a double-click long after the drawer opened, is
+    // the drawer's own.
+    expect(late(100, 1)).toBe(false);
+    expect(late(LATE_DOUBLE_MS + 1)).toBe(false);
+    expect(lateDouble({ detail: 2 }, undefined, opened)).toBe(false);
   });
 
   // map.js:929: a label dims when its group matches a filter far less than

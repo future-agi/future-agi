@@ -142,4 +142,43 @@ describe("a Topics widget", () => {
     const preview = screen.getByTestId("tile-map-preview");
     expect(preview.querySelectorAll("circle")).toHaveLength(3);
   });
+
+  // QA: the widget's map was a 48 px strip of group discs in a tall card,
+  // not a small map drawn from the 100-dot read.
+  it("draws the read's dots as a small map, the failing part's red", () => {
+    const dot = (id, x, y, lobe = null) => ({
+      id,
+      x,
+      y,
+      cluster_id: "refund",
+      lobe_id: lobe,
+    });
+    h.live.mockReturnValue({
+      isLoading: false,
+      data: {
+        meta: { answer: { text: "Refund status · 31% unresolved" } },
+        clusters: [
+          {
+            id: "refund",
+            kind: "topic",
+            size: 1200,
+            centroid: [0, 0, 0],
+            lobes: [{ id: "refund:fail" }],
+            flags: {},
+          },
+        ],
+        points: [dot("a", 0, 0, "refund:fail"), dot("b", 1, 2), dot("c", 3, 1)],
+      },
+    });
+    show({ source: "topics", view: "map", project_id: "p1" });
+    const map = screen.getByTestId("map-preview-dots");
+    expect(map).toHaveStyle({ height: "160px" });
+    const dots = [...map.querySelectorAll("circle")];
+    expect(dots).toHaveLength(3);
+    const red = dots.filter(
+      (c) => c.getAttribute("fill") !== dots[1].getAttribute("fill"),
+    );
+    expect(red).toHaveLength(1);
+    expect(screen.queryByTestId("tile-map-preview")).toBeNull();
+  });
 });

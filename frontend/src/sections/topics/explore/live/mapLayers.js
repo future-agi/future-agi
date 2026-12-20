@@ -228,6 +228,18 @@ export function moveRings(projected, moves) {
 // drawer) or the pan that keeps the group beside its panel.
 export const DOUBLE_CLICK_MS = 250;
 
+// A slower double-click (still one to the system, which counts it in the
+// click's `detail`) comes after the held click has opened its dot: for
+// this long after, its second click closes that drawer and flies in.
+export const LATE_DOUBLE_MS = 600;
+
+/** Whether `event` is the second click of a double-click whose first one
+ * opened a dot's drawer at `openedAt`. */
+export const lateDouble = (event, openedAt, now = Date.now()) =>
+  Number.isFinite(openedAt) &&
+  (event?.detail ?? 0) >= 2 &&
+  now - openedAt <= LATE_DOUBLE_MS;
+
 /**
  * Holds a single click until no second one comes: `click(run)` runs `run`
  * after `delay` unless another click or `double()` comes first; `double()`
@@ -348,7 +360,7 @@ function subtopicLabels(group) {
 
 // A feeling's lobes: its three biggest requests (the server's `parts`),
 // each named at the middle of its dots once the map is zoomed in.
-function partLabels(group) {
+function partLabels(group, frame) {
   const labels = [];
   for (const part of group.topic.parts ?? []) {
     const dots = group.points.filter((p) => p.links?.want === part.topic_id);
@@ -357,9 +369,14 @@ function partLabels(group) {
     const y = dots.reduce((s, p) => s + p.y, 0) / dots.length;
     const size = group.topic.size ?? 0;
     const count = Math.round((part.share ?? 0) * size);
+    // Its feeling owns it: that group's halo and failing-part rings never
+    // block it (a request that is also a failing part, Confused's Cancel
+    // subscription, lost its label to that part's ring), and all three in
+    // the frame are named, out on a leader when crowded.
+    const inFrame = x >= 0 && x <= frame.width && y >= 0 && y <= frame.height;
     labels.push({
       key: `part:${part.id}`,
-      owner: `part:${part.id}`,
+      owner: group.topic.id,
       kind: "sub",
       group,
       name: part.name,
@@ -369,6 +386,7 @@ function partLabels(group) {
       r: 6,
       w: labelWidth(part.name, formatCount(count)),
       h: 18,
+      keep: inFrame,
       priority: 55,
     });
   }
@@ -468,7 +486,8 @@ export function labelCandidates({
         priority: priorityOf(id, kind, order, { selected, hovered, answerId }),
       });
     }
-    if (zoom > ZOOM_ALL && inView) out.push(...partLabels(group));
+    if (zoom > ZOOM_ALL && inView)
+      out.push(...partLabels(group, { width, height }));
     const parts =
       showLobes &&
       (zoom > ZOOM_PARTS || id === selected || id === focusTopic || focusLobe);
@@ -554,7 +573,46 @@ export function morphPoints(projected, origins, progress) {
 }
 
 // The Explore map tile's box.
-export const TILE = { W: 120, H: 48, PAD: 7 };
+// DOTS_W: the width a dashboard's small map draws its dots in.
+export const TILE = { W: 120, H: 48, PAD: 7, DOTS_W: 320 };
+
+/**
+ * A dashboard's small map: the read's dots fitted into TILE.DOTS_W ×
+ * `height` with the map's proportions kept, those in the failing part of
+ * the biggest group that has one marked `failing` (the tile's red disc).
+ */
+export function tileDots(clusters, points, height) {
+  const { DOTS_W, PAD } = TILE;
+  const shown = (points ?? []).filter(
+    (p) => Number.isFinite(p.x) && Number.isFinite(p.y),
+  );
+  if (shown.length < 2) return [];
+  const withParts = (clusters ?? []).filter(
+    (c) =>
+      c.kind !== "other" &&
+      c.size > 0 &&
+      c.lobes?.length > 0 &&
+      !c.flags?.merged,
+  );
+  const failing = [...withParts].sort((a, b) => b.size - a.size)[0];
+  const parts = new Set((failing?.lobes ?? []).map((l) => l.id));
+  const xs = shown.map((p) => p.x);
+  const ys = shown.map((p) => p.y);
+  const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+  const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+  const scale = Math.min(
+    (DOTS_W - 2 * PAD) / (x1 - x0 || 1),
+    (height - 2 * PAD) / (y1 - y0 || 1),
+  );
+  const left = (DOTS_W - (x1 - x0) * scale) / 2;
+  const top = (height - (y1 - y0) * scale) / 2;
+  return shown.map((p) => ({
+    id: p.id,
+    x: left + (p.x - x0) * scale,
+    y: top + (y1 - p.y) * scale,
+    failing: Boolean(p.lobe_id) && parts.has(p.lobe_id),
+  }));
+}
 
 /** Discs for the Explore map tile, from the map read's clusters (Other
  * left out): each group where the map puts it, sized by its sessions. */

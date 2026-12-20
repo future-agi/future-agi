@@ -1221,6 +1221,34 @@ def test_a_selection_inside_one_group_is_named_by_what_sets_it_apart():
     assert same == "Book an appointment (part)"
 
 
+def test_a_selection_with_nothing_apart_is_named_by_its_main_subtopic():
+    """QA: 4 of 5 lasso prefills still read '<group> (part)'. With nothing
+    else to name it by, a selection mostly in one subtopic takes its name,
+    as the design names a part by what it holds."""
+    pts = [
+        dot(f"s{k}", "A", 0.1 * k, 0.0, summary="Return it.", sub_topic_id="ws")
+        for k in range(5)
+    ]
+    pts.append(dot("s5", "A", 0.6, 0.0, summary="Return it.", sub_topic_id="dm"))
+    pts += [
+        dot(f"r{k}", "A", 2.0 + 0.1 * k, 0.0, summary="Return it.") for k in range(10)
+    ]
+    model = model_of(pts, [cluster("A", "Return an item", size=160, dots=16)])
+    ctx = _Context(None, "want", model, "this")
+    ctx.names = lambda ids: {"ws": "Wrong size", "dm": "Damaged"}
+    chosen = {f"s{k}" for k in range(6)}
+    top_pts = [p for p in ctx.points if p["id"] in chosen]
+    mixed, _ = map_explain._mix_of(top_pts)
+    top = {"cluster_id": "A", "name": "Return an item"}
+    name = map_explain._part_of(ctx, top, top_pts, chosen, ["Return an item"], mixed)
+    assert name == "Return an item: wrong size"
+    # Spread over subtopics, none holding half: the fallback stays.
+    for point, sub in zip(top_pts[:3], ("a", "b", "c"), strict=True):
+        point["sub_topic_id"] = sub
+    name = map_explain._part_of(ctx, top, top_pts, chosen, ["Return an item"], mixed)
+    assert name == "Return an item (part)"
+
+
 def test_an_edge_case_never_repeats_a_typical_sentence_as_just_far_out(
     observe_project, explain
 ):

@@ -263,6 +263,17 @@ export function joinSelection(current, ids, add) {
   return next;
 }
 
+/**
+ * The failing part a selection still is, whole (`{size, mix}` as its box
+ * counts it), or null once dots were added or a new selection made: then
+ * the dots' own weights count it.
+ */
+export function wholePart(picked, part) {
+  if (!picked?.size || !part?.ids || picked.size !== part.ids.size) return null;
+  for (const id of part.ids) if (!picked.has(id)) return null;
+  return { size: part.size, mix: part.mix };
+}
+
 // ─── Hand-offs ──────────────────────────────────────────────────────────────
 const handed = (points) =>
   points.slice(0, 5000).map((p) => ({ id: p.id, time: "", user_id: "" }));

@@ -7,7 +7,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import TopicFilterBar from "../TopicFilterBar";
-import { setTopicFilterMeta, topicFilterMeta } from "../topicFilterStore";
+import {
+  setTopicFilterMeta,
+  topicFilterMeta,
+  topicFilterPending,
+} from "../topicFilterStore";
 import { topicSessionsLink } from "../topicSessionsLink";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -22,6 +26,34 @@ const link = topicSessionsLink({
   topicId: TID,
   name: "Refund status",
   back: `/dashboard/insights/p1/topics/want/${TID}?start=a`,
+});
+
+// QA: under "Sorting into <topic>…" the Sessions list still drew an empty
+// chart placeholder and grid header; the design's pending block stands in
+// place of the list (tabs.js pendingState) until a row comes.
+describe("topicFilterPending", () => {
+  const search = new URL(link, "http://x").search;
+  const meta = (extra) =>
+    topicFilterMeta({
+      topic_filter: { topic_id: TID, lens: "want", sorting: true },
+      total_rows: 0,
+      ...extra,
+    });
+
+  it("holds the list back while the topic sorts and no row has come", () => {
+    expect(topicFilterPending(meta(), search)).toBe(true);
+    expect(topicFilterPending(meta({ total_rows: 3 }), search)).toBe(false);
+    expect(
+      topicFilterPending(
+        meta({ total_rows: 5, total_rows_is_lower_bound: true }),
+        search,
+      ),
+    ).toBe(false);
+    // Sorted, or no topic in the address: the list as it is.
+    const sorted = topicFilterMeta({ topic_filter: { topic_id: TID } });
+    expect(topicFilterPending(sorted, search)).toBe(false);
+    expect(topicFilterPending(meta(), "")).toBe(false);
+  });
 });
 
 function Where() {

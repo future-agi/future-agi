@@ -84,6 +84,8 @@ class TopicMapLobeSerializer(serializers.Serializer):
     outcome_mix = serializers.JSONField(required=False)
     top_attrs = serializers.JSONField(required=False)
     since_day = serializers.IntegerField(allow_null=True, required=False)
+    # The first unit's own date (ISO) on since_day: what "since" names.
+    since_date = serializers.CharField(allow_null=True, required=False)
     why = serializers.CharField(allow_blank=True, allow_null=True, required=False)
     # Additive (map-4): a part that is most of its group, a scattered part,
     # and the rule that found it.

@@ -448,6 +448,19 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
+def _route_chip(row: dict, cheaper: dict | None) -> str:
+    """The cheaper-route card's chip. "costs_most" only on the row the topic
+    list marks Costs the most (its chips, read from the same rows: the top
+    spend holding COSTS_MOST_SHARE of it), so one page never names two
+    topics, or a topic the list does not mark. Else "cheaper" (Could run
+    cheaper) only when a cheaper model already serves the topic, as its tip
+    says; else "worth_a_look". The overview shows no chip on a cost card (its
+    title says it); the chip is for the API's other readers."""
+    if "costs_most" in (row.get("chips") or []):
+        return "costs_most"
+    return "cheaper" if cheaper else "worth_a_look"
+
+
 def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """``_cheaper_model`` for the topic page's Cheaper model step."""
     return _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost)
@@ -1146,6 +1159,8 @@ def _cards_body(
                 "cost",
                 tid,
                 row["cost"]["total_usd"],
+                # "Costs the most" only where the topic list says it.
+                chip=_route_chip(row, cheaper),
                 title=title,
                 tooltip=(
                     f"{_pct(resolution)} resolved and {_pct(row['share'])} of "

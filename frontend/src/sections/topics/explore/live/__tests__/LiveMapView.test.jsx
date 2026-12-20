@@ -957,9 +957,12 @@ describe("a group's panel and a selection", () => {
     const more = within(part).getByRole("button", { name: "More actions" });
     fireEvent.click(more);
     fireEvent.click(screen.getByRole("menuitem", { name: "Select it" }));
-    // The six dots of the part: the bar and the selection's panel.
+    // The six dots of the part: the bar and the selection's panel. QA: the
+    // bar read the dots' weights (6 × 90 = 540) one click from a box that
+    // said 300; a part picked whole reads its counted size.
     const bar = screen.getByRole("toolbar", { name: "Selection" });
-    expect(bar).toHaveTextContent("540 sessions · 33% failed");
+    expect(bar).toHaveTextContent("300 sessions · 33% failed");
+    expect(bar).not.toHaveTextContent("540");
     expect(
       screen.getByRole("complementary", { name: "Cluster details" }),
     ).toHaveTextContent("Selection");
@@ -968,6 +971,39 @@ describe("a group's panel and a selection", () => {
     const map = screen.getByRole("group", { name: "Conversation map" });
     fireEvent.keyDown(map, { key: "Escape" });
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
+  });
+
+  // QA: Refund's part read "since Dec 14", the name of the map's day that
+  // holds the evening of Dec 13, where its first units started.
+  it("dates a failing part by its first unit's own date", () => {
+    explained.data = refunds;
+    const dated = semanticCloud(
+      {
+        ...payload,
+        clusters: payload.clusters.map((c) =>
+          c.id === "Refunds"
+            ? {
+                ...c,
+                lobes: c.lobes.map((l) => ({
+                  ...l,
+                  since_day: 8,
+                  since_date: "2026-12-08",
+                })),
+              }
+            : c,
+        ),
+      },
+      7,
+    );
+    view({ model: dated, shown: dated.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    expect(panel).toHaveTextContent("since Dec 8");
+    expect(panel).not.toHaveTextContent("since Dec 9");
   });
 
   it("names only a value more common in the selection on its bar", () => {
@@ -998,6 +1034,34 @@ describe("a group's panel and a selection", () => {
     );
     expect(bar).toHaveTextContent("Prompt v2.4 ·");
     expect(bar).not.toHaveTextContent("Prompt version v2.4");
+    explained.data = refunds;
+  });
+
+  // QA (coding): the chip read "Service version Agent 1.8 · …" and a long
+  // "mostly …" group squeezed it to "Service v…".
+  it("names a version value by itself and lets a long group name give way", () => {
+    const { panel } = openRefunds();
+    explained.data = {
+      ...refunds,
+      kind: "selection",
+      stands_out: [
+        {
+          ...refunds.stands_out[0],
+          key: "service_version",
+          label: "Service version",
+          v: "Agent 1.8",
+          v_label: "Agent 1.8",
+        },
+      ],
+      clusters: [{ cluster_id: "Refunds", name: "Refunds", share: 0.9 }],
+    };
+    fireEvent.click(within(panel).getByRole("button", { name: "Select it" }));
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    expect(bar).toHaveTextContent("Agent 1.8 ·");
+    expect(bar).not.toHaveTextContent("Service version");
+    expect(within(bar).getByTestId("selection-where")).toHaveStyle({
+      textOverflow: "ellipsis",
+    });
     explained.data = refunds;
   });
 
@@ -1169,6 +1233,10 @@ describe("a group's panel and a selection", () => {
         expect.anything(),
       ),
     );
+    // QA: the new topic showed on the map only after its next read, 3-5 s
+    // on: it is drawn on its dots at once, sorting.
+    const sorting = await screen.findAllByText(/Late · Sorting/);
+    expect(sorting.length).toBeGreaterThan(0);
   });
 
   it("adds selected dots to a topic and says how many units moved", async () => {

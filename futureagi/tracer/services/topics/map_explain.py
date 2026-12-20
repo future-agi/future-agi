@@ -1700,7 +1700,31 @@ def _part_of(
         words = {**OUTCOME_LABEL, **(ctx.meta.get("outcome_labels") or {})}
         if gain[lead] >= PART_OUTCOME_LEAD and words.get(lead):
             return f"{top['name']}: {str(words[lead]).lower()}"
+    # Else the subtopic that holds most of it ("Return an item: wrong
+    # size"): the design names a selection by what it holds before falling
+    # back (mapdata.js suggestNameOf).
+    sub = _main_subtopic(ctx, top_pts)
+    if sub:
+        return f"{top['name']}: {_lower_first(sub)}"
     return f"{top['name']} (part)"
+
+
+def _main_subtopic(ctx: _Context, top_pts: list[dict]) -> str | None:
+    """The name of the subtopic holding half or more of a selection's units
+    (by weight), or None."""
+    subs: dict[str, float] = defaultdict(float)
+    total = 0.0
+    for point in top_pts:
+        weight = _weight(point)
+        total += weight
+        if point.get("sub_topic_id"):
+            subs[str(point["sub_topic_id"])] += weight
+    if not subs or not total:
+        return None
+    sub, weight = sorted(subs.items(), key=lambda item: (-item[1], item[0]))[0]
+    if weight / total < MOSTLY:
+        return None
+    return ctx.names([sub]).get(sub) or None
 
 
 def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:

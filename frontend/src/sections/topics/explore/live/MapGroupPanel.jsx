@@ -323,8 +323,10 @@ function FailingPart({ lobe, sessions, days, unit, onExplain, onSelect }) {
     ((mix.unresolved ?? 0) + (mix.escalated ?? 0)) / Math.max(1, size);
   const top = partFact(lobe);
   let line = `${pct(failed)} failed`;
+  // The first unit's own date on the part's first day (the map's day runs
+  // from the read's hour, so it can hold the evening before).
   if (lobe.since_day > 0 && days[lobe.since_day])
-    line += ` · since ${formatDay(days[lobe.since_day])}`;
+    line += ` · since ${formatDay(lobe.since_date ?? days[lobe.since_day])}`;
   if (lobe.whole)
     line += ` · ${formatCount(size)} of ${formatCount(sessions)} ${unit}`;
   const name = lobe.whole
@@ -458,6 +460,7 @@ export default function MapGroupPanel({
   layoutVersion = null,
   week = "this",
   reading = null,
+  counted = null,
   onClose,
   onOpen,
   onExplainLobe = null,
@@ -530,6 +533,11 @@ export default function MapGroupPanel({
     name = lobe.name;
     definition = definition || `Failing part of ${topic.name}`;
   } else if (kind === "selection") {
+    // A failing part selected whole reads the number its box shows.
+    if (counted) {
+      sessions = counted.size;
+      mix = counted.mix ?? mix;
+    }
     name = explain?.suggested_name || explain?.name || "Selection";
     definition = explain?.definition || "";
     chip = "Selection";
@@ -752,7 +760,10 @@ export default function MapGroupPanel({
             unit={unit}
             onExplain={() => onExplainLobe(firstLobe.id)}
             onSelect={() =>
-              onSelect(points.filter((p) => p.lobeId === firstLobe.id))
+              onSelect(
+                points.filter((p) => p.lobeId === firstLobe.id),
+                firstLobe,
+              )
             }
           />
         )}
@@ -887,6 +898,8 @@ MapGroupPanel.propTypes = {
   week: PropTypes.string,
   // The topic's main measure this week: {text, reading, measure, comparison}.
   reading: PropTypes.object,
+  // A selection that is still one failing part, whole: {size, mix}.
+  counted: PropTypes.object,
   onClose: PropTypes.func.isRequired,
   onOpen: PropTypes.func.isRequired,
   // A failing part's Explain (a group's panel only).

@@ -416,7 +416,10 @@ export default function ConversationPlot({
       .filter((c) => !mergedAway.has(c.group?.topic?.id))
       .map((c) => ({ ...c, remember: plain && c.remember }));
     for (const ring of moving) {
-      const name = `Moving into ${ring.into.name}`;
+      // A topic just named from these dots: sorting, until a read draws it.
+      const name = ring.into.added
+        ? `${ring.into.name} · Sorting`
+        : `Moving into ${ring.into.name}`;
       candidates.push({
         key: ring.key,
         owner: ring.key,
