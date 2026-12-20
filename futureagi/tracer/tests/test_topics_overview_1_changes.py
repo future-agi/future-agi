@@ -888,6 +888,45 @@ def test_a_release_gap_reads_both_sides_at_once(observe_project):
     )
 
 
+def test_an_eval_measure_names_no_release_while_its_eval_changed(
+    observe_project, monkeypatch
+):
+    """With Measure = an eval whose definition changed inside the days read
+    (Tone v4), a release's units are scored by two rulers, so no release is
+    named for the eval's own step; another eval, or a rate, reads as before."""
+    found = [{"id": "m1", "name": "Prompt v2.4", "at": NOW - timedelta(days=3)}]
+    monkeypatch.setattr(release_attribution, "markers_in", lambda *args: found)
+
+    def collect(project, start, end, kinds=None):
+        assert kinds == {"eval"}
+        return {"events": [{"kind": "eval", "diff": {"config_id": "ABC-1"}}]}
+
+    monkeypatch.setattr(release_attribution.why_events, "collect", collect)
+    evaluated = []
+
+    def evaluate(*args):
+        evaluated.append(args)
+        return [{**found[0], "attributed": True, "rule": "rate_gap"}]
+
+    monkeypatch.setattr(release_attribution, "_evaluate", evaluate)
+    unread = [{**found[0], "attributed": False, "rule": None}]
+    tone = "eval:abc-1"
+    one = release_attribution.attribute(
+        observe_project, "want", str(uuid.uuid4()), window=WINDOW, measure_id=tone
+    )
+    assert one == unread
+    ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    many = release_attribution.attribute_many(
+        observe_project, "want", ids, window=WINDOW, measure_id=tone
+    )
+    assert many == {ids[0]: unread, ids[1]: unread}
+    assert evaluated == []
+    assert not release_attribution._eval_changed(observe_project, "eval:xyz", *WINDOW)
+    assert not release_attribution._eval_changed(
+        observe_project, "resolution_rate", *WINDOW
+    )
+
+
 def test_a_topics_releases_are_attributed_at_once(observe_project, monkeypatch):
     """Each of the newest releases is read on its own (its units, then its
     sides), so they are read at once; the answer is each release's own, in

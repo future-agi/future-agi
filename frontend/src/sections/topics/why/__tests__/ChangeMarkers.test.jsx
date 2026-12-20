@@ -921,6 +921,35 @@ describe("A release saved beside the change it names", () => {
     ).toBeInTheDocument();
   });
 
+  it("dates a version shipped by a release from the release, as its dot does", () => {
+    // The spans first show v2.4 at 00:00; its release was marked at 23:59.
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        events: base.events.map((event) =>
+          event.id === PROMPT_EVENT
+            ? {
+                ...event,
+                at: "2026-11-25T00:00:00+00:00",
+                release: {
+                  label: "Prompt v2.4",
+                  at: "2026-11-24T23:59:00+00:00",
+                },
+              }
+            : event,
+        ),
+      },
+    }).result;
+    const row = allChanges(result).find((c) => c.id === PROMPT_EVENT);
+    expect(row.when).toBe("Nov 24, 23:59 UTC");
+    expect(row.day).toBe("Nov 24");
+    // The project's list reads the change without its release: the run's
+    // own copy dates it.
+    const prompt = result.events.find((e) => e.id === PROMPT_EVENT);
+    const listed = projectChanges(result, [{ ...prompt, release: null }]);
+    expect(listed.find((c) => c.id === PROMPT_EVENT).day).toBe("Nov 24");
+  });
+
   it("keeps a release of the same name days away", () => {
     const result = withEvents([
       release("agent:v2.4", "2026-11-20T09:00:00+00:00", "Prompt v2.4"),

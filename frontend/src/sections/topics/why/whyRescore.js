@@ -287,10 +287,17 @@ export function signOdds(rescore, newLabel = "the new version") {
   };
 }
 
+// A grid's cells moving no more than this many points in all, one way,
+// do not move it that way.
+const STILL_POINTS = 2;
+
 /**
- * The grid's note, as the design writes it: which way the score moves.
- * "The score moves along the columns, not down the rows." when the versions
- * part it more than the sides do, the reverse otherwise; "" without a grid.
+ * The grid's note, as the design writes it: which way the score moves,
+ * read from the cells. "The score moves along the columns, not down the
+ * rows." when the versions part it and the sides do not; "The score moves
+ * mostly along the columns, and some down the rows." when the sides move it
+ * too, so the note never says a column holds that falls 7 points; the same
+ * the other way round; "" without a grid.
  */
 export function gridNote(grid) {
   if (!grid) return "";
@@ -301,7 +308,12 @@ export function gridNote(grid) {
   const down =
     Math.abs(after.cells[0] - before.cells[0]) +
     Math.abs(after.cells[1] - before.cells[1]);
-  return across >= down
-    ? "The score moves along the columns, not down the rows."
-    : "The score moves down the rows, not along the columns.";
+  if (across >= down) {
+    return down <= STILL_POINTS
+      ? "The score moves along the columns, not down the rows."
+      : "The score moves mostly along the columns, and some down the rows.";
+  }
+  return across <= STILL_POINTS
+    ? "The score moves down the rows, not along the columns."
+    : "The score moves mostly down the rows, and some along the columns.";
 }

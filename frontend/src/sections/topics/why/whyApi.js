@@ -2140,10 +2140,70 @@ export function promptDiffLines(diff) {
       .filter((row) => isRow(row) && typeof row.text === "string")
       .map((row) => ({ op: row.op, text: row.text }));
   }
-  const shown = lines
-    .filter((line) => DIFF_OPS[line.op])
-    .map((line) => ({ op: DIFF_OPS[line.op], text: line.text }));
+  const shown = bySentences(
+    lines
+      .filter((line) => DIFF_OPS[line.op])
+      .map((line) => ({ op: DIFF_OPS[line.op], text: line.text })),
+  );
   return shown.some((line) => line.op !== "same") ? shown : [];
+}
+
+// Where one sentence ends and the next starts, inside a line.
+const SENTENCE_GAP = /(?<=[.!?])\s+/;
+
+// A removed paragraph and the added one that replaced it, as sentences: the
+// sentences both keep at either end plain, only those that changed removed
+// and added. Null when either is one sentence, or they share none.
+function sentenceDiff(removed, added) {
+  const old = removed.trim().split(SENTENCE_GAP);
+  const now = added.trim().split(SENTENCE_GAP);
+  if (old.length < 2 || now.length < 2) return null;
+  let head = 0;
+  while (head < old.length && head < now.length && old[head] === now[head]) {
+    head += 1;
+  }
+  let tail = 0;
+  while (
+    tail < old.length - head &&
+    tail < now.length - head &&
+    old[old.length - 1 - tail] === now[now.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const gone = old.slice(head, old.length - tail);
+  const came = now.slice(head, now.length - tail);
+  if (head + tail === 0 || (!gone.length && !came.length)) return null;
+  const as = (op) => (text) => ({ op, text });
+  return [
+    ...old.slice(0, head).map(as("same")),
+    ...gone.map(as("del")),
+    ...came.map(as("add")),
+    ...old.slice(old.length - tail).map(as("same")),
+  ];
+}
+
+// A diff whose change is one long paragraph out and one in (a prompt saved
+// as one line) is read by sentence, so the reader sees the sentences that
+// changed instead of finding them by eye in two whole paragraphs.
+function bySentences(lines) {
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const next = lines[i + 1];
+    const lone =
+      line.op === "del" &&
+      next?.op === "add" &&
+      lines[i - 1]?.op !== "del" &&
+      lines[i + 2]?.op !== "add";
+    const split = lone ? sentenceDiff(line.text, next.text) : null;
+    if (split) {
+      out.push(...split);
+      i += 1;
+    } else {
+      out.push(line);
+    }
+  }
+  return out;
 }
 
 const textOf = (value) => (isText(value) ? value.trim() : "");

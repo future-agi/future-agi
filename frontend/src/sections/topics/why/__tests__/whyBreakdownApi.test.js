@@ -1132,6 +1132,38 @@ describe("promptDiffLines", () => {
     ]);
   });
 
+  it("reads a paragraph out and one in by sentence", () => {
+    // A prompt saved as one line: only the sentence that changed is marked.
+    const lines = [
+      {
+        op: "-",
+        text: "You are the support assistant. Be brief. Only confirm a refund after the refund tool returns issued.",
+      },
+      {
+        op: "+",
+        text: "You are the support assistant. Be brief. Confirm the refund once the refund tool replies.",
+      },
+    ];
+    expect(promptDiffLines(lines)).toEqual([
+      { op: "same", text: "You are the support assistant." },
+      { op: "same", text: "Be brief." },
+      {
+        op: "del",
+        text: "Only confirm a refund after the refund tool returns issued.",
+      },
+      { op: "add", text: "Confirm the refund once the refund tool replies." },
+    ]);
+    // Paragraphs that share no sentence stay whole.
+    const apart = [
+      { op: "-", text: "One. Two." },
+      { op: "+", text: "Three. Four." },
+    ];
+    expect(promptDiffLines(apart)).toEqual([
+      { op: "del", text: "One. Two." },
+      { op: "add", text: "Three. Four." },
+    ]);
+  });
+
   it.each([
     ["null", null],
     ["nothing added or removed", [{ op: " ", text: "same" }]],

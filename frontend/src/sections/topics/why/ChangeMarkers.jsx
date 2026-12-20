@@ -123,6 +123,19 @@ function rolesByEvent(result) {
   return roles;
 }
 
+// When a change reached the agent, in ms: a version folded with the release
+// that shipped it (`release`) landed with that release when the release
+// came first, as its dot, its hover and Compare date it ("Dec 12, 23:59",
+// not the minute the spans first showed it). `also` is the same change as
+// another copy saved it.
+function shippedAt(event, also = null) {
+  const times = [event?.at, event?.release?.at, also?.release?.at]
+    .map(timeOf)
+    .filter((t) => t !== null);
+  const own = timeOf(event?.at);
+  return own === null ? null : Math.min(...times);
+}
+
 // The changes a run with no single cause says moved the number together
 // (its waterfall's joint step, "A + B · +23% together"): the verdict names
 // them, so their shared dot is the main one, as a cause's is.
@@ -328,7 +341,7 @@ export function allChanges(result) {
   const causeId = isText(result?.cause_event_id) ? result.cause_event_id : null;
   const roles = rolesByEvent(result);
   return changesOf(result, roles)
-    .map((event) => ({ event, at: timeOf(event?.at) }))
+    .map((event) => ({ event, at: shippedAt(event) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .sort(
       (a, b) =>
@@ -393,10 +406,10 @@ export function projectChanges(result, events) {
     return same ? same.id : event.id;
   };
   const listed = events
-    .map((event) => ({ event, at: timeOf(event?.at) }))
-    .filter(({ event, at }) => at !== null && isText(event?.id))
-    .map(({ event, at }) => {
+    .filter((event) => timeOf(event?.at) !== null && isText(event?.id))
+    .map((event) => {
       const id = savedId(event);
+      const at = shippedAt(event, saved.find((item) => item?.id === id));
       const when = formatWhen(new Date(at).toISOString());
       return {
         id,
@@ -418,7 +431,7 @@ export function projectChanges(result, events) {
   // part causes stay listed, so what it found is never missing; the rest
   // (an older run's other changes) do not count.
   const held = new Set(listed.map((row) => row.id));
-  const atOf = (id) => timeOf(saved.find((item) => item?.id === id)?.at);
+  const atOf = (id) => shippedAt(saved.find((item) => item?.id === id));
   const found = new Set([STATE_WORD[STATE.CAUSE], STATE_WORD[STATE.PARTLY]]);
   const kept = [...own.values()]
     .filter((change) => !held.has(change.id) && found.has(change.state))
