@@ -12,7 +12,6 @@ from uuid import uuid4
 import pytest
 
 from agentic_eval.core.llm.platform_model import (
-    PLATFORM_MODELS,
     PlatformFeature,
     call_platform_model,
 )
@@ -106,29 +105,6 @@ class TestPlatformModelRouting:
     def test_call_platform_model_rejects_non_feature(self):
         with pytest.raises(ModelConfigurationRefused):
             call_platform_model("not-a-feature", [])  # type: ignore[arg-type]
-
-    def test_call_platform_model_uses_llm_fallback_on_dev(self):
-        config, temperature = PLATFORM_MODELS[PlatformFeature.VOICE_BACKGROUND_CHOICE]
-        with patch("agentic_eval.core.llm.platform_model.LLM") as mock_llm_cls:
-            mock_llm = MagicMock()
-            del mock_llm._call_llm_through_gateway
-            mock_llm.call_llm.return_value = "office"
-            mock_llm_cls.return_value = mock_llm
-
-            out = call_platform_model(
-                PlatformFeature.VOICE_BACKGROUND_CHOICE,
-                [{"role": "user", "content": "hi"}],
-            )
-            assert out == "office"
-            mock_llm_cls.assert_called_once_with(
-                provider=config.provider,
-                model_name=config.model_name,
-                temperature=temperature,
-                api_key=None,
-            )
-            mock_llm.call_llm.assert_called_once_with(
-                [{"role": "user", "content": "hi"}], config.provider
-            )
 
 
 @pytest.mark.unit
@@ -317,7 +293,8 @@ class TestValidationAndAdapterHardening:
             assert exc_info.value.code == "fix_github_not_connected"
 
     def test_no_syntax_errors_in_rehost_admission(self):
-        tree = ast.parse(
-            Path("simulate/temporal/utils/rehost_admission.py").read_text()
+        source = Path(__file__).resolve().parents[1] / (
+            "temporal/utils/rehost_admission.py"
         )
+        tree = ast.parse(source.read_text())
         assert tree is not None

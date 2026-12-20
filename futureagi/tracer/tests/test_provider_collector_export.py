@@ -429,7 +429,11 @@ def test_export_sends_with_the_key_of_the_projects_own_workspace(
         def shutdown(self):
             pass
 
-    monkeypatch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
+    monkeypatch.setattr(
+        sim_emit,
+        "span_exporter",
+        lambda protocol, **kwargs: _KeepingExporter(**kwargs),
+    )
 
     # The default workspace is ``workspace``; the org's system key names none,
     # so the collector would read it as the default workspace.

@@ -1391,14 +1391,15 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         request = self.context.get("request")
         caller_tenant = None
-        if request is not None:
+        workspace_id = getattr(getattr(request, "workspace", None), "pk", None)
+        if request is not None and workspace_id is not None:
             organization = getattr(request, "organization", None) or getattr(
                 getattr(request, "user", None), "organization", None
             )
-            caller_tenant = (
-                getattr(organization, "pk", None),
-                getattr(getattr(request, "workspace", None), "pk", None),
-            )
+            caller_tenant = (getattr(organization, "pk", None), workspace_id)
+        # With no request workspace (an Admin or Owner reading across
+        # workspaces), the view has already authorized the run, so the run's
+        # own organization and workspace are the floor the scenario must meet.
         cache = self.__dict__.setdefault("_owned_scenario_cache", {}).setdefault(
             caller_tenant, {}
         )
@@ -1444,13 +1445,16 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                 return graphs_map.get(str(scenario_id))
 
         request = ctx.get("request")
-        if request is not None:
+        request_workspace_id = getattr(getattr(request, "workspace", None), "pk", None)
+        if request is not None and request_workspace_id is not None:
             organization = getattr(request, "organization", None) or getattr(
                 getattr(request, "user", None), "organization", None
             )
             organization_id = getattr(organization, "pk", None)
-            workspace_id = getattr(getattr(request, "workspace", None), "pk", None)
+            workspace_id = request_workspace_id
         else:
+            # No request workspace: the view authorized the run, whose own
+            # tenant then scopes the graph.
             run_test = obj.test_execution.run_test
             organization_id = run_test.organization_id
             workspace_id = run_test.workspace_id
