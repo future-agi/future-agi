@@ -311,6 +311,7 @@ def reconcile_monitor_delivery_credentials(
     atomic batches with ``FOR UPDATE``, leaving NULL, empty, and already-encrypted
     rows untouched and never encrypting under ephemeral local keys.
     """
+    from integrations.services.credentials import EncryptionKeyNotConfigured
     from tracer.models import monitor as monitor_mod
     from tracer.models.monitor import UserAlertMonitor
 
@@ -374,12 +375,26 @@ def reconcile_monitor_delivery_credentials(
     skip_status: str | None = None
     if encrypt_fn is None and _is_ephemeral_integration_key():
         skip_status = "skipped_ephemeral_key"
-    elif encrypt_fn is None and monitor_mod._delivery_fernet() is None:
-        skip_status = "skipped_no_key"
+    elif encrypt_fn is None:
+        # A malformed key (or an ephemeral one outside local/test) raises here.
+        # Report and skip this step so the rest of the reconcile pass still runs.
+        try:
+            if monitor_mod._delivery_fernet() is None:
+                skip_status = "skipped_no_key"
+        except EncryptionKeyNotConfigured:
+            skip_status = "skipped_invalid_key"
     if skip_status is not None:
         pending_count = _pending_plaintext_count()
-        if not pending_count:
+        # An invalid key is a configuration error even with nothing pending:
+        # keep reporting it so the command exits non-zero (see handle()).
+        if not pending_count and skip_status != "skipped_invalid_key":
             return {"monitor_rows_encrypted": 0, "status": "clean"}
+        if skip_status == "skipped_invalid_key":
+            logger.warning(
+                "monitor_delivery_credentials_encrypt_skipped",
+                reason="invalid_encryption_key",
+                pending_rows=pending_count,
+            )
         return {
             "monitor_rows_encrypted": 0,
             "pending_plaintext_rows": pending_count,
@@ -776,6 +791,24 @@ def reconcile_all(
         summary["org_api_keys"] = reconcile_org_api_keys(using=using)
         summary["mcp_usage"] = reconcile_mcp_usage(using=using)
 
+    # A step that skips (for example because the encryption key is missing or
+    # invalid) leaves its rows for a later run; the other steps still run.
+    # Name those steps so the pass reports a clear partial result.
+    skipped_steps = [
+        name
+        for name, result in summary.items()
+        if isinstance(result, dict)
+        and str(result.get("status", "")).startswith("skipped_")
+    ]
+    summary["skipped_steps"] = skipped_steps
+    summary["status"] = "partial" if skipped_steps else "complete"
+    if skipped_steps:
+        logger.warning(
+            "oss_upgrade_reconcile_partial",
+            phase=effective_phase,
+            skipped_steps=skipped_steps,
+        )
+
     blobs_after = _guardrail_secret_blob_count(using)
     summary["guardrail_secret_blobs"] = {
         "before": blobs_before,
@@ -827,3 +860,21 @@ class Command(BaseCommand):
         if summary.get("phase") in ("all", "post-rollout"):
             summary["org_api_keys_check"] = verify_org_api_keys_sealed(using=using)
         self.stdout.write(json.dumps(summary, sort_keys=True))
+        # Every step has run and the summary is written. An invalid
+        # INTEGRATION_ENCRYPTION_KEY still fails the command, so the
+        # post-upgrade Job fails and the operator fixes the key and re-runs.
+        # Name the steps only; never the key or any stored value.
+        invalid_key_steps = [
+            name
+            for name, result in summary.items()
+            if isinstance(result, dict)
+            and result.get("status") == "skipped_invalid_key"
+        ]
+        if invalid_key_steps:
+            raise CommandError(
+                "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key (or is "
+                "ephemeral outside local/test mode); skipped steps: "
+                + ", ".join(invalid_key_steps)
+                + ". The other steps ran. Fix the key and re-run "
+                "`python manage.py reconcile_oss_upgrade_data --phase post-rollout`."
+            )
