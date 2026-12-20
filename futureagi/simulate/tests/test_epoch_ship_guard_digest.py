@@ -593,3 +593,34 @@ class TestEpochShipGuardContentDigest:
             agent_definition_id=def_b.id,
             environment_id=environment.id,
         )
+
+    def test_version_path_scopes_digest_to_target_agent_definition(
+        self, organization, workspace
+    ):
+        digest = "7" * 64
+        _, _, refused_b = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        def_a = AgentDefinition.objects.create(
+            agent_name=f"agent-{uuid4().hex[:8]}",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version_a = _make_version(
+            def_a,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        AgentVersion.no_workspace_objects.filter(id=version_a.id).update(
+            created_at=refused_b.created_at + timedelta(minutes=1)
+        )
+
+        refuse_outside_the_epoch(
+            organization_id=organization.id,
+            agent_version_id=version_a.id,
+        )
