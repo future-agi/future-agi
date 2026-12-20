@@ -9425,7 +9425,7 @@ class BulkDeleteEvalsView(APIView):
                 if experiment_id:
                     experiment = (
                         _request_experiment_queryset(request)
-                        .select_for_update()
+                        .select_for_update(of=("self",))
                         .filter(
                             Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id)
                         )
