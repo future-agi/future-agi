@@ -1,3 +1,7 @@
+// Customer builds hide every flow that runs on sample data: no "UI only"
+// pill, no entry that opens one. Flip to true on a design-preview stack.
+export const SHOW_UI_ONLY_FLOWS = false;
+
 // Every part of the environment pages that is design without an API yet,
 // with what the backend needs to wire it. UiOnlyFlag shows the ask in its
 // tooltip; the backend asks list is generated from here.
@@ -20,7 +24,8 @@ export const UI_ONLY_FEATURES = Object.freeze({
   },
   connectAgent: {
     label: "Connect an agent",
-    ask: "an endpoint to attach or change the agent an environment tests",
+    ask: "saving an agent connected this way, as Retell, Vapi, GitHub and upload already do",
+    note: "UI only: this way adds a sample agent kept in this browser. Nothing is saved, so it can't be connected.",
   },
   syncAgent: {
     label: "Sync agent",
@@ -64,7 +69,6 @@ export const UI_ONLY_FEATURES = Object.freeze({
     label: "Actors",
     ask: "actors per environment with create, edit and remove",
   },
-  mustPass: { label: "Must-pass", ask: "a must-pass flag per scenario" },
   scenarioStates: {
     label: "Scenario states",
     ask: "scenario states (valid, re-check, outdated, stale, archived) with re-prove and archive",

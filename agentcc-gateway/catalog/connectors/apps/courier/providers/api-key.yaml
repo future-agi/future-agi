@@ -1,0 +1,74 @@
+# Courier's hosted MCP server with a workspace API key. The vendor's page says
+# the server also reads the key from an api_key or x-api-key header; this
+# record sends it as a bearer token. A request without a key gets 401.
+# Pages cited (saved bytes):
+#   https://www.courier.com/docs/resources/mcp.md  sha256 55be25879a0ed68f5ba11937516b9daa56c2a017a6165a8d9a5f3e49aa22a5aa  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: courier
+id: api-key
+version: 1.1.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.courier.com
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Courier API key
+      help: "A Courier API key from the API Keys page of your Courier workspace. Each workspace environment has its own keys, so start with the test environment."
+      helpUrl: https://www.courier.com/docs/resources/mcp.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.courier.com/docs/resources/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://www.courier.com/docs/resources/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://www.courier.com/docs/resources/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://www.courier.com/docs/resources/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.baseUrl
+    url: https://www.courier.com/docs/api-reference/authentication.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://www.courier.com/docs/api-reference/authentication.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://www.courier.com/docs/api-reference/brands/list-brands.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://www.courier.com/docs/api-reference/send/send-a-message.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://www.courier.com/docs/api-reference/brands/replace-a-brand.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://www.courier.com/docs/api-reference/user-profiles/update-a-profile.md
+    fetchedAt: 2026-11-21
+  - fact: x-gateway.proxy.allowedMethods
+    url: https://www.courier.com/docs/api-reference/brands/delete-a-brand.md
+    fetchedAt: 2026-11-21
+# Raw API proxy: https://api.courier.com with the record's existing credential placed as the vendor's REST docs give it.
+# Evidence: https://www.courier.com/docs/api-reference/authentication.md (fetchedAt 2026-11-21). This declaration does not change how the connection authenticates.
+x-gateway:
+  proxy:
+    baseUrl: https://api.courier.com
+    allowedMethods: [GET, POST, PUT, PATCH, DELETE]

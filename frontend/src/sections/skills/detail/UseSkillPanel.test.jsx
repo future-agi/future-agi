@@ -17,7 +17,10 @@ const hooks = vi.hoisted(() => ({
   issue: { mutate: () => {}, isPending: false, isError: false, data: undefined },
   revoke: { mutate: () => {}, isPending: false, isError: false },
 }));
-vi.mock("src/config-global", () => ({ HOST_API: "https://api.example.test" }));
+vi.mock("src/config-global", () => ({
+  HOST_API: "https://api.example.test",
+  CURRENT_ENVIRONMENT: "test",
+}));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../utils/access", () => ({ useSkillsAccess: () => access }));
 vi.mock("../review/ReleaseReviewBody", () => ({ ReviewState: () => null }));

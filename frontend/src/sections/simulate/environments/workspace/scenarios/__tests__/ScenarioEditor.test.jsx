@@ -296,13 +296,11 @@ describe("ScenarioEditor test conditions", () => {
     ).toBeInTheDocument();
   });
 
-  it("says a fixed field was set when the scenario was written, not that it was proved", () => {
+  it("says a fixed field is changed via the builder, not that it was proved", () => {
     openEditor();
     expect(
-      screen.getAllByText(
-        "Set when the scenario was written; ask the builder to change it.",
-      ).length,
-    ).toBeGreaterThan(0);
+      screen.getByText("Ask the builder on the left to change these."),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Proved/)).toBeNull();
     expect(screen.queryByText(/proved, not described/)).toBeNull();
   });
@@ -645,7 +643,7 @@ describe("ScenarioEditor test conditions", () => {
 });
 
 describe("ScenarioEditor grading-only fields", () => {
-  it("groups only the fields the environment keeps for grading under one badge", () => {
+  it("shows Grading only badge on Directly editable and omits duplicate read-only brief/sub-goals textareas", () => {
     render(
       <ScenarioEditor
         open
@@ -658,11 +656,84 @@ describe("ScenarioEditor grading-only fields", () => {
       />,
     );
     expect(screen.getAllByText("Grading only")).toHaveLength(1);
-    const marked = screen.getByText("How it's marked");
-    const after = (field) =>
-      marked.compareDocumentPosition(screen.getByLabelText(field)) &
-      Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(after("Passes when")).toBeTruthy();
-    expect(after("Sub-goals")).toBeFalsy();
+    const directlyEditable = screen.getByText("Directly editable");
+    expect(
+      directlyEditable.compareDocumentPosition(
+        screen.getByLabelText("Passes when"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByLabelText("Sub-goals")).toBeNull();
+    expect(screen.queryByLabelText("What the caller wants")).toBeNull();
+  });
+});
+
+describe("ScenarioEditor save refusal surfacing", () => {
+  const TASK_SUBGOAL_REFUSAL =
+    "This scenario only has worker sub-goals and no task sub-goal, so nothing about the task can be graded. Add at least one task sub-goal.";
+
+  it("renders the backend refusal message even when test conditions are hidden", async () => {
+    const onSave = vi.fn(async () => ({
+      refused: [{ field: "sub_tasks", why: TASK_SUBGOAL_REFUSAL, problems: [] }],
+      failed: false,
+    }));
+    const onClose = vi.fn();
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("test-conditions")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Passes when"), {
+      target: { value: "refunds once with receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      TASK_SUBGOAL_REFUSAL,
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("renders the backend 422 refusal message when save fails with an error", async () => {
+    const onSave = vi.fn(async () => ({
+      refused: [],
+      failed: true,
+      error: TASK_SUBGOAL_REFUSAL,
+    }));
+    const onClose = vi.fn();
+    render(
+      <ScenarioEditor
+        open
+        row={ROW}
+        env={ENV}
+        onClose={onClose}
+        onSave={onSave}
+        scenarioEditing={{
+          ...EDITING,
+          editable_fields: ["tests"],
+          rework_fields: [],
+        }}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Passes when"), {
+      target: { value: "refunds once with receipt" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      TASK_SUBGOAL_REFUSAL,
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -166,10 +166,20 @@ export default function CoverageMatrix({
           variant="outlined"
           size="small"
           color="inherit"
-          startIcon={mark}
-          sx={scenarioToolbarButtonSx}
+          sx={{
+            ...scenarioToolbarButtonSx,
+            minWidth: 28,
+            px: 0,
+            ...(open
+              ? {
+                  borderColor: "text.primary",
+                  bgcolor: "action.selected",
+                  color: "text.primary",
+                }
+              : { color: "text.secondary" }),
+          }}
         >
-          Coverage
+          {mark}
         </Button>
       </CustomTooltip>
       {/* Wide enough for the pairwise grid; the body scrolls under a fixed header. */}

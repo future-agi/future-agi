@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -112,7 +112,9 @@ export async function prepare({ root, cohort, evidence, apiUrl = 'http://localho
     return response.json();
   };
   const email = `${prefix}@fixture.invalid`;
-  const password = `Synthetic-${prefix}!`;
+  // Signup refuses a password that resembles the account's email, so the owner's
+  // password is random, not built from the prefix the email carries.
+  const password = `Synthetic!${randomUUID()}`;
   await api('/accounts/e2e/clean-signup/', { email, full_name: 'Synthetic J1 owner', password });
   const tokens = await api('/accounts/token/', { email, password, remember_me: true });
   const user = await api('/accounts/user-info/', null, tokens.access);
@@ -145,7 +147,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sdkRoot = process.env.J1_SDK_ROOT;
   const image = execFileSync('docker', ['inspect', 'futureagi-e2e-standalone-app-1', '--format', '{{.Image}}'], { encoding: 'utf8' }).trim().replace(/^sha256:/, '');
   const codexSha256 = sha(await readFile(codex));
-  const provenance = { environment: 'gcp', project: 'fagi-omega-staging', product_base: process.env.J1_PRODUCT_BASE,
+  const provenance = { environment: 'gcp', project: process.env.CTXHUB_GCP_PROJECT, product_base: process.env.J1_PRODUCT_BASE,
     // The synced lane has no .git; the operator attests the committed head/tree
     // (and whether the synced tree had uncommitted changes) from the source checkout.
     product_head: process.env.J1_PRODUCT_HEAD, product_tree: process.env.J1_PRODUCT_TREE, sdk_commit: process.env.J1_SDK_COMMIT,

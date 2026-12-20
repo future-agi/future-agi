@@ -28,11 +28,11 @@ export const ENV_TABS_SX = {
 };
 
 export const ENVIRONMENTS_HEADER = {
-  title: "Environments",
+  title: "RL Environments",
   subtitle:
     "Build a simulated world for your agent, then run callers against it and read the failures.",
   personasSubtitle:
-    "Reusable callers for voice and chat agents. Use writes an environment's tasks in a persona's voice.",
+    "Reusable callers for voice and chat agents. Use in environment runs a compatible environment's tasks as that persona.",
   connectHeading: "Or connect your own agent",
   connectSub: "We work with what you already have: no rewrite, no adapter.",
 };

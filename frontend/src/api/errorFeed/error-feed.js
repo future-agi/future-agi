@@ -1,6 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import {
+  fetchProjectDetail,
+  projectDetailQueryKey,
+} from "src/api/project/project-detail";
 
 // Mirrors `DeepAnalysisResponse.status` on the backend
 // (futureagi/tracer/types/feed_types.py:DeepAnalysisResponse).
@@ -20,7 +29,10 @@ const KEYS = {
   ],
   list: (params) => ["errorFeed", "list", params],
   stats: (params) => ["errorFeed", "stats", params],
-  detail: (clusterId) => ["errorFeed", "detail", clusterId],
+  detail: (clusterId, projectId) =>
+    projectId
+      ? ["errorFeed", "detail", clusterId, projectId]
+      : ["errorFeed", "detail", clusterId],
   redirect: (clusterId) => ["errorFeed", "redirect", clusterId],
   overview: (clusterId) => ["errorFeed", "overview", clusterId],
   traces: (clusterId, params) => ["errorFeed", "traces", clusterId, params],
@@ -84,9 +96,17 @@ export const useUpdateErrorFeedEscalationSettings = () => {
   });
 };
 
+// The kinds list_projects names a project by ("chat", "agent", "voice"),
+// from its source or the unit Topics reads for it.
+export const PROJECT_KINDS = Object.freeze(["chat", "agent", "voice"]);
+const projectKind = (project) =>
+  PROJECT_KINDS.includes(project.kind) ? project.kind : null;
+
 /**
  * Fetch the list of observe projects the user has access to.
- * Used to populate the Project filter dropdown.
+ * Used to populate the Project filter dropdown. `source` is the project's
+ * source ("simulator" for voice) and `kind` its kind ("chat", "agent" or
+ * "voice"), each null where the list does not say.
  */
 export const useObserveProjectList = (options = {}) => {
   return useQuery({
@@ -94,7 +114,94 @@ export const useObserveProjectList = (options = {}) => {
     queryKey: KEYS.projects,
     queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
     select: (rows) =>
-      rows.map((project) => ({ value: project.id, label: project.name })),
+      rows.map((project) => ({
+        value: project.id,
+        label: project.name,
+        last30DaysVol: project.last_30_days_vol ?? null,
+        lastActive: project.last_active ?? null,
+        source: project.source ?? null,
+        kind: projectKind(project),
+      })),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+};
+
+// Bound project-detail sampling reads when Error Feed is empty so large orgs
+// never fan out unbounded requests. Prioritize projects that have recent traces.
+const MAX_SCAN_STATUS_PROJECTS = 10;
+
+export const useObserveProjectScanStatus = (
+  projects = [],
+  { enabled = false } = {},
+) => {
+  const validProjects = Array.isArray(projects) ? projects : [];
+  const truncated = validProjects.length > MAX_SCAN_STATUS_PROJECTS;
+  const targets = enabled
+    ? [...validProjects]
+        .sort((a, b) => (b?.last30DaysVol ?? 0) - (a?.last30DaysVol ?? 0))
+        .slice(0, MAX_SCAN_STATUS_PROJECTS)
+    : [];
+
+  const results = useQueries({
+    queries: targets.map((project) => ({
+      queryKey: projectDetailQueryKey(project.value),
+      queryFn: ({ signal }) => fetchProjectDetail(project.value, { signal }),
+      select: (res) => res?.data?.result,
+      enabled: Boolean(enabled && project?.value),
+      staleTime: 60 * 1000,
+      retry: false,
+    })),
+  });
+
+  return {
+    isLoading: results.some((q) => q.isLoading),
+    hasError: results.some((q) => q.isError),
+    truncated,
+    projects: targets.map((project, index) => {
+      const detail = results[index]?.data;
+      const rate = detail?.sampling_rate;
+      return {
+        id: project.value,
+        name: project.label,
+        samplingRate:
+          typeof rate === "number" && Number.isFinite(rate) ? rate : null,
+        last30DaysVol: project.last30DaysVol ?? null,
+        hasTraces: detail?.has_traces === true,
+      };
+    }),
+  };
+};
+
+// The activity fields are null when the server could not read activity
+// (activity_query_complete false), so a missing count never reads as 0.
+const toCatalogRow = (project) => ({
+  id: String(project.id),
+  name: project.name,
+  last_30_days_vol: Number.isFinite(project.last_30_days_vol)
+    ? project.last_30_days_vol
+    : null,
+  daily_volume: Array.isArray(project.daily_volume)
+    ? project.daily_volume
+    : null,
+  last_active: project.last_active ?? null,
+  source: project.source ?? null,
+  kind: projectKind(project),
+});
+const selectProjectCatalog = (rows) => rows.map(toCatalogRow);
+
+/**
+ * The same observe projects as useObserveProjectList (one cache entry, one
+ * request), with each project's 30-day trace count, daily counts, last
+ * activity, source and kind:
+ * `{ id, name, last_30_days_vol, daily_volume, last_active, source, kind }`.
+ */
+export const useObserveProjectCatalog = (options = {}) => {
+  return useQuery({
+    ...options,
+    queryKey: KEYS.projects,
+    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
+    select: selectProjectCatalog,
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
@@ -137,12 +244,16 @@ export const useErrorFeedStats = (params, options = {}) => {
  * project_id is optional — backend will find the cluster by cluster_id alone.
  */
 export const useErrorFeedDetail = (clusterId, options = {}) => {
-  const enabled = !!clusterId && (options.enabled ?? true);
+  const { projectId, ...queryOptions } = options;
+  const enabled = !!clusterId && (queryOptions.enabled ?? true);
 
   return useQuery({
-    ...options,
-    queryKey: KEYS.detail(clusterId),
-    queryFn: () => axios.get(endpoints.errorFeed.detail(clusterId)),
+    ...queryOptions,
+    queryKey: KEYS.detail(clusterId, projectId),
+    queryFn: () =>
+      axios.get(endpoints.errorFeed.detail(clusterId), {
+        ...(projectId ? { params: { project_id: projectId } } : {}),
+      }),
     select: (res) => res?.data?.result,
     enabled,
   });
@@ -401,8 +512,9 @@ export const useUpdateErrorFeedIssue = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ clusterId, status, severity, assignee }) =>
+    mutationFn: ({ clusterId, projectId, status, severity, assignee }) =>
       axios.patch(endpoints.errorFeed.update(clusterId), {
+        ...(projectId ? { project_id: projectId } : {}),
         ...(status !== undefined && { status }),
         ...(severity !== undefined && { severity }),
         ...(assignee !== undefined && { assignee }),
@@ -411,7 +523,7 @@ export const useUpdateErrorFeedIssue = () => {
       queryClient.invalidateQueries({ queryKey: ["errorFeed", "list"] });
       queryClient.invalidateQueries({ queryKey: ["errorFeed", "stats"] });
       queryClient.invalidateQueries({
-        queryKey: KEYS.detail(variables.clusterId),
+        queryKey: ["errorFeed", "detail", variables.clusterId],
       });
     },
   });

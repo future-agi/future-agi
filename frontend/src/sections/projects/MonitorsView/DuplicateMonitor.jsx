@@ -126,18 +126,10 @@ const DuplicateMonitor = ({
           onClick={handleSubmit(onSubmit)}
           sx={{
             width: "90px",
-            "&:disabled": {
-              color: "common.white",
-              backgroundColor: "action.hover",
-            },
           }}
           disabled={!isValid}
         >
-          <Typography
-            variant="s2"
-            color={"white.50"}
-            fontWeight={"fontWeightMedium"}
-          >
+          <Typography variant="s2" fontWeight={"fontWeightMedium"}>
             Create
           </Typography>
         </Button>

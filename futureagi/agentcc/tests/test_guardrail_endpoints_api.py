@@ -117,6 +117,33 @@ class TestGuardrailPolicySync:
         result = response.json()["result"]
         assert result["synced"] is True
 
+    def test_sync_refuses_a_config_the_gateway_cannot_take(self, auth_client, user):
+        from unittest.mock import patch
+
+        from agentcc.models.org_config import AgentccOrgConfig
+        from agentcc.services.config_push import OrgConfigRejected
+
+        config = AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization, version=1, is_active=True
+        )
+        before = config.guardrails
+        _make_policy(user, name="refused", is_active=True)
+
+        # The manual sync validates and pushes from the view, as policy saves do.
+        with (
+            patch(
+                "agentcc.views.guardrail_policy.validate_org_config",
+                side_effect=OrgConfigRejected("The gateway cannot accept this config."),
+            ),
+            patch("agentcc.views.guardrail_policy.push_org_config") as push,
+        ):
+            response = auth_client.post("/agentcc/guardrail-policies/sync/")
+
+        assert response.status_code == 400, response.json()
+        push.assert_not_called()
+        config.refresh_from_db()
+        assert config.guardrails == before
+
 
 @pytest.mark.integration
 @pytest.mark.api

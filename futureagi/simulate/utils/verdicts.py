@@ -69,14 +69,27 @@ def is_harness_result(row: Any) -> bool:
     return isinstance(row, dict) and row.get("source") == _HARNESS_SOURCE
 
 
-def pending_placeholder(replaced: Any) -> dict[str, Any]:
+def pending_placeholder(replaced: Any, *, bill_to: str | None = None) -> dict[str, Any]:
     """The ``pending`` row a regrade writes over ``replaced`` while it grades. A harness result is held inside it,
     so a regrade that ends without a sealed verdict of its own puts the harness result back (``store_eval_row``).
-    A placeholder written over another placeholder keeps the harness result that one holds."""
+    A placeholder written over another placeholder keeps the harness result that one holds, never its payer.
+
+    ``bill_to`` is the fix that pays for this grading when it is not the run's own: a later winner's top-up of a
+    check run another fix claimed. The eval task reads it from the row (``top_up_payer``), so no argument is added
+    to what crosses the queue."""
+    row: dict[str, Any] = {"status": _PENDING_STATUS}
     held = replaced if is_harness_result(replaced) else held_harness_result(replaced)
     if held is not None:
-        return {"status": _PENDING_STATUS, "held": held}
-    return {"status": _PENDING_STATUS}
+        row["held"] = held
+    if bill_to:
+        row["bill_to"] = bill_to
+    return row
+
+
+def top_up_payer(row: Any) -> str | None:
+    """The fix a pending row's grading is billed to, when it is not the run's own."""
+    payer = row.get("bill_to") if is_pending_placeholder(row) else None
+    return payer if isinstance(payer, str) else None
 
 
 def held_harness_result(row: Any) -> dict[str, Any] | None:

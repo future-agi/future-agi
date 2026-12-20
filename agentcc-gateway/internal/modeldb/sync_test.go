@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -506,6 +507,7 @@ func TestSync_NegativeRateDropsTheEntry(t *testing.T) {
 		"negative input, non-negative output": `{"litellm_provider":"openai","mode":"chat","input_cost_per_token":-0.00001,"output_cost_per_token":0.000001}`,
 		"non-negative input, negative output": `{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000001,"output_cost_per_token":-0.00001}`,
 		"negative cache rate":                 `{"litellm_provider":"openai","mode":"chat","input_cost_per_token":0.000001,"output_cost_per_token":0.000001,"cache_read_input_token_cost":-0.00001}`,
+		"negative tier cache rate":            `{"mode":"chat","input_cost_per_token":0.000001,"tiered_pricing":[{"range":[100000,1000000],"cache_creation_input_token_cost":-1}]}`,
 		"negative non-token rate":             `{"litellm_provider":"openai","mode":"image_generation","output_cost_per_image":-0.04}`,
 	}
 	for name, entry := range cases {
@@ -522,7 +524,7 @@ func TestSync_NegativeRateDropsTheEntry(t *testing.T) {
 				t.Fatal("the good entries were not loaded")
 			}
 			got, _ := ptr.Load().GetPricing("gpt-4o")
-			if *got != *want || got.InputPerToken < 0 || got.OutputPerToken < 0 {
+			if !reflect.DeepEqual(got, want) || got.InputPerToken < 0 || got.OutputPerToken < 0 {
 				t.Errorf("gpt-4o pricing = %+v, want the bundled %+v", got, want)
 			}
 		})

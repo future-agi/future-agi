@@ -1,0 +1,380 @@
+"""A unit's conversation as the topic page shows it (E11 cards, E12 drawer).
+
+The text comes from Insights' unit loaders (``ee.agenthub.insights.units``),
+read lazily so an edition without them reads nothing. Their grammar, one
+line at a time:
+
+    [Turn 2] User: where is my refund        a user message (no marker on traces)
+    Tool refund.create {"id": 7} -> ERROR pending      a tool call and its reply
+      -> more of what the call returned       a continuation of the call
+    Step answer (turn) -> ERROR timeout       a failed step
+    Assistant: Your refund is done.           the agent's reply
+    [… 3 turns omitted …]                     turns left out of a long session
+
+``broke_turn`` on a reading is the 1-based ``[Turn N]`` exchange number (1
+for a trace), so the agent reply of that exchange is where it broke.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
+
+import structlog
+
+from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
+
+logger = structlog.get_logger(__name__)
+
+# The API's outcome buckets (CONTRACT §2.2), from what a reading recorded.
+OUTCOME_BUCKETS = {
+    "resolved": "resolved",
+    "partially_resolved": "partial",
+    "escalated": "escalated",
+    "unresolved": "unresolved",
+    "abandoned": "unresolved",
+    "unclear": "unclear",
+}
+# The fact outcomes each bucket holds.
+BUCKET_OUTCOMES = {
+    "resolved": ("resolved",),
+    "partial": ("partially_resolved",),
+    "escalated": ("escalated",),
+    "unresolved": ("unresolved", "abandoned"),
+    "unclear": ("unclear",),
+}
+BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
+
+TEXT_CHARS = 4000
+CHIP_CHARS = 60
+UNREAD_NOTE = "[tool calls and other steps could not be read for this analysis]"
+
+_USER = re.compile(r"^\s*(?:\[Turn (\d+)\] )?User: ?(.*)$")
+_AGENT = re.compile(r"^\s*Assistant: ?(.*)$")
+_TOOL = re.compile(r'^\s*(Tool|Step) ("(?:[^"\\]|\\.)*"|\S+)(.*)$')
+_RETURNED = re.compile(r"^\s*-> ?(.*)$")
+_OMITTED = re.compile(r"^\[… (\d+) (?:turns|steps) omitted …\]$")
+_EARLIER = re.compile(r"^\[(\d+) earlier sessions not shown\]$")
+_ERROR = re.compile(r"(?:^|\s)-> ?ERROR(?:\s|$)")
+
+# Chip order: the system dimensions people split by first, then the rest by
+# key. user_id is shown elsewhere, never as a chip.
+CHIP_KEYS = (
+    "prompt_version",
+    "service_version",
+    "model",
+    "provider",
+    "environment",
+    "tool_name",
+    "language",
+)
+CHIP_LABELS = {
+    "prompt_version": "Prompt version",
+    "service_version": "Version",
+    "model": "Model",
+    "provider": "Provider",
+    "environment": "Environment",
+    "tool_name": "Tool",
+    "language": "Language",
+}
+_SKIPPED_KEYS = frozenset({"user_id"})
+
+LINK_FILTER_PARAM = "observeLinkFilter"
+DAY = timedelta(days=1)
+
+
+def bucket(outcome: str | None) -> str:
+    """The API bucket of a reading's outcome; anything unknown is unclear."""
+    return OUTCOME_BUCKETS.get(str(outcome or ""), "unclear")
+
+
+def canonical_unit_id(unit: str, raw) -> str:
+    """A session id as facts key it (a dashed lower-case UUID when it
+    parses); a trace id as it is."""
+    text = str(raw or "").strip()
+    if unit != "sessions":
+        return text
+    try:
+        return str(uuid.UUID(text))
+    except (ValueError, AttributeError, TypeError):
+        return text
+
+
+def cut(text, limit: int) -> str:
+    """``text`` in at most ``limit`` characters, cut at a word with "…"."""
+    value = " ".join(str(text or "").split())
+    if len(value) <= limit:
+        return value
+    head = value[: max(1, limit - 1)]
+    space = head.rfind(" ")
+    if space > limit // 2:
+        head = head[:space]
+    return head.rstrip(" ,;:.") + "…"
+
+
+def _label_of(key: str) -> str:
+    if key in CHIP_LABELS:
+        return CHIP_LABELS[key]
+    if key.startswith("annotation."):
+        key = key[len("annotation.") :]
+    words = re.sub(r"[._]+", " ", key).strip()
+    return words[:1].upper() + words[1:] if words else key
+
+
+def _chip_value(value) -> str | None:
+    if value is None or isinstance(value, (dict, list, tuple)):
+        return None
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    text = str(value).strip()
+    if not text:
+        return None
+    return cut(text, CHIP_CHARS)
+
+
+def chips_for(attrs: dict | None, limit: int = 6) -> list[dict]:
+    """The unit's attributes as chips ``{key, label, value}``: the known
+    system dimensions first in a fixed order, then the rest by key, at most
+    ``limit``. The attributes are read without skill file-read evidence
+    (``nonspan_attributes``), and a key whose values are never read back
+    (``reserved_value_key``: the ``fi`` and ``fi.skill`` containers too) is
+    never a chip."""
+    attrs = nonspan_attributes(attrs) if isinstance(attrs, dict) else {}
+    known = [key for key in CHIP_KEYS if key in attrs]
+    rest = sorted(
+        key
+        for key in attrs
+        if key not in CHIP_KEYS
+        and key not in _SKIPPED_KEYS
+        and isinstance(key, str)
+        and not reserved_value_key(key)
+    )
+    chips = []
+    for key in [*known, *rest]:
+        value = _chip_value(attrs.get(key))
+        if value is None:
+            continue
+        chips.append({"key": key, "label": _label_of(key), "value": value})
+        if len(chips) >= max(0, int(limit)):
+            break
+    return chips
+
+
+def _tool_name(raw: str) -> str:
+    if raw.startswith('"'):
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return raw.strip('"')
+        return str(value)
+    return raw
+
+
+def _message(index, role, text, exchange, *, tool=None, omitted=0) -> dict:
+    return {
+        "index": index,
+        "role": role,
+        "text": text,
+        "tool": tool,
+        "broke": False,
+        "turn": exchange,
+        "omitted_before": omitted,
+    }
+
+
+def parse_turns(
+    content: str | None, *, unit: str = "sessions", broke_turn=None
+) -> list[dict]:
+    """The unit text as messages ``{index, role: user|agent|tool, text, tool:
+    {name, status} | None, broke, turn, omitted_before}``. ``broke`` marks the
+    last agent message of exchange ``broke_turn``. Omitted-turn notes add to
+    the next message's ``omitted_before``; the unread note is dropped."""
+    messages: list[dict] = []
+    exchange = 0
+    omitted = 0
+    for raw in str(content or "").splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped == UNREAD_NOTE:
+            continue
+        note = _OMITTED.match(stripped) or _EARLIER.match(stripped)
+        if note:
+            omitted += int(note.group(1))
+            continue
+        user = _USER.match(line)
+        if user:
+            exchange = int(user.group(1)) if user.group(1) else max(exchange, 1)
+            messages.append(
+                _message(
+                    len(messages), "user", user.group(2), exchange, omitted=omitted
+                )
+            )
+            omitted = 0
+            continue
+        agent = _AGENT.match(line)
+        if agent:
+            messages.append(
+                _message(
+                    len(messages),
+                    "agent",
+                    agent.group(1),
+                    max(exchange, 1),
+                    omitted=omitted,
+                )
+            )
+            omitted = 0
+            continue
+        call = _TOOL.match(line)
+        if call:
+            kind = call.group(1)
+            status = "error" if _ERROR.search(call.group(3) or "") else "ok"
+            messages.append(
+                _message(
+                    len(messages),
+                    "tool",
+                    stripped[len(kind) + 1 :],
+                    max(exchange, 1),
+                    tool={"name": _tool_name(call.group(2)), "status": status},
+                    omitted=omitted,
+                )
+            )
+            omitted = 0
+            continue
+        returned = _RETURNED.match(line)
+        if returned and messages:
+            last = messages[-1]
+            last["text"] = f"{last['text']}\n-> {returned.group(1)}".rstrip()
+            if last["tool"] is not None and returned.group(1).startswith("ERROR"):
+                last["tool"]["status"] = "error"
+            continue
+        if messages:
+            messages[-1]["text"] = f"{messages[-1]['text']}\n{stripped}"
+    for message in messages:
+        message["text"] = message["text"][:TEXT_CHARS]
+    if broke_turn is not None:
+        try:
+            target = int(broke_turn)
+        except (TypeError, ValueError):
+            target = None
+        agents = [m for m in messages if m["role"] == "agent" and m["turn"] == target]
+        if agents:
+            agents[-1]["broke"] = True
+    return messages
+
+
+def timeline(turns: list[dict]) -> list[dict]:
+    """One entry per message: ``{turn, role, status: ok|error|broke}``."""
+    out = []
+    for message in turns:
+        if message.get("broke"):
+            status = "broke"
+        elif (message.get("tool") or {}).get("status") == "error":
+            status = "error"
+        else:
+            status = "ok"
+        out.append(
+            {"turn": message.get("turn", 1), "role": message["role"], "status": status}
+        )
+    return out
+
+
+def ask_and_reply(turns: list[dict]) -> tuple[str, str, int | None]:
+    """The first user message, the agent reply that broke (else the last
+    agent reply), and the exchange it broke in."""
+    ask = next((m["text"] for m in turns if m["role"] == "user"), "")
+    broke = next((m for m in turns if m.get("broke")), None)
+    if broke is not None:
+        return ask, broke["text"], broke.get("turn")
+    agents = [m for m in turns if m["role"] == "agent"]
+    return ask, (agents[-1]["text"] if agents else ""), None
+
+
+def load_turns(project_id, unit: str, unit_ids) -> dict[str, dict]:
+    """Each readable unit's text: ``{unit_id: {content, trace_ids, time}}``,
+    keyed by the canonical unit id. ``{}`` when this edition has no unit
+    loaders. A failed read raises; callers decide what to show."""
+    ids = [str(unit_id) for unit_id in unit_ids or [] if unit_id]
+    if not ids:
+        return {}
+    try:
+        from ee.agenthub.insights import units as unit_texts
+    except ImportError:
+        return {}
+    loader = unit_texts.load_traces if unit == "traces" else unit_texts.load_sessions
+    loaded = loader(str(project_id), ids) or {}
+    out: dict[str, dict] = {}
+    for unit_id, text in loaded.items():
+        content = getattr(text, "content", "") or ""
+        if not content.strip():
+            continue
+        metrics = getattr(text, "metrics", None) or {}
+        out[canonical_unit_id(unit, unit_id)] = {
+            "content": content,
+            "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
+            "time": getattr(text, "time", None),
+        }
+    return out
+
+
+def _stamp(value: datetime) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _aware(value) -> datetime | None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def session_url(project_id, session_id: str, started_at=None, *, now=None) -> str:
+    """The Traces list filtered to one session, on days that hold it (the
+    shape ``insightsLinks.sessionTracesLink`` builds)."""
+    params = {"tab": "traces", "selectedTab": "trace"}
+    at = _aware(started_at)
+    if at is not None:
+        current = _aware(now) or datetime.now(UTC)
+        end = min(current, at + 2 * DAY)
+        params["primaryTraceDateFilter"] = json.dumps(
+            {"dateFilter": [_stamp(at - DAY), _stamp(end)], "dateOption": "Custom"},
+            separators=(",", ":"),
+        )
+    params[LINK_FILTER_PARAM] = json.dumps(
+        [
+            {
+                "column_id": "session_id",
+                "filter_config": {
+                    "filter_type": "text",
+                    "filter_op": "equals",
+                    "filter_value": session_id,
+                },
+            }
+        ],
+        separators=(",", ":"),
+    )
+    return f"/dashboard/observe/{project_id}/llm-tracing?{urlencode(params)}"
+
+
+def links(
+    project_id, unit: str, unit_id: str, started_at=None, trace_ids=None, *, now=None
+) -> dict:
+    """Where the unit opens in Observe: ``session_url`` (sessions only) and
+    ``trace_url`` (the trace, or the session's last trace; null without
+    one)."""
+    trace_id: str | None
+    if unit == "traces":
+        trace_id = unit_id
+        session = None
+    else:
+        ids = [t for t in trace_ids or [] if t]
+        trace_id = ids[-1] if ids else None
+        session = session_url(project_id, unit_id, started_at, now=now)
+    trace = f"/dashboard/observe/{project_id}/trace/{trace_id}" if trace_id else None
+    return {"session_url": session, "trace_url": trace}

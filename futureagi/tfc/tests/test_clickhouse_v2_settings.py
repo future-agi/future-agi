@@ -31,6 +31,8 @@ def test_unset_ch25_values_fall_back_to_the_ch_values():
         "CH25_USER": "app",
         "CH25_PASSWORD": "chart-generated",
         "CH25_DATABASE": "futureagi",
+        "CH25_AUTH_MODE": "password",
+        "CH25_TOKEN_FILE": "",
     }
 
 
@@ -61,15 +63,19 @@ def test_explicit_ch25_values_win():
         "CH25_DATABASE": "spans",
     }
     assert settings_module._clickhouse_v2_connection(env, LEGACY) == {
-        name: env[name]
-        for name in (
-            "CH25_HOST",
-            "CH25_HTTP_PORT",
-            "CH25_TCP_PORT",
-            "CH25_USER",
-            "CH25_PASSWORD",
-            "CH25_DATABASE",
-        )
+        **{
+            name: env[name]
+            for name in (
+                "CH25_HOST",
+                "CH25_HTTP_PORT",
+                "CH25_TCP_PORT",
+                "CH25_USER",
+                "CH25_PASSWORD",
+                "CH25_DATABASE",
+            )
+        },
+        "CH25_AUTH_MODE": "password",
+        "CH25_TOKEN_FILE": "",
     }
 
 

@@ -4,6 +4,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+permissions:
+  contents: read
+
 concurrency:
   # Reruns use a separate slot so diagnosing an old SHA cannot cancel newer work.
   group: >-

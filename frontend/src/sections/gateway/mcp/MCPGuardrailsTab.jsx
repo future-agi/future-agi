@@ -18,6 +18,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { useUpdateMCPGuardrails } from "./hooks/useMCPConfig";
 import { getMCPServerId } from "./utils";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
   const updateMutation = useUpdateMCPGuardrails();
@@ -65,7 +66,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
     JSON.stringify(guardrailsConfig.tool_rate_limits),
   ]);
 
-  const connectedServers = useMemo(() => {
+  const configuredServers = useMemo(() => {
     const statusServers = mcpStatus?.servers || [];
     return statusServers.map((s) => getMCPServerId(s)).filter(Boolean);
   }, [mcpStatus]);
@@ -136,6 +137,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
             <Button
               size="small"
               variant="contained"
+              color="primary"
               onClick={handleSave}
               disabled={updateMutation.isPending}
             >
@@ -152,6 +154,16 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           {updateMutation.error?.message || "Failed to update guardrails"}
         </Alert>
       )}
+
+      <Alert
+        severity="info"
+        sx={{ mb: 2 }}
+        data-testid="mcp-guardrails-enforcement-notice"
+      >
+        Organization MCP guardrail settings are recorded in your organization
+        configuration. Runtime MCP tool blocking and server allow-lists are
+        enforced by operator gateway policy and API-key scopes.
+      </Alert>
 
       <Stack spacing={3}>
         <Section variant="panel">
@@ -242,7 +254,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           <Autocomplete
             multiple
             freeSolo
-            options={connectedServers}
+            options={configuredServers}
             value={form.allowedServers}
             onChange={(_, newValue) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
@@ -265,7 +277,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Type a server ID or select from connected..."
+                placeholder="Type or select a configured server ID"
               />
             )}
           />
@@ -297,7 +309,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                   <Typography
                     variant="body2"
                     fontWeight={600}
-                    sx={{ fontFamily: "monospace", fontSize: 12, flex: 1 }}
+                    sx={{ fontFamily: GATEWAY_MONO, fontSize: 12, flex: 1 }}
                   >
                     {tool}
                   </Typography>
@@ -358,6 +370,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
           <Button
             variant="contained"
+            color="primary"
             startIcon={<Iconify icon="solar:diskette-linear" width={20} />}
             onClick={handleSave}
             disabled={updateMutation.isPending}

@@ -35,10 +35,10 @@ def git(repo, *args):
     ).stdout.strip()
 
 
-def commit(repo, name):
+def commit(repo, name, message=None):
     (repo / name).write_text(name)
     git(repo, "add", name)
-    git(repo, "commit", "-qm", name)
+    git(repo, "commit", "-qm", message or name)
     return git(repo, "rev-parse", "HEAD")
 
 
@@ -51,7 +51,7 @@ def merge(repo, onto, other, message):
 class Fixture:
     """origin: main A, dev D; main's tip is a merge of D (or a plain commit)."""
 
-    def __init__(self, root, *, tip="release"):
+    def __init__(self, root, *, tip="release", subject=None):
         self.origin = root / "origin"
         self.origin.mkdir()
         git(self.origin, "init", "-q", "-b", "main")
@@ -66,6 +66,14 @@ class Fixture:
             self.tip = merge(self.origin, base, self.released, "Merge pull request #5136 from future-agi/release/dev-000000000")
         elif tip == "release-please":  # e.g. #4548's own merge, now main's tip
             subject = "Merge pull request #4548 from future-agi/release-please--branches--main"
+            self.tip = merge(self.origin, base, self.released, subject)
+        elif tip == "release-line":  # a release train merge of a release line
+            subject = "Merge pull request #5136 from future-agi/release/v1.67"
+            self.tip = merge(self.origin, base, self.released, subject)
+        elif tip == "release-line-single-parent":  # the same subject on a plain commit
+            git(self.origin, "checkout", "-q", "--detach", base)
+            self.tip = commit(self.origin, "hotfix", "Merge pull request #5136 from future-agi/release/v1.67")
+        elif tip == "subject":  # a release merge with the given subject
             self.tip = merge(self.origin, base, self.released, subject)
         else:  # a single-parent commit on main
             git(self.origin, "checkout", "-q", "--detach", base)
@@ -109,6 +117,38 @@ class DeriveTests(unittest.TestCase):
                 with self.assertRaisesRegex(pointer.PointerError, f"main's tip {fixture.tip} .* must follow a train merge"):
                     pointer.derive(fixture.origin, "pull_request", HEAD, "main", fixture.tested, fetch=False)
 
+    def test_main_tip_that_merges_a_release_line_is_refused_by_name(self):
+        for tip in ("release-line", "release-line-single-parent"):
+            with self.subTest(tip=tip):
+                root = self.root / tip
+                root.mkdir()
+                fixture = Fixture(root, tip=tip)
+                with self.assertRaisesRegex(
+                    pointer.PointerError, f"main's tip {fixture.tip} .* merges the release line release/v1\\.67,"
+                ):
+                    pointer.derive(fixture.origin, "pull_request", HEAD, "main", fixture.tested, fetch=False)
+
+    def test_release_line_subjects_follow_the_same_table(self):
+        for number, (line, named) in enumerate((
+            ("release/v1.67", True),
+            ("release/v10.0", True),
+            ("release/v1.67.0", False),
+            ("release/v0.0.0", False),
+            ("release/v1", False),
+            ("release/v1.67-rc", False),
+            ("release/v1.6" + chr(0x667), False),  # Arabic-Indic digit seven
+            ("release/vx.y", False),
+        )):
+            with self.subTest(line=line):
+                root = self.root / f"subject-{number}"
+                root.mkdir()
+                subject = f"Merge pull request #5136 from future-agi/{line}"
+                fixture = Fixture(root, tip="subject", subject=subject)
+                message = "merges the release line " + line.replace(".", "\\.") if named else "is not a release train merge"
+                with self.assertRaisesRegex(pointer.PointerError, message) as raised:
+                    pointer.derive(fixture.origin, "pull_request", HEAD, "main", fixture.tested, fetch=False)
+                self.assertEqual("merges the release line" in str(raised.exception), named)
+
     def test_commit_under_test_must_be_a_merge(self):
         fixture = Fixture(self.root)
         with self.assertRaisesRegex(pointer.PointerError, "two parents, found 1"):
@@ -129,9 +169,21 @@ class DeriveTests(unittest.TestCase):
             ("push", "", ""),
             ("workflow_dispatch", HEAD, ""),
             ("pull_request_target", HEAD, "main"),
+            ("pull_request", "release/v1.67", "dev"),
+            ("pull_request_target", "release/v1.67", "main"),
+            ("push", "release/v1.67", ""),
+            ("pull_request", "release/v1.67.0", "main"),
         ):
             with self.subTest(event=event, head=head, base=base):
                 self.assertEqual(pointer.derive(missing, event, head, base, "a" * 40), "")
+
+    def test_a_release_line_into_main_is_refused_not_paired_by_name(self):
+        missing = self.root / "not-a-repository"  # never read: the refusal comes before any git call
+        for head in ("release/v1.67", "release/v10.0"):
+            with self.subTest(head=head), self.assertRaisesRegex(
+                pointer.PointerError, f"{head.replace('.', '[.]')} into main pairs its satellites only at"
+            ):
+                pointer.derive(missing, "pull_request", head, "main", "a" * 40)
 
 
 class MainTests(unittest.TestCase):

@@ -1,0 +1,32 @@
+# Vendor evidence, fetched 2026-11-16: https://docs.knock.app/ai/mcp-server.md
+# "Knock ships a remote MCP server at `mcp.knock.app/mcp`"
+# "The MCP server exposes a curated subset of Knock functionality — focused on reading and managing resources, running the Knock agent, inspecting environments, and searching documentation."
+# IDs, taxonomy, version, default provider, and lifecycle are catalog metadata.
+schema: "connector-manifest/v1#app"
+id: knock
+version: 1.0.0
+name: Knock
+description: "Create notification workflows, manage resources, and inspect environments."
+vendor:
+  name: Knock
+  domains: [knock.app]
+eeCategory: communication
+group: other
+categories: [communication, automation]
+tags: [notifications, workflows]
+docsUrl: https://docs.knock.app/ai/mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: name
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: description
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.name
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.domains
+    url: https://docs.knock.app/ai/mcp-server.md
+    fetchedAt: 2026-11-16

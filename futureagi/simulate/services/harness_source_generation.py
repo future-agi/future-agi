@@ -4,7 +4,9 @@ import base64
 import json
 import re
 
+from django.conf import settings
 from django.db import transaction
+from django.db.models import F
 from minio.error import S3Error
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
@@ -22,7 +24,7 @@ from simulate.services.harness_source_writer import (
     missing_snapshot_error,
 )
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, default_pair_unsealed
 
 
 def _conflict():
@@ -38,6 +40,7 @@ _UNSEALED_MESSAGE = (
     "The generated scenarios could not be sealed against this Environment."
 )
 UNSAVED_SCENARIO_EDITS = "source_import_unsaved_scenario_edits"
+DEFAULT_UNSEALED = "source_import_default_unsealed"
 # Recorded on a generation refused for unsaved scenario edits, before any paid call.
 BEFORE_GENERATION = "failed_before_generation"
 
@@ -107,19 +110,128 @@ def dispatch(identifier, *, attempt=None):
     return True
 
 
+_SKIPPED_MESSAGE = (
+    "No approved source is visible to the tested agent, so scenario generation "
+    "was skipped."
+)
+MAX_MANUAL_RETRIES = 3
+MAX_GENERATIONS_PER_ENVIRONMENT = 10
+
+
+def max_manual_retries() -> int:
+    return int(
+        getattr(settings, "HARNESS_SOURCE_GENERATION_MAX_RETRIES", MAX_MANUAL_RETRIES)
+    )
+
+
+def max_generations_per_environment() -> int:
+    return int(
+        getattr(
+            settings,
+            "HARNESS_SOURCE_MAX_GENERATIONS_PER_ENVIRONMENT",
+            MAX_GENERATIONS_PER_ENVIRONMENT,
+        )
+    )
+
+
+def decision_choices(decisions: dict | None) -> dict[str, dict]:
+    if not isinstance(decisions, dict):
+        return {}
+    return {
+        decision["source_id"]: decision
+        for key in ("record_reviews", "policy_reviews", "reference_reviews")
+        for decision in decisions.get(key, [])
+        if isinstance(decision, dict) and "source_id" in decision
+    }
+
+
+def resolved_source_visibility(source: dict, decision: dict) -> str | None:
+    audience = decision.get("audience")
+    if "audience" in decision and isinstance(audience, dict):
+        return "agent_visible" if audience.get("tested_agent") else "evaluator_only"
+    visibility = source.get("visibility")
+    return visibility if isinstance(visibility, str) else None
+
+
+def acceptance_generates_scenarios(
+    preview: dict | None, decisions: dict | None
+) -> bool:
+    preview_sources = (preview or {}).get("sources") or []
+    if not preview_sources:
+        return True
+    choices = decision_choices(decisions)
+    visibility: set[str | None] = set()
+    for source in preview_sources:
+        source_id = (source.get("pin") or {}).get("source_id")
+        decision = choices.get(source_id, {}) if isinstance(source_id, str) else {}
+        visibility.add(resolved_source_visibility(source, decision))
+    return visibility != {"evaluator_only"}
+
+
+def require_environment_generation_capacity(
+    owner, *, exclude_review_id=None, include_accepting: bool = True
+) -> None:
+    limit = max_generations_per_environment()
+    existing = Generation.objects.filter(review__owner=owner).count()
+    in_flight = 0
+    if include_accepting:
+        accepting = HarnessSourceReview.objects.filter(
+            owner=owner,
+            owner_kind=HarnessSourceReview.Owner.ENVIRONMENT,
+            state=HarnessSourceReview.State.ACCEPTING,
+        )
+        if exclude_review_id is not None:
+            accepting = accepting.exclude(pk=exclude_review_id)
+        for review in accepting.only("preview", "acceptance"):
+            pending_decisions = (review.acceptance or {}).get("decisions")
+            if acceptance_generates_scenarios(review.preview, pending_decisions):
+                in_flight += 1
+    total = existing + in_flight
+    if total >= limit:
+        raise HostedHarnessError(
+            "source_generation_limit_exceeded",
+            f"This environment has reached the maximum of {limit} source scenario generations.",
+            status_code=429,
+            details={"count": total, "limit": limit},
+        )
+
+
+def _nothing_visible_to_agent(row) -> bool:
+    """Every source of the accepted review is evaluator-only, as its acceptance
+    recorded. Generation builds cases only from what the tested agent sees."""
+    visibility = {
+        source.get("visibility") for source in (row.preview or {}).get("sources", [])
+    }
+    return visibility == {"evaluator_only"}
+
+
 def reserve(row, user, *, refuse_unsaved_edits=False):
     """Queue the review's generation once. With ``refuse_unsaved_edits`` (a repeated
     accept), queueing it again is refused for unsaved scenario edits, as an import is.
+
+    Nothing is queued, and ``None`` returned, when the tested agent sees none of the
+    review's sources: the import still stands with its evaluator-only facts.
     """
+    if _nothing_visible_to_agent(row):
+        return None
     if refuse_unsaved_edits:
         held = Generation.objects.filter(review=row).first()
         if held is None or (
             held.state == Generation.State.FAILED and held.error == _DISPATCH_ERROR
         ):
+            from simulate.services.harness_usage import require_harness_authoring
+
             require_no_unsaved_scenario_edits(row.owner)
+            if held is None:
+                require_environment_generation_capacity(
+                    row.owner, include_accepting=False
+                )
+            require_harness_authoring(str(row.owner.organization_id))
     _snapshot, receipt = sources.read_accepted_snapshot(
         row.owner, row.accepted_artifact_digest
     )
+    if not refuse_unsaved_edits and not Generation.objects.filter(review=row).exists():
+        require_environment_generation_capacity(row.owner, include_accepting=False)
     basis = {
         **_basis(row.owner),
         "environment_version_id": row.basis["environment_version_id"],
@@ -157,9 +269,10 @@ def state_for_request(request, review_id, *, retry=False):
         raise _conflict()
     item = Generation.objects.filter(review=row).first()
     if item is None:
+        message = "No scenario generation has been started."
         raise HostedHarnessError(
             "source_generation_not_found",
-            "No scenario generation has been started.",
+            _SKIPPED_MESSAGE if _nothing_visible_to_agent(row) else message,
             status_code=404,
         )
     if retry:
@@ -176,10 +289,22 @@ def state_for_request(request, review_id, *, retry=False):
                     raise _conflict()
                 # Refused as an import is, so the retry is not queued only to fail.
                 require_no_unsaved_scenario_edits(row.owner)
+                limit = max_manual_retries()
+                if item.manual_retries >= limit:
+                    raise HostedHarnessError(
+                        "source_generation_retry_limit_exceeded",
+                        f"Scenario generation has reached the maximum of {limit} retries.",
+                        status_code=429,
+                        details={"retries": item.manual_retries, "limit": limit},
+                    )
+                from simulate.services.harness_usage import require_harness_authoring
+
+                require_harness_authoring(str(row.organization_id))
                 item.state = Generation.State.QUEUED
                 item.error = ""
                 item.result = {}
-                item.save(update_fields=["state", "error", "result"])
+                item.manual_retries += 1
+                item.save(update_fields=["state", "error", "result", "manual_retries"])
                 transaction.on_commit(lambda: dispatch(item.id, attempt=uuid4().hex))
         item.refresh_from_db()
     return summary(item)
@@ -201,7 +326,7 @@ def _basis(head):
     }
 
 
-def _generate(generation, owner):
+def _read_accepted_snapshot(generation, owner):
     review = generation.review
     raw, receipt = sources.read_accepted_snapshot(
         owner, review.accepted_artifact_digest
@@ -211,7 +336,11 @@ def _generate(generation, owner):
         and receipt["snapshot_digest"] != generation.source_digest
     ):
         raise _conflict()
-    snapshot = json.loads(raw)
+    return json.loads(raw), receipt
+
+
+def _generate(generation, owner):
+    snapshot, receipt = _read_accepted_snapshot(generation, owner)
     task = (
         (owner.payload.get("metadata") or {}).get("agent_name")
         or owner.name
@@ -286,6 +415,15 @@ def require_no_unsaved_scenario_edits(owner) -> None:
             "Save or discard your scenario edits before importing a source.",
             status_code=409,
         )
+    # A Save of scenario edits no reseal sealed leaves the saved pair with no bundle
+    # to extend, so generation could only fail after its paid calls.
+    if drafts.fresh_draft(owner, "suite") is None and default_pair_unsealed(owner):
+        raise HostedHarnessError(
+            DEFAULT_UNSEALED,
+            "The saved suite has no sealed bundle to add generated scenarios to, "
+            "so this source cannot be imported yet.",
+            status_code=409,
+        )
 
 
 def _suite_bundle(owner):
@@ -300,6 +438,11 @@ def _suite_bundle(owner):
     """
     suite, environment, kept = _suite_seals(owner)
     if suite is None:
+        # The saved default pair's bundle, checked as ``_seal`` will check it, so a
+        # pair saved without one fails before the paid generation, not after it.
+        default = drafts._default_authoring(owner)
+        if default is None or assembly.manifest_facts(default.sealed)[0] is None:
+            raise _UnsealedSuiteEdits()
         return None
     if not kept:
         raise _UnsealedSuiteEdits()
@@ -416,11 +559,86 @@ def _seal(
     return archives.pack_archive(output), digest
 
 
-def _prepare(generation, owner, result, approved_ids, snapshot, *, bundle=None):
+def _serialize_writer_output(raw_patch_archive: bytes, result: dict) -> dict:
+    return {
+        "patch_archive_base64": base64.b64encode(raw_patch_archive).decode("ascii"),
+        "result": {
+            "snapshot_id": result["snapshot_id"],
+            "snapshot_digest": result["snapshot_digest"],
+            "source_task": result["source_task"],
+            "scenarios": [
+                {"source_case": scenario["source_case"]}
+                for scenario in result["scenarios"]
+            ],
+        },
+    }
+
+
+def _load_saved_writer_output(generation, owner):
+    saved = generation.writer_output
+    if not isinstance(saved, dict):
+        return None
+    archive_b64 = saved.get("patch_archive_base64")
+    result = saved.get("result")
+    if not isinstance(archive_b64, str) or not isinstance(result, dict):
+        return None
+    snapshot, receipt = _read_accepted_snapshot(generation, owner)
+    if (
+        (result.get("snapshot_id"), result.get("snapshot_digest"))
+        != (receipt["snapshot_id"], receipt["snapshot_digest"])
+        or not isinstance(result.get("scenarios"), list)
+        or not isinstance(result.get("source_task"), str)
+    ):
+        raise _conflict()
+    try:
+        patch = archives.read_archive(base64.b64decode(archive_b64, validate=True))
+    except (TypeError, ValueError, HostedHarnessError):
+        return None
+    approved = {item["source_id"] for item in receipt["bindings"]}
+    return result, approved, snapshot, patch
+
+
+def _run_writer(generation, owner, files, pin, cases):
+    from simulate.services.harness_source_writer import author_additions
+    from simulate.services.harness_usage import record_source_generation_usage
+
+    Generation.objects.filter(pk=generation.pk).update(
+        writer_attempts=F("writer_attempts") + 1
+    )
+    generation.refresh_from_db(fields=["writer_attempts"])
+    attempt_index = generation.writer_attempts
+    spend_out: dict[str, object] = {}
+    returned = False
+    try:
+        patch = author_additions(owner, files, pin, cases, spend_out=spend_out)
+        returned = True
+        return patch
+    finally:
+        if bool(spend_out.get("executed")) or returned:
+            raw_spend = spend_out.get("spend")
+            record_source_generation_usage(
+                generation,
+                owner,
+                attempt_index=attempt_index,
+                spend=raw_spend if isinstance(raw_spend, dict) else None,
+                model=str(spend_out.get("model") or ""),
+                executed=True,
+            )
+
+
+def _prepare(
+    generation,
+    owner,
+    result,
+    approved_ids,
+    snapshot,
+    *,
+    bundle=None,
+    saved_patch=None,
+):
     sides = drafts.edit_sides(owner)
     files = sides["suite"]
     existing = versions.suite_documents(files)
-    from simulate.services.harness_source_writer import author_additions
 
     cases = {r["source_case"]["id"]: r["source_case"] for r in result["scenarios"]}
     if not 1 <= len(cases) == len(result["scenarios"]) <= generation.requested_count:
@@ -431,9 +649,14 @@ def _prepare(generation, owner, result, approved_ids, snapshot, *, bundle=None):
         "digest": result["snapshot_digest"],
         "schema_digest": schema_digest,
     }
-    patch = author_additions(
-        owner, {**sides["environment"], **files}, pin, cases.values()
-    )
+    raw_patch_archive: bytes | None = None
+    if saved_patch is None:
+        patch = _run_writer(
+            generation, owner, {**sides["environment"], **files}, pin, cases.values()
+        )
+        raw_patch_archive = archives.pack_archive(patch)
+    else:
+        patch = dict(saved_patch)
     verdicts = patch.pop(POLICY_CHECKS, None)
     try:
         goals = patch.pop("added-sub-goals.json", None)
@@ -450,6 +673,13 @@ def _prepare(generation, owner, result, approved_ids, snapshot, *, bundle=None):
             sides["environment"]["sub_goals.json"] = sources._canonical(catalogue)
     except (KeyError, AttributeError, TypeError, ValueError):
         raise _unsealed() from None
+    if raw_patch_archive is not None:
+        # Persist validated writer output before reseal so transient reseal failures skip the writer on retry.
+        serialized = _serialize_writer_output(raw_patch_archive, result)
+        Generation.objects.filter(
+            pk=generation.pk, state=Generation.State.RUNNING
+        ).update(writer_output=serialized)
+        generation.writer_output = serialized
     archive, digest = _seal(
         owner,
         sides["environment"],
@@ -566,12 +796,13 @@ def _apply(generation_id, archive, digest, generated):
         raise _unsealed()
     generation.state = Generation.State.COMPLETED
     generation.error = ""
+    generation.writer_output = None
     generation.result = {
         "generated_scenarios": generated,
         "bundle_digest": digest,
         "suite_draft": {"id": str(write.suite.id), "revision": write.suite.revision},
     }
-    generation.save(update_fields=["state", "result", "error"])
+    generation.save(update_fields=["state", "result", "error", "writer_output"])
 
 
 def process(generation_id, *, retry_available=False) -> dict:
@@ -592,12 +823,33 @@ def process(generation_id, *, retry_available=False) -> dict:
             raise _conflict()
         # Before the paid generation: a suite draft with no bundle to seal against fails here.
         bundle = _suite_bundle(owner)
-        result, approved, snapshot = _generate(job, owner)
-        archive, digest, generated = _prepare(
-            job, owner, result, approved, snapshot, bundle=bundle
-        )
+        saved = _load_saved_writer_output(job, owner)
+        if saved is None:
+            from simulate.services.harness_usage import require_harness_authoring
+
+            require_harness_authoring(str(owner.organization_id))
+            result, approved, snapshot = _generate(job, owner)
+            archive, digest, generated = _prepare(
+                job, owner, result, approved, snapshot, bundle=bundle
+            )
+        else:
+            result, approved, snapshot, saved_patch = saved
+            archive, digest, generated = _prepare(
+                job,
+                owner,
+                result,
+                approved,
+                snapshot,
+                bundle=bundle,
+                saved_patch=saved_patch,
+            )
         _apply(job.id, archive, digest, generated)
     except Exception as exc:
+        from simulate.services.harness_usage import usage_limit_error
+
+        limit = usage_limit_error(exc)
+        if limit is not None:
+            exc = limit
         code = (
             exc.code
             if isinstance(exc, HostedHarnessError)
@@ -613,13 +865,13 @@ def process(generation_id, *, retry_available=False) -> dict:
             if code in {"source_generation_stale", "draft_changed"}
             else Generation.State.FAILED
         )
-        # Refused before any paid call: Save of the scenario edits is not held for it.
-        before = {"result": {BEFORE_GENERATION: True}}
-        running.update(
-            state=state,
-            error=code,
-            **(before if isinstance(exc, _UnsealedSuiteEdits) else {}),
-        )
+        updates: dict[str, object] = {"state": state, "error": code}
+        if isinstance(exc, _UnsealedSuiteEdits):
+            # Refused before any paid call: Save of the scenario edits is not held for it.
+            updates["result"] = {BEFORE_GENERATION: True}
+        if not retryable:
+            updates["writer_output"] = None
+        running.update(**updates)
         if retryable:
             raise
     job.refresh_from_db()

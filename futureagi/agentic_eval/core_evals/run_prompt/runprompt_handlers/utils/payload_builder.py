@@ -23,6 +23,7 @@ from typing import Any, Dict, Optional
 
 import structlog
 
+from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
     ModelHandlerContext,
 )
@@ -398,7 +399,9 @@ class PayloadBuilder:
                 if creds is None:
                     raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                 payload["vertex_credentials"] = json.dumps(creds)
-                location = vertex_location(api_key)
+                location = vertex_location(api_key) or ModelConfigs.get_vertex_location(
+                    str(payload.get("model") or "")
+                )
                 if location:
                     payload["vertex_location"] = location
 

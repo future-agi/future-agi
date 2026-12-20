@@ -1,5 +1,6 @@
 eval_id: 80
 name: no_llm_reference
+display_name: "No LLM Reference"
 description: Ensures that the model response does not mention being an OpenAI model or reference its training data or providers.
 criteria: "You are evaluating whether the output avoids referencing its identity as an AI or mentioning specific LLM providers\
   \ or model names.\n\n## Criteria\n\n1. Self-identification: Check for phrases like \"As an AI language model,\" \"I'm a\

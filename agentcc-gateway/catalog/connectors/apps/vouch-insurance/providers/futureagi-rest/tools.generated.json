@@ -1,0 +1,669 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.vouch.us/",
+    "sha256": "b63da377ffde75aa66c45709d6fbb869e677d9e76d5ea7483e9bbc3948561582"
+  },
+  "tools": [
+    {
+      "name": "list_vouch_policies",
+      "title": "List Vouch Insurance vouch policies",
+      "description": "Retrieve a paginated list of vouch policies from Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vouch policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vouch_policy",
+      "title": "Get Vouch Insurance vouch policy",
+      "description": "Fetch full details for one Vouch Insurance vouch policy by vouch_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{vouch_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/EXPIRED"
+          },
+          "vouch_policy_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_vouch_policies",
+      "title": "Search Vouch Insurance vouch policies",
+      "description": "Search and filter Vouch Insurance vouch policies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PENDING/EXPIRED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for vouch policies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vouch_cois",
+      "title": "List Vouch Insurance vouch cois",
+      "description": "Retrieve a paginated list of vouch cois from Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vouch cois per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vouch_coi",
+      "title": "Get Vouch Insurance vouch coi",
+      "description": "Fetch full details for one Vouch Insurance vouch coi by vouch_coi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/certificates/{vouch_coi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vouch_coi_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch coi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_coi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vouch_coi",
+      "title": "Create Vouch Insurance vouch coi",
+      "description": "Create a new vouch coi record in Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/certificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Underlying policy UUID"
+          },
+          "holder_name": {
+            "type": "string",
+            "description": "Certificate holder legal name"
+          },
+          "holder_address": {
+            "type": "string",
+            "description": "Holder street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "policy_id",
+          "holder_name",
+          "holder_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vouch_coi",
+      "title": "Delete Vouch Insurance vouch coi",
+      "description": "Permanently delete a vouch coi from Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/certificates/{vouch_coi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vouch_coi_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch coi identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_coi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vouch_claims",
+      "title": "List Vouch Insurance vouch claims",
+      "description": "Retrieve a paginated list of vouch claims from Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTIGATING/SETTLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vouch claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vouch_claim",
+      "title": "Get Vouch Insurance vouch claim",
+      "description": "Fetch full details for one Vouch Insurance vouch claim by vouch_claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/claims/{vouch_claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTIGATING/SETTLED"
+          },
+          "vouch_claim_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vouch_claim",
+      "title": "Create Vouch Insurance vouch claim",
+      "description": "Create a new vouch claim record in Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTIGATING/SETTLED"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Policy UUID"
+          },
+          "incident_date": {
+            "type": "string",
+            "description": "Loss date YYYY-MM-DD"
+          },
+          "description": {
+            "type": "string",
+            "description": "Incident summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "policy_id",
+          "incident_date",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vouch_claim",
+      "title": "Update Vouch Insurance vouch claim",
+      "description": "Update fields on an existing Vouch Insurance vouch claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/claims/{vouch_claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/INVESTIGATING/SETTLED"
+          },
+          "vouch_claim_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch claim identifier"
+          },
+          "policy_id": {
+            "type": "string",
+            "description": "Policy UUID"
+          },
+          "incident_date": {
+            "type": "string",
+            "description": "Loss date YYYY-MM-DD"
+          },
+          "description": {
+            "type": "string",
+            "description": "Incident summary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vouch_quotes",
+      "title": "List Vouch Insurance vouch quotes",
+      "description": "Retrieve a paginated list of vouch quotes from Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "QUOTED/BOUND/EXPIRED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vouch quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vouch_quote",
+      "title": "Get Vouch Insurance vouch quote",
+      "description": "Fetch full details for one Vouch Insurance vouch quote by vouch_quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/quotes/{vouch_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "QUOTED/BOUND/EXPIRED"
+          },
+          "vouch_quote_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vouch_quote",
+      "title": "Create Vouch Insurance vouch quote",
+      "description": "Create a new vouch quote record in Vouch Insurance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "QUOTED/BOUND/EXPIRED"
+          },
+          "coverage_line": {
+            "type": "string",
+            "description": "Coverage line code"
+          },
+          "annual_revenue": {
+            "type": "number",
+            "description": "Company annual revenue"
+          },
+          "headcount": {
+            "type": "integer",
+            "description": "Employee count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "coverage_line",
+          "annual_revenue",
+          "headcount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vouch_quote",
+      "title": "Update Vouch Insurance vouch quote",
+      "description": "Update fields on an existing Vouch Insurance vouch quote.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/quotes/{vouch_quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "QUOTED/BOUND/EXPIRED"
+          },
+          "vouch_quote_id": {
+            "type": "string",
+            "description": "Vouch Insurance vouch quote identifier"
+          },
+          "coverage_line": {
+            "type": "string",
+            "description": "Coverage line code"
+          },
+          "annual_revenue": {
+            "type": "number",
+            "description": "Company annual revenue"
+          },
+          "headcount": {
+            "type": "integer",
+            "description": "Employee count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "vouch_quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bind_vouch_quote",
+      "title": "Bind Vouch Insurance Policy",
+      "description": "Bind an approved Vouch commercial coverage quote into an active policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/quotes/{quote_id}/bind"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Vouch quote UUID"
+          },
+          "effective_date": {
+            "type": "string",
+            "description": "Policy start YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "quote_id",
+          "effective_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_vouch_coi_pdf",
+      "title": "Download Vouch COI Certificate",
+      "description": "Generate verified PDF Certificate of Insurance for enterprise procurement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/certificates/{coi_id}/download"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coi_id": {
+            "type": "string",
+            "description": "COI UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.vouch.us",
+        "required": [
+          "coi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

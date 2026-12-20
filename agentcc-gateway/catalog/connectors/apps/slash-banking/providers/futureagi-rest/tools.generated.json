@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.slash.com/",
+    "sha256": "6c23afdcc0f81e6571ae8e57db90629d7c6856129d3cfc76a8ad128c7b2bb338"
+  },
+  "tools": [
+    {
+      "name": "list_slash_subaccounts",
+      "title": "List Slash slash subaccounts",
+      "description": "Retrieve a paginated list of slash subaccounts from Slash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slash subaccounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slash_subaccount",
+      "title": "Get Slash slash subaccount",
+      "description": "Fetch full details for one Slash slash subaccount by slash_subaccount_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{slash_subaccount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN"
+          },
+          "slash_subaccount_id": {
+            "type": "string",
+            "description": "Slash slash subaccount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_subaccount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slash_subaccount",
+      "title": "Create Slash slash subaccount",
+      "description": "Create a new slash subaccount record in Slash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual sub-account name"
+          },
+          "routing_profile": {
+            "type": "string",
+            "description": "Operating or Reserve"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_slash_subaccount",
+      "title": "Update Slash slash subaccount",
+      "description": "Update fields on an existing Slash slash subaccount.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{slash_subaccount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/FROZEN"
+          },
+          "slash_subaccount_id": {
+            "type": "string",
+            "description": "Slash slash subaccount identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual sub-account name"
+          },
+          "routing_profile": {
+            "type": "string",
+            "description": "Operating or Reserve"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_subaccount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slash_virt_cards",
+      "title": "List Slash slash virt cards",
+      "description": "Retrieve a paginated list of slash virt cards from Slash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slash virt cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slash_virt_card",
+      "title": "Get Slash slash virt card",
+      "description": "Fetch full details for one Slash slash virt card by slash_virt_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cards/{slash_virt_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CLOSED"
+          },
+          "slash_virt_card_id": {
+            "type": "string",
+            "description": "Slash slash virt card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_virt_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slash_virt_card",
+      "title": "Create Slash slash virt card",
+      "description": "Create a new slash virt card record in Slash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CLOSED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual card label"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Funding sub-account ID"
+          },
+          "spending_limit_cents": {
+            "type": "integer",
+            "description": "Spend limit cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "name",
+          "account_id",
+          "spending_limit_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slash_virt_card",
+      "title": "Delete Slash slash virt card",
+      "description": "Permanently delete a slash virt card from Slash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cards/{slash_virt_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/PAUSED/CLOSED"
+          },
+          "slash_virt_card_id": {
+            "type": "string",
+            "description": "Slash slash virt card identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_virt_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slash_card_groups",
+      "title": "List Slash slash card groups",
+      "description": "Retrieve a paginated list of slash card groups from Slash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/card-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active groups"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slash card groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slash_card_group",
+      "title": "Get Slash slash card group",
+      "description": "Fetch full details for one Slash slash card group by slash_card_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/card-groups/{slash_card_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active groups"
+          },
+          "slash_card_group_id": {
+            "type": "string",
+            "description": "Slash slash card group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_card_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_slash_card_group",
+      "title": "Create Slash slash card group",
+      "description": "Create a new slash card group record in Slash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/card-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active groups"
+          },
+          "name": {
+            "type": "string",
+            "description": "Card spend group name"
+          },
+          "daily_limit_cents": {
+            "type": "integer",
+            "description": "Group daily cap cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "name",
+          "daily_limit_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_slash_card_group",
+      "title": "Delete Slash slash card group",
+      "description": "Permanently delete a slash card group from Slash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/card-groups/{slash_card_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active groups"
+          },
+          "slash_card_group_id": {
+            "type": "string",
+            "description": "Slash slash card group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_card_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_slash_ledger_txns",
+      "title": "List Slash slash ledger txns",
+      "description": "Retrieve a paginated list of slash ledger txns from Slash.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CARD/ACH/WIRE/CRYPTO"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum slash ledger txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_slash_ledger_txn",
+      "title": "Get Slash slash ledger txn",
+      "description": "Fetch full details for one Slash slash ledger txn by slash_ledger_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{slash_ledger_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CARD/ACH/WIRE/CRYPTO"
+          },
+          "slash_ledger_txn_id": {
+            "type": "string",
+            "description": "Slash slash ledger txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "slash_ledger_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_slash_ledger_txns",
+      "title": "Search Slash slash ledger txns",
+      "description": "Search and filter Slash slash ledger txns by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "CARD/ACH/WIRE/CRYPTO"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for slash ledger txns"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_slash_wire",
+      "title": "Send Slash Outbound Wire",
+      "description": "Initiate a domestic or international Fedwire transfer from Slash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transfers/wire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Funding sub-account ID"
+          },
+          "beneficiary_id": {
+            "type": "string",
+            "description": "Beneficiary UUID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Wire amount cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "account_id",
+          "beneficiary_id",
+          "amount_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_slash_card",
+      "title": "Pause Slash Virtual Card",
+      "description": "Temporarily pause authorizations on a Slash virtual card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cards/{card_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card_id": {
+            "type": "string",
+            "description": "Slash card UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.slash.com",
+        "required": [
+          "card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

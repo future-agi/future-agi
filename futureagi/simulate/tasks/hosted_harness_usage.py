@@ -22,7 +22,10 @@ _SWEEP_BATCH_LIMIT = 200
 def seal_hosted_harness_usage(attempt_id: str) -> dict:
     """Replay one attempt's usage onto the billing rails and mark its cleanup receipt."""
     from simulate.models import HostedHarnessAttempt, HostedHarnessCleanupReceipt
-    from simulate.services.harness_usage import replay_harness_usage
+    from simulate.services.harness_usage import (
+        finalize_run_cost,
+        replay_harness_usage,
+    )
 
     attempt = HostedHarnessAttempt.no_workspace_objects.get(id=attempt_id)
     with transaction.atomic():
@@ -36,6 +39,7 @@ def seal_hosted_harness_usage(attempt_id: str) -> dict:
         details["usage_sealed_at"] = timezone.now().isoformat()
         receipt.details = details
         receipt.save(update_fields=["details", "updated_at"])
+    finalize_run_cost(attempt.job_id)
     return {"attempt_id": str(attempt.id), "sealed": True}
 
 
@@ -76,3 +80,34 @@ def seal_unsealed_hosted_harness_usage() -> dict[str, int]:
     if attempt_ids:
         logger.info("hosted_harness_usage_seal_sweep", **counts)
     return counts
+
+
+@temporal_activity(time_limit=300, max_retries=10, retry_delay=30, queue="default")
+def bill_hosted_harness_builder_turn(conversation_id: str, payload: dict) -> dict:
+    """Retry billing one builder chat turn after an inline on_commit failure."""
+    from simulate.services.harness_usage import bill_builder_turn
+
+    bill_builder_turn(conversation_id, payload, raise_on_error=True)
+    return {"conversation_id": conversation_id, "billed": True}
+
+
+def schedule_builder_turn_billing(conversation_id: str, payload: dict) -> bool:
+    """Enqueue durable billing retry for one builder turn; duplicates coalesce by command."""
+    command_id = payload.get("command_message_id")
+    if not command_id:
+        return False
+    try:
+        bill_hosted_harness_builder_turn.apply_async(
+            args=[conversation_id, payload],
+            task_id=f"hosted-harness-builder-turn-bill-{command_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=30,
+        )
+    except Exception:  # noqa: BLE001 - best-effort enqueue; replay also retries billing
+        logger.error(
+            "hosted_harness_builder_turn_bill_not_scheduled",
+            conversation_id=conversation_id,
+            command_message_id=str(command_id),
+        )
+        return False
+    return True

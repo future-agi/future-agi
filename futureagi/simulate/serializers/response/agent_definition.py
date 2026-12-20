@@ -4,6 +4,11 @@ from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentDefinition, AgentVersion
+from simulate.selectors.agent_epoch_constraints import read_epoch_constraints
+from simulate.serializers.agent_epoch_constraints import (
+    AgentEpochConstraintsSerializer,
+    AgentMustPassSummarySerializer,
+)
 from simulate.serializers.harness_environment import (
     HarnessRunSummarySerializer,
     RunEnvironmentRefSerializer,
@@ -11,6 +16,9 @@ from simulate.serializers.harness_environment import (
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
     WebsocketUrlField,
+)
+from simulate.services.agent_definition import (
+    has_vapi_public_key as _has_vapi_public_key,
 )
 from tfc.permissions.utils import cached_is_read_only_user
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
@@ -31,6 +39,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
     livekit_config_json = serializers.SerializerMethodField()
     livekit_max_concurrency = serializers.SerializerMethodField()
     api_key = serializers.SerializerMethodField()
+    has_vapi_public_key = serializers.SerializerMethodField()
     websocket_url = WebsocketUrlField(
         read_only=True,
         allow_null=True,
@@ -41,6 +50,7 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Headers to be sent to the websocket server",
     )
+    epoch_constraints = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentDefinition
@@ -73,6 +83,8 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "has_vapi_public_key",
+            "epoch_constraints",
         ]
         read_only_fields = fields
 
@@ -151,6 +163,9 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             return ""
         return mask_key(obj.api_key or "")
 
+    def get_has_vapi_public_key(self, obj) -> bool:
+        return bool(_has_vapi_public_key(self._get_latest_creds(obj)))
+
     @staticmethod
     def _get_masked_api_key(creds):
         if not creds or not creds.api_key:
@@ -159,6 +174,10 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
             return creds.get_masked_api_key()
         except ValueError:
             return MASKED_CREDENTIAL_VALUE
+
+    @swagger_serializer_method(serializer_or_field=AgentEpochConstraintsSerializer)
+    def get_epoch_constraints(self, obj):
+        return read_epoch_constraints(obj).model_dump(mode="json")
 
 
 class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
@@ -213,6 +232,17 @@ class AgentFoundCheckSerializer(serializers.Serializer):
     done_at = serializers.DateTimeField(allow_null=True)
 
 
+class AgentTracingSetupSerializer(serializers.Serializer):
+    """Detected runtime and repository permission hints for setting up tracing."""
+
+    entry = serializers.CharField(read_only=True, allow_null=True)
+    instrumentor_packages = serializers.ListField(
+        child=serializers.CharField(), read_only=True
+    )
+    github_write_access = serializers.BooleanField(read_only=True)
+    github_app_configured = serializers.BooleanField(read_only=True)
+
+
 class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     """
     Response serializer for one item in GET /agent-definitions/ (list).
@@ -232,6 +262,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     )
     tested_by_environment = serializers.BooleanField(
         source="_tested_by_environment", read_only=True
+    )
+    managed_by_environment = serializers.BooleanField(
+        source="_managed_by_environment", read_only=True
     )
     environments = serializers.SerializerMethodField()
     websocket_url = WebsocketUrlField(
@@ -276,6 +309,7 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
             "version_count",
             "environment_count",
             "tested_by_environment",
+            "managed_by_environment",
             "environments",
             "observe_project",
         ]
@@ -350,6 +384,8 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
     source_check_interval_seconds = serializers.IntegerField(
         read_only=True, allow_null=True
     )
+    must_pass_summary = AgentMustPassSummarySerializer(read_only=True, allow_null=True)
+    tracing_setup = AgentTracingSetupSerializer(read_only=True)
 
     class Meta(AgentDefinitionResponseSerializer.Meta):
         fields = [
@@ -369,6 +405,8 @@ class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer)
             "found_check",
             "source_checked_at",
             "source_check_interval_seconds",
+            "must_pass_summary",
+            "tracing_setup",
         ]
         read_only_fields = fields
 

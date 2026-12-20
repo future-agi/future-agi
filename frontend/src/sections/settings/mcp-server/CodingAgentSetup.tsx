@@ -13,7 +13,7 @@ interface SetupStep {
 const STEPS: SetupStep[] = [
   {
     title: "1. Connect the Future AGI MCP server (recommended)",
-    body: "Follow Connect Your IDE above (Claude Code plugin, Cursor, or Codex). Your coding agent submits each fix version directly with the submit_epoch_attempt MCP tool.",
+    body: "Follow Connect your IDE above (Claude Code plugin, Cursor, or Codex). Your coding agent submits each fix version directly with the submit_epoch_attempt MCP tool.",
   },
   {
     title: "2. Or install the Future AGI CLI",

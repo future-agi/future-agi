@@ -24,6 +24,7 @@ const PANEL_WIDTH = "min(640px, calc(100vw - 40px))";
 export default function RunPlanDrawer({
   open,
   request,
+  heading,
   subtitle,
   footer,
   busy = false,
@@ -205,17 +206,20 @@ export default function RunPlanDrawer({
           direction="row"
           spacing={0.5}
           alignItems="flex-start"
-          sx={{ px: 2, pt: 1.5, pb: 1 }}
+          sx={{ px: 3, pt: 2.5, pb: 1 }}
         >
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography
               component="h2"
               sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
             >
-              {COPY.title}
+              {heading || COPY.title}
             </Typography>
             {subtitle && (
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              <Typography
+                noWrap
+                sx={{ typography: "s2", color: "text.tertiary" }}
+              >
                 {subtitle}
               </Typography>
             )}
@@ -237,7 +241,7 @@ export default function RunPlanDrawer({
         </Stack>
         <Stack
           spacing={2}
-          sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, py: 1 }}
+          sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 3, pt: 1, pb: 2 }}
         >
           {children(close)}
         </Stack>
@@ -246,8 +250,8 @@ export default function RunPlanDrawer({
           spacing={1}
           justifyContent="flex-end"
           sx={{
-            px: 2,
-            py: 1.5,
+            px: 3,
+            py: 2,
             borderTop: "1px solid",
             borderColor: "divider",
           }}
@@ -263,6 +267,8 @@ RunPlanDrawer.propTypes = {
   open: PropTypes.bool,
   // Changes each time the plan is asked for.
   request: PropTypes.number,
+  // The visible title; the drawer's accessible name stays "Run plan".
+  heading: PropTypes.string,
   subtitle: PropTypes.string,
   // (close) -> the buttons, and the body; close slides it shut first.
   footer: PropTypes.func.isRequired,

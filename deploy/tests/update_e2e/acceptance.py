@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
 
 from deploy.tests.update_e2e.real_automatic import (
-    CONTEXT, failed_command_tail, home_path, native_ci, redacted_tail, tail_operation)
+    CONTEXT, failed_command_class, home_path, native_ci, redacted_tail, tail_operation)
 from deploy.tests.update_e2e.oci_registry import DockerHubMirror, MIRROR_HOST, OCIRegistry, REGISTRY_IMAGE
 from deploy.update.manifest import (COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, PRODUCT,
                                     canonical_json, deployment_hashes, hash_path, parse_version,
@@ -358,14 +358,8 @@ class NativeAcceptance:
             progress('command index=%d tool=%s outcome=%s seconds=%.1f' % (index,
                 tool if re.fullmatch(r'[a-z0-9_.-]{1,32}', tool) else 'other',
                 'passed' if entry['outcome'] == 'passed' else 'failed', entry['seconds']))
-            # This file is uploaded publicly, so it follows the real harness's rules
-            # (tail_operation): a tail only for a docker tool with a fixed operation
-            # other than exec or run, filtered, at most 20 lines and 4 KiB. Other
-            # failures, including env-wrapped commands, keep outcome and exit code.
             if entry['outcome'] != 'passed' and tail_operation(args) is not None:
-                tail = failed_command_tail(stderr, self._secret_values)
-                if tail is not None:
-                    entry['stderr_tail'] = tail
+                entry['stderr_class'] = failed_command_class(stderr, self._secret_values)
             self.diagnostics.append(entry)
             (self.out/'command-diagnostics.json').write_bytes(canonical_json(dict(
                 schema_version=1, qualification_evidence=False, commands=self.diagnostics)))
@@ -565,8 +559,9 @@ class NativeAcceptance:
             try:
                 self.registry_digest('docker.io/'+repository+':'+version+COMPONENT_TAG_SUFFIX.get(name,''))
             except RuntimeError:
-                tail = self.diagnostics[-1].get('stderr_tail','') if self.diagnostics else ''
-                if re.search(r'manifest unknown|no such manifest',tail,re.I):
+                if self.diagnostics and (
+                    self.diagnostics[-1].get('stderr_class') == 'manifest_unknown'
+                ):
                     return False
                 raise
         return True
@@ -607,6 +602,25 @@ class NativeAcceptance:
         print('::warning title=Upgrade source::%s was published %d minutes ago and has no complete image set yet; '
               'this rehearsal upgrades from %s' % (latest,age//60,previous),flush=True)
         return fallback
+
+    def upgrade_source(self):
+        """The release an upgrade rehearsal starts from: a dispatched tag, else latest_source().
+
+        The upgrade legs and the Distributed trials (--resolve-source) both
+        call this, each in its own job. The calls can disagree when the latest
+        release's images land between them; scripts/update-rehearsal-proven.sh
+        then refuses the mismatched markers (fails closed) and the run needs a
+        rerun.
+        """
+        source=os.environ.get(UPGRADE_SOURCE_ENV,'')
+        if not source:
+            return self.latest_source()
+        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',source):
+            raise ValueError('upgrade source must be a stable vX.Y.Z tag')
+        release=get_json(RELEASE_API+'tags/'+source)
+        if release.get('tag_name') != source or release.get('draft') or release.get('prerelease'):
+            raise ValueError('upgrade source is not a published stable release')
+        return release
 
     def pull_pr_image(self, image, digest, pr_tag):
         """Prove mirror resolution, tag agreement and Docker Hub RepoDigests."""
@@ -769,16 +783,7 @@ class NativeAcceptance:
             raise ValueError('a scenario can only be chosen in upgrade mode')
         versions=['v1.53.0','v1.54.0','v1.55.0']
         if mode == 'upgrade':
-            source=os.environ.get(UPGRADE_SOURCE_ENV,'')
-            if source:
-                if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',source):
-                    raise ValueError('upgrade source must be a stable vX.Y.Z tag')
-                release=get_json(RELEASE_API+'tags/'+source)
-                if release.get('tag_name') != source or release.get('draft') or release.get('prerelease'):
-                    raise ValueError('upgrade source is not a published stable release')
-            else:
-                release=self.latest_source()
-            versions=[release['tag_name']]
+            versions=[self.upgrade_source()['tag_name']]
         candidates,deployments={},{}
         for version in versions:
             candidates[version],directory=self.published(version,registry)
@@ -800,25 +805,46 @@ class NativeAcceptance:
         started=time.monotonic()
         # -1: the child raised (for example its timeout) before returning a code.
         returncode=-1
+        transcript = self.out / 'test-output.log'
+        test_result = dict(
+            outcome='failed', exit_code=None, tests_run=None, tests_skipped=None
+        )
         heartbeat=Heartbeat(self.out,started)
         try:
-            with (self.out/'test-output.log').open('wb') as output:
-                result=subprocess.run([sys.executable,'-m','unittest','discover','-s','deploy/tests',
-                    '-p','test_update_e2e_automatic.py','-v'],cwd=ROOT,env=env,stdout=output,stderr=subprocess.STDOUT,timeout=max(1,self.deadline-time.monotonic()))
+            with transcript.open('wb') as output:
+                result = subprocess.run(
+                    [sys.executable, '-m', 'unittest', 'discover', '-s', 'deploy/tests',
+                     '-p', 'test_update_e2e_automatic.py', '-v'],
+                    cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
+                    timeout=max(1, self.deadline - time.monotonic()),
+                )
             if type(result.returncode) is int:
-                returncode=result.returncode
+                returncode = test_result['exit_code'] = result.returncode
+            if transcript.stat().st_size <= 8 * 1024 * 1024:
+                log = transcript.read_text(errors='replace')
+                footer = re.search(
+                    r'^Ran ([0-9]{1,9}) tests? in [0-9.]+s\n\n'
+                    r'(?:OK|FAILED|NO TESTS RAN)(?: \(([^()\n]*)\))?$', log, re.M
+                )
+                if footer:
+                    test_result['tests_run'] = int(footer[1])
+                    skipped = re.search(r'\bskipped=([0-9]{1,9})\b', footer[2] or '')
+                    test_result['tests_skipped'] = int(skipped[1]) if skipped else 0
+            elif returncode == 0:
+                raise RuntimeError('acceptance result output exceeds verification bound')
+            if returncode == 0:
+                if not test_result['tests_run'] or re.search(r'skipped=[1-9]', log):
+                    raise RuntimeError(
+                        'automatic acceptance did not execute its opted-in tests '
+                        'without skips'
+                    )
+                test_result['outcome'] = 'passed'
         finally:
             heartbeat.stop()
             progress('acceptance end rc=%d seconds=%d' % (returncode,int(time.monotonic()-started)))
             self.report_collector_identity()
-        if result.returncode == 0:
-            if (self.out/'test-output.log').stat().st_size > 8*1024*1024:
-                raise RuntimeError('acceptance result output exceeds verification bound')
-            log=(self.out/'test-output.log').read_text(errors='replace')
-            count=re.search(r'Ran ([0-9]+) tests? in ',log)
-            if count is None or int(count[1]) < 1 or re.search(r'skipped=[1-9]',log):
-                raise RuntimeError('automatic acceptance did not execute its opted-in tests without skips')
-        else:
+            (self.out / 'test-result.json').write_bytes(canonical_json(test_result))
+        if result.returncode != 0:
             # Surface the producer's fixed refusal, not arbitrary stderr or
             # secret command output. A nonzero test/qualification stays RED.
             for path in self.out.glob('acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json'):
@@ -848,6 +874,49 @@ class NativeAcceptance:
         return result.returncode
 
 
+UPGRADE_SOURCE_UNRESOLVED = "upgrade_source_unresolved"
+ACCEPTANCE_FAILED = "acceptance_failed"
+FAILURE_CODES = frozenset({UPGRADE_SOURCE_UNRESOLVED, ACCEPTANCE_FAILED})
+
+
+def _write_failure_report(out: Path, code: str, error: BaseException) -> None:
+    """Write a bounded, text-free failure report with only closed code and error class."""
+    if code not in FAILURE_CODES:
+        raise ValueError(f"Unknown failure code: {code}")
+    (out / "failure.json").write_bytes(
+        canonical_json(
+            {
+                "status": "failed",
+                "code": code,
+                "error_type": type(error).__name__,
+            }
+        )
+    )
+
+
+def resolve_source(out):
+    """Write the upgrade source tag to out/source-tag; 0 on success, 1 on a refusal.
+
+    The same NativeAcceptance.upgrade_source() as the upgrade legs: the latest
+    stable release when its images are on Docker Hub, else (within the grace)
+    the release before it, with the ::warning:: line and upgrade-source.json.
+    Never a source build.
+    """
+    try:
+        tag = NativeAcceptance(out).upgrade_source()["tag_name"]
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+            raise ValueError("upgrade source is not a stable vX.Y.Z tag")
+    except Exception as error:
+        _write_failure_report(out, UPGRADE_SOURCE_UNRESOLVED, error)
+        print(
+            f"upgrade source not resolved: {UPGRADE_SOURCE_UNRESOLVED} ({type(error).__name__})",
+            file=sys.stderr,
+        )
+        return 1
+    (out / "source-tag").write_bytes(tag.encode("ascii") + b"\n")
+    return 0
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode',choices=('a-b-c','upgrade'),required=True)
@@ -856,9 +925,14 @@ def main(argv=None):
     # One upgrade scenario per run, so CI can run each on its own runner.
     # Without it, upgrade mode runs forward and then restore, as before.
     parser.add_argument('--scenario',choices=SCENARIOS)
+    # Only choose the upgrade source, as the upgrade legs do, and write its tag
+    # to --out/source-tag. The Distributed trials install that release.
+    parser.add_argument('--resolve-source',action='store_true')
     args=parser.parse_args(argv)
     if args.scenario is not None and args.mode != 'upgrade':
         parser.error('--scenario applies only to --mode upgrade')
+    if args.resolve_source and (args.mode != 'upgrade' or args.scenario is not None or args.plan):
+        parser.error('--resolve-source applies only to --mode upgrade, without --scenario or --plan')
     if args.plan:
         print(json.dumps(plan(args.mode),indent=2)); return 0
     if not native_ci() or args.out is None:
@@ -866,6 +940,8 @@ def main(argv=None):
     out=home_path(args.out)
     out.mkdir(mode=0o700)
     os.umask(0o077)
+    if args.resolve_source:
+        return resolve_source(out)
     status=1
     try:
         run=NativeAcceptance(out,scenario=args.scenario)
@@ -876,13 +952,12 @@ def main(argv=None):
         with OCIRegistry() as registry:
             status=run.run_tests(args.mode,registry)
     except Exception as error:
-        # Do not leak private command output, credentials or DB data to CI logs.
-        reason = str(error)
-        token = os.environ.get(RELEASE_TOKEN_ENV)
-        if token:
-            reason = reason.replace(token, '[REDACTED]')
-        (out/'failure.json').write_bytes(canonical_json(dict(status='failed',reason=redacted_tail(reason))))
-        print('real automatic acceptance failed; bounded diagnostics retained',file=sys.stderr)
+        # Never write raw or masked exception text to CI artifacts or stderr.
+        _write_failure_report(out, ACCEPTANCE_FAILED, error)
+        print(
+            f"real automatic acceptance failed: {ACCEPTANCE_FAILED} ({type(error).__name__})",
+            file=sys.stderr,
+        )
     finally:
         (out/'summary.json').write_bytes(canonical_json(dict(schema_version=1,mode=args.mode,
             status='passed' if status == 0 else 'failed',product_acceptance_passed=status == 0,

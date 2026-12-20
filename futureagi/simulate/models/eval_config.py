@@ -69,3 +69,28 @@ class SimulateEvalConfigRemovedKeys(models.Model):
 
     class Meta:
         db_table = "simulate_eval_config_removed_keys"
+
+
+def resolve_eval_config_kb_id(eval_config: object) -> str | None:
+    """Return the bound knowledge base's ID string, or None when unbound.
+
+    Reads ``kb_id_id`` from ``SimulateEvalConfig.__dict__`` when loaded so
+    resolving the FK column avoids an extra ``KnowledgeBaseFile`` query, and
+    falls back to ``kb_id`` (unwrapping a model's ``.id``) for deferred rows,
+    proxies, and namespace configs.
+    """
+    if eval_config is None:
+        return None
+    if isinstance(eval_config, SimulateEvalConfig):
+        if "kb_id_id" in eval_config.__dict__:
+            raw_id: object = eval_config.__dict__["kb_id_id"]
+            if not raw_id:
+                return None
+            return str(raw_id).strip() or None
+    raw_kb: object = getattr(eval_config, "kb_id", None)
+    if not raw_kb:
+        return None
+    kb_pk: object = getattr(raw_kb, "id", raw_kb)
+    if not kb_pk:
+        return None
+    return str(kb_pk).strip() or None

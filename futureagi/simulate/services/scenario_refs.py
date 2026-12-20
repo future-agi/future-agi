@@ -33,6 +33,15 @@ def path_tools(document: Mapping[str, Any]) -> set[str]:
     return tools
 
 
+def control_tools(document: Mapping[str, Any]) -> set[str]:
+    """Every tool the scenario's negative controls call in their wrong trajectories."""
+    tools: set[str] = set()
+    for control in document.get("negative_controls") or []:
+        if isinstance(control, Mapping):
+            tools |= set(step_tools(control.get("steps")))
+    return tools
+
+
 def fault_actions(document: Mapping[str, Any]) -> set[str]:
     """The world actions the scenario's faults are set on, and the actions an approval fault waits on."""
     found: set[str] = set()

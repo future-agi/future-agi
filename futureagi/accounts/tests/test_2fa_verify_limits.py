@@ -15,7 +15,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 
 from accounts.authentication import generate_encrypted_message
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
 from accounts.services import two_factor_challenge
 from accounts.services.recovery_service import generate_recovery_codes
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
@@ -163,7 +163,11 @@ def test_a_completed_password_reset_clears_the_account_limits(api_client, user):
         last_used_at=timezone.now(),
     )
     reset_token = generate_encrypted_message(
-        {"user_id": str(user.id), "id": str(reset_row.id)}
+        {
+            "user_id": str(user.id),
+            "id": str(reset_row.id),
+            "purpose": PASSWORD_RESET_PURPOSE,
+        }
     )
     uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
     new_password = "BrandNewPass123!"
@@ -177,6 +181,119 @@ def test_a_completed_password_reset_clears_the_account_limits(api_client, user):
     assert cache.get(f"2fa_rate:{user.id}:{FIFTEEN_MINUTES}") is None
     assert cache.get(f"2fa_rate:{user.id}:{ONE_DAY}") is None
     assert _attempt(user) is True
+
+
+def _complete_a_password_reset(api_client, user) -> None:
+    reset_row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    payload: dict[str, str] = {
+        "user_id": str(user.id),
+        "id": str(reset_row.id),
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    reset_token: str = generate_encrypted_message(payload)
+    uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+    chosen: str = "Reset-Synthetic-Pass-6402!"
+    response = api_client.post(
+        f"/accounts/password-reset-confirm/{uidb64}/{reset_token}/",
+        {"new_password": chosen, "repeat_password": chosen},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+@pytest.mark.django_db
+def test_a_completed_password_reset_ends_open_challenges(api_client, user):
+    opened_before: str = create_challenge(user, ["totp"])
+    assert validate_challenge(opened_before, count_attempt=False) is not None
+
+    _complete_a_password_reset(api_client, user)
+
+    assert validate_challenge(opened_before, count_attempt=False) is None
+    assert validate_challenge(opened_before) is None
+    opened_after: str = create_challenge(user, ["totp"])
+    assert validate_challenge(opened_after) is not None
+
+
+@pytest.mark.django_db
+def test_a_reset_whose_challenge_mark_cannot_be_written_changes_nothing(
+    api_client, user
+):
+    reset_row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    payload: dict[str, str] = {
+        "user_id": str(user.id),
+        "id": str(reset_row.id),
+        "purpose": PASSWORD_RESET_PURPOSE,
+    }
+    reset_token: str = generate_encrypted_message(payload)
+    uidb64: str = urlsafe_base64_encode(force_bytes(user.pk))
+    chosen: str = "Reset-Synthetic-Pass-7513!"
+    old_hash: str = user.password
+    session = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.REFRESH.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+
+    with patch(
+        "accounts.views.signup.invalidate_challenges",
+        side_effect=ConnectionError("down"),
+    ) as mark:
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{reset_token}/",
+            {"new_password": chosen, "repeat_password": chosen},
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    mark.assert_called_once()
+    user.refresh_from_db()
+    reset_row.refresh_from_db()
+    session.refresh_from_db()
+    assert user.password == old_hash
+    assert reset_row.is_active is True
+    assert session.is_active is True
+    assert cache.get(two_factor_challenge._invalid_before_key(user.id)) is None
+
+
+@pytest.mark.django_db
+def test_a_password_reset_ends_only_that_accounts_challenges(api_client, user):
+    other = _account()
+    others_challenge: str = create_challenge(other, ["totp"])
+
+    _complete_a_password_reset(api_client, user)
+
+    assert validate_challenge(others_challenge) is not None
+
+
+@pytest.mark.django_db
+def test_a_sign_in_waiting_for_its_second_factor_cannot_finish_after_a_reset(
+    api_client, user
+):
+    _device, _uri, secret = create_totp_device(user)
+    confirm_totp_device(user, pyotp.TOTP(secret).now())
+    # The old password was accepted and the second factor is still pending.
+    waiting: str = create_challenge(user, ["totp"])
+
+    _complete_a_password_reset(api_client, user)
+
+    response = api_client.post(
+        "/accounts/2fa/verify/totp/",
+        {"challenge_token": waiting, "code": pyotp.TOTP(secret).now()},
+        format="json",
+    )
+    _refused(response)
+    assert "Invalid or expired verification session." in response.content.decode()
 
 
 def _use_up_account_window(user):

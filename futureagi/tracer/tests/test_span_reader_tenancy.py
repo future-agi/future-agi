@@ -24,15 +24,20 @@ from unittest.mock import Mock
 
 import pytest
 
-from tracer.services.clickhouse.v2 import span_reader
+from tracer.services.clickhouse.v2 import span_reader, trajectory_hydration
 from tracer.services.clickhouse.v2.span_reader import (
     _FINAL_SKIP_INDEX_SETTINGS,
     CHSpanReader,
     UnscopedSpanReadError,
     _active_select_sql,
+    _dedup_sql,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import ENCODING_ITEMS_V1
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    ENCODING_ITEMS_V1,
+    content_unavailable_sides,
+)
 from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
+from tracer.tests.trajectory_read_state_support import install_default_schema_probe
 
 pytestmark = pytest.mark.unit
 
@@ -43,6 +48,16 @@ SCOPE_ID = "22222222-2222-4222-8222-222222222222"
 TRACE = "33333333-3333-4333-8333-333333333333"
 OWN_MESSAGE = '{"role":"user","content":"own question"}'
 FOREIGN_MESSAGE = '{"role":"user","content":"foreign secret"}'
+
+
+@pytest.fixture(autouse=True)
+def _scripted_read_state(monkeypatch):
+    """The read state follows FI_TRAJECTORY_STORE_READ_ENABLED as before the
+    schema probe: a scripted complete-040 schema with no items, so true is
+    READY, false NOT_READY, and no probe statement reaches a fake client."""
+    install_default_schema_probe(monkeypatch)
+    yield
+    trajectory_hydration.reset_read_state_cache()
 
 
 class _RecordingClient:
@@ -59,6 +74,9 @@ class _RecordingClient:
         return self.calls[-1][0] if self.calls else None
 
     def query(self, sql, parameters=None, settings=None):
+        if "FROM saved_tags" in sql:
+            # The saved-tags lookup is not a span read: no rows, not recorded.
+            return SimpleNamespace(result_rows=[])
         self.calls.append((sql, dict(parameters or {}), dict(settings or {})))
         rows = self._items if "FROM trajectory_items" in sql else self._rows
         return SimpleNamespace(result_rows=rows)
@@ -80,6 +98,12 @@ UNSCOPED_CALLS = {
     "list_by_trace_ids": lambda r, **kw: r.list_by_trace_ids([TRACE], **kw),
     "first_span_by_type": lambda r, **kw: r.first_span_by_type(TRACE, "llm", **kw),
     "list_by_session": lambda r, **kw: r.list_by_session("session-1", **kw),
+    "list_by_session_bounded": lambda r, **kw: r.list_by_session_bounded(
+        "session-1", limit=10, **kw
+    ),
+    "list_by_trace_bounded": lambda r, **kw: r.list_by_trace_bounded(
+        TRACE, limit=10, **kw
+    ),
     "list_by_parent": lambda r, **kw: r.list_by_parent("parent-1", **kw),
     "roots_by_trace_ids": lambda r, **kw: r.roots_by_trace_ids([TRACE], **kw),
     "list_by_ids": lambda r, **kw: r.list_by_ids(["span-1"], **kw),
@@ -136,8 +160,11 @@ def _dev_sql():
     return {
         "get": (
             lambda r: r.get("span-1", project_id=OWN),
-            f"SELECT {heavy} FROM spans FINAL "
-            "WHERE id = %(span_id)s AND project_id = %(pid)s LIMIT 1",
+            _dedup_sql(
+                "id = %(span_id)s AND project_id = %(pid)s",
+                "LIMIT 1",
+                include_heavy=True,
+            ),
             {"span_id": "span-1", "pid": OWN},
         ),
         "list_by_trace": (
@@ -209,7 +236,8 @@ def test_scoped_read_sql_is_unchanged(method, settings):
     sent_sql, sent_params, sent_settings = client.calls[0]
     assert sent_sql == sql
     assert sent_params == params
-    assert sent_settings == _FINAL_SKIP_INDEX_SETTINGS
+    expected_settings = {} if method == "get" else _FINAL_SKIP_INDEX_SETTINGS
+    assert sent_settings == expected_settings
 
 
 def _items_v1_row(project_id, *, span_id, input_hash, content):
@@ -273,6 +301,8 @@ def test_hydration_never_fills_a_row_outside_the_read_scope(settings, caplog):
     assert [s.id for s in spans] == ["own", "foreign"]  # order and length kept
     assert json.loads(spans[0].input) == [{"role": "user", "content": "own question"}]
     assert spans[1].input == "preview..."
+    # The foreign row's preview is marked, never labelled inline.
+    assert "input" in content_unavailable_sides(spans[1])
     item_reads = [p for sql, p, _ in client.calls if "FROM trajectory_items" in sql]
     assert [p["traj_project_id"] for p in item_reads] == [OWN]
     assert "trajectory_hydration_scope_violation" in caplog.text
@@ -318,6 +348,7 @@ def test_child_tree_rows_outside_the_scope_are_not_hydrated(settings, caplog):
         {"role": "user", "content": "own question"}
     ]
     assert by_id["foreign"]["input"] == "preview..."
+    assert "input" in content_unavailable_sides(by_id["foreign"])
     item_reads = [p for sql, p, _ in client.calls if "FROM trajectory_items" in sql]
     assert [p["traj_project_id"] for p in item_reads] == [OWN]
     assert "trajectory_hydration_scope_violation" in caplog.text
@@ -355,7 +386,7 @@ def test_org_scoped_dict_rows_from_another_org_are_not_hydrated(settings, caplog
     assert json.loads(rows[0]["input"]) == [{"role": "user", "content": "own question"}]
     assert rows[1]["input"] == "preview..."
     item_reads = [p for sql, p, _ in client.calls if "FROM trajectory_items" in sql]
-    assert [list(p["traj_item_hashes"]) for p in item_reads] == [["a" * 32]]
+    assert [set(p["traj_pairs"]) for p in item_reads] == [{(SCOPE_ID, "a" * 32)}]
     assert "span_id=foreign" in caplog.text
 
 
@@ -503,10 +534,10 @@ def test_legacy_span_eval_reads_in_the_given_or_config_project():
     assert _legacy_eval_span_project_id("", config) == OWN
 
 
-def test_runner_span_read_uses_span_row_or_version_config_project(monkeypatch):
+def test_runner_span_read_uses_only_the_span_rows_project(monkeypatch):
     """The tag-triggered runner reads its span in the Postgres span row's
-    project, or in the project of the version's eval configs when that row
-    cannot be read; it never reads unscoped."""
+    project. When that row cannot be read there is no project (the runner
+    treats the span as missing); the eval configs are never consulted."""
     from django.db import DatabaseError
 
     from tracer.utils import eval as eval_module
@@ -529,23 +560,30 @@ def test_runner_span_read_uses_span_row_or_version_config_project(monkeypatch):
                 raise self._error
             return self._value
 
+    def _no_config_lookup(*_a, **_kw):
+        raise AssertionError("the runner's span project came from an eval config")
+
+    monkeypatch.setattr(
+        eval_module.CustomEvalConfig,
+        "objects",
+        SimpleNamespace(filter=_no_config_lookup, get=_no_config_lookup),
+    )
     monkeypatch.setattr(
         eval_module.ObservationSpan, "no_workspace_objects", _Chain(value=OWN)
     )
-    monkeypatch.setattr(eval_module.CustomEvalConfig, "objects", _Chain(value=FOREIGN))
-    tags = [{"type": "OBSERVATION_SPAN_TYPE", "custom_eval_config_id": "cfg"}]
-    assert eval_module._runner_span_project_id("span-1", tags) == OWN
+    assert eval_module._runner_span_project_id("span-1") == OWN
+
+    monkeypatch.setattr(
+        eval_module.ObservationSpan, "no_workspace_objects", _Chain(value=None)
+    )
+    assert eval_module._runner_span_project_id("span-1") is None
 
     monkeypatch.setattr(
         eval_module.ObservationSpan,
         "no_workspace_objects",
         _Chain(error=DatabaseError("legacy table gone")),
     )
-    assert eval_module._runner_span_project_id("span-1", json.dumps(tags)) == FOREIGN
-
-    monkeypatch.setattr(eval_module.CustomEvalConfig, "objects", _Chain(value=None))
-    with pytest.raises(eval_module.ObservationSpan.DoesNotExist):
-        eval_module._runner_span_project_id("span-1", tags)
+    assert eval_module._runner_span_project_id("span-1") is None
 
 
 def test_voice_conversation_span_is_read_in_the_callers_projects(monkeypatch):
@@ -692,13 +730,19 @@ def test_org_wide_dataset_child_tree_reads_in_the_orgs_projects(
         assert call["project_id"] is None
         assert set(call["project_ids"]) == expected
         assert str(foreign.id) not in call["project_ids"]
+    # The child trees are read for the organization they are copied into.
+    assert tree_call["owner_org_id"] == str(organization.id)
 
     dataset_tasks._serialize_span_trees_batch(["span-1"], project_id=str(project.id))
     assert reader.trace_map_calls[-1] == {
         "project_id": str(project.id),
         "project_ids": None,
     }
-    assert reader.tree_calls[-1] == {"project_id": str(project.id), "project_ids": None}
+    assert reader.tree_calls[-1] == {
+        "project_id": str(project.id),
+        "project_ids": None,
+        "owner_org_id": None,
+    }
 
 
 def test_span_to_trace_map_binds_the_project_scope():
@@ -914,6 +958,39 @@ def test_error_analysis_reads_bills_and_stores_in_the_given_project(
     assert billed == [(str(project.organization_id), str(project.id))]
 
 
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_error_analysis_without_a_root_in_the_project_marks_the_run_failed(
+    monkeypatch, project
+):
+    """A trace whose root span is not in the project's ClickHouse data ends
+    the claimed run as failed, so the feed stops showing it as running and a
+    retry can claim it again."""
+    from tracer.queries import deep_analysis_state
+    from tracer.tasks import error_analysis as task_module
+
+    trace_id = str(uuid.uuid4())
+    # The worker's DB-lifecycle hook would close the test transaction.
+    monkeypatch.setattr(task_module, "close_old_connections", lambda: None)
+    reader = _RootIdReader([])
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    deep_analysis_state.clear(trace_id)
+    try:
+        assert deep_analysis_state.set_running(trace_id) is True
+
+        result = task_module.analyze_single_trace(
+            trace_id, None, ingest_embeddings=False, project_id=str(project.id)
+        )
+
+        assert result["success"] is False
+        assert result["error"] == "Trace not found"
+        assert reader.calls == [{"project_ids": [str(project.id)]}]
+        assert deep_analysis_state.status(trace_id, has_analysis=False) == "failed"
+        assert deep_analysis_state.set_running(trace_id) is True
+    finally:
+        deep_analysis_state.clear(trace_id)
+
+
 @pytest.mark.django_db
 def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     monkeypatch, auth_client, organization, workspace, custom_eval_config
@@ -939,7 +1016,8 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
             {"custom_eval_config_id": str(custom_eval_config.id), "value": "LLM"}
         ],
     )
-    reader = _ScopeRecordingReader(result=[SimpleNamespace(id="span-1")])
+    # An id-only read: the fan-out needs no span content.
+    reader = _ScopeRecordingReader(result=["span-1"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
     delay = Mock()
     monkeypatch.setattr(view_module.evaluate_observation_span, "delay", delay)
@@ -954,7 +1032,12 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     )
 
     assert response.status_code == 200, response.data
+    assert reader.calls[0][0] == "ids_by_project"
     assert reader.calls[0][1] == (str(other.id),)
+    assert reader.calls[0][2] == {
+        "project_version_id": str(version.id),
+        "observation_type": "llm",
+    }
     delay.assert_called_once_with(
         "span-1", custom_eval_config.id, project_id=str(other.id)
     )

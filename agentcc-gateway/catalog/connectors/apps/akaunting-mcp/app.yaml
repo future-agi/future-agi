@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "akaunting-mcp"
+version: "1.0.0"
+name: "Akaunting Open ERP MCP"
+description: "Local stdio MCP server connecting to self-hosted Akaunting open-source SMB accounting instances."
+vendor:
+  name: "Akaunting"
+  domains:
+    - "akaunting.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "smb"
+  - "open-source"
+tags:
+  - "akaunting"
+  - "invoices"
+  - "bills"
+  - "banking"
+docsUrl: "https://akaunting.com/docs/developer-manual/restful-api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://akaunting.com/docs/developer-manual/restful-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gelato-mcp"
+version: "1.0.0"
+name: "Gelato Print MCP"
+description: "Route local print-on-demand posters, photobooks, and merch across 32 countries via Gelato MCP."
+vendor:
+  name: "Gelato"
+  domains:
+    - "gelato.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "print-on-demand"
+  - "creative"
+  - "mcp"
+tags:
+  - "gelato"
+  - "local-print"
+  - "posters"
+  - "mcp"
+docsUrl: "https://dashboard.gelato.com/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dashboard.gelato.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

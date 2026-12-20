@@ -24,6 +24,7 @@ import {
   fixErrorOf,
   isNotFound,
   useEnvironmentFixRuns,
+  useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
 import { isOutsideAttempt } from "src/api/simulate-environments/codingAgent";
 import { useVerifyOptions } from "src/api/simulate-environments/verifyChange";
@@ -36,7 +37,8 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import { EpochRowMenu } from "./EpochMoreMenu";
 import FixStatusChip from "./FixStatusChip";
-import LaunchFixDialog, {
+import {
+  LaunchFixSetup,
   RunEpochButton,
   SetupFooter,
   SetupFrame,
@@ -147,6 +149,19 @@ export function EpochStatusCell({ fix }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.75} minWidth={0}>
       <FixStatusChip state={displayState(fix)} />
+      {fix.state === "queued" && fix.queue?.position != null && (
+        <Typography
+          noWrap
+          data-testid={`epoch-queue-position-${fix.id}`}
+          sx={{
+            typography: "s3",
+            color: "text.subtitle",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {`· #${fix.queue.position}`}
+        </Typography>
+      )}
       {disposition && (
         <Typography
           noWrap
@@ -260,7 +275,8 @@ const columns = [
 
 // Launches an Epoch from this environment's newest finished run when Run Epoch
 // is clicked on the Epochs tab. Only mounted while open so no extra query fires
-// on tab render.
+// on tab render. One drawer throughout: the setup takes over once the newest
+// run's launch options have loaded.
 function EnvRunEpochDrawer({ envId, onClose }) {
   const { data, isLoading, isError, error, refetch } = useVerifyOptions(
     envId,
@@ -268,43 +284,44 @@ function EnvRunEpochDrawer({ envId, onClose }) {
     { enabled: true },
   );
   const latestRunId = data?.baseline_runs?.[0]?.id ?? null;
-  if (latestRunId) {
-    return (
-      <LaunchFixDialog
-        open
-        envId={envId}
-        sourceRunId={latestRunId}
-        onClose={onClose}
-      />
-    );
-  }
+  const launch = useFixLaunchOptions(latestRunId);
+  const setupReady = latestRunId && (launch.options || launch.error);
   return (
-    <SideDrawer open onClose={onClose} width={520}>
-      <SetupFrame
-        titleId="env-run-epoch-title"
-        title="Run Epoch"
-        subtitle="Starts from this environment's newest finished run."
-        footer={
-          <SetupFooter onCancel={onClose}>
-            <RunEpochButton disabled />
-          </SetupFooter>
-        }
-      >
-        {isLoading ? (
-          <ContentSkeleton variant="rows" rows={3} />
-        ) : isError ? (
-          <ErrorState
-            title="Could not load runs for this environment"
-            detail={fixErrorOf(error).message || "Reload and try again."}
-            onRetry={() => refetch()}
-          />
-        ) : (
-          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            This environment has no finished run yet. Run a simulation first to
-            see what fails, then start an Epoch.
-          </Typography>
-        )}
-      </SetupFrame>
+    <SideDrawer open onClose={onClose} width={640}>
+      {setupReady ? (
+        <LaunchFixSetup
+          open
+          envId={envId}
+          sourceRunId={latestRunId}
+          onClose={onClose}
+        />
+      ) : (
+        <SetupFrame
+          titleId="env-run-epoch-title"
+          title="Run Epoch"
+          subtitle="Starts from this environment's newest finished run."
+          footer={
+            <SetupFooter onCancel={onClose}>
+              <RunEpochButton disabled />
+            </SetupFooter>
+          }
+        >
+          {isLoading || latestRunId ? (
+            <ContentSkeleton variant="rows" rows={3} />
+          ) : isError ? (
+            <ErrorState
+              title="Could not load runs for this environment"
+              detail={fixErrorOf(error).message || "Reload and try again."}
+              onRetry={() => refetch()}
+            />
+          ) : (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              This environment has no finished run yet. Run a simulation first
+              to see what fails, then start an Epoch.
+            </Typography>
+          )}
+        </SetupFrame>
+      )}
     </SideDrawer>
   );
 }

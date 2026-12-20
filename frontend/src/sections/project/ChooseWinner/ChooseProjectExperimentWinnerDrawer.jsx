@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Typography,
   useTheme,
@@ -18,7 +17,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
 import WeightSliderSection from "./WeightSliderSection";
 import WeightSlider from "./WeightSlider";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const getDefaultValues = (columns) => {
   const values = {};
@@ -212,21 +211,18 @@ const ChooseProjectExperimentWinnerDrawer = ({
   columns,
   refreshGrid,
 }) => {
-  const covered = useDrawerCovered(open);
 
   return (
-    <Drawer
-      sx={coveredDrawerSx(covered)}
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       // onClose={onClose}
       PaperProps={{
         sx: {
+          width: 550,
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -240,7 +236,7 @@ const ChooseProjectExperimentWinnerDrawer = ({
         columns={columns}
         refreshGrid={refreshGrid}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -1,5 +1,6 @@
 eval_id: 39
 name: contains_valid_link
+display_name: "Contains Valid Link"
 description: Checks for at least one link with valid http or https URL format. This is a format check only; no DNS lookup or network request is made, and reachability is not checked. Hostnames need labels and a TLD; literal IPs must be public addresses. Ports must be valid. Other schemes and scheme-relative //host links are invalid; only http(s) links count toward the 20-link limit.
 eval_tags:
 - Output Validation

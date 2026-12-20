@@ -15,9 +15,11 @@ Covers:
 
 import uuid
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 
+from model_hub.models.develop_dataset import Dataset
 from tracer.serializers.dashboard import DashboardQuerySerializer
 from tracer.services.clickhouse.query_builders.dashboard import (
     InvalidMetricCombinationError,
@@ -29,6 +31,11 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_METRIC_UNITS,
     DATASET_SYSTEM_METRICS,
     DatasetQueryBuilder,
+)
+from tracer.services.exact_aggregation_cache import snapshot_cache_key
+from tracer.views.dashboard import (
+    DashboardWidgetViewSet,
+    _normalize_dashboard_query_filters,
 )
 
 # ---------------------------------------------------------------------------
@@ -799,6 +806,220 @@ class TestDatasetQueryValidation:
         if property_id is not None:
             item["property_id"] = property_id
         return item
+
+    @pytest.mark.parametrize(
+        "source", ["simulation", "traces", "dataset", "datasets", "all", "both", None]
+    )
+    def test_dataset_workflow_respects_per_metric_filter_source(self, source):
+        data = self._query_config()
+        item = self._filter(column_id="cell_status", col_type="SYSTEM_METRIC")
+        if source is None:
+            del item["source"]
+        else:
+            item["source"] = source
+        data["metrics"][0]["filters"] = [item]
+        serializer = DashboardQuerySerializer(data=data)
+        assert serializer.is_valid(), serializer.errors
+
+        builder = DatasetQueryBuilder(
+            _normalize_dashboard_query_filters(serializer.validated_data)
+        )
+        sql, params = builder.build_metric_query(builder.metrics[0])
+        predicate = "c.status IN %(df_0_val)s"
+        if source in ("simulation", "traces"):
+            assert predicate not in sql
+            assert "df_0_val" not in params
+        else:
+            assert predicate in sql
+            assert params["df_0_val"] == ["value"]
+
+    @pytest.mark.parametrize("default_workflow", [False, True])
+    @pytest.mark.parametrize("source", [None, "simulation", "dataset", "datasets"])
+    def test_dataset_metric_validates_scenario_by_source(
+        self, source, default_workflow
+    ):
+        data = self._query_config()
+        if default_workflow:
+            del data["workflow"]
+        item = self._filter(column_id="scenario", col_type="SYSTEM_METRIC")
+        if source is None:
+            del item["source"]
+        else:
+            item["source"] = source
+        data["metrics"][0]["filters"] = [item]
+        serializer = DashboardQuerySerializer(data=data)
+        if source != "simulation":
+            assert not serializer.is_valid()
+            assert "Dataset filters currently support only" in str(serializer.errors)
+            return
+
+        assert serializer.is_valid(), serializer.errors
+        builder = DatasetQueryBuilder(
+            _normalize_dashboard_query_filters(serializer.validated_data)
+        )
+        sql, params = builder.build_metric_query(builder.metrics[0])
+        assert "scenario" not in sql
+        assert "df_" not in sql
+        assert not any(key.startswith("df_") for key in params)
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "source, flattened", [(False, False), (None, False), (None, True)]
+    )
+    def test_non_string_metric_filter_source_is_rejected_before_execution(
+        self, auth_client, source, flattened
+    ):
+        data = self._query_config()
+        if flattened:
+            item = {
+                "metric_name": "cell_status",
+                "metric_type": "system_metric",
+                "operator": "equal_to",
+                "value": "value",
+            }
+        else:
+            item = self._filter(column_id="cell_status", col_type="SYSTEM_METRIC")
+        data["metrics"][0]["filters"] = [{**item, "source": source}]
+        with patch.object(
+            DashboardWidgetViewSet, "_execute_ch_query_config"
+        ) as execute:
+            response = auth_client.post("/tracer/dashboard/query/", data, format="json")
+
+        assert response.status_code == 400
+        assert response.json()["type"] == "validation_error"
+        assert "Filter source must be a string." in str(response.json())
+        execute.assert_not_called()
+
+    @pytest.fixture
+    def dataset_read(self, workspace, user):
+        Dataset.no_workspace_objects.create(
+            name="Daily counts",
+            organization=workspace.organization,
+            workspace=workspace,
+            user=user,
+        )
+        with (
+            patch("tracer.views.dashboard.get_clickhouse_client"),
+            patch("tracer.views.dashboard.AnalyticsQueryService") as analytics,
+        ):
+            read = analytics.return_value.execute_ch_query
+            read.return_value.data = [
+                {"time_bucket": "2025-01-01T00:00:00+00:00", "value": 7}
+            ]
+            yield read
+
+    @pytest.mark.django_db
+    def test_dataset_metric_with_trace_filter_needs_no_annotation_labels(
+        self, workspace, observe_project, dataset_read
+    ):
+        data = self._query_config(
+            project_ids=[str(observe_project.id)],
+            time_range={
+                "custom_start": "2025-01-01T00:00:00Z",
+                "custom_end": "2025-01-02T00:00:00Z",
+            },
+        )
+        view = DashboardWidgetViewSet()
+        with (
+            patch(
+                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+                return_value=None,
+            ),
+            patch("tracer.views.dashboard._run_filter_value_pg_read") as metadata_read,
+        ):
+            baseline = view._execute_ch_query_config(data, workspace)
+            data["metrics"][0]["filters"] = [
+                {
+                    "column_id": "has_annotation",
+                    "source": "traces",
+                    "filter_config": {
+                        "col_type": "SYSTEM_METRIC",
+                        "filter_type": "boolean",
+                        "filter_op": "equals",
+                        "filter_value": True,
+                    },
+                }
+            ]
+            response = view._execute_ch_query_config(data, workspace)
+
+        metadata_read.assert_not_called()
+        assert baseline.status_code == response.status_code == 200
+        result = response.data["result"]
+        assert result == baseline.data["result"]
+        assert result["metrics"][0]["series"][0]["data"][0]["value"] == 7
+        first, second = dataset_read.call_args_list
+        assert first.args == second.args
+        assert first.kwargs["params"] == second.kwargs["params"]
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("source", ["dataset", "datasets"])
+    def test_dataset_status_selection_filters_inline_and_on_refresh(
+        self, workspace, dataset_read, source
+    ):
+        from tracer.tasks.exact_aggregation import _load_exact_payload
+
+        data = self._query_config()
+        item = self._filter(
+            column_id="cell_status",
+            col_type="SYSTEM_METRIC",
+            property_id="system_attribute:datasets:cell_status",
+        )
+        data["metrics"][0]["filters"] = [{**item, "source": source}]
+        view = DashboardWidgetViewSet()
+        with patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=[None, None, {"query_refreshing": True}],
+        ) as schedule:
+            inline = view._execute_ch_query_config(data, workspace)
+            refresh = view._execute_ch_query_config(data, workspace, refresh=True)
+
+        assert inline.status_code == refresh.status_code == 200
+        inline_probe, refresh_probe, dispatch = schedule.call_args_list
+        assert inline_probe.args == refresh_probe.args == dispatch.args
+        assert dispatch.kwargs["refresh"] is True
+        namespace, identity = dispatch.args
+        replay_filter = identity["query_config"]["metrics"][0]["filters"][0]
+        assert replay_filter["source"] == replay_filter["canonical_filter"]["source"]
+        assert replay_filter["source"] == "datasets"
+        assert _load_exact_payload(namespace, identity)["query_complete"] is True
+
+        assert dataset_read.call_count == 2
+        for read in dataset_read.call_args_list:
+            assert "c.status IN %(df_0_val)s" in read.args[0]
+            assert read.kwargs["params"]["df_0_val"] == ["value"]
+
+    @pytest.mark.django_db
+    def test_filtered_dataset_snapshot_keys_include_source_semantics(
+        self, workspace, dataset_read, settings
+    ):
+        from tracer.tasks.exact_aggregation import _load_exact_payload
+
+        settings.DASHBOARD_V1_REFRESH_WORKERS_READY = True
+        data = self._query_config()
+        item = self._filter(column_id="cell_status", col_type="SYSTEM_METRIC")
+        data["metrics"][0]["filters"] = [{**item, "source": "simulation"}]
+        with patch(
+            "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+            side_effect=[None, {"query_refreshing": True}],
+        ) as schedule:
+            response = DashboardWidgetViewSet()._execute_ch_query_config(
+                data, workspace, refresh=True
+            )
+
+        assert response.status_code == 200
+        probe, dispatch = schedule.call_args_list
+        assert probe.kwargs["schedule_on_miss"] is False
+        assert dispatch.kwargs["refresh"] is True
+        assert probe.args == dispatch.args
+        namespace, identity = dispatch.args
+        assert namespace == "dashboard-query-source-scoped-v1"
+        assert snapshot_cache_key(namespace, identity) != snapshot_cache_key(
+            "dashboard-query", identity
+        )
+        assert _load_exact_payload(namespace, identity)["query_complete"] is True
+        dataset_read.assert_called_once()
+        assert "c.status" not in dataset_read.call_args.args[0]
+        assert "df_0_val" not in dataset_read.call_args.kwargs["params"]
 
     def test_serializer_rejects_dataset_custom_column_filter(self):
         column_id = str(uuid.uuid4())

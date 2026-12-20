@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.conf import settings as django_settings
 from django.db import connection
 from django.http import Http404
@@ -55,6 +56,7 @@ def _cursor_state(parent_id="00000000-0000-0000-0000-000000000001"):
             snapshot="100:200:150",
             physical_total=3,
             active_total=3,
+            execution_digest="original",
         ),
         page_size=2,
         emitted=2,
@@ -116,7 +118,10 @@ def test_call_preview_cursor_is_bound_to_the_selected_run_test(settings):
         scope_id=run_test_id,
         snapshot_at=timezone.now(),
         revision=PreviewRevision(
-            snapshot="100:200:150", physical_total=2, active_total=2
+            snapshot="100:200:150",
+            physical_total=2,
+            active_total=2,
+            execution_digest="original",
         ),
         page_size=1,
         emitted=1,
@@ -135,41 +140,60 @@ def test_call_preview_cursor_is_bound_to_the_selected_run_test(settings):
         )
 
 
-def test_revision_rejects_equal_count_membership_or_bulk_version_change():
+@pytest.mark.parametrize(
+    ("kind", "row_state", "digest"),
+    [
+        ("run_test_executions", (True, 3, True), "changed"),
+        ("run_test_executions", (False, 3, True), "original"),
+        ("test_execution_calls", (True, 3, False), "original"),
+        ("test_execution_calls", (True, 3, True), "changed"),
+    ],
+)
+def test_revision_rejects_equal_count_membership_or_bulk_version_change(
+    kind, row_state, digest
+):
     revision = PreviewRevision(
         snapshot="100:200:150",
         physical_total=3,
         active_total=3,
+        execution_digest="original",
     )
-    # Counts are deliberately identical. all_visible=False represents either
-    # an equal-count delete/insert swap or QuerySet.update(), both of which
-    # create a current xmin that was not visible in the signed snapshot.
     with patch(
         "simulate.services.preview_pagination._read_revision_state",
-        return_value=(True, 3, False),
+        return_value=row_state,
     ):
         with pytest.raises(PreviewSnapshotChanged):
             assert_preview_revision(
-                kind="run_test_executions",
+                kind=kind,
                 parent_id="00000000-0000-0000-0000-000000000001",
                 revision=revision,
                 active_total=3,
+                execution_digest=digest,
             )
 
 
-def test_revision_reconstructs_epoch_aware_xmin_before_visibility_check():
+@pytest.mark.parametrize(
+    ("kind", "versioned", "execution"),
+    [
+        ("run_test_executions", "parent_item", "child_item"),
+        ("test_execution_calls", "child_item", "parent_item"),
+    ],
+)
+def test_revision_reconstructs_epoch_aware_xmin_before_visibility_check(
+    kind, versioned, execution
+):
     with patch("simulate.services.preview_pagination.connection.cursor") as cursor:
         cursor_context = cursor.return_value.__enter__.return_value
         cursor_context.fetchone.return_value = (True, 3, True)
         _read_revision_state(
-            kind="run_test_executions",
+            kind=kind,
             parent_id="00000000-0000-0000-0000-000000000001",
             original_snapshot="4294967300:4294967310:",
         )
         sql = cursor_context.execute.call_args.args[0]
     assert "txid_current()::bigint AS current_txid" in sql
-    assert "current_txid - age(parent_item.xmin)" in sql
-    assert "current_txid - age(child_item.xmin)" in sql
+    assert f"current_txid - age({versioned}.xmin)" in sql
+    assert f"{execution}.xmin" not in sql
     assert "xmin::text" not in sql
 
 
@@ -348,6 +372,79 @@ def preview_scenario(db, organization, workspace, preview_run_test):
 @pytest.mark.skipif(
     connection.vendor != "postgresql", reason="requires PostgreSQL MVCC"
 )
+@pytest.mark.parametrize(
+    ("completed_calls", "failed_calls"), [(0, 0), (1, 1)], ids=["identical", "changed"]
+)
+def test_progress_only_updates_preserve_both_preview_cursors(
+    auth_client, preview_run_test, preview_scenario, completed_calls, failed_calls
+):
+    from simulate.temporal.activities.test_execution import update_test_execution_counts
+
+    execution = ExecutionModel.objects.create(
+        run_test=preview_run_test,
+        status=ExecutionModel.ExecutionStatus.RUNNING,
+        total_calls=2,
+    )
+    other = ExecutionModel.objects.create(
+        run_test=preview_run_test,
+        status=ExecutionModel.ExecutionStatus.COMPLETED,
+    )
+    calls = [
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=preview_scenario,
+            status=call_status,
+            simulation_call_type=AgentDefinition.AgentTypeChoices.TEXT,
+        )
+        for call_status in (
+            CallExecution.CallStatus.COMPLETED,
+            CallExecution.CallStatus.FAILED,
+        )
+    ]
+    pages = []
+    for url, params, rows in (
+        (
+            f"/simulate/run-tests/{preview_run_test.id}/preview-executions/",
+            {"page_size": 1},
+            [execution, other],
+        ),
+        (
+            f"/simulate/test-executions/{execution.id}/preview-calls/",
+            {"page_size": 1, "run_test_id": str(preview_run_test.id)},
+            calls,
+        ),
+    ):
+        first = auth_client.get(url, params)
+        assert first.status_code == status.HTTP_200_OK, first.content
+        assert first.json()["next_cursor"]
+        pages.append((url, params, rows, first.json()))
+
+    async_to_sync(update_test_execution_counts)(
+        str(execution.id), completed_calls, failed_calls
+    )
+    execution.refresh_from_db()
+    assert (execution.completed_calls, execution.failed_calls) == (
+        completed_calls,
+        failed_calls,
+    )
+
+    for url, params, rows, first_body in pages:
+        second = auth_client.get(url, {**params, "cursor": first_body["next_cursor"]})
+        assert second.status_code == status.HTTP_200_OK, second.content
+        second_body = second.json()
+        assert second_body["snapshot_at"] == first_body["snapshot_at"]
+        assert second_body["snapshot_total"] == first_body["snapshot_total"] == 2
+        assert second_body["complete"] is True
+        assert {
+            first_body["results"][0]["id"],
+            second_body["results"][0]["id"],
+        } == {str(row.id) for row in rows}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.skipif(
+    connection.vendor != "postgresql", reason="requires PostgreSQL MVCC"
+)
 def test_execution_continuation_rejects_bulk_update_without_updated_at(
     auth_client, preview_run_test
 ):
@@ -414,7 +511,7 @@ def test_execution_continuation_rejects_equal_count_membership_swap(
 
     # QuerySet.delete is a physical delete (the BaseModel soft-delete override
     # applies only to instance.delete). Replacing it preserves both physical
-    # and active counts, so xmin visibility is what must catch the swap.
+    # and active counts, so the execution digest must catch the swap.
     ExecutionModel.all_objects.filter(id=hidden.id).delete()
     ExecutionModel.objects.create(
         run_test=preview_run_test,

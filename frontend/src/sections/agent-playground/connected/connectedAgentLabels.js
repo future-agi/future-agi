@@ -1,4 +1,5 @@
 import { getChipConfig } from "src/components/scenarios/CustomCellRenderers/ChipCellRenderer";
+import { isLiveKitProvider } from "src/sections/agents/constants";
 
 // Cell text for the Connected agents table. Known values get their proper
 // spelling; anything else the API sends is shown humanised, never dropped.
@@ -79,6 +80,7 @@ export const modalityLabel = ({ modality, direction }) => {
 
 // The icon the old Agent Definition list showed for the same modality.
 const MODALITY_ICON_KEYS = { voice: "voice", text: "chat", chat: "chat" };
+/** @param {{ modality?: string | null, direction?: string | null }} agent */
 export const modalityIcon = ({ modality, direction }) => {
   const key = MODALITY_ICON_KEYS[modality];
   if (!key) return null;
@@ -86,18 +88,23 @@ export const modalityIcon = ({ modality, direction }) => {
 };
 
 export const sourceLabel = (source) =>
-  source ? SOURCE_LABELS[source] || humanize(source) : EMPTY;
+  source
+    ? SOURCE_LABELS[isLiveKitProvider(source) ? "livekit" : source] ||
+      humanize(source)
+    : EMPTY;
 
 export const isProviderSource = (source) =>
   source === "vapi" || source === "retell";
 
 export const isPlatformSource = (source) =>
-  isProviderSource(source) || source === "phone" || source === "livekit";
+  isProviderSource(source) || source === "phone" || isLiveKitProvider(source);
 
-export const tracingProjectLabel = ({ observeProject }) =>
-  observeProject?.id && observeProject?.name
+export const tracingProjectLabel = ({ observeProject, source }) => {
+  if (source === "phone") return { text: EMPTY, id: null, empty: true };
+  return observeProject?.id && observeProject?.name
     ? { text: observeProject.name, id: observeProject.id, empty: false }
     : { text: "Not linked", id: null, empty: true };
+};
 
 // `environments` holds at most five; `environmentCount` is the true total.
 export const usedInLabel = ({ environments, environmentCount }) => {

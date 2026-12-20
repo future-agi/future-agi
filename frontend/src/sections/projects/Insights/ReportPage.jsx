@@ -22,11 +22,13 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import Iconify from "src/components/iconify";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useRouter } from "src/routes/hooks";
 import { paths } from "src/routes/paths";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -39,7 +41,7 @@ import EditDrawer from "./EditDrawer";
 import ExamplePanel from "./ExamplePanel";
 import Findings from "./Findings";
 import Highlights from "./Highlights";
-import MethodNote from "./MethodNote";
+import MethodNote, { MethodInfo } from "./MethodNote";
 import RerunDialog from "./RerunDialog";
 import RunProgress from "./RunProgress";
 import TrendCard from "./TrendCard";
@@ -56,21 +58,31 @@ import {
   useInsightsRun,
 } from "./insightsApi";
 import { buildSegments, resultTops } from "./insightsDistribution";
+import { normalizeFindings, verificationNote } from "./insightsFindings";
 import { formatCount, runOutcome, runReadAny } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
 import { reportMetaParts, summaryIncomplete } from "./insightsReport";
 import { shownScopeLabel } from "./insightsScope";
 import { ReportProvider, useReportModel } from "./reportContext";
-import { ErrorState } from "./parts";
+import { ErrorState, ToneChip } from "./parts";
 
 const CONTENT_WIDTH = 1180;
 
+// Run now is the Observe page's main action. In the hub it is a secondary
+// action beside Edit, and the rail's New report is the main one. Set per
+// page, not by a selection.
+const RUN_NOW_BUTTON = {
+  hub: { variant: "outlined", color: "inherit" },
+  observe: { variant: "contained", color: "primary" },
+};
+
 // The report's name, renamed in place: click it (or the pencil), Enter saves,
-// Escape cancels.
-function InlineName({ config }) {
+// Escape cancels. `question`, when given, is the name's tooltip.
+function InlineName({ config, question }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(config.name);
   const cancelled = useRef(false);
@@ -91,6 +103,7 @@ function InlineName({ config }) {
         current ? { ...current, name: updated?.name || name } : current,
       );
       queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
+      if (inHub) enqueueSnackbar("Report renamed", { variant: "success" });
       setEditing(false);
       return updated;
     });
@@ -143,9 +156,13 @@ function InlineName({ config }) {
         component="h1"
         fontWeight={600}
         noWrap
-        title={canRun ? `${config.name} · click to rename` : config.name}
+        title={
+          question ||
+          (canRun ? `${config.name} · click to rename` : config.name)
+        }
         onClick={() => {
           if (!canRun) return;
+          cancelled.current = false;
           setValue(config.name);
           setEditing(true);
         }}
@@ -158,6 +175,7 @@ function InlineName({ config }) {
         aria-label="Rename report"
         disabled={!canRun}
         onClick={() => {
+          cancelled.current = false;
           setValue(config.name);
           setEditing(true);
         }}
@@ -169,9 +187,12 @@ function InlineName({ config }) {
   );
 }
 
-InlineName.propTypes = { config: PropTypes.object.isRequired };
+InlineName.propTypes = {
+  config: PropTypes.object.isRequired,
+  question: PropTypes.string,
+};
 
-function ReportHeader({
+export function ReportHeader({
   config,
   run,
   busy,
@@ -183,6 +204,7 @@ function ReportHeader({
 }) {
   const [anchor, setAnchor] = useState(null);
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   const lens = lensFor(run?.settings?.lens || config.lens);
   const scope = shownScopeLabel(
     run?.scope?.label ? run.scope : config.latest_run?.scope,
@@ -195,7 +217,17 @@ function ReportHeader({
       justifyContent="space-between"
     >
       <Box sx={{ minWidth: 0, flex: 1 }}>
-        <InlineName key={config.name} config={config} />
+        {/* In the hub the report's question is its name's tooltip, not a
+            second heading over the findings. */}
+        <InlineName
+          key={config.name}
+          config={config}
+          question={
+            inHub
+              ? run?.settings?.question || config.question || undefined
+              : undefined
+          }
+        />
         <Stack
           direction="row"
           alignItems="center"
@@ -203,6 +235,15 @@ function ReportHeader({
           flexWrap="wrap"
           sx={{ mt: 0.5 }}
         >
+          {/* In the hub, what the report reads is a chip before the meta line. */}
+          {inHub && (
+            <ToneChip
+              label={unitTitle(config.unit)}
+              icon="solar:layers-minimalistic-linear"
+              title="What this report reads"
+              sx={{ mr: 1 }}
+            />
+          )}
           {/* What the report reads, as one meta line. */}
           <Typography
             component="span"
@@ -213,7 +254,7 @@ function ReportHeader({
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            {unitTitle(config.unit)} ·{" "}
+            {!inHub && `${unitTitle(config.unit)} · `}
             {lens.key === "custom" ? "Custom question" : lens.title}
             {scope && (
               <>
@@ -241,7 +282,8 @@ function ReportHeader({
               </>
             )}
           </Typography>
-          {run && (
+          {/* In the hub the method is the ⓘ on the run's meta line. */}
+          {run && !inHub && (
             <Box
               component="button"
               type="button"
@@ -290,8 +332,7 @@ function ReportHeader({
       >
         <Button
           size="small"
-          variant="contained"
-          color="primary"
+          {...RUN_NOW_BUTTON[inHub ? "hub" : "observe"]}
           startIcon={<Iconify icon="solar:play-linear" width={16} />}
           onClick={onRunNow}
           disabled={busy || !canRun}
@@ -385,27 +426,102 @@ function ReportSkeleton() {
   );
 }
 
+// The run's meta line inside the hub: "108 sessions · 39 users · Oct 9–15",
+// the full line ("… sampled of 108 · 72 analysed …") as its tooltip, and the
+// method behind an ⓘ.
+function HubRunMeta({ run, config, meta, summary, engine }) {
+  const shortened =
+    meta.length >= 4 && meta[0].includes(" sampled of ")
+      ? [meta[0].split(" sampled of ")[0], ...meta.slice(2)]
+      : meta;
+  const full = meta.join(" · ");
+  const short = shortened.join(" · ");
+  const count = normalizeFindings(summary).length;
+  // The verdict is read from where the run's engine records it, as the
+  // findings read it.
+  const checks =
+    count > 0 ? verificationNote(summary, count, engine).text : undefined;
+  const line = (
+    <Typography
+      component="span"
+      data-testid="report-run-meta"
+      sx={{
+        typography: "s1",
+        color: "text.secondary",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      {short}
+    </Typography>
+  );
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.5}>
+      {short !== full ? (
+        <Tooltip describeChild arrow title={full}>
+          {line}
+        </Tooltip>
+      ) : (
+        line
+      )}
+      <MethodInfo run={run} config={config} checks={checks} />
+    </Stack>
+  );
+}
+
+HubRunMeta.propTypes = {
+  run: PropTypes.object.isRequired,
+  config: PropTypes.object.isRequired,
+  meta: PropTypes.arrayOf(PropTypes.string).isRequired,
+  summary: PropTypes.object,
+  engine: PropTypes.object,
+};
+
 /** A completed run: question, findings, changes, highlights, categories. */
-function ReportBody({ config, run, lens, methodOpen, onMethod }) {
+export function ReportBody({
+  config,
+  run,
+  lens,
+  methodOpen,
+  onMethod,
+  focus,
+  singleRun,
+}) {
+  const { inHub } = useInsightsHub();
   const result = run.result || {};
   const meta = reportMetaParts(run, lens);
   const categories = result.categories || [];
   return (
     <Stack spacing={3.5}>
       <Box>
-        <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
-          {run.settings?.question || config.question}
-        </Typography>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ mt: 0.5, typography: "m3", fontVariantNumeric: "tabular-nums" }}
-        >
-          {meta.join(" · ")}
-        </Typography>
+        {inHub ? (
+          <HubRunMeta
+            run={run}
+            config={config}
+            meta={meta}
+            summary={result.summary}
+            engine={result.engine}
+          />
+        ) : (
+          <>
+            <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
+              {run.settings?.question || config.question}
+            </Typography>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{
+                mt: 0.5,
+                typography: "m3",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {meta.join(" · ")}
+            </Typography>
+          </>
+        )}
         <Box sx={{ mt: 1.5 }}>
           {categories.length ? (
-            <Findings summary={result.summary} />
+            <Findings summary={result.summary} engine={result.engine} />
           ) : (
             <Box
               sx={{
@@ -439,15 +555,20 @@ function ReportBody({ config, run, lens, methodOpen, onMethod }) {
             reportId={config.id}
             run={run}
             attributes={run.settings?.attributes || config.attributes}
+            focus={focus}
+            singleRun={singleRun}
+            reportLens={lens || config.lens}
           />
         </>
       )}
-      <MethodNote
-        run={run}
-        config={config}
-        open={methodOpen}
-        onToggle={() => onMethod((value) => !value)}
-      />
+      {!inHub && (
+        <MethodNote
+          run={run}
+          config={config}
+          open={methodOpen}
+          onToggle={() => onMethod((value) => !value)}
+        />
+      )}
     </Stack>
   );
 }
@@ -458,6 +579,8 @@ ReportBody.propTypes = {
   lens: PropTypes.string,
   methodOpen: PropTypes.bool.isRequired,
   onMethod: PropTypes.func.isRequired,
+  focus: PropTypes.object,
+  singleRun: PropTypes.bool,
 };
 
 // A failed run, and what to do next: run it again when another try could
@@ -542,11 +665,17 @@ export default function ReportPage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [methodOpen, setMethodOpen] = useState(false);
   const deleting = useCancellable("The report could not be deleted.");
+  const { inHub } = useInsightsHub();
+  // In the hub, a category picked on the share card is shown in the table
+  // below; a row still opens its explorer.
+  const [focus, setFocus] = useState(null);
 
   const openCategory = useCallback(
     (id) => onView({ category: id, example: null }, { push: true }),
     [onView],
   );
+  const focusCategory = useCallback((id) => setFocus({ id }), []);
+  const pickCategory = inHub ? focusCategory : openCategory;
   const openExample = useCallback(
     (unitId) => onView({ example: unitId }),
     [onView],
@@ -608,13 +737,19 @@ export default function ReportPage({
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
     .slice(1)
     .every((r) => r.taxonomy_mode === "classify");
+  const singleRun = runs.filter((r) => r.status === "completed").length < 2;
+  // In the hub the bar names the run's largest categories and folds the
+  // rest into "N more", so Other is only what matched no category.
   const currentSegments = completed
     ? buildSegments(resultTops(model.categories), {
         order: model.order,
         mode: model.mode,
+        foldBySize: inHub,
       })
     : [];
   const showExplorer = Boolean(categoryId) && completed;
+  // In the hub a pick lands on a table row: a run with no categories has none.
+  const canPick = completed && (!inHub || model.categories.length > 0);
 
   const remove = () =>
     deleting.run(async () => {
@@ -691,6 +826,8 @@ export default function ReportPage({
         lens={lens}
         methodOpen={methodOpen}
         onMethod={setMethodOpen}
+        focus={inHub ? focus : null}
+        singleRun={singleRun}
       />
     );
 
@@ -701,9 +838,11 @@ export default function ReportPage({
           <CategoryExplorer
             key={categoryId}
             categoryId={categoryId}
+            reportId={config.id}
             reportName={config.name}
             run={run}
             lens={lens}
+            reportLens={lens || config.lens}
             // A history entry of its own, as opening the category was: a
             // replace left [report, report] and the browser's Back went
             // nowhere.
@@ -757,10 +896,11 @@ export default function ReportPage({
                   runs={runs}
                   runId={effectiveRunId}
                   order={model.order}
+                  taxonomy={config.taxonomy}
                   currentSegments={currentSegments}
                   sharedTaxonomy={sharedTaxonomy}
                   onSelectRun={onSelectRun}
-                  onCategory={completed ? openCategory : undefined}
+                  onCategory={canPick ? pickCategory : undefined}
                   onRunNow={
                     latestActive || !canRun
                       ? undefined
@@ -789,6 +929,7 @@ export default function ReportPage({
           open={editing}
           projectId={projectId}
           config={config}
+          hasRun={Boolean(run || latest)}
           scopeLabel={run?.scope?.label || latest?.scope?.label}
           onClose={() => setEditing(false)}
           onRunNow={() => {

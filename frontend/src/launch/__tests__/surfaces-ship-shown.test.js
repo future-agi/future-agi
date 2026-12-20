@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { SURFACE_BY_ID } from "../launchSurfaces";
+
+// Every dataset, experiment and eval surface is registered as shown, so
+// nothing depends on the global show-unreleased switch to be visible.
+const DATA_SURFACES = [
+  "dataset.sdkRunTraces",
+  "palette.runs",
+  "palette.glossary",
+  "falcon.dsx",
+  "shell.notFound",
+  "shell.notFound.page",
+  "list.real",
+  "list.organize.folders",
+  "list.organize.star",
+  "list.organize.query",
+  "dataset.list.columns",
+  "list.organize.metadata",
+  "list.organize.agents",
+  "dataset.tab.summary",
+  "dataset.versions",
+  "dataset.schema",
+  "dataset.splits",
+  "dataset.savedViews",
+  "dataset.export",
+  "dataset.filtersSystem.pills",
+  "dataset.filtersSystem.expressions",
+  "dataset.collab.comments",
+  "dataset.collab.assignments",
+  "dataset.collab.tags",
+  "dataset.collab.corrections",
+  "dataset.collab.translate",
+  "dataset.collab.reviews",
+  "dataset.collab.sendToQa",
+  "dataset.rowExtras.runs",
+  "dataset.rowApiPath",
+  "dataset.rowExtras.activity",
+  "dataset.rowExtras.conversation",
+  "dataset.gridWrites",
+  "dataset.columnRole",
+  "dataset.settings",
+  "dataset.share",
+  "dataset.audit",
+  "dataset.fromProduction",
+  "dataset.imports.generateRowsTile",
+  "dataset.imports.sources",
+  "dataset.imports.columnRoles",
+  "dataset.imports.transforms",
+  "dataset.imports.pasteRows",
+  "dataset.addBlankRow",
+  "dataset.upload",
+  "dataset.switcher",
+  "dataset.duplicateMove",
+  "dataset.runPromptEdit",
+  "dataset.evalVersions",
+  "dataset.evalScoring",
+  "dataset.evalVersionNotice",
+  "exp.new.evalCardChips",
+  "exp.new.kindMenu",
+  "exp.new.runningSources",
+  "exp.rename",
+  "exp.new.splitScope",
+  "exp.new.scope",
+  "exp.new.runSettings",
+  "exp.new.record",
+  "exp.new.readsTable",
+  "exp.new.savedInputReads",
+  "exp.runControl",
+  "exp.results.paths",
+  "exp.results.summary",
+  "exp.results.traces",
+  "exp.results.evalVersionImpact",
+  "exp.results.bestOf",
+  "exp.results.addToDataset",
+  "exp.results.iterateDock",
+  "exp.rerun",
+  "exp.leaderboards",
+  "evals.dag",
+  "evals.jury",
+  "evals.agreement",
+  "evals.agreementTools",
+  "evals.groups",
+  "evals.createName",
+  "evals.createOutputType",
+  "evals.editorPassThreshold",
+  "evals.editorHeader",
+];
+
+describe("registered dataset, experiment and eval surfaces", () => {
+  it("lists each surface once", () => {
+    expect(new Set(DATA_SURFACES).size).toBe(DATA_SURFACES.length);
+  });
+
+  it.each(DATA_SURFACES)("%s is registered and ships shown", (id) => {
+    expect(SURFACE_BY_ID[id]).toBeDefined();
+    expect(SURFACE_BY_ID[id].ships).toBe("shown");
+  });
+});

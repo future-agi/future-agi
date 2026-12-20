@@ -44,10 +44,11 @@ GridRow.propTypes = { label: PropTypes.string, children: PropTypes.node };
 const WAITS_NAMES = 3;
 
 // The scenarios this line's row holds back, by name; nothing until some load.
-function WaitsOn({ envId, picks, keys, trials, line, report }) {
+function WaitsOn({ envId, picks, keys, exclude, trials, line, report }) {
   const cases = useReadinessCases(envId, {
     picks,
     keys,
+    exclude,
     trials,
     row: line.rowId,
     report,
@@ -69,6 +70,8 @@ WaitsOn.propTypes = {
   envId: PropTypes.string,
   picks: PropTypes.object,
   keys: PropTypes.arrayOf(PropTypes.string),
+  // The whole suite but these, when keys is null.
+  exclude: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   line: PropTypes.object.isRequired,
   report: PropTypes.string,
@@ -140,6 +143,7 @@ export default function ReadinessLine({
   envId,
   picks,
   keys,
+  exclude,
   trials,
   report,
   open,
@@ -152,6 +156,7 @@ export default function ReadinessLine({
   chatFix = null,
   credentials = null,
   saved = null,
+  primary = false,
 }) {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { fix } = line;
@@ -175,6 +180,7 @@ export default function ReadinessLine({
   return (
     // While a check runs these are the last results: dimmed, nothing to press. A fixed line is already the new one.
     <Box
+      data-area={line.area}
       sx={{
         ...lineSx,
         opacity: checking && !inFlight && state !== "fixed" ? 0.5 : 1,
@@ -303,6 +309,7 @@ export default function ReadinessLine({
                   envId={envId}
                   picks={picks}
                   keys={keys}
+                  exclude={exclude}
                   trials={trials}
                   line={line}
                   report={report}
@@ -340,8 +347,9 @@ export default function ReadinessLine({
                 >
                   <Button
                     size="small"
-                    variant="outlined"
-                    disabled={checking || chatFix.locked}
+                    variant={primary && !agentFix ? "contained" : "outlined"}
+                    disabled={checking || chatFix.locked || chatFix.busy}
+                    startIcon={chatFix.sending ? <Spinner /> : null}
                     onClick={chatFix.onFixOne}
                   >
                     {chatFix.fixOneLabel}
@@ -354,7 +362,7 @@ export default function ReadinessLine({
                 {agentFix && (
                   <Button
                     size="small"
-                    variant="contained"
+                    variant={primary ? "contained" : "outlined"}
                     onClick={onOpenAgentVersions}
                   >
                     {COPY.openAgentVersions}
@@ -363,7 +371,7 @@ export default function ReadinessLine({
                 {rechecks && (
                   <Button
                     size="small"
-                    variant={agentFix ? "outlined" : "contained"}
+                    variant={primary && !agentFix ? "contained" : "outlined"}
                     disabled={checking}
                     startIcon={inFlight ? <Spinner /> : null}
                     onClick={
@@ -392,6 +400,8 @@ ReadinessLine.propTypes = {
   // What the opened line's scenario names are read for.
   picks: PropTypes.object,
   keys: PropTypes.arrayOf(PropTypes.string),
+  // The whole suite but these, when keys is null.
+  exclude: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   report: PropTypes.string,
   open: PropTypes.bool,
@@ -409,9 +419,14 @@ ReadinessLine.propTypes = {
     onSelect: PropTypes.func,
     onFixOne: PropTypes.func,
     fixOneLabel: PropTypes.string,
+    // A fix is being sent; `sending` when this line's own button sent it.
+    busy: PropTypes.bool,
+    sending: PropTypes.bool,
     locked: PropTypes.bool,
   }),
   // The form for the agent's missing values, and the version they were saved as.
   credentials: PropTypes.node,
   saved: PropTypes.node,
+  // While nothing can run, this line's fix is the drawer's one primary button; otherwise fixes stay outlined.
+  primary: PropTypes.bool,
 };

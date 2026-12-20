@@ -26,10 +26,19 @@ MAX_SELECTION_BYTES = 200 * 1024 * 1024
 
 
 class KnowledgeBaseSnapshotError(ValueError):
-    def __init__(self, code: str, message: str, *, status_code: int = 422):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 422,
+        details: dict[str, str] | None = None,
+    ):
         super().__init__(message)
         self.code = code
         self.status_code = status_code
+        # The file the error is about, when it is about one file.
+        self.details = details
 
 
 @dataclass(frozen=True)
@@ -43,14 +52,21 @@ class CapturedKnowledgeBaseSource:
     origin: dict[str, Any]
 
 
-def _read_object(key: str) -> bytes:
+def _file_details(kb, file) -> dict[str, str]:
+    return {"kb_id": str(kb.id), "file_id": str(file.id), "file_name": file.name}
+
+
+def _read_object(kb, file) -> bytes:
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_storage_client().get_object(
+            UPLOAD_BUCKET_NAME, knowledge_base_object_key(kb, file)
+        )
     except S3Error as exc:
         raise KnowledgeBaseSnapshotError(
             "source_content_unavailable",
             "Knowledge Base content could not be captured.",
             status_code=409,
+            details=_file_details(kb, file),
         ) from exc
     try:
         content = response.read(MAX_DOCUMENT_BYTES + 1)
@@ -128,7 +144,7 @@ def capture_knowledge_base_selection(
                 "source_format_unsupported",
                 "A selected Knowledge Base file is not Environment-importable.",
             )
-        original = _read_object(knowledge_base_object_key(kb, file))
+        original = _read_object(kb, file)
         total_bytes += len(original)
         if total_bytes > MAX_SELECTION_BYTES:
             raise KnowledgeBaseSnapshotError(
@@ -150,7 +166,10 @@ def capture_knowledge_base_selection(
                 media_type = "text/plain"
         except DocumentTextError as exc:
             raise KnowledgeBaseSnapshotError(
-                "source_content_unavailable", str(exc), status_code=409
+                "source_content_unavailable",
+                str(exc),
+                status_code=409,
+                details=_file_details(kb, file),
             ) from exc
         parsed_sha256 = "sha256:" + hashlib.sha256(parsed).hexdigest()
         source_id = (

@@ -114,10 +114,11 @@ async function loadContextComparison(contextId, revision, config, published = nu
 // The comparison contains the complete compiled tree (including unchanged
 // files). Read metadata only here; load selected bytes through the scoped draft
 // endpoint, never through a consume credential or a server-provided URL.
-export function useContextDraftInventory(contextId, revision) {
-  return useSkillV11Query({ parts: contextParts(contextId, 'compiled-inventory', revision), enabled: Boolean(contextId && revision) && contextReviewReady(), load: async (config) => {
+export function useContextDraftInventory(contextId, revision, digest) {
+  return useSkillV11Query({ parts: contextParts(contextId, 'compiled-inventory', revision, digest), enabled: Boolean(contextId && revision && digest) && contextReviewReady(), load: async (config) => {
     const { snapshot, origin } = await loadContextComparison(contextId, revision, config);
-    return { revision, digest: snapshot.candidate.digest, files: origin.filter((file) => file.to_sha256 !== null).map((file) => ({ path: file.path, sha256: file.to_sha256, revision })) };
+    if (snapshot.candidate.digest !== digest) throw new Error('The compiled files no longer match this saved draft.');
+    return { revision, digest, files: origin.filter((file) => file.to_sha256 !== null).map((file) => ({ path: file.path, sha256: file.to_sha256, revision })) };
   } });
 }
 export function useContextDraftFile(contextId, revision, path, inventory) {

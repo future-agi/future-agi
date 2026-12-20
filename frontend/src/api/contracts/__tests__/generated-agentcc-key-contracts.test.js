@@ -25,7 +25,13 @@ describe("generated AgentCC bulk key contract", () => {
       result: [{ ...key, expires_at: expiresAt }],
     };
 
-    expect(AgentccApiKeysBulkListResponse.parse(payload)).toEqual(payload);
+    expect(AgentccApiKeysBulkListResponse.parse(payload)).toEqual({
+      ...payload,
+      result: payload.result.map((key) => ({
+        ...key,
+        metadata_enforcement: "off",
+      })),
+    });
   });
 
   it("still requires expires_at on every key", () => {

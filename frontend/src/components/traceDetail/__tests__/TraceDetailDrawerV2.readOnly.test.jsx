@@ -165,4 +165,16 @@ describe("TraceDetailDrawerV2 read-only", () => {
     expect(mocks.spanPaneProps).toHaveBeenCalled();
     expect(mocks.spanPaneProps.mock.lastCall[0].readOnly).toBe(true);
   });
+
+  it("passes clusterId to useSharedIssueTrace when opened from a shared issue", () => {
+    const sharedTrace = mocks.getTraceDetail();
+    mocks.getTraceDetail.mockClear();
+    mocks.sharedIssueTrace.mockReturnValue(sharedTrace);
+
+    renderDrawer({ readOnly: true, sharedToken: "tok", clusterId: "E-2" });
+
+    expect(mocks.sharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1", {
+      clusterId: "E-2",
+    });
+  });
 });

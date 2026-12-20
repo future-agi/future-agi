@@ -99,11 +99,11 @@ Dans les deux cas, ouvrez **Keys** dans la barre latérale, sélectionnez **Add 
 **2. Installez le SDK et configurez vos clés.**
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # En auto-hébergement uniquement : envoyez les traces au collecteur de votre instance
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 **3. Lancez votre application avec le traçage automatique.** Aucun import de traçage n’est nécessaire dans votre code. Lancez l’application avec `fi-instrument` : chaque bibliothèque qu’elle utilise est tracée si le paquet traceAI correspondant est installé.

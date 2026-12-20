@@ -1,11 +1,11 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Tab, Tabs, useMediaQuery } from "@mui/material";
+import { Box, Tab, Tabs, Typography, useMediaQuery } from "@mui/material";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 
 // Task-only pane hiding. The shared splitter's API/visuals stay unchanged;
 // neither editor is reparented or unmounted at a breakpoint or tab switch.
-export default function TaskPanels({ leftPanel, rightPanel }) {
+export default function TaskPanels({ leftPanel, rightPanel, narrowStatus }) {
   const narrow = useMediaQuery("(max-width:1100px)");
   const [pane, setPane] = useState("left");
   const panel = (side, children) => (
@@ -30,7 +30,11 @@ export default function TaskPanels({ leftPanel, rightPanel }) {
         minWidth: 0,
       }}
     >
-      <Box sx={{ px: 2, flexShrink: 0, display: narrow ? "block" : "none" }}>
+      {/* 20 px: the same gutter as the form under it, so the tab underline
+          starts where the fields start. */}
+      <Box
+        sx={{ px: "20px", flexShrink: 0, display: narrow ? "block" : "none" }}
+      >
         <Tabs
           value={pane}
           onChange={(_, next) => setPane(next)}
@@ -50,6 +54,28 @@ export default function TaskPanels({ leftPanel, rightPanel }) {
           />
         </Tabs>
       </Box>
+      {/* At phone width the preview is behind its own tab; say how it is
+          doing on the settings tab so a slow read is not invisible. The line
+          sits on its own band with a rule under it, so the form scrolling
+          beneath it is cut at the rule instead of running into the text. */}
+      {narrow && pane === "left" && narrowStatus && (
+        <Typography
+          role="status"
+          variant="caption"
+          color="text.secondary"
+          sx={{
+            display: "block",
+            px: "20px",
+            py: 1,
+            flexShrink: 0,
+            fontSize: "12px",
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          {narrowStatus}
+        </Typography>
+      )}
       <Box
         sx={{
           flex: 1,
@@ -85,4 +111,5 @@ export default function TaskPanels({ leftPanel, rightPanel }) {
 TaskPanels.propTypes = {
   leftPanel: PropTypes.node,
   rightPanel: PropTypes.node,
+  narrowStatus: PropTypes.string,
 };

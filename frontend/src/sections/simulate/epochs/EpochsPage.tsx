@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import ErrorState from "src/components/error-state";
 import ListToolbar from "src/components/list-toolbar";
 import PageHeader from "src/components/page-header";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
@@ -38,7 +39,7 @@ const EPOCHS_COPY = {
   newEpoch: "New epoch",
   empty: "No epochs yet. Start one with New epoch.",
   emptyFiltered: "Nothing matches.",
-  failed: "Could not load the epochs. Reload the page to try again.",
+  failed: "We couldn't load the epochs. Try again in a moment.",
 };
 
 const SEARCH_DEBOUNCE_MS = 300;
@@ -125,6 +126,7 @@ export default function EpochsPage() {
     environments: listed,
     isLoading,
     error,
+    refetch,
   } = useWorkspaceFixRuns({
     envId,
     page,
@@ -288,20 +290,26 @@ export default function EpochsPage() {
             {EPOCHS_COPY.newEpoch}
           </Button>
         </ListToolbar>
-        <EpochsTable
-          groups={groups}
-          grouped={grouped}
-          agentTypes={agentTypes}
-          backTo={backTo}
-          isLoading={isLoading}
-          emptyMessage={
-            error && !isNotFound(error)
-              ? EPOCHS_COPY.failed
-              : filtering
-                ? EPOCHS_COPY.emptyFiltered
-                : EPOCHS_COPY.empty
-          }
-        />
+        {error && !isNotFound(error) && fixes.length === 0 ? (
+          <ErrorState
+            role="alert"
+            title="Couldn't load epochs"
+            detail={EPOCHS_COPY.failed}
+            onRetry={() => refetch?.()}
+            sx={{ flex: 1 }}
+          />
+        ) : (
+          <EpochsTable
+            groups={groups}
+            grouped={grouped}
+            agentTypes={agentTypes}
+            backTo={backTo}
+            isLoading={isLoading}
+            emptyMessage={
+              filtering ? EPOCHS_COPY.emptyFiltered : EPOCHS_COPY.empty
+            }
+          />
+        )}
         {count > 0 && (
           <DataTablePagination
             page={page}

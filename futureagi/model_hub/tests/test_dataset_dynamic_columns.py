@@ -15,10 +15,12 @@ Endpoints covered:
 """
 
 import json
+import logging
 import socket
 import time
 import uuid
 from concurrent.futures import Future
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import pytest
@@ -26,6 +28,9 @@ import urllib3
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
+from sentry_sdk.integrations.logging import LoggingIntegration
+from structlog.processors import format_exc_info
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -40,13 +45,17 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.openai_tools import Tools
+from model_hub.utils.api_column_errors import ApiColumnCellError, api_column_error_cell
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
     INVALID_HEADER_MESSAGE,
+    INVALID_METHOD_MESSAGE,
     INVALID_URL_MESSAGE,
     SECRET_NOT_FOUND_MESSAGE,
     URL_CREDENTIALS_MESSAGE,
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
     ApiColumnError,
     api_config_error,
     api_url_error,
@@ -56,23 +65,34 @@ from model_hub.utils.api_column_request import (
     send_api_request,
     url_address_error,
     vector_db_config_error,
+    weaviate_cluster_url,
 )
 from model_hub.views import develop_dataset as develop_dataset_views
 from model_hub.views.dynamic_columns import (
     AddApiColumnView,
     AddVectorDBColumnView,
+    ConditionalColumnView,
     ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
     add_api_column_async,
     add_vector_db_column_async,
+    conditional_column_async,
 )
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
-from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
+from tfc.tests.sentry_capture import sentry_capture
+from tfc.utils.ssrf_guard import _DEFAULT_MAX_BODY_BYTES, HostNotResolved, SsrfBlocked
+
+
+def _submit_inline(fn, *args):
+    """Keep row work on the test transaction's connection."""
+    future: Future[object] = Future()
+    future.set_result(fn(*args))
+    return future
 
 
 @pytest.mark.django_db
@@ -131,10 +151,12 @@ class DynamicColumnsBaseTestCase(APITestCase):
 
         self.original_initial = APIView.initial
         workspace = self.workspace
+        organization = self.organization
 
         def initial_with_workspace(view_self, request, *args, **view_kwargs):
-            # Inject workspace before view processing
+            # Inject workspace and organization before view processing
             request.workspace = workspace
+            request.organization = organization
             return self.original_initial(view_self, request, *args, **view_kwargs)
 
         self.workspace_patcher = patch.object(
@@ -756,6 +778,59 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
 class TestConditionalColumnView(DynamicColumnsBaseTestCase):
     """Tests for ConditionalColumnView."""
 
+    def test_conditional_rerun_records_render_failure_without_calling_provider(self):
+        dataset, _, (row,) = self.create_test_dataset(num_rows=1)
+        marker = "conditional_rerun_template_marker"
+        branches = [
+            {
+                "branch_type": "else",
+                "branch_node_config": {
+                    "type": "run_prompt",
+                    "config": {
+                        "model": "example-model",
+                        "configuration": {"template_format": "f-string"},
+                        "messages": [{"role": "user", "content": "{" + marker + "}"}],
+                    },
+                },
+            }
+        ]
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional prompt",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+        )
+        cell = Cell.objects.create(dataset=dataset, column=column, row=row, value="old")
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.RunPrompt") as provider,
+            capture_logs(processors=[format_exc_info]) as logs,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        provider.assert_not_called()
+        cell.refresh_from_db()
+        assert cell.status == CellStatus.ERROR.value
+        assert cell.value is None
+        assert json.loads(cell.value_infos) == {
+            "reason": "Template rendering failed: KeyError."
+        }
+        [failure] = [r for r in logs if r["event"] == "template_render_failed"]
+        assert failure["log_level"] == "error"
+        assert failure["category"] == "KeyError"
+        assert failure["dataset_id"] == str(dataset.id)
+        assert failure["row_id"] == str(row.id)
+        assert failure["column_id"] == str(column.id)
+        assert {r["event"] for r in logs if r["log_level"] == "debug"} >= {
+            "conditional_row_processing",
+            "conditional_branch_processing",
+        }
+        assert all(marker not in str(record) for record in logs)
+
     def test_conditional_missing_config(self):
         """Test that missing config returns bad request."""
         dataset, _, _ = self.create_test_dataset()
@@ -826,6 +901,190 @@ class TestConditionalColumnView(DynamicColumnsBaseTestCase):
         assert response.status_code == status.HTTP_200_OK
         assert "new_column_id" in response.json()["result"]
         mock_task.assert_called_once()
+
+
+_USE_DEFAULT_WORKSPACE = object()
+
+
+@pytest.mark.django_db
+class TestConditionalBranchTools(DynamicColumnsBaseTestCase):
+    """Tool references on a run_prompt branch are sent as full definitions."""
+
+    def _make_tool(self, name="lookup", organization=None, workspace=None, **extra):
+        return Tools.objects.create(
+            name=name,
+            description="Look something up",
+            config={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+            },
+            organization=organization or self.organization,
+            workspace=workspace or self.workspace,
+            **extra,
+        )
+
+    def _run_branch(self, tools, dataset_workspace=_USE_DEFAULT_WORKSPACE):
+        dataset, _, rows = self.create_test_dataset()
+        dataset.workspace = (
+            self.workspace
+            if dataset_workspace is _USE_DEFAULT_WORKSPACE
+            else dataset_workspace
+        )
+        dataset.save()
+        branch = {
+            "branch_type": "if",
+            "condition": "true",
+            "branch_node_config": {
+                "type": "run_prompt",
+                "config": {
+                    "model": "gpt-4o",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "tools": tools,
+                    "configuration": {},
+                },
+            },
+        }
+        with (
+            patch(
+                "model_hub.views.dynamic_columns.populate_placeholders",
+                side_effect=lambda messages, **kwargs: messages,
+            ),
+            patch("model_hub.views.dynamic_columns.RunPrompt") as run_prompt,
+        ):
+            run_prompt.return_value.litellm_response.return_value = ("ok", {})
+            result = ConditionalColumnView()._process_branch(
+                rows[0], branch, org_id=self.organization.id
+            )
+        return run_prompt, result
+
+    def test_tool_id_string_resolves_to_definition(self):
+        tool = self._make_tool()
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_called_once()
+        sent = run_prompt.call_args.kwargs["tools"]
+        assert sent == [tool.as_openai_tool()]
+        assert str(tool.id) not in sent
+        assert result == ("ok", {})
+
+    def test_tool_id_dict_resolves_to_definition(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([{"id": str(tool.id)}])
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_tool_order_is_kept(self):
+        first = self._make_tool(name="first")
+        second = self._make_tool(name="second")
+
+        run_prompt, _ = self._run_branch([str(second.id), str(first.id)])
+
+        assert run_prompt.call_args.kwargs["tools"] == [
+            second.as_openai_tool(),
+            first.as_openai_tool(),
+        ]
+
+    def test_tool_from_other_organization_is_refused(self):
+        foreign = self._make_tool(
+            organization=self.other_organization, workspace=self.other_workspace
+        )
+
+        run_prompt, result = self._run_branch([str(foreign.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_tool_from_another_workspace_of_the_organization_is_refused(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_dataset_without_a_workspace_sees_default_workspace_tools(self):
+        tool = self._make_tool()
+
+        run_prompt, _ = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        assert run_prompt.call_args.kwargs["tools"] == [tool.as_openai_tool()]
+
+    def test_dataset_without_a_workspace_sees_no_other_workspace_tool(self):
+        team_workspace = Workspace.objects.create(
+            name="Team Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+        tool = self._make_tool(workspace=team_workspace)
+
+        run_prompt, result = self._run_branch([str(tool.id)], dataset_workspace=None)
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_deleted_tool_is_refused(self):
+        tool = self._make_tool(deleted=True)
+
+        run_prompt, result = self._run_branch([str(tool.id)])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_unknown_tool_id_is_refused(self):
+        run_prompt, result = self._run_branch([str(uuid.uuid4())])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_malformed_tool_id_is_refused(self):
+        run_prompt, result = self._run_branch(["not-a-uuid"])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+        assert "unavailable" in result[1]["reason"]
+
+    def test_one_missing_tool_refuses_the_whole_selection(self):
+        tool = self._make_tool()
+
+        run_prompt, result = self._run_branch([str(tool.id), str(uuid.uuid4())])
+
+        run_prompt.assert_not_called()
+        assert result[0] is None
+
+    def test_no_tools_sends_nothing(self):
+        for empty in (None, []):
+            run_prompt, _ = self._run_branch(empty)
+
+            run_prompt.assert_called_once()
+            assert not run_prompt.call_args.kwargs["tools"]
+
+    def test_inline_definition_passes_through(self):
+        inline = {
+            "type": "function",
+            "function": {
+                "name": "inline_tool",
+                "description": "Already formed",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+
+        run_prompt, _ = self._run_branch([inline])
+
+        assert run_prompt.call_args.kwargs["tools"] == [inline]
 
 
 # =============================================================================
@@ -1392,6 +1651,806 @@ class TestAddApiColumnViewHelpers(DynamicColumnsBaseTestCase):
 
 
 # =============================================================================
+# AddApiColumnView call failures
+# =============================================================================
+SECRET_VALUE = "sk-test-SECRET-VALUE"
+API_HOST = "api.example.test"
+API_URL = f"https://{API_HOST}/v1"
+LEAKY_URL = f"{API_URL}?api_key={SECRET_VALUE}"
+PUBLIC_IP = "203.0.113.10"
+SECRET_MESSAGE = SECRET_NOT_FOUND_MESSAGE
+SECRET_FAILURE = (
+    SECRET_MESSAGE,
+    {"reason": SECRET_MESSAGE, "error_code": "secret_unavailable"},
+)
+UNEXPECTED_MESSAGE = "Unexpected error while calling the API."
+REQUEST_INVALID_MESSAGE = "The API request could not be sent as configured."
+INVALID_RESPONSE_MESSAGE = "The API response could not be read."
+HTTP_500_MESSAGE = "API request failed with status 500."
+HTTP_500_INFOS = {
+    "reason": HTTP_500_MESSAGE,
+    "error_code": "http_error",
+    "response_status": 500,
+}
+CONNECTION_MESSAGE = "Could not connect to the API host."
+
+
+def _api_config(
+    *, url=API_URL, method="GET", params=None, headers=None, output_type="string"
+):
+    return {
+        "url": url,
+        "method": method,
+        "output_type": output_type,
+        "params": params or {},
+        "headers": headers or {},
+    }
+
+
+def _missing_secret_config():
+    return _api_config(
+        headers={"Authorization": {"type": "Secret", "value": str(uuid.uuid4())}}
+    )
+
+
+def _leaky_params():
+    """A resolved secret travels in the query string, so error text can hold it."""
+    return {"api_key": {"type": "PlainText", "value": SECRET_VALUE}}
+
+
+@contextmanager
+def _public_pool(*outcomes):
+    """Every host resolves to a public address and the pinned pool is a mock:
+    each request gets the next outcome, raised when it is an exception."""
+    with (
+        patch(
+            "tfc.utils.ssrf_guard._resolve_pinned_ip", return_value=PUBLIC_IP
+        ) as resolve,
+        patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+    ):
+        open_pool.return_value.request.side_effect = list(outcomes)
+        yield resolve, open_pool
+
+
+def _ok_upstream(text="ok"):
+    return _upstream(200, text.encode())
+
+
+# Transport errors from the pool. Their text holds the full request URL.
+def _protocol_error():
+    return urllib3.exceptions.ProtocolError(f"Connection aborted: {LEAKY_URL}")
+
+
+def _new_connection_error():
+    return urllib3.exceptions.NewConnectionError(
+        None, f"Failed to establish a new connection: {LEAKY_URL}"
+    )
+
+
+def _connect_timeout():
+    return urllib3.exceptions.ConnectTimeoutError(f"Connect timed out: {LEAKY_URL}")
+
+
+def _read_timeout():
+    return urllib3.exceptions.ReadTimeoutError(None, LEAKY_URL, "Read timed out.")
+
+
+def _ssl_error():
+    return urllib3.exceptions.SSLError(f"certificate verify failed: {LEAKY_URL}")
+
+
+# Plain ValueErrors that safe_fetch does not wrap. http.client's text for a
+# refused header value holds the value itself.
+def _header_value_error():
+    return ValueError(f"Invalid header value b'{SECRET_VALUE}\\n'")
+
+
+def _header_encode_error():
+    return UnicodeEncodeError(
+        "latin-1", f"{SECRET_VALUE}’", 20, 21, "ordinal not in range(256)"
+    )
+
+
+def _oversized_upstream():
+    """A 200 whose body streams past safe_fetch's size limit."""
+    response = _upstream(200)
+    chunk = b"x" * (1024 * 1024)
+    response.stream.return_value = iter(
+        [chunk] * (_DEFAULT_MAX_BODY_BYTES // len(chunk) + 1)
+    )
+    return response
+
+
+def _undecodable_upstream():
+    """A 200 whose gzip body does not decode, after the request was sent."""
+    response = _upstream(200, headers={"Content-Encoding": "gzip"})
+    response.stream.side_effect = urllib3.exceptions.DecodeError(
+        "Received response with content-encoding: gzip, but failed to decode it."
+    )
+    return response
+
+
+def _long_integer_upstream():
+    """A 200 JSON body json.loads refuses with a plain ValueError (Python
+    limits int parsing to 4300 digits by default)."""
+    return _ok_upstream('{"n": ' + "1" * 5000 + "}")
+
+
+def _submit_inline(fn, *args):
+    future: Future[object] = Future()
+    try:
+        future.set_result(fn(*args))
+    except ApiColumnError as exc:
+        future.set_exception(exc)
+    return future
+
+
+def _run_api_worker(module, activity, *args, **kwargs):
+    with patch(f"model_hub.views.{module}.ThreadPoolExecutor") as pool:
+        pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+        activity._original_func(*args, **kwargs)
+
+
+def _running_cells(dataset, column, rows):
+    for row in rows:
+        Cell.objects.create(
+            dataset=dataset,
+            column=column,
+            row=row,
+            value=None,
+            value_infos=json.dumps({}),
+            status=CellStatus.RUNNING.value,
+        )
+
+
+def _assert_handled_quietly(caplog, sentry_transport, error_code, count=1):
+    """Each failure is one warning; nothing reaches Sentry or leaks."""
+    failures = [
+        record
+        for record in caplog.records
+        if "api_column_call_failed" in record.getMessage()
+    ]
+    assert [record.levelno for record in failures] == [logging.WARNING] * count
+    assert all(error_code in record.getMessage() for record in failures)
+    # structlog's format_exc_info moves exc_info into an "exception" key of
+    # the event dict, which reaches the stdlib record as record.msg.
+    assert all(
+        isinstance(record.msg, dict)
+        and "exception" not in record.msg
+        and "exc_info" not in record.msg
+        for record in failures
+    )
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert sentry_transport.events == []
+    log_text = "\n".join(record.getMessage() for record in caplog.records)
+    assert SECRET_VALUE not in log_text
+    assert API_HOST not in log_text
+
+
+@pytest.fixture
+def sentry_transport():
+    with sentry_capture(
+        LoggingIntegration(level=logging.INFO, event_level=logging.ERROR)
+    ) as transport:
+        yield transport
+
+
+REQUEST_FAILURES = [
+    pytest.param(
+        lambda: _upstream(500),
+        "http_error",
+        "API request failed with status 500.",
+        id="http_error",
+    ),
+    pytest.param(
+        _protocol_error,
+        "connection_error",
+        "Could not connect to the API host.",
+        id="connection_error",
+    ),
+    pytest.param(
+        _new_connection_error,
+        "connection_error",
+        "Could not connect to the API host.",
+        id="connection_refused",
+    ),
+    pytest.param(
+        _connect_timeout,
+        "timeout",
+        "The API did not respond in time.",
+        id="connect_timeout",
+    ),
+    pytest.param(
+        _read_timeout,
+        "timeout",
+        "The API did not respond in time.",
+        id="read_timeout",
+    ),
+    pytest.param(
+        _ssl_error,
+        "tls_error",
+        "Could not establish a secure (TLS) connection to the API host.",
+        id="ssl_error",
+    ),
+    pytest.param(
+        lambda: _ok_upstream(f"<html>{SECRET_VALUE}</html>"),
+        "invalid_json",
+        "The API response was not valid JSON.",
+        id="invalid_json",
+    ),
+    pytest.param(
+        _oversized_upstream,
+        "response_too_large",
+        "The API response was too large.",
+        id="response_too_large",
+    ),
+    pytest.param(
+        _undecodable_upstream,
+        "invalid_response",
+        INVALID_RESPONSE_MESSAGE,
+        id="undecodable_body",
+    ),
+    pytest.param(
+        _long_integer_upstream,
+        "invalid_response",
+        INVALID_RESPONSE_MESSAGE,
+        id="integer_over_digit_limit",
+    ),
+    pytest.param(
+        _header_value_error,
+        "request_invalid",
+        REQUEST_INVALID_MESSAGE,
+        id="invalid_header_value",
+    ),
+    pytest.param(
+        _header_encode_error,
+        "request_invalid",
+        REQUEST_INVALID_MESSAGE,
+        id="non_latin1_header_value",
+    ),
+]
+
+# Both copies of the create task: the module whose ThreadPoolExecutor is
+# patched, the activity, and its extra keyword arguments.
+API_COLUMN_WORKERS = [
+    pytest.param(
+        "dynamic_columns",
+        add_api_column_async,
+        {"is_rerun": False},
+        id="dynamic_columns",
+    ),
+    pytest.param(
+        "develop_dataset",
+        develop_dataset_views.add_api_column_async,
+        {},
+        id="develop_dataset",
+    ),
+]
+
+
+@pytest.mark.django_db
+class TestAddApiColumnCallFailures:
+    """API-column call failures become per-cell errors with safe reasons."""
+
+    @pytest.fixture(autouse=True)
+    def _capture_info_logs(self, caplog):
+        caplog.set_level(logging.INFO)
+
+    @pytest.fixture
+    def api_dataset(self, organization, workspace, user):
+        dataset = Dataset.objects.create(
+            name="API Dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            source=DatasetSourceChoices.BUILD.value,
+            model_type=ModelTypes.GENERATIVE_LLM.value,
+            column_order=[],
+            column_config={},
+        )
+        rows = [Row.objects.create(dataset=dataset, order=i) for i in range(3)]
+        column = Column.objects.create(
+            name="API Result",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.API_CALL.value,
+            dataset=dataset,
+        )
+        return dataset, column, rows
+
+    def test_missing_secret_header_fails_cell_without_request(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            result = AddApiColumnView()._make_api_call(
+                None, _missing_secret_config(), dataset=dataset
+            )
+
+        open_pool.assert_not_called()
+        assert result == SECRET_FAILURE
+        _assert_handled_quietly(caplog, sentry_transport, "secret_unavailable")
+
+    def test_malformed_secret_id_matches_missing_message(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        config = _api_config(
+            headers={"Authorization": {"type": "Secret", "value": "not-a-uuid"}}
+        )
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            result = AddApiColumnView()._make_api_call(None, config, dataset=dataset)
+
+        open_pool.assert_not_called()
+        assert result == SECRET_FAILURE
+        _assert_handled_quietly(caplog, sentry_transport, "secret_unavailable")
+
+    def test_deleted_secret_param_matches_missing_message(
+        self, api_dataset, organization, workspace, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        secret = SecretModel.objects.create(
+            name="Deleted API key",
+            key=SECRET_VALUE,
+            organization=organization,
+            workspace=workspace,
+        )
+        secret.delete()
+        config = _api_config(
+            params={"api_key": {"type": "Secret", "value": str(secret.id)}}
+        )
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            result = AddApiColumnView()._make_api_call(None, config, dataset=dataset)
+
+        open_pool.assert_not_called()
+        assert result == SECRET_FAILURE
+        assert SECRET_VALUE not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, "secret_unavailable")
+
+    @pytest.mark.parametrize(
+        ("make_outcome", "error_code", "message"), REQUEST_FAILURES
+    )
+    def test_request_failures_are_handled_cell_errors(
+        self, make_outcome, error_code, message, caplog, sentry_transport
+    ):
+        config = _api_config(params=_leaky_params(), output_type="object")
+
+        with _public_pool(make_outcome()) as (_, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        request = open_pool.return_value.request
+        request.assert_called_once()
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        expected_infos = {"reason": message, "error_code": error_code}
+        if error_code == "http_error":
+            expected_infos["response_status"] = 500
+        assert result == (message, expected_infos)
+        assert SECRET_VALUE not in json.dumps(result)
+        assert API_HOST not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, error_code)
+
+    def test_unsupported_method_is_a_handled_cell_error(self, caplog, sentry_transport):
+        config = _api_config(method="TRACE", params=_leaky_params())
+
+        with _public_pool() as (resolve, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        resolve.assert_not_called()
+        open_pool.assert_not_called()
+        assert result == (
+            INVALID_METHOD_MESSAGE,
+            {"reason": INVALID_METHOD_MESSAGE, "error_code": "request_invalid"},
+        )
+        _assert_handled_quietly(caplog, sentry_transport, "request_invalid")
+
+    def test_refused_address_is_a_handled_cell_error(self, caplog, sentry_transport):
+        config = _api_config(params=_leaky_params())
+
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=[(2, 1, 6, "", ("10.0.0.5", 0))],
+            ) as resolve,
+            patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+        ):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        resolve.assert_called_once()
+        open_pool.assert_not_called()
+        assert result == (
+            ADDRESS_REFUSED_MESSAGE,
+            {"reason": ADDRESS_REFUSED_MESSAGE, "error_code": "address_refused"},
+        )
+        _assert_handled_quietly(caplog, sentry_transport, "address_refused")
+
+    def test_bad_port_is_a_handled_cell_error(self, caplog, sentry_transport):
+        config = _api_config(url=f"https://{API_HOST}:99999/v1", params=_leaky_params())
+
+        with _public_pool() as (resolve, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config)
+
+        resolve.assert_not_called()
+        open_pool.assert_not_called()
+        assert result == (
+            ADDRESS_REFUSED_MESSAGE,
+            {"reason": ADDRESS_REFUSED_MESSAGE, "error_code": "address_refused"},
+        )
+        _assert_handled_quietly(caplog, sentry_transport, "address_refused")
+
+    def test_secret_header_with_newline_is_a_handled_cell_error(
+        self, api_dataset, organization, workspace, caplog, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        secret = SecretModel.objects.create(
+            name="Pasted API key",
+            key=f"{SECRET_VALUE}\nX-Injected: 1",
+            organization=organization,
+            workspace=workspace,
+        )
+        config = _api_config(
+            headers={"Authorization": {"type": "Secret", "value": str(secret.id)}}
+        )
+
+        with _public_pool(_header_value_error()) as (_, open_pool):
+            result = AddApiColumnView()._make_api_call(None, config, dataset=dataset)
+
+        open_pool.assert_not_called()
+        assert result[1]["error_code"] == "request_invalid"
+        assert SECRET_VALUE not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, "request_invalid")
+
+    def test_unexpected_exception_still_reaches_sentry(self, caplog, sentry_transport):
+        with patch(
+            "model_hub.views.dynamic_columns.send_api_request",
+            side_effect=RuntimeError("synthetic failure"),
+        ):
+            result = AddApiColumnView()._make_api_call(None, _api_config())
+
+        assert result == (
+            UNEXPECTED_MESSAGE,
+            {"reason": UNEXPECTED_MESSAGE, "error_code": "unexpected"},
+        )
+        assert len(sentry_transport.events) == 1
+        assert sentry_transport.events[0]["level"] == "error"
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(errors) == 1
+        assert "api_column_call_unexpected_error" in errors[0].getMessage()
+
+    def test_worker_create_marks_failed_cells_error_and_column_failed(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=False,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
+    def test_worker_rerun_partial_failure(self, api_dataset, caplog, sentry_transport):
+        dataset, column, rows = api_dataset
+        # The last row has no cell yet, as for a row added after the first run.
+        _running_cells(dataset, column, rows[:2])
+        outcomes = [_ok_upstream("first"), _protocol_error(), _ok_upstream("third")]
+
+        with _public_pool(*outcomes):
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=True,
+            )
+
+        cells = {cell.row_id: cell for cell in Cell.objects.filter(column=column)}
+        assert set(cells) == {row.id for row in rows}
+        assert [cells[row.id].status for row in rows] == [
+            CellStatus.PASS.value,
+            CellStatus.ERROR.value,
+            CellStatus.PASS.value,
+        ]
+        assert [cells[row.id].value for row in rows] == ["first", None, "third"]
+        assert json.loads(cells[rows[1].id].value_infos) == {
+            "reason": "Could not connect to the API host.",
+            "error_code": "connection_error",
+        }
+        assert all(SECRET_VALUE not in str(cell.value_infos) for cell in cells.values())
+        column.refresh_from_db()
+        assert column.status == StatusType.PARTIAL_COMPLETED.value
+        _assert_handled_quietly(caplog, sentry_transport, "connection_error")
+
+    @pytest.mark.parametrize("is_rerun", [False, True], ids=["create", "rerun"])
+    def test_worker_success_unchanged(self, api_dataset, is_rerun, sentry_transport):
+        dataset, column, rows = api_dataset
+        if is_rerun:
+            _running_cells(dataset, column, rows)
+
+        with _public_pool(*[_ok_upstream("ok") for _ in rows]):
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _api_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=is_rerun,
+            )
+
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.PASS.value
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
+        assert sentry_transport.events == []
+
+    def test_worker_rerun_missing_secret_fails_every_cell(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+        # The last row has no cell yet, as for a row added after the first run.
+        _running_cells(dataset, column, rows[:2])
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "dynamic_columns",
+                add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+                is_rerun=True,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
+    def test_preview_api_call_missing_secret(
+        self, auth_client, api_dataset, sentry_transport
+    ):
+        dataset, _, _ = api_dataset
+        url = reverse(
+            "preview-dataset-operation",
+            kwargs={"dataset_id": dataset.id, "operation_type": "api_call"},
+        )
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            response = auth_client.post(
+                url, {"config": _missing_secret_config()}, format="json"
+            )
+
+        # The config is checked before any row is run.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert SECRET_NOT_FOUND_MESSAGE in json.dumps(response.json())
+        open_pool.assert_not_called()
+        assert sentry_transport.events == []
+
+    def test_preview_api_call_request_failure_shows_only_the_safe_reason(
+        self, auth_client, api_dataset, caplog, sentry_transport
+    ):
+        dataset, _, rows = api_dataset
+        url = reverse(
+            "preview-dataset-operation",
+            kwargs={"dataset_id": dataset.id, "operation_type": "api_call"},
+        )
+        # Valid, so the config check passes; the secret is in the query string.
+        config = _api_config(params=_leaky_params())
+
+        with _public_pool(*[_protocol_error() for _ in rows]) as (_, open_pool):
+            response = auth_client.post(url, {"config": config}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        request = open_pool.return_value.request
+        assert request.call_count == len(rows)
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        results = response.json()["result"]["preview_results"]
+        assert len(results) == len(rows)
+        expected = [
+            CONNECTION_MESSAGE,
+            {"reason": CONNECTION_MESSAGE, "error_code": "connection_error"},
+        ]
+        outputs = [json.loads(result["output"]) for result in results]
+        assert outputs == [expected] * len(rows)
+        response_text = json.dumps(response.json())
+        assert SECRET_VALUE not in response_text
+        assert API_HOST not in response_text
+        _assert_handled_quietly(
+            caplog, sentry_transport, "connection_error", count=len(rows)
+        )
+
+    def test_conditional_api_branch_failure_is_error(self, api_dataset, organization):
+        _, _, rows = api_dataset
+        branches = [
+            {
+                "branch_type": "else",
+                "condition": "",
+                "branch_node_config": {
+                    "type": "api_call",
+                    "config": {"config": _missing_secret_config()},
+                },
+            }
+        ]
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            value, value_infos = ConditionalColumnView()._process_row(
+                rows[0], branches, org_id=organization.id
+            )
+
+        open_pool.assert_not_called()
+        # The conditional worker stores a result with a "reason" as an ERROR
+        # cell; a None value would instead read as "no branch matched".
+        assert value == SECRET_MESSAGE
+        assert value_infos == SECRET_FAILURE[1]
+
+    def test_legacy_make_api_call_sanitizes_http_error(self, caplog, sentry_transport):
+        config = _api_config(params=_leaky_params())
+
+        with _public_pool(_upstream(502)) as (_, open_pool):
+            view = develop_dataset_views.AddApiColumnView()
+            result = view._make_api_call(None, config)
+
+        request = open_pool.return_value.request
+        request.assert_called_once()
+        assert f"api_key={SECRET_VALUE}" in request.call_args.args[1]
+        message = "API request failed with status 502."
+        assert result == (
+            message,
+            {"reason": message, "error_code": "http_error", "response_status": 502},
+        )
+        assert SECRET_VALUE not in json.dumps(result)
+        assert API_HOST not in json.dumps(result)
+        _assert_handled_quietly(caplog, sentry_transport, "http_error")
+
+    def test_legacy_worker_marks_failed_cells_error_and_column_failed(
+        self, api_dataset, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            _run_api_worker(
+                "develop_dataset",
+                develop_dataset_views.add_api_column_async,
+                _missing_secret_config(),
+                dataset.id,
+                1,
+                column.id,
+            )
+
+        open_pool.assert_not_called()
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == SECRET_FAILURE[1]
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(
+            caplog, sentry_transport, "secret_unavailable", count=len(rows)
+        )
+
+    @pytest.mark.parametrize(("module", "task", "kwargs"), API_COLUMN_WORKERS)
+    def test_worker_create_http_error_fails_every_cell(
+        self, api_dataset, module, task, kwargs, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+
+        with _public_pool(*[_upstream(500) for _ in rows]) as (_, open_pool):
+            _run_api_worker(
+                module,
+                task,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                **kwargs,
+            )
+
+        assert open_pool.return_value.request.call_count == len(rows)
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        for cell in cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert cell.value is None
+            assert json.loads(cell.value_infos) == HTTP_500_INFOS
+        column.refresh_from_db()
+        assert column.status == StatusType.FAILED.value
+        _assert_handled_quietly(caplog, sentry_transport, "http_error", count=len(rows))
+
+    @pytest.mark.parametrize(("module", "task", "kwargs"), API_COLUMN_WORKERS)
+    def test_worker_create_partial_failure(
+        self, api_dataset, module, task, kwargs, caplog, sentry_transport
+    ):
+        dataset, column, rows = api_dataset
+        outcomes = [_ok_upstream("ok"), _upstream(500), _ok_upstream("ok")]
+
+        with _public_pool(*outcomes):
+            _run_api_worker(
+                module,
+                task,
+                _api_config(params=_leaky_params()),
+                dataset.id,
+                1,
+                column.id,
+                **kwargs,
+            )
+
+        # The develop_dataset copy does not order its rows, so the failed cell
+        # is found by its status rather than by its row.
+        cells = list(Cell.objects.filter(column=column))
+        assert sorted(cell.row_id for cell in cells) == sorted(row.id for row in rows)
+        errors = [cell for cell in cells if cell.status == CellStatus.ERROR.value]
+        passes = [cell for cell in cells if cell.status == CellStatus.PASS.value]
+        assert len(errors) == 1
+        assert len(passes) == 2
+        assert errors[0].value is None
+        assert json.loads(errors[0].value_infos) == HTTP_500_INFOS
+        for cell in passes:
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.PARTIAL_COMPLETED.value
+        _assert_handled_quietly(caplog, sentry_transport, "http_error")
+
+    def test_legacy_worker_success_completes(self, api_dataset, sentry_transport):
+        dataset, column, rows = api_dataset
+
+        with _public_pool(*[_ok_upstream("ok") for _ in rows]):
+            _run_api_worker(
+                "develop_dataset",
+                develop_dataset_views.add_api_column_async,
+                _api_config(),
+                dataset.id,
+                1,
+                column.id,
+            )
+
+        cells = list(Cell.objects.filter(column=column))
+        assert len(cells) == len(rows)
+        for cell in cells:
+            assert cell.status == CellStatus.PASS.value
+            assert cell.value == "ok"
+            assert json.loads(cell.value_infos) == {"response_status": 200}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
+        assert sentry_transport.events == []
+
+
+# =============================================================================
 # AddVectorDBColumnView Tests
 # =============================================================================
 @pytest.mark.django_db
@@ -1555,11 +2614,6 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
             "index": "index unavailable",
         }[failure]
 
-        def submit(fn, *args):
-            future: Future[object] = Future()
-            future.set_result(fn(*args))
-            return future
-
         with (
             patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
             patch("model_hub.views.dynamic_columns.require_serving"),
@@ -1573,7 +2627,7 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
                 side_effect=RuntimeError("index unavailable"),
             ) as query,
         ):
-            pool.return_value.__enter__.return_value.submit.side_effect = submit
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
             post.return_value.status_code = 200
             post.return_value.json.return_value = {"embeddings": [[0.1, 0.2]]}
             if preview:
@@ -1726,6 +2780,11 @@ def _upstream(status_code, body=b"", headers=None):
     return response
 
 
+def _cell_error(message, error_code):
+    """The value_infos of an API-call cell that failed with ``message``."""
+    return {"reason": message, "error_code": error_code}
+
+
 @pytest.mark.django_db
 class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
     """API-call columns reach only public addresses and own-scope secrets."""
@@ -1839,16 +2898,17 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                 column = self._api_column(dataset, name=f"API {index}")
                 cells = self._run_cells(dataset, column, self._config(target))
 
-                assert resolve.called
+                if "metadata.google.internal" in target:
+                    resolve.assert_not_called()
+                else:
+                    assert resolve.called
                 open_pool.assert_not_called()
                 assert [cell.value for cell in cells] == [None] * len(rows)
                 assert [cell.status for cell in cells] == [
                     CellStatus.ERROR.value
                 ] * len(rows)
-                assert all(
-                    json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
-                    for cell in cells
-                )
+                refused = _cell_error(ADDRESS_REFUSED_MESSAGE, "address_refused")
+                assert all(json.loads(cell.value_infos) == refused for cell in cells)
 
     @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
     def test_name_resolving_to_internal_address_is_saved_without_lookup(
@@ -2019,7 +3079,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert results["missing"] == (
             SECRET_NOT_FOUND_MESSAGE,
-            {"response_status": 400},
+            _cell_error(SECRET_NOT_FOUND_MESSAGE, "secret_unavailable"),
         )
         assert results["other"] == results["missing"]
         assert results["own"] == ("ok", {"response_status": 200})
@@ -2105,7 +3165,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                 cell, self._config("https://missing.example.com/data")
             )
 
-        assert result == (HOST_NOT_RESOLVED_MESSAGE, {"response_status": 400})
+        assert result == (
+            HOST_NOT_RESOLVED_MESSAGE,
+            _cell_error(HOST_NOT_RESOLVED_MESSAGE, "host_not_resolved"),
+        )
         open_pool.assert_not_called()
 
     @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
@@ -2124,9 +3187,51 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert URL_CREDENTIALS_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
-        assert result == (URL_CREDENTIALS_MESSAGE, {"response_status": 400})
+        assert result == (
+            URL_CREDENTIALS_MESSAGE,
+            _cell_error(URL_CREDENTIALS_MESSAGE, "url_credentials"),
+        )
         resolve.assert_not_called()
         open_pool.assert_not_called()
+
+    def test_http_error_status_fails_cell_with_readable_error_and_no_traceback(self):
+        dataset, _, rows = self.create_test_dataset(num_rows=1)
+        column = self._api_column(dataset)
+        cell = Cell(dataset_id=dataset.id, row=rows[0], value=None)
+        config = self._config("https://api.example.com/data")
+        bad_gateway = Mock(status_code=502, reason="Bad Gateway")
+        expected_msg = "API request failed with status 502 (Bad Gateway)."
+
+        with (
+            patch(
+                "model_hub.views.dynamic_columns.send_api_request",
+                return_value=bad_gateway,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.send_api_request",
+                return_value=bad_gateway,
+            ),
+            patch("model_hub.views.dynamic_columns.logger.exception") as dc_exc,
+            patch("model_hub.views.develop_dataset.logger.exception") as dd_exc,
+        ):
+            dc_res = AddApiColumnView()._make_api_call(cell, config, dataset=dataset)
+            dd_res = develop_dataset_views.AddApiColumnView()._make_api_call(
+                cell, config, dataset=dataset
+            )
+            cells = self._run_cells(dataset, column, config)
+
+        expected_infos = {
+            "reason": expected_msg,
+            "error_code": "http_error",
+            "response_status": 502,
+        }
+        assert dc_res == (expected_msg, expected_infos)
+        assert dd_res == (expected_msg, expected_infos)
+        dc_exc.assert_not_called()
+        dd_exc.assert_not_called()
+        assert [c.value for c in cells] == [None]
+        assert [c.status for c in cells] == [CellStatus.ERROR.value]
+        assert json.loads(cells[0].value_infos) == expected_infos
 
     def test_missing_secret_fails_the_cell_at_run_time(self):
         dataset, _, rows = self.create_test_dataset(num_rows=2)
@@ -2143,10 +3248,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         open_pool.assert_not_called()
         assert [cell.value for cell in cells] == [None] * len(rows)
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
-        assert all(
-            json.loads(cell.value_infos) == {"reason": SECRET_NOT_FOUND_MESSAGE}
-            for cell in cells
-        )
+        missing = _cell_error(SECRET_NOT_FOUND_MESSAGE, "secret_unavailable")
+        assert all(json.loads(cell.value_infos) == missing for cell in cells)
 
     # The older copies in develop_dataset register activities under the same
     # names, so a worker may run them instead of the dynamic_columns ones.
@@ -2169,9 +3272,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert resolve.called
         open_pool.assert_not_called()
-        assert results == [(ADDRESS_REFUSED_MESSAGE, {"response_status": 400})] * len(
-            targets
-        )
+        refused = _cell_error(ADDRESS_REFUSED_MESSAGE, "address_refused")
+        assert results == [(ADDRESS_REFUSED_MESSAGE, refused)] * len(targets)
 
     def test_older_copy_reads_other_organization_secret_as_missing(self):
         dataset, _, rows = self.create_test_dataset(num_rows=1)
@@ -2207,7 +3309,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert results["missing"] == (
             SECRET_NOT_FOUND_MESSAGE,
-            {"response_status": 400},
+            _cell_error(SECRET_NOT_FOUND_MESSAGE, "secret_unavailable"),
         )
         assert results["other"] == results["missing"]
         assert results["own"] == ("ok", {"response_status": 200})
@@ -2233,10 +3335,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         open_pool.assert_not_called()
         assert [cell.value for cell in cells] == [None] * len(rows)
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
-        assert all(
-            json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
-            for cell in cells
-        )
+        refused = _cell_error(ADDRESS_REFUSED_MESSAGE, "address_refused")
+        assert all(json.loads(cell.value_infos) == refused for cell in cells)
 
     def test_vector_db_key_comes_only_from_the_dataset_scope(self):
         dataset, _, _ = self.create_test_dataset()
@@ -2352,7 +3452,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         open_pool.assert_not_called()
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value]
-        assert json.loads(cells[0].value_infos) == {"reason": SECRET_NOT_FOUND_MESSAGE}
+        assert json.loads(cells[0].value_infos) == {
+            "reason": SECRET_NOT_FOUND_MESSAGE,
+            "error_code": "secret_unavailable",
+        }
 
     @staticmethod
     def _variable(column):
@@ -2469,7 +3572,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         open_pool.assert_not_called()
         assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
         assert all(
-            json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
+            json.loads(cell.value_infos)
+            == {"reason": ADDRESS_REFUSED_MESSAGE, "error_code": "address_refused"}
             for cell in cells
         )
 
@@ -2479,7 +3583,9 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 # =============================================================================
 @pytest.mark.django_db
 class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
-    """Qdrant and Weaviate columns connect only to public addresses. The vendor
+    """Qdrant and Weaviate columns are refused at save, rerun, preview and when
+    a row runs, with no embedding call, lookup or vendor client. The query
+    helpers for these clients connect only to public addresses. The vendor
     clients are patched, so no client is made and no connection is opened."""
 
     internal_urls = [
@@ -2519,16 +3625,113 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             [0.1, 0.2], "question", config, self.organization.id, dataset=dataset
         )
 
+    @staticmethod
+    def _address_error(sub_type, url):
+        """The address check a Qdrant or Weaviate client URL gets; a Weaviate
+        cluster may be a bare host name."""
+        if sub_type == "weaviate":
+            url = weaviate_cluster_url(url)
+        return url_address_error(url)
+
+    def test_vector_db_config_error_refuses_qdrant_and_weaviate(self):
+        target = "https://vectors.example.com:6333"
+
+        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+            for sub_type in ("qdrant", "weaviate"):
+                with self.subTest(sub_type=sub_type):
+                    config = {"sub_type": sub_type, "url": target}
+                    message = vector_db_config_error(config)
+                    assert message == VECTOR_DB_UNAVAILABLE_MESSAGE
+            pinecone = {"sub_type": "pinecone", "index_name": "docs"}
+            assert vector_db_config_error(pinecone) is None
+
+        resolve.assert_not_called()
+
+    def test_query_vector_db_refuses_qdrant_and_weaviate_before_any_call(self):
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        secret = self._secret()
+
+        for view_class in self.views:
+            module = view_class.__module__
+            for sub_type in ("qdrant", "weaviate"):
+                config = {
+                    **self._config(
+                        sub_type, "https://vectors.example.com:6333", secret.id
+                    ),
+                    "embedding_config": {"type": "openai"},
+                }
+                with (
+                    self.subTest(view=module, sub_type=sub_type),
+                    patch("model_hub.views.dynamic_columns.require_serving") as serve,
+                    patch(f"{module}.model_manager") as manager,
+                    patch.object(
+                        view_class,
+                        "_get_api_key_for_provider",
+                        return_value="embedding-key",
+                    ) as api_key,
+                    patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+                    patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+                ):
+                    with pytest.raises(ValueError) as refused:
+                        view_class()._query_vector_db(
+                            "question", config, self.organization.id, dataset=dataset
+                        )
+
+                    assert str(refused.value) == VECTOR_DB_UNAVAILABLE_MESSAGE
+                    serve.assert_not_called()
+                    api_key.assert_not_called()
+                    manager.get_embeddings.assert_not_called()
+                    resolve.assert_not_called()
+                    load_extra.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_create_refuses_a_qdrant_column_and_starts_no_task(self, mock_task):
+        dataset, columns, _ = self.create_test_dataset()
+        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+        config = self._config(
+            "qdrant", "https://vectors.example.com:6333", self._secret().id
+        )
+
+        with (
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url,
+                data={
+                    "column_id": str(columns[0].id),
+                    "new_column_name": "Qdrant",
+                    **config,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+        mock_task.assert_not_called()
+        resolve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
+        assert not Column.objects.filter(
+            dataset=dataset, source=SourceChoices.VECTOR_DB.value
+        ).exists()
+
     @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
     def test_internal_addresses_are_refused_at_save(self, mock_task):
         dataset, columns, _ = self.create_test_dataset()
         secret = self._secret()
         url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
 
-        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+        with (
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             for sub_type in ("qdrant", "weaviate"):
                 for index, target in enumerate(self.internal_urls):
                     with self.subTest(sub_type=sub_type, target=target):
+                        assert url_address_error(target) == ADDRESS_REFUSED_MESSAGE
                         response = self.client.post(
                             url,
                             data={
@@ -2539,19 +3742,18 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                             format="json",
                         )
                         assert response.status_code == status.HTTP_400_BAD_REQUEST
-                        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+                        body = json.dumps(response.json())
+                        assert VECTOR_DB_UNAVAILABLE_MESSAGE in body
 
         resolve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
         mock_task.assert_not_called()
         assert not Column.objects.filter(
             dataset=dataset, source=SourceChoices.VECTOR_DB.value
         ).exists()
 
-    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
-    def test_url_must_be_http_without_credentials(self, mock_task):
-        dataset, columns, _ = self.create_test_dataset()
-        secret = self._secret()
-        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+    def test_url_must_be_http_without_credentials(self):
         cases = [
             # A bare host is a Weaviate cluster form only (see the next test).
             ("qdrant", "vectors.example.com", INVALID_URL_MESSAGE),
@@ -2560,25 +3762,13 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             ("qdrant", "https://someone@vectors.example.com", URL_CREDENTIALS_MESSAGE),
         ]
 
-        for index, (sub_type, target, message) in enumerate(cases):
+        for sub_type, target, message in cases:
             with self.subTest(target=target):
-                response = self.client.post(
-                    url,
-                    data={
-                        "column_id": str(columns[0].id),
-                        "new_column_name": f"Vector {index}",
-                        **self._config(sub_type, target, secret.id),
-                    },
-                    format="json",
-                )
-                assert response.status_code == status.HTTP_400_BAD_REQUEST
-                assert message in json.dumps(response.json())
-
-        mock_task.assert_not_called()
+                assert self._address_error(sub_type, target) == message
 
     def test_bare_weaviate_host_is_checked_as_https(self):
         """A Weaviate cluster saved as a bare host name is checked as an https
-        URL instead of being refused; a bare Qdrant host is still not a URL."""
+        URL; a bare Qdrant host is not a URL."""
         cases = [
             ("my-cluster.example.com", None),
             (" my-cluster.example.com/ ", None),
@@ -2591,10 +3781,9 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
             for target, message in cases:
                 with self.subTest(target=target):
-                    config = {"sub_type": "weaviate", "url": target}
-                    assert vector_db_config_error(config) == message
-            qdrant = {"sub_type": "qdrant", "url": "my-cluster.example.com"}
-            assert vector_db_config_error(qdrant) == INVALID_URL_MESSAGE
+                    assert self._address_error("weaviate", target) == message
+            qdrant_error = self._address_error("qdrant", "my-cluster.example.com")
+            assert qdrant_error == INVALID_URL_MESSAGE
 
         resolve.assert_not_called()
 
@@ -2713,13 +3902,60 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         column.save(update_fields=["metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url, data={"operation_type": "vector_db"}, format="json"
-        )
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url, data={"operation_type": "vector_db"}, format="json"
+            )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_refuses_nested_provider_without_changing_cells(self, mock_task):
+        dataset, (source, alternate), (row,) = self.create_test_dataset(num_rows=1)
+        metadata = {
+            "source_column_id": str(source.id),
+            "vector_db_config": self._config(
+                "qdrant", "https://vectors.example.com", uuid.uuid4()
+            ),
+            "concurrency": 1,
+        }
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Retrieval",
+            data_type=DataTypeChoices.ARRAY.value,
+            source=SourceChoices.VECTOR_DB.value,
+            metadata=metadata,
+            status=StatusType.COMPLETED.value,
+        )
+        cell = Cell.objects.create(
+            dataset=dataset, column=column, row=row, value="kept"
+        )
+        url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
+        changes = {
+            "column_id": str(alternate.id),
+            "embedding_config": {"type": "openai"},
+        }
+
+        for config in (changes, {}):
+            with self.subTest(config=config):
+                data = {"operation_type": "vector_db", "config": config}
+                response = self.client.post(url, data, format="json")
+                assert response.status_code == status.HTTP_400_BAD_REQUEST
+                assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+                mock_task.assert_not_called()
+                column.refresh_from_db()
+                assert column.metadata == metadata
+                assert column.status == StatusType.COMPLETED.value
+                cell.refresh_from_db()
+                assert cell.value == "kept"
+                assert cell.status == CellStatus.PASS.value
 
     def test_preview_with_internal_address_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()
@@ -2729,7 +3965,10 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         )
         config = self._config("weaviate", "http://169.254.169.254", uuid.uuid4())
 
-        with patch("tfc.utils.lazy_extras.load_extra") as load_extra:
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             response = self.client.post(
                 url,
                 data={"column_id": str(columns[0].id), "config": config},
@@ -2737,7 +3976,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+        manager.get_embeddings.assert_not_called()
         load_extra.assert_not_called()
 
     @patch("model_hub.views.dynamic_columns.conditional_column_async.delay")
@@ -2751,27 +3991,33 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             "column_id": str(columns[0].id),
         }
 
-        response = self.client.post(
-            url,
-            data={
-                "new_column_name": "Conditional retrieval",
-                "config": [
-                    {
-                        "branch_type": "else",
-                        "condition": "",
-                        "branch_node_config": {
-                            "type": "retrieval",
-                            "config": branch_config,
-                        },
-                    }
-                ],
-            },
-            format="json",
-        )
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url,
+                data={
+                    "new_column_name": "Conditional retrieval",
+                    "config": [
+                        {
+                            "branch_type": "else",
+                            "condition": "",
+                            "branch_node_config": {
+                                "type": "retrieval",
+                                "config": branch_config,
+                            },
+                        }
+                    ],
+                },
+                format="json",
+            )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
 
     def _retrieval_branches(self, url, column_id):
         branch_config = {
@@ -2799,13 +4045,89 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         column.save(update_fields=["metadata"])
         url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
 
-        response = self.client.post(
-            url, data={"operation_type": "conditional"}, format="json"
-        )
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            response = self.client.post(
+                url, data={"operation_type": "conditional"}, format="json"
+            )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
         mock_task.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
+
+    def test_conditional_rerun_stores_retrieval_refusal_for_each_row(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.require_serving") as serve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        expected_info = {"reason": VECTOR_DB_UNAVAILABLE_MESSAGE}
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value is None
+            assert cell.status == CellStatus.ERROR.value
+            assert json.loads(cell.value_infos) == expected_info
+        serve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        resolve.assert_not_called()
+        load_extra.assert_not_called()
+
+    def test_conditional_rerun_stores_retrieval_result_for_new_cell(self):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        branches = self._retrieval_branches("https://vectors.example.com", source.id)
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Conditional retrieval",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.CONDITIONAL.value,
+            metadata={"config": branches, "concurrency": 1},
+        )
+        Cell.objects.create(dataset=dataset, column=column, row=rows[0], value="stale")
+        assert not Cell.objects.filter(column=column, row=rows[1]).exists()
+        hits = ["first match", "second match"]
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch.object(
+                AddVectorDBColumnView, "_query_vector_db", return_value=hits
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = _submit_inline
+            conditional_column_async._original_func(
+                branches, dataset.id, 1, column.id, is_rerun=True
+            )
+
+        assert query.call_count == len(rows)
+        for row in rows:
+            cell = Cell.objects.get(column=column, row=row)
+            assert cell.value == str(hits)
+            assert cell.status == CellStatus.PASS.value
+            assert json.loads(cell.value_infos) == {}
+        column.refresh_from_db()
+        assert column.status == StatusType.COMPLETED.value
 
     def test_conditional_preview_with_internal_retrieval_branch_is_refused(self):
         dataset, columns, _ = self.create_test_dataset()
@@ -2815,11 +4137,15 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         )
         branches = self._retrieval_branches("169.254.169.254", columns[0].id)
 
-        with patch("tfc.utils.lazy_extras.load_extra") as load_extra:
+        with (
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             response = self.client.post(url, data={"config": branches}, format="json")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
+        assert VECTOR_DB_UNAVAILABLE_MESSAGE in json.dumps(response.json())
+        manager.get_embeddings.assert_not_called()
         load_extra.assert_not_called()
 
     def test_older_views_refuse_internal_addresses_at_save(self):
@@ -2854,12 +4180,16 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             with (
                 self.subTest(view=view_class.__name__),
                 patch.object(older, task_name) as task,
+                patch.object(older, "model_manager") as manager,
+                patch("tfc.utils.lazy_extras.load_extra") as load_extra,
             ):
                 response = view_class().post(request, str(dataset.id))
 
                 assert response.status_code == status.HTTP_400_BAD_REQUEST
-                assert ADDRESS_REFUSED_MESSAGE in str(response.data)
+                assert VECTOR_DB_UNAVAILABLE_MESSAGE in str(response.data)
                 task.delay.assert_not_called()
+                manager.get_embeddings.assert_not_called()
+                load_extra.assert_not_called()
 
         assert not Column.objects.filter(
             dataset=dataset, name__startswith="Older"
@@ -2894,12 +4224,16 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             with (
                 self.subTest(view=view_class.__name__),
                 patch.object(older, task_name) as task,
+                patch.object(older, "model_manager") as manager,
+                patch("tfc.utils.lazy_extras.load_extra") as load_extra,
             ):
                 response = view_class().post(request, str(dataset.id))
 
                 assert response.status_code == status.HTTP_400_BAD_REQUEST
-                assert INVALID_URL_MESSAGE in str(response.data)
+                assert VECTOR_DB_UNAVAILABLE_MESSAGE in str(response.data)
                 task.delay.assert_not_called()
+                manager.get_embeddings.assert_not_called()
+                load_extra.assert_not_called()
 
         assert not Column.objects.filter(
             dataset=dataset, name__startswith="Older"
@@ -2957,8 +4291,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                     load_extra.return_value.connect_to_wcs.assert_not_called()
 
     def test_refusal_fails_the_row_with_the_message(self):
-        """The row's reason is the message itself, in both copies (the older
-        one used to turn any query error into a value)."""
+        """A Qdrant or Weaviate row fails with the message as its reason, in
+        both copies, before the embedding call and with no vendor client."""
         dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=1)
         config = {
             **self._config(
@@ -2981,7 +4315,7 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                 patch(
                     "tfc.utils.ssrf_guard.socket.getaddrinfo",
                     side_effect=_getaddrinfo,
-                ),
+                ) as resolve,
                 patch("tfc.utils.lazy_extras.load_extra") as load_extra,
             ):
                 manager.get_embeddings.return_value = [0.1, 0.2]
@@ -2990,11 +4324,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                 )
 
                 assert result == (
-                    ADDRESS_REFUSED_MESSAGE,
-                    {"reason": ADDRESS_REFUSED_MESSAGE},
+                    VECTOR_DB_UNAVAILABLE_MESSAGE,
+                    {"reason": VECTOR_DB_UNAVAILABLE_MESSAGE},
                 )
-                manager.get_embeddings.assert_called_once()
-                load_extra.return_value.QdrantClient.assert_not_called()
+                manager.get_embeddings.assert_not_called()
+                resolve.assert_not_called()
+                load_extra.assert_not_called()
 
     def test_public_address_constructs_the_client(self):
         dataset, _, _ = self.create_test_dataset(num_rows=1)
@@ -3075,8 +4410,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
             for sub_type in ("qdrant", "weaviate"):
                 with self.subTest(sub_type=sub_type):
-                    config = {"sub_type": sub_type, "url": target}
-                    assert vector_db_config_error(config) == ADDRESS_REFUSED_MESSAGE
+                    error = self._address_error(sub_type, target)
+                    assert error == ADDRESS_REFUSED_MESSAGE
 
         resolve.assert_not_called()
 
@@ -3086,10 +4421,16 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         secret = self._secret()
         url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
 
-        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+        with (
+            patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+            patch("model_hub.views.dynamic_columns.model_manager") as manager,
+            patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+        ):
             for sub_type in ("qdrant", "weaviate"):
                 for index, target in enumerate(self.split_urls):
                     with self.subTest(sub_type=sub_type, target=target):
+                        error = self._address_error(sub_type, target)
+                        assert error == INVALID_URL_MESSAGE
                         response = self.client.post(
                             url,
                             data={
@@ -3100,9 +4441,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                             format="json",
                         )
                         assert response.status_code == status.HTTP_400_BAD_REQUEST
-                        assert INVALID_URL_MESSAGE in json.dumps(response.json())
+                        body = json.dumps(response.json())
+                        assert VECTOR_DB_UNAVAILABLE_MESSAGE in body
 
         resolve.assert_not_called()
+        manager.get_embeddings.assert_not_called()
+        load_extra.assert_not_called()
         mock_task.assert_not_called()
         assert not Column.objects.filter(
             dataset=dataset, source=SourceChoices.VECTOR_DB.value
@@ -3111,9 +4455,9 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
     def test_url_a_client_could_read_another_way_is_refused_without_a_lookup(self):
         """A backslash, whitespace or control character anywhere in a client
         URL, a host with other characters than a plain name or IPv6 literal,
-        or a port that is not a number is refused, at save and when the
-        client is about to be built, so the client cannot read another host
-        than the one that was checked."""
+        or a port that is not a number is refused by the address check and
+        when the client is about to be built, so the client cannot read
+        another host than the one that was checked."""
         cases = [
             ("qdrant", "https://public.example\\127.0.0.1/"),
             ("qdrant", "https://public\t.example:6333"),
@@ -3135,8 +4479,7 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
             for sub_type, target in cases:
                 with self.subTest(sub_type=sub_type, target=target):
-                    config = {"sub_type": sub_type, "url": target}
-                    assert vector_db_config_error(config) == INVALID_URL_MESSAGE
+                    assert self._address_error(sub_type, target) == INVALID_URL_MESSAGE
                     with pytest.raises(ApiColumnError) as refused:
                         check_client_address(target)
                     assert str(refused.value) == INVALID_URL_MESSAGE
@@ -3225,3 +4568,6 @@ def test_a_line_break_inside_a_header_is_refused(fetch, headers):
 
     assert str(refused.value) == INVALID_HEADER_MESSAGE
     fetch.assert_not_called()
+    assert api_column_error_cell(refused.value) == ApiColumnCellError(
+        "request_invalid", INVALID_HEADER_MESSAGE
+    )

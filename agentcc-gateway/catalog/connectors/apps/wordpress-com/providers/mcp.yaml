@@ -1,0 +1,72 @@
+# WordPress.com's built-in hosted MCP server. One connection reaches every
+# site on the signed-in account, and Jetpack-connected self-hosted sites use
+# the same server. OAuth 2.1 with PKCE and dynamic client registration; the
+# authorization server issues public clients (no client secret). The custom
+# client guide requests the "auth" scope. EE reads a pre-registered client
+# from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: wordpress-com
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://public-api.wordpress.com/wpcom/v2/mcp/v1
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://public-api.wordpress.com/oauth2-1/authorize
+    tokenUrl: https://public-api.wordpress.com/oauth2-1/token
+    scopes: [auth]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    revocation:
+      url: https://public-api.wordpress.com/oauth2-1/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.wordpress.com/docs/mcp/
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://public-api.wordpress.com/.well-known/oauth-protected-resource?resource=wpcom/v2/mcp/v1
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://developer.wordpress.com/docs/mcp/
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.authorizeUrl
+    url: https://public-api.wordpress.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.tokenUrl
+    url: https://public-api.wordpress.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.scopes
+    url: https://developer.wordpress.com/docs/mcp/connect-custom-mcp-client/
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.pkce
+    url: https://public-api.wordpress.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.revocation.url
+    url: https://public-api.wordpress.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://developer.wordpress.com/docs/mcp/connect-custom-mcp-client/
+    fetchedAt: 2026-11-20
+  - fact: auth.oauth2.registration
+    url: https://public-api.wordpress.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

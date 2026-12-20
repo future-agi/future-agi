@@ -41,6 +41,10 @@ name: Helm chart CI
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the kind installs (static and release-tools still run), and marking it
+    # ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [dev, main]
     paths:
       - "deploy/helm/**"
@@ -53,10 +57,13 @@ on:
       - "futureagi/accounts/management/commands/create_user.py"
       - "futureagi/accounts/utils.py"
       - "futureagi/tfc/management/commands/bootstrap_install.py"
+      - "futureagi/tfc/schema_readiness.py"
+      - "futureagi/tfc/middleware/schema_readiness.py"
       - "futureagi/model_hub/apps.py"
       - ".github/workflows/helm-ci.yml"
       - ".github/workflows/helm-release.yml"
       - ".github/actions/setup-helm-tools/**"
+      - ".github/actions/pull-pinned-buildkit/**"
       - "release-please-config.json"
       - ".release-please-manifest.json"
       - ".prettierignore"
@@ -73,10 +80,13 @@ on:
       - "futureagi/accounts/management/commands/create_user.py"
       - "futureagi/accounts/utils.py"
       - "futureagi/tfc/management/commands/bootstrap_install.py"
+      - "futureagi/tfc/schema_readiness.py"
+      - "futureagi/tfc/middleware/schema_readiness.py"
       - "futureagi/model_hub/apps.py"
       - ".github/workflows/helm-ci.yml"
       - ".github/workflows/helm-release.yml"
       - ".github/actions/setup-helm-tools/**"
+      - ".github/actions/pull-pinned-buildkit/**"
       - "release-please-config.json"
       - ".release-please-manifest.json"
       - ".prettierignore"
@@ -297,6 +307,8 @@ jobs:
   kind:
     name: install and upgrade on kind (${{ matrix.mode }})
     needs: static
+    # Skipped on a draft pull request's run.
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

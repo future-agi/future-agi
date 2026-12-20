@@ -34,18 +34,23 @@ WINDOW_FILTERS = [
 EXPECTED_PROJECTION: dict[str, tuple[set[str], str]] = {
     "traffic": ({"minMerge"}, "traffic_count"),
     "session_count": ({"minMerge"}, "session_count"),
-    "cost": ({"minMerge", "sumMerge"}, "avg_cost"),
-    "total_cost": ({"minMerge", "sumMerge"}, "total_cost_sum"),
-    "tokens": ({"minMerge", "sumMerge"}, "total_tokens"),
-    "total_tokens": ({"minMerge", "sumMerge"}, "total_tokens"),
-    "prompt_tokens": ({"minMerge", "sumMerge"}, "prompt_tokens"),
-    "input_tokens": ({"minMerge", "sumMerge"}, "prompt_tokens"),
-    "completion_tokens": ({"minMerge", "sumMerge"}, "completion_tokens"),
-    "output_tokens": ({"minMerge", "sumMerge"}, "completion_tokens"),
     "error_rate": ({"minMerge", "countIfMerge"}, "error_rate"),
     "avg_duration": ({"minMerge", "maxMerge"}, "avg_duration"),
     "latency": ({"minMerge", "quantilesTDigestMerge"}, "avg_latency"),
 }
+
+# Cost and token metrics: the rollup's sum states count every delivery of a
+# span, so the rollup builder must refuse them.
+SUM_METRICS = (
+    "completion_tokens",
+    "cost",
+    "input_tokens",
+    "output_tokens",
+    "prompt_tokens",
+    "tokens",
+    "total_cost",
+    "total_tokens",
+)
 
 
 def _build(metric_id: str) -> str:
@@ -86,23 +91,17 @@ def test_only_latency_pays_for_the_per_session_tdigest(metric_id):
 @pytest.mark.parametrize(
     ("metric_id", "state"),
     [
-        ("cost", "sumMerge(sps.cost_sum) AS session_total_cost"),
-        ("total_cost", "sumMerge(sps.cost_sum) AS session_total_cost"),
-        ("tokens", "sumMerge(sps.total_tokens_sum) AS session_total_tokens"),
-        (
-            "prompt_tokens",
-            "sumMerge(sps.prompt_tokens_sum) AS session_prompt_tokens",
-        ),
-        (
-            "completion_tokens",
-            "sumMerge(sps.completion_tokens_sum) AS session_completion_tokens",
-        ),
         ("error_rate", "countIfMerge(sps.error_count) AS session_error_count"),
         ("avg_duration", "maxMerge(sps.last_seen) AS session_end"),
     ],
 )
 def test_metric_reads_its_own_state_column(metric_id, state):
     assert state in _build(metric_id)
+
+
+@pytest.mark.parametrize("metric_id", sorted(EXPECTED_PROJECTION))
+def test_no_answerable_metric_reads_a_sum_state(metric_id):
+    assert "sumMerge" not in _build(metric_id)
 
 
 def test_traffic_projects_two_columns_only():
@@ -128,15 +127,29 @@ def test_unsupported_metric_is_rejected():
         )
 
 
+@pytest.mark.parametrize("metric_id", SUM_METRICS)
+def test_sum_metric_is_rejected(metric_id):
+    with pytest.raises(ValueError, match="cannot answer"):
+        SessionRollupTimeSeriesQueryBuilder(
+            project_id=PROJECT_ID,
+            filters=WINDOW_FILTERS,
+            metric_id=metric_id,
+        )
+
+
+def test_no_sum_metric_is_routed_to_the_rollup():
+    assert session_graph._SESSION_ROLLUP_METRICS.isdisjoint(SUM_METRICS)
+
+
 def test_result_columns_describe_the_projected_statement():
     builder = SessionRollupTimeSeriesQueryBuilder(
         project_id=PROJECT_ID,
         filters=WINDOW_FILTERS,
-        metric_id="cost",
+        metric_id="error_rate",
     )
 
     assert builder.result_columns == frozenset(
-        {"time_bucket", "traffic_count", "avg_cost"}
+        {"time_bucket", "traffic_count", "error_rate"}
     )
 
 
@@ -145,19 +158,19 @@ def test_format_result_defaults_the_columns_the_statement_did_not_compute():
         project_id=PROJECT_ID,
         filters=WINDOW_FILTERS,
         interval="day",
-        metric_id="cost",
+        metric_id="error_rate",
     )
     builder.build()
     rows = [
         {
             "time_bucket": datetime(2026, 6, 15),
             "traffic_count": 7,
-            "avg_cost": 1.5,
+            "error_rate": 1.5,
         }
     ]
 
     formatted = builder.format_result(
-        rows, ["time_bucket", "traffic_count", "avg_cost"]
+        rows, ["time_bucket", "traffic_count", "error_rate"]
     )
 
     assert set(formatted) == {
@@ -176,11 +189,11 @@ def test_format_result_defaults_the_columns_the_statement_did_not_compute():
         "avg_traces_per_session",
         "total_cost",
     }
-    assert formatted["cost"][0]["value"] == 1.5
+    assert formatted["error_rate"][0]["value"] == 1.5
     assert formatted["traffic"][0]["traffic"] == 7
     # Absent keys must read as zero rather than raising or shifting a column.
     assert formatted["latency"][0]["value"] == 0
-    assert formatted["error_rate"][0]["value"] == 0
+    assert formatted["cost"][0]["value"] == 0
     assert formatted["session_count"][0]["value"] == 0
 
 
@@ -224,18 +237,21 @@ def _fetch(metric_id: str, rows, columns):
 
 
 def test_dispatch_asks_for_the_requested_metric_and_aggregates_in_order():
-    rows = [{"time_bucket": datetime(2026, 6, 15), "traffic_count": 3, "avg_cost": 2.0}]
+    rows = [
+        {"time_bucket": datetime(2026, 6, 15), "traffic_count": 3, "error_rate": 2.0}
+    ]
 
     analytics, response = _fetch(
-        "cost", rows, ["time_bucket", "traffic_count", "avg_cost"]
+        "error_rate", rows, ["time_bucket", "traffic_count", "error_rate"]
     )
 
     call = analytics.calls[0]
     assert call["settings"]["optimize_aggregation_in_order"] == 1
     assert call["settings"]["max_threads"] == 4
     assert "quantilesTDigestMerge" not in call["query"]
-    assert "sumMerge(sps.cost_sum)" in call["query"]
-    assert response["metric_name"] == "cost"
+    assert "sumMerge" not in call["query"]
+    assert "countIfMerge(sps.error_count)" in call["query"]
+    assert response["metric_name"] == "error_rate"
     assert response["data"][0]["value"] == 2.0
     assert response["data"][0]["primary_traffic"] == 3
     assert response["query_provenance"] == "materialized_rollup"
@@ -247,7 +263,6 @@ def test_dispatch_asks_for_the_requested_metric_and_aggregates_in_order():
     [
         ("traffic", "traffic_count", 4),
         ("session_count", "session_count", 4),
-        ("total_cost", "total_cost_sum", 9.5),
         ("avg_duration", "avg_duration", 12.0),
     ],
 )
@@ -269,4 +284,4 @@ def test_dispatch_still_rejects_a_statement_missing_its_metric_column():
     rows = [{"time_bucket": datetime(2026, 6, 15), "traffic_count": 4}]
 
     with pytest.raises(BoundedGraphReadError):
-        _fetch("cost", rows, ["time_bucket", "traffic_count"])
+        _fetch("error_rate", rows, ["time_bucket", "traffic_count"])

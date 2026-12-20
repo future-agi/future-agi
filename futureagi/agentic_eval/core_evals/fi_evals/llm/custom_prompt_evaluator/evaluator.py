@@ -8,6 +8,11 @@ import structlog
 from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    ProviderRequestRefusalError,
+    is_blank,
+)
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
@@ -114,6 +119,7 @@ class CustomPromptEvaluator(LLM):
         self.system_prompt = system_prompt
         self._output_type = output_type
         self._model = model
+        self._effective_model = model
         self.system_template_value = ""  # Store the template value for use in messages
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
             self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
@@ -139,9 +145,12 @@ class CustomPromptEvaluator(LLM):
         self._is_turing = ModelConfigs.is_turing(model) if model else False
 
         super().__init__(
+            is_judge=True,
             model_name=model,
             provider=self.provider,
             api_key=api_key,
+            org_id=kwargs.get("organization_id") or kwargs.get("org_id"),
+            workspace_id=kwargs.get("workspace_id"),
         )
 
     @property
@@ -370,6 +379,7 @@ class CustomPromptEvaluator(LLM):
         required_keys = kwargs.get("required_keys", [])
         if not isinstance(required_keys, list):
             raise ValueError("required_keys must be a list")
+        optional_keys = kwargs.get("optional_keys") or []
 
         logger.info(
             "custom_prompt_eval_start",
@@ -384,12 +394,35 @@ class CustomPromptEvaluator(LLM):
         # Create template context from kwargs with context windowing for large values
         from .context_window import fit_to_context_with_metadata
 
+        # A mapping that lacks a template variable is a configuration error a
+        # retry cannot fix. Name every missing key at once, in the shape
+        # failed_evaluation_reason records as the run's reason, so the cell
+        # says what to map. Only the template's variable names are quoted,
+        # never their values. Optional keys may be left unmapped; they
+        # render as an empty string below.
+        missing = [
+            key
+            for key in required_keys
+            if key not in kwargs and key not in optional_keys
+        ]
+        if missing:
+            mapped = [key for key in required_keys if key in kwargs]
+            optional = (
+                [key for key in optional_keys if isinstance(key, str)]
+                if isinstance(optional_keys, list)
+                else []
+            )
+            raise ValueError(
+                f"Missing required input(s) for eval: {', '.join(map(str, missing))}. "
+                f"Required keys: {list(required_keys)}. Optional keys: {optional}. "
+                f"Mapped inputs: {mapped}. Map each missing key to a field "
+                "in this evaluator's variable mapping."
+            )
+
         template_context = {}
         truncated_fields: list[str] = []
         for key in required_keys:
-            if key not in kwargs:
-                raise ValueError(f"Missing required key in kwargs: {key}")
-            value = kwargs[key]
+            value = kwargs.get(key, "")
             # Apply context windowing for large values (traces, spans, JSON blobs)
             original_length = 0
             if isinstance(value, str):
@@ -539,6 +572,17 @@ class CustomPromptEvaluator(LLM):
             input_data_types=input_data_types,
             image_urls=kwargs.get("image_urls"),
         )
+        effective_model = (
+            ModelConfigs.resolve_turing_model_for_modalities(
+                self._model, detected_media_types
+            )
+            if self._is_turing
+            else self._model
+        )
+        self._effective_model = effective_model
+        routed_log_fields: dict[str, str] = {}
+        if effective_model != self._model:
+            routed_log_fields["configured_model"] = self._model
 
         gt_blocks = kwargs.get("ground_truth_blocks") or []
         feedback_blocks = kwargs.get("few_shots") or []
@@ -629,13 +673,14 @@ class CustomPromptEvaluator(LLM):
         )
         logger.info(
             "custom_prompt_eval_llm_call_start",
-            model=self._model,
+            model=effective_model,
             provider=self.provider,
             message_count=len(messages),
             has_media=bool(media_blocks),
             detected_modalities=(
                 list(detected_media_types.values()) if detected_media_types else []
             ),
+            **routed_log_fields,
         )
 
         try:
@@ -653,7 +698,7 @@ class CustomPromptEvaluator(LLM):
                 # TuringClient handles model upgrade (e.g. turing_large → turing_large_xl
                 # for audio/pdf) and modality validation internally.
                 chat_completion_response = turing_client.chat_completion(
-                    model=self._model,
+                    model=effective_model,
                     messages=messages,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
@@ -666,6 +711,8 @@ class CustomPromptEvaluator(LLM):
                     check_internet=self.check_internet,
                     detected_media_types=detected_media_types,
                 )
+                if is_blank(chat_completion_response):
+                    raise EmptyCompletionError()
                 self.token_usage.update(turing_client.token_usage)
                 self.cost.update(turing_client.cost)
             else:
@@ -693,6 +740,8 @@ class CustomPromptEvaluator(LLM):
                 result_type=type(chat_completion_response_json.get("result")).__name__,
             )
 
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             error_msg = str(e)
             # Log everything needed for production debugging
@@ -700,7 +749,7 @@ class CustomPromptEvaluator(LLM):
                 "custom_prompt_eval_error",
                 error=error_msg,
                 error_type=type(e).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 is_turing=self._is_turing,
                 output_type=self._output_type,
@@ -716,15 +765,51 @@ class CustomPromptEvaluator(LLM):
                 check_internet=self.check_internet,
                 has_few_shot=bool(self._few_shot_examples),
                 rendered_prompt_length=len(rendered_prompt) if rendered_prompt else 0,
-                exc_info=True,
+                exc_info=not isinstance(e, ProviderRequestRefusalError),
+                **routed_log_fields,
             )
             try:
                 from ee.turing.client import ModalityNotSupportedError
             except ImportError:
                 ModalityNotSupportedError = Exception
 
-            if isinstance(e, ModalityNotSupportedError):
+            if isinstance(e, (ModalityNotSupportedError, ProviderRequestRefusalError)):
                 raise
+            managed_error_cls: type[BaseException] | None = None
+            try:
+                from ee.licensing.activation_client import (
+                    ManagedServiceError as _ManagedServiceError,
+                )
+
+                if isinstance(_ManagedServiceError, type) and issubclass(
+                    _ManagedServiceError, BaseException
+                ):
+                    managed_error_cls = _ManagedServiceError
+            except ImportError:
+                managed_error_cls = None
+            if managed_error_cls is not None and isinstance(e, managed_error_cls):
+                code = getattr(e, "code", "") or ""
+                model_label = (
+                    effective_model
+                    or getattr(self, "_model", None)
+                    or getattr(self, "model_name", None)
+                    or "This Turing model"
+                )
+                if code in ("NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"):
+                    raise ValueError(
+                        f"{model_label} is not enabled on this install ({code}); "
+                        "use a decision model or your own provider key."
+                    ) from e
+                if code == "ACTIVATION_FAILED":
+                    raise ValueError(
+                        f"{model_label} could not be activated on this install ({code}); "
+                        "check license activation or use a decision model or your own provider key."
+                    ) from e
+                detail = str(e).strip()
+                raise ValueError(
+                    detail
+                    or f"{model_label} is unavailable on this install ({code or 'managed_service_error'})."
+                ) from e
             if not self._is_turing:
                 # Customer models: surface the actual error so they can debug
                 raise ValueError(error_msg) from e
@@ -766,10 +851,11 @@ class CustomPromptEvaluator(LLM):
                 phase="result_validation",
                 error=str(exc),
                 error_type=type(exc).__name__,
-                model=self._model,
+                model=effective_model,
                 provider=self.provider,
                 output_type=self._output_type,
                 result_type=type(result_value).__name__,
+                **routed_log_fields,
             )
             raise
         if self._output_type in ("score", "numeric"):
@@ -787,7 +873,7 @@ class CustomPromptEvaluator(LLM):
             "metadata": metadata,
             "reason": chat_completion_response_json["explanation"],
             "runtime": eval_runtime_ms,
-            "model": self._model,
+            "model": effective_model,
             "metrics": [
                 {
                     "id": "custom_eval_score",
@@ -802,7 +888,8 @@ class CustomPromptEvaluator(LLM):
             result_type=type(result_value).__name__,
             failure=llm_eval_result["failure"],
             runtime_ms=eval_runtime_ms,
-            model=self._model,
+            model=effective_model,
+            **routed_log_fields,
         )
 
         return llm_eval_result

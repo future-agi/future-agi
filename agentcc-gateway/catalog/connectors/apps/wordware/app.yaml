@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wordware"
+version: "1.0.0"
+name: "Wordware"
+description: "Natural-language AI agent IDE compiling structured prompt flows into typed tools."
+vendor:
+  name: "Wordware"
+  domains:
+    - "wordware.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-workflows"
+  - "prompt-ide"
+  - "agents"
+tags:
+  - "wordware"
+  - "flows"
+  - "structured-prompts"
+  - "agents"
+docsUrl: "https://docs.wordware.ai"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.wordware.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

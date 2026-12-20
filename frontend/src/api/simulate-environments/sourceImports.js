@@ -77,7 +77,8 @@ export const useEnvironmentSourceReview = (reviewId) =>
         )
       ).data,
     enabled: Boolean(reviewId),
-    refetchOnMount: "always",
+    retryOnMount: false,
+    refetchOnMount: (query) => (query.state.status === "error" ? false : "always"),
     // Reading and accepting run in the background; poll until they finish.
     refetchInterval: (query) =>
       ["reading", "accepting"].includes(query.state.data?.state) ? 1000 : false,

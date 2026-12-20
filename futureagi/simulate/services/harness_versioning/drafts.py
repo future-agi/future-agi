@@ -225,9 +225,13 @@ def rebuild_running(piece: str | None) -> HostedHarnessError:
 def _conversations(environment: HostedHarnessJob):
     """The environment's chat and its runs' chats, which publish into it. An
     evidence import's drafting chat never publishes, so it holds up no Save."""
-    return HostedHarnessConversation.no_workspace_objects.filter(
-        Q(job_id=environment.id) | Q(job__environment_id=environment.id)
-    ).exclude(job__evidence_drafting__isnull=False)
+    return (
+        HostedHarnessConversation.no_workspace_objects.filter(
+            Q(job_id=environment.id) | Q(job__environment_id=environment.id)
+        )
+        .exclude(job__evidence_drafting__isnull=False)
+        .exclude(job__evidence_reproducing__isnull=False)
+    )
 
 
 def _awaiting_answer(conversation: HostedHarnessConversation) -> bool:
@@ -430,7 +434,13 @@ def retire_chat_runtime(
     conversation: HostedHarnessConversation | None = None,
 ) -> int:
     """Expire the idle chat sandboxes of one conversation or of all the environment's,
-    so the next turn starts from the current files. A running turn keeps its sandbox."""
+    so the next turn starts from the current files, and delete each stopped one after
+    commit. A running turn or a fresh runtime start keeps its sandbox."""
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_START_SECONDS,
+        stop_chat_sandboxes_after_commit,
+    )
+
     conversations = (
         HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id)
         if conversation is not None
@@ -439,17 +449,41 @@ def retire_chat_runtime(
     idle = [one.id for one in conversations if not _in_flight(one)]
     if not idle:
         return 0
-    return HostedHarnessConversationLease.no_workspace_objects.filter(
+    State = HostedHarnessConversationLease.State
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=RUNTIME_START_SECONDS)
+    retireable = HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation_id__in=idle,
         attempt__isnull=True,
-        state__in=(
-            HostedHarnessConversationLease.State.STARTING,
-            HostedHarnessConversationLease.State.ACTIVE,
-        ),
-    ).update(
-        state=HostedHarnessConversationLease.State.EXPIRED,
-        updated_at=timezone.now(),
+    ).filter(
+        Q(state=State.ACTIVE)
+        | Q(state=State.STARTING, heartbeat_at__lte=cutoff)
+        | Q(state=State.STARTING, heartbeat_at__isnull=True)
     )
+    running = list(
+        retireable.exclude(provider_ref="")
+        .exclude(provider_ref__startswith="pending:")
+        .values_list("id", "conversation_id", "state", "provider_ref")
+    )
+    expired = 0
+    stops: list[tuple[Any, str]] = []
+    for lease_id, conversation_id, lease_state, ref in running:
+        # Only the lease as it was read: one restarted meanwhile is left alone.
+        update_qs = HostedHarnessConversationLease.no_workspace_objects.filter(
+            id=lease_id, state=lease_state, provider_ref=ref
+        )
+        if lease_state == State.STARTING:
+            update_qs = update_qs.filter(
+                Q(heartbeat_at__lte=cutoff) | Q(heartbeat_at__isnull=True)
+            )
+        if update_qs.update(state=State.EXPIRED, updated_at=now):
+            expired += 1
+            stops.append((conversation_id, ref))
+    stop_chat_sandboxes_after_commit(stops)
+    expired += retireable.filter(
+        Q(provider_ref="") | Q(provider_ref__startswith="pending:")
+    ).update(state=State.EXPIRED, updated_at=now)
+    return expired
 
 
 # --- archives -----------------------------------------------------------------------
@@ -673,6 +707,7 @@ def record_draft(
     message_id: str = "",
     checked: set[str] | None = None,
     used_files: list[UsedFile] | None = None,
+    keep_equal: bool = False,
 ) -> DraftWrite | None:
     """Write an edited authoring tree into the environment's drafts.
 
@@ -687,6 +722,9 @@ def record_draft(
     from simulate.services.hosted_harness_conversation import (
         require_checkpoint_scenarios,
     )
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     wanted = set(DRAFT_PIECES if pieces is None else pieces)
     checked = wanted | set(checked or ())
@@ -809,7 +847,11 @@ def record_draft(
             if piece not in wanted:
                 continue
             default = getattr(locked, f"{piece}_version")
-            if default.hash == hashes[piece] and default.hash_kind == HashKind.TREE_V1:
+            if (
+                not keep_equal
+                and default.hash == hashes[piece]
+                and default.hash_kind == HashKind.TREE_V1
+            ):
                 if fresh:
                     discard_version(draft, user=user, discarded_by=origin)
                     discarded.add(piece)
@@ -991,6 +1033,7 @@ def write_suite_edit(
     *,
     user: Any,
     restored_files: Mapping[str, bytes] | None = None,
+    keep_equal: bool = False,
 ) -> DraftWrite | None:
     """A Scenarios-tab edit, written into the suite draft on top of the unsaved changes.
 
@@ -1055,6 +1098,7 @@ def write_suite_edit(
             expected=refs,
             # Validated against the actor list: an actor edit landing meanwhile refuses this one.
             checked=set(DRAFT_PIECES),
+            keep_equal=keep_equal,
         )
     except HostedHarnessError as exc:
         if exc.code != "draft_changed":
@@ -1140,8 +1184,10 @@ def compose_workspace(
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
             ).sealed
+    from simulate.services.evidence_drafts import record_start
     from simulate.services.harness_versioning.versions import suite_documents
 
+    record_start(conversation, suite=files["suite"])
     return ComposedWorkspace(
         files=archives.compose(files["environment"], files["suite"], sealed),
         scenario_count=len(suite_documents(files["suite"])),
@@ -1669,10 +1715,23 @@ def drop_archived(locked: HostedHarnessJob, draft: Any, *, user: Any) -> Any:
         if scenario_token(one.get("scenario_key")) not in archived
     ]
     try:
-        write_suite_edit(locked, kept, user=user)
+        write_suite_edit(locked, kept, user=user, keep_equal=True)
     except AuthoringArchiveKept as exc:
         raise _archive_kept_refused() from exc
-    return open_draft(locked, "suite", lock=True)
+    rewritten = open_drafts(locked, {"suite"})["suite"]
+    # This internal edit keeps review changes for surviving items and drops archived ones.
+    if "review_changes" in (draft.documents or {}):
+        rewritten.documents["review_changes"] = [
+            one
+            for one in (draft.documents["review_changes"] or [])
+            if not (
+                isinstance(one, dict)
+                and one.get("kind") == "scenario"
+                and scenario_token(one.get("key")) in archived
+            )
+        ]
+        rewritten.save(update_fields=["documents", "updated_at"])
+    return rewritten
 
 
 def save_drafts(
@@ -1690,6 +1749,9 @@ def save_drafts(
     is gated by readiness, not by Validate: its runs measure the cases it adds.
     """
     pieces = set(requests)
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
     with transaction.atomic():
         locked = lock_environment(environment)
         replayed = replayed_save(locked, idempotency_key, pieces)
@@ -1715,7 +1777,8 @@ def save_drafts(
         if not for_agent_fix and must_validate(locked, expected_review_digest):
             raise version_error(
                 "validation_required",
-                "Validate these changes first, then save the validated versions",
+                "Validate these changes first (via Validate in the UI or"
+                " POST .../drafts/validate/), then save the validated versions.",
                 409,
             )
         opened = open_drafts(locked, pieces)
@@ -1731,17 +1794,24 @@ def save_drafts(
                 draft.parent_id or ""
             ):
                 raise edits_moved(piece)
-        if "suite" in opened:
-            # A case archived while the draft was open leaves the saved suite.
-            drop_archived(locked, opened["suite"], user=user)
         apply_review(locked, pieces, expected_review_digest=expected_review_digest)
-        drafts = {
-            piece: open_draft(locked, piece).id
-            for piece in DRAFT_PIECES
-            if piece in pieces
-        }
+        # Drop archived cases from the composed suite, not from the diff the person reviewed.
+        composed = open_drafts(locked, pieces)
+        if "suite" in composed:
+            composed["suite"] = drop_archived(locked, composed["suite"], user=user)
+        drafts = {piece: draft.id for piece, draft in composed.items()}
         before = {piece: getattr(locked, f"{piece}_version_id") for piece in pieces}
+        from simulate.services.hosted_harness import refuse_ungradable_suite_version
+
         activated = activate_drafts(locked, pieces, origin=None, user=user)
+        refuse_ungradable_suite_version(
+            activated["suite"][0] if "suite" in activated else locked.suite_version,
+            (
+                activated["environment"][0]
+                if "environment" in activated
+                else locked.environment_version
+            ),
+        )
         name_saved(
             activated,
             name=next((one.name for one in requests.values() if one.name), ""),
@@ -1998,8 +2068,14 @@ def draft_rows(environment: HostedHarnessJob):
                 **scenario_fields(document, pair["key"]),
             )
         one.draft_change = pair.get("change")
-        # What the unsaved case cites, so the list can show its sources before it is saved.
+        # Carry unsaved citations, must-pass, and negative controls onto draft rows before Save.
         one.draft_sources = list(document.get("sources") or [])
+        one.draft_must_pass = document.get("must_pass") is True
+        one.draft_negative_controls = [
+            dict(control)
+            for control in document.get("negative_controls") or []
+            if isinstance(control, Mapping)
+        ]
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown
