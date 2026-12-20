@@ -116,11 +116,11 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 		t.Fatalf("expected events-mode tracing_event with byte telemetry, got %v", evs)
 	}
 
-	// Verify Redis outage fails closed on CheckIngestBytes.
+	// A Redis outage fails open on CheckIngestBytes: admitted unchecked.
 	mr.Close()
 	down := m.CheckIngestBytes(ctx, orgID, 512)
-	if down.Allowed || !down.Unavailable || down.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("redis outage must fail closed with QUOTA_UNAVAILABLE, got %+v", down)
+	if !down.Allowed || !down.Unchecked || down.Unavailable {
+		t.Fatalf("redis outage must admit unchecked (fail open), got %+v", down)
 	}
 }
 

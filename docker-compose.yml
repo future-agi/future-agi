@@ -27,7 +27,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.66.0}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.0}
     # x-release-please-end
     env_file:
       - path: .env
@@ -61,7 +61,7 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.0}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -273,7 +273,6 @@ services:
       # APIs read it:
       # https://docs.futureagi.com/docs/self-hosting/configuration/reference#application-behaviour
       AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS: ${AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS:-false}
-      AGENTCC_CODEX_SUBSCRIPTION_ENABLED: ${AGENTCC_CODEX_SUBSCRIPTION_ENABLED:-false}
       AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
       AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}
@@ -500,7 +499,7 @@ services:
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
@@ -517,7 +516,7 @@ services:
   # filtered public egress on CODE_EXECUTOR_EGRESS_PORTS).
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
     # x-release-please-end
     # Network administration is available only during policy initialization.
     cap_drop: [ALL]

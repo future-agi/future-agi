@@ -91,6 +91,13 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "integrations_reencrypt",
         "migrate",
         "seal_org_api_keys",
+        "retire_organization_keys",
+        "hard_erase_member",
+        "hard_erase_organization",
+        "offboard_organization_member",
+        "restart_demo_seeding",
+        "replace_unedited_demo_rows",
+        "seed_demo_workspace",
         "omega_hub_import_official",
         "omega_hub_ensure_official_publisher",
         "omega_hub_outbox",
@@ -137,6 +144,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # collector scrape in Redis (SET traj:canary:collectors with a TTL),
         # and it posts alerts to Slack.
         "trajectory_canary_report",
+        # Launch waitlist: deploy reconcile after migrate, and the operator switch.
+        "waitlist",
+        "waitlist_reconcile",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -424,6 +434,10 @@ def guarded_management_command(argv: list[str]) -> str | None:
         and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
+    if command == "replace_unedited_demo_rows":
+        # The bare dry run prints counts only: it locks no row and writes nothing.
+        if argv[argv.index(command) + 1 :] == ["--dry-run"]:
+            return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this
         # closed check-only form, not arbitrary options containing --check.

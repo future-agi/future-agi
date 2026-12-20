@@ -84,6 +84,22 @@ def run_invite_acceptance_reporting_activity(user_id: str):
     return report_invite_acceptance(user_id)
 
 
+@temporal_activity(time_limit=120, queue="default")
+def send_waitlist_notification_activity(notification_id: str):
+    """Send one launch-waitlist email or Slack alert from the outbox."""
+    from accounts.waitlist.notifications import send
+
+    return send(notification_id)
+
+
+@temporal_activity(time_limit=120, queue="default")
+def waitlist_sweep_activity():
+    """Launch-waitlist safety net: runtime-switch release, reports, outbox retries."""
+    from accounts.waitlist.services import waitlist_sweep
+
+    return waitlist_sweep()
+
+
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def process_huggingface_dataset_activity(
     dataset_id: str,

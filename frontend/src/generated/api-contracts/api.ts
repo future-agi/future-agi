@@ -28,6 +28,8 @@ import type {
   AWSMarketplaceLaunchClaimResponseApi,
   AWSMarketplaceSignupRequestApi,
   AWSMarketplaceSignupResponseApi,
+  AWSOnboardingExchangeRequestApi,
+  AWSOnboardingExchangeResponseApi,
   AcceptInvitationPreviewResponseApi,
   AcceptInvitationRequestApi,
   AccessChangeApi,
@@ -351,6 +353,11 @@ import type {
   AskLaunchResponseApi,
   AskListResponseApi,
   AssignItemsApi,
+  AssignmentCreateApi,
+  AssignmentCreateResponseApi,
+  AssignmentListResponseApi,
+  AssignmentPatchApi,
+  AssignmentPatchResponseApi,
   AttachmentBootstrapRequestApi,
   AttachmentBootstrapResponseApi,
   AttachmentCompleteRequestApi,
@@ -592,6 +599,7 @@ import type {
   DatasetAddEmptyRowsRequestApi,
   DatasetAddRowsFromExistingRequestApi,
   DatasetAddRowsRequestApi,
+  DatasetAssignmentsListParams,
   DatasetAuditListParams,
   DatasetAuditResponseApi,
   DatasetBaselinePinRequestApi,
@@ -3170,6 +3178,8 @@ import type {
   ViewerReadOnlyErrorApi,
   WaitlistDecisionApi,
   WaitlistListApi,
+  WaitlistPostRequestApi,
+  WaitlistStateResponseApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
   WebSocketTicketRequestApi,
@@ -4489,6 +4499,58 @@ export const accountsAwsMarketplaceLaunchSoftwareCreate = async (
         ...options?.headers,
       },
       body: formUrlEncoded,
+    },
+  );
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponse200 = {
+  data: AWSOnboardingExchangeResponseApi;
+  status: 200;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponse400 = {
+  data: HandoffRefusedResponseApi;
+  status: 400;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponseSuccess =
+  accountsAwsMarketplaceOnboardingExchangeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponseError = (
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponse400
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsAwsMarketplaceOnboardingExchangeCreateResponse =
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponseSuccess
+  | accountsAwsMarketplaceOnboardingExchangeCreateResponseError;
+
+export const getAccountsAwsMarketplaceOnboardingExchangeCreateUrl = () => {
+  return `/accounts/aws-marketplace/onboarding-exchange/`;
+};
+
+/**
+ * Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.
+ */
+export const accountsAwsMarketplaceOnboardingExchangeCreate = async (
+  aWSOnboardingExchangeRequestApi: AWSOnboardingExchangeRequestApi,
+  options?: RequestInit,
+): Promise<accountsAwsMarketplaceOnboardingExchangeCreateResponse> => {
+  return apiMutator<accountsAwsMarketplaceOnboardingExchangeCreateResponse>(
+    getAccountsAwsMarketplaceOnboardingExchangeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(aWSOnboardingExchangeRequestApi),
     },
   );
 };
@@ -10232,6 +10294,155 @@ export const accountsUserRoleUpdateCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(userRoleUpdateApi),
+    },
+  );
+};
+
+export type accountsWaitlistListResponse200 = {
+  data: WaitlistStateResponseApi;
+  status: 200;
+};
+
+export type accountsWaitlistListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsWaitlistListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsWaitlistListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsWaitlistListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsWaitlistListResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsWaitlistListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type accountsWaitlistListResponseSuccess =
+  accountsWaitlistListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsWaitlistListResponseError = (
+  | accountsWaitlistListResponse400
+  | accountsWaitlistListResponse401
+  | accountsWaitlistListResponse403
+  | accountsWaitlistListResponse404
+  | accountsWaitlistListResponse429
+  | accountsWaitlistListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsWaitlistListResponse =
+  | accountsWaitlistListResponseSuccess
+  | accountsWaitlistListResponseError;
+
+export const getAccountsWaitlistListUrl = () => {
+  return `/accounts/waitlist/`;
+};
+
+/**
+ * The caller's waitlist screen state.
+ */
+export const accountsWaitlistList = async (
+  options?: RequestInit,
+): Promise<accountsWaitlistListResponse> => {
+  return apiMutator<accountsWaitlistListResponse>(
+    getAccountsWaitlistListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsWaitlistPostCreateResponse200 = {
+  data: WaitlistStateResponseApi;
+  status: 200;
+};
+
+export type accountsWaitlistPostCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsWaitlistPostCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsWaitlistPostCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsWaitlistPostCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsWaitlistPostCreateResponse429 = {
+  data: AccountsErrorResponseApi;
+  status: 429;
+};
+
+export type accountsWaitlistPostCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 429>;
+};
+
+export type accountsWaitlistPostCreateResponseSuccess =
+  accountsWaitlistPostCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsWaitlistPostCreateResponseError = (
+  | accountsWaitlistPostCreateResponse400
+  | accountsWaitlistPostCreateResponse401
+  | accountsWaitlistPostCreateResponse403
+  | accountsWaitlistPostCreateResponse404
+  | accountsWaitlistPostCreateResponse429
+  | accountsWaitlistPostCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsWaitlistPostCreateResponse =
+  | accountsWaitlistPostCreateResponseSuccess
+  | accountsWaitlistPostCreateResponseError;
+
+export const getAccountsWaitlistPostCreateUrl = () => {
+  return `/accounts/waitlist/post/`;
+};
+
+/**
+ * Share a post on X to move up to priority review. The link is never fetched.
+ */
+export const accountsWaitlistPostCreate = async (
+  waitlistPostRequestApi: WaitlistPostRequestApi,
+  options?: RequestInit,
+): Promise<accountsWaitlistPostCreateResponse> => {
+  return apiMutator<accountsWaitlistPostCreateResponse>(
+    getAccountsWaitlistPostCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(waitlistPostRequestApi),
     },
   );
 };
@@ -47121,6 +47332,249 @@ export const modelHubDatasetsAddVectorDbColumnCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(vectorDBColumnRequestApi),
+    },
+  );
+};
+
+export type datasetAssignmentsListResponse200 = {
+  data: AssignmentListResponseApi;
+  status: 200;
+};
+
+export type datasetAssignmentsListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAssignmentsListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAssignmentsListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAssignmentsListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAssignmentsListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAssignmentsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAssignmentsListResponseSuccess =
+  datasetAssignmentsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetAssignmentsListResponseError = (
+  | datasetAssignmentsListResponse400
+  | datasetAssignmentsListResponse403
+  | datasetAssignmentsListResponse404
+  | datasetAssignmentsListResponse409
+  | datasetAssignmentsListResponse500
+  | datasetAssignmentsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAssignmentsListResponse =
+  | datasetAssignmentsListResponseSuccess
+  | datasetAssignmentsListResponseError;
+
+export const getDatasetAssignmentsListUrl = (
+  datasetId: string,
+  params?: DatasetAssignmentsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/assignments/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/assignments/`;
+};
+
+export const datasetAssignmentsList = async (
+  datasetId: string,
+  params?: DatasetAssignmentsListParams,
+  options?: RequestInit,
+): Promise<datasetAssignmentsListResponse> => {
+  return apiMutator<datasetAssignmentsListResponse>(
+    getDatasetAssignmentsListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetAssignmentsCreateResponse201 = {
+  data: AssignmentCreateResponseApi;
+  status: 201;
+};
+
+export type datasetAssignmentsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAssignmentsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAssignmentsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAssignmentsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAssignmentsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAssignmentsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAssignmentsCreateResponseSuccess =
+  datasetAssignmentsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetAssignmentsCreateResponseError = (
+  | datasetAssignmentsCreateResponse400
+  | datasetAssignmentsCreateResponse403
+  | datasetAssignmentsCreateResponse404
+  | datasetAssignmentsCreateResponse409
+  | datasetAssignmentsCreateResponse500
+  | datasetAssignmentsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAssignmentsCreateResponse =
+  | datasetAssignmentsCreateResponseSuccess
+  | datasetAssignmentsCreateResponseError;
+
+export const getDatasetAssignmentsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/assignments/`;
+};
+
+export const datasetAssignmentsCreate = async (
+  datasetId: string,
+  assignmentCreateApi: AssignmentCreateApi,
+  options?: RequestInit,
+): Promise<datasetAssignmentsCreateResponse> => {
+  return apiMutator<datasetAssignmentsCreateResponse>(
+    getDatasetAssignmentsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(assignmentCreateApi),
+    },
+  );
+};
+
+export type datasetAssignmentPatchResponse200 = {
+  data: AssignmentPatchResponseApi;
+  status: 200;
+};
+
+export type datasetAssignmentPatchResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetAssignmentPatchResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetAssignmentPatchResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetAssignmentPatchResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetAssignmentPatchResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetAssignmentPatchResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetAssignmentPatchResponseSuccess =
+  datasetAssignmentPatchResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetAssignmentPatchResponseError = (
+  | datasetAssignmentPatchResponse400
+  | datasetAssignmentPatchResponse403
+  | datasetAssignmentPatchResponse404
+  | datasetAssignmentPatchResponse409
+  | datasetAssignmentPatchResponse500
+  | datasetAssignmentPatchResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetAssignmentPatchResponse =
+  | datasetAssignmentPatchResponseSuccess
+  | datasetAssignmentPatchResponseError;
+
+export const getDatasetAssignmentPatchUrl = (
+  datasetId: string,
+  assignmentId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/assignments/${assignmentId}/`;
+};
+
+export const datasetAssignmentPatch = async (
+  datasetId: string,
+  assignmentId: string,
+  assignmentPatchApi: AssignmentPatchApi,
+  options?: RequestInit,
+): Promise<datasetAssignmentPatchResponse> => {
+  return apiMutator<datasetAssignmentPatchResponse>(
+    getDatasetAssignmentPatchUrl(datasetId, assignmentId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(assignmentPatchApi),
     },
   );
 };
@@ -114244,7 +114698,7 @@ export const simulateApiAgentFixEngineReport = async (
 };
 
 export type simulateApiAgentFixEngineSourceResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
 };
 
@@ -114289,23 +114743,30 @@ export const simulateApiAgentFixEngineSource = async (
 };
 
 export type simulateApiAgentFixEngineSubmittedResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
+};
+
+export type simulateApiAgentFixEngineSubmittedResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseSuccess =
   simulateApiAgentFixEngineSubmittedResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiAgentFixEngineSubmittedResponseError =
-  simulateApiAgentFixEngineSubmittedResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiAgentFixEngineSubmittedResponseError = (
+  | simulateApiAgentFixEngineSubmittedResponse404
+  | simulateApiAgentFixEngineSubmittedResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiAgentFixEngineSubmittedResponse =
   | simulateApiAgentFixEngineSubmittedResponseSuccess
