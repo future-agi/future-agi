@@ -2448,6 +2448,10 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/",
         { agent_id: id, version_id: version },
       ),
+    versionDiff: (id) =>
+      apiPath("/simulate/agent-definitions/{agent_id}/versions/diff/", {
+        agent_id: id,
+      }),
     environmentAgentPolicy: (environmentId) =>
       apiPath("/simulate/api/harness-environments/{id}/agent-policy/", {
         id: environmentId,
@@ -3458,6 +3462,7 @@ export const endpoints = {
   },
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
+    affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),

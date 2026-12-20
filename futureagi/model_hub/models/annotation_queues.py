@@ -1,5 +1,6 @@
 import uuid
 
+import structlog
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
@@ -17,6 +18,8 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tfc.utils.base_model import BaseModel
+
+logger = structlog.get_logger(__name__)
 
 VALID_STATUS_TRANSITIONS = {
     AnnotationQueueStatusChoices.DRAFT.value: {
@@ -84,6 +87,28 @@ def annotation_queue_role_q(*roles):
     for role in normalized:
         query |= Q(roles__contains=[role])
     return query
+
+
+def is_current_queue_scope_member(queue, user) -> bool:
+    """Return whether *user* is a current member of *queue*'s org and workspace."""
+    if queue is None or user is None or getattr(user, "is_active", True) is False:
+        return False
+
+    organization = getattr(queue, "organization", None)
+    if organization is None:
+        return False
+
+    can_access_org = getattr(user, "can_access_organization", None)
+    if not callable(can_access_org) or not can_access_org(organization):
+        return False
+
+    workspace = getattr(queue, "workspace", None)
+    if workspace is not None:
+        can_access_ws = getattr(user, "can_access_workspace", None)
+        if not callable(can_access_ws) or not can_access_ws(workspace):
+            return False
+
+    return True
 
 
 class AnnotationQueue(BaseModel):
@@ -224,6 +249,15 @@ class AnnotationQueue(BaseModel):
         super().save(*args, **kwargs)
 
         if not is_new or not self.created_by_id:
+            return
+
+        creator = self.created_by if self.is_default else None
+        if creator is not None and not is_current_queue_scope_member(self, creator):
+            logger.debug(
+                "default_queue_creator_membership_skipped_non_member",
+                queue_id=str(self.id),
+                user_id=str(self.created_by_id),
+            )
             return
 
         AnnotationQueueAnnotator.objects.get_or_create(

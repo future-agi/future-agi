@@ -2804,6 +2804,12 @@ def push_all_org_configs_activity():
     push_all_org_configs()
 
 
+@temporal_activity(max_retries=2, time_limit=60, queue="default")
+def push_active_org_config_activity(org_id: str):
+    """Re-sync one org's active config to the gateway off the request path."""
+    push_active_org_config(org_id)
+
+
 # --- Gateway V2 additive helpers ---
 
 
