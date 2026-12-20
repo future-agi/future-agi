@@ -1,9 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Button, CircularProgress, Stack } from "@mui/material";
+import { Box, Button, Stack } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { useParams } from "react-router";
+import { useUrlState } from "src/routes/hooks/use-url-state";
 
 import DrawerToolbar from "src/components/traceDetail/DrawerToolbar";
 import ImagineTab from "src/components/imagine/ImagineTab";
@@ -12,6 +13,7 @@ import { ShareDialog } from "src/components/share-dialog";
 import AddTagsPopover from "src/components/traceDetail/AddTagsPopover";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
+import ErrorState from "src/components/error-state";
 import { LLM_TABS } from "src/sections/projects/LLMTracing/common";
 import useImagineStore from "src/components/imagine/useImagineStore";
 import {
@@ -22,17 +24,24 @@ import {
 
 import VoiceDrawerHeader from "./VoiceDrawerHeader";
 import VoiceLeftPanel from "./VoiceLeftPanel";
+import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 import VoiceRightPanel from "./VoiceRightPanel";
+import { shareResourceFor } from "./shareResource";
+import VoiceDrawerSkeleton from "./VoiceDrawerSkeleton";
+import useVoiceAudioStore from "./voiceAudioStore";
 
 const VOICE_IMAGINE_PROMPTS = [
-  { label: "Summarize this call", icon: "mdi:text-box-outline" },
-  { label: "Show the conversation flow", icon: "mdi:message-text-outline" },
-  { label: "Analyze speaker turn distribution", icon: "mdi:chart-bar" },
-  { label: "What's the latency breakdown?", icon: "mdi:timer-outline" },
-  { label: "Show the cost breakdown", icon: "mdi:currency-usd" },
+  { label: "Summarize this call", icon: "solar:notes-linear" },
+  { label: "Show the conversation flow", icon: "solar:chat-round-line-linear" },
+  { label: "Analyze speaker turn distribution", icon: "solar:chart-2-linear" },
+  { label: "What's the latency breakdown?", icon: "solar:clock-circle-linear" },
+  {
+    label: "Show the cost breakdown",
+    icon: "solar:dollar-minimalistic-linear",
+  },
   {
     label: "Evaluate call quality",
-    icon: "mdi:checkbox-marked-circle-outline",
+    icon: "solar:check-circle-linear",
   },
 ];
 
@@ -53,6 +62,8 @@ const VOICE_IMAGINE_PROMPTS = [
  */
 const VoiceDetailDrawerV2 = ({
   data,
+  headerLeading = null,
+  wide = false,
   onClose,
   onPrev,
   onNext,
@@ -63,6 +74,11 @@ const VoiceDetailDrawerV2 = ({
   onCompareBaseline,
   scenarioId,
   isLoading = false,
+  // The call's detail could not be loaded: show an error with a Retry in
+  // place of the panels, so the list row's partial fields are not shown as
+  // if they were the whole call.
+  loadError = false,
+  onRetry,
   initialFullscreen = false,
   // When embedded (e.g. inside the annotation workspace content panel),
   // hide the outer drawer chrome — the DrawerToolbar (Imagine tabs) and
@@ -70,13 +86,24 @@ const VoiceDetailDrawerV2 = ({
   // the call body so it fits the host's layout.
   embedded = false,
   hiddenActionIds = [],
+  hidePathTabs = false,
+  leftPanelTabs,
+  leftPanelTab,
+  onLeftPanelTabChange,
+  errorTurns,
+  onOpenLogLine,
   hideAnnotationTab = false,
+  showFixWithFalcon = true,
 }) => {
   const queryClient = useQueryClient();
   const { observeId } = useParams();
+  const [evalFocus, , removeEvalFocus] = useUrlState("evalFocus", false);
   const projectId = observeId || data?.project_id;
+  const shareResource = shareResourceFor(data);
 
-  const [leftPanelWidth, setLeftPanelWidth] = useState(50); // percentage
+  // A multi-agent call opens wider, with more room on the left; other calls keep the usual size.
+  const sizeOf = (big) => ({ drawer: big ? 82 : 60, left: big ? 62 : 50 });
+  const [leftPanelWidth, setLeftPanelWidth] = useState(() => sizeOf(wide).left); // percentage
   const [isFullscreen, setIsFullscreen] = useState(initialFullscreen);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [tagsAnchorEl, setTagsAnchorEl] = useState(null);
@@ -84,7 +111,21 @@ const VoiceDetailDrawerV2 = ({
   const [datasetDrawerOpen, setDatasetDrawerOpen] = useState(false);
   const [deleteTabId, setDeleteTabId] = useState(null); // for confirm dialog
   // Outer drawer width (vw). Matches trace drawer default and is draggable.
-  const [drawerWidth, setDrawerWidth] = useState(60);
+  const [drawerWidth, setDrawerWidth] = useState(() => sizeOf(wide).drawer);
+  // Moving between a multi-agent call and another resets the size; a dragged width stays otherwise.
+  useEffect(() => {
+    const size = sizeOf(wide);
+    setDrawerWidth(size.drawer);
+    setLeftPanelWidth(size.left);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wide]);
+  const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+  useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
+
+  const handleClose = useCallback(() => {
+    removeEvalFocus();
+    onClose();
+  }, [onClose, removeEvalFocus]);
 
   // ── Saved views (Imagine tabs) ────────────────────────────────────────────
   const { data: savedViewsData } = useGetSavedViews(projectId);
@@ -103,7 +144,7 @@ const VoiceDetailDrawerV2 = ({
       {
         id: "voice",
         label: "Voice",
-        icon: "mdi:phone-outline",
+        icon: "solar:phone-linear",
         isDefault: true,
       },
     ];
@@ -113,7 +154,7 @@ const VoiceDetailDrawerV2 = ({
         tabs.push({
           id: v.id,
           label: v.name,
-          icon: "mdi:creation",
+          icon: "solar:stars-minimalistic-linear",
           isDefault: false,
           config: v.config,
           visibility: v.visibility,
@@ -125,7 +166,7 @@ const VoiceDetailDrawerV2 = ({
       tabs.push({
         id: "__new_imagine__",
         label: "Imagine",
-        icon: "mdi:creation",
+        icon: "solar:stars-minimalistic-linear",
         isDefault: false,
         tabType: "imagine",
       });
@@ -327,8 +368,9 @@ const VoiceDetailDrawerV2 = ({
           (e.g. annotation workspace) owns its close/nav chrome. */}
       {!embedded && (
         <VoiceDrawerHeader
+          leading={headerLeading}
           callId={data?.provider_call_id || data?.id || data?.trace_id}
-          onClose={onClose}
+          onClose={handleClose}
           onPrev={onPrev}
           onNext={onNext}
           hasPrev={hasPrev}
@@ -386,16 +428,15 @@ const VoiceDetailDrawerV2 = ({
         }}
       >
         {isLoading || isFetching === "initial" ? (
-          <Box
-            sx={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <CircularProgress size={28} />
-          </Box>
+          <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
+        ) : loadError ? (
+          <ErrorState
+            data-testid="voice-detail-load-error"
+            role="alert"
+            title="Couldn't load call details"
+            detail="Something went wrong while loading this call. Please try again."
+            onRetry={onRetry}
+          />
         ) : isImagineActive ? (
           <ImagineTab
             traceId={data?.trace_id || data?.id}
@@ -429,11 +470,13 @@ const VoiceDetailDrawerV2 = ({
               activeTabConfig?.conversation_id ||
               activeTabConfig?.conversationId
             }
-            onSaved={() =>
+            onSaved={(viewId) => {
               queryClient.invalidateQueries({
                 queryKey: ["saved-views", projectId],
-              })
-            }
+              });
+              // Open the view just saved, so its analysis can run
+              if (viewId) setActiveDrawerTab(viewId);
+            }}
           />
         ) : (
           <>
@@ -451,7 +494,16 @@ const VoiceDetailDrawerV2 = ({
                 borderColor: "divider",
               }}
             >
-              <VoiceLeftPanel data={data} scenarioId={scenarioId} />
+              <VoiceLeftPanel
+                data={data}
+                scenarioId={scenarioId}
+                hidePathTabs={hidePathTabs}
+                extraTabs={leftPanelTabs}
+                tab={leftPanelTab}
+                onTabChange={onLeftPanelTabChange}
+                errorTurns={errorTurns}
+                onOpenLogLine={onOpenLogLine}
+              />
             </Box>
 
             {/* Resizable divider */}
@@ -503,26 +555,22 @@ const VoiceDetailDrawerV2 = ({
                 onAction={handleVoiceAction}
                 hiddenActionIds={hiddenActionIds}
                 hideAnnotationTab={hideAnnotationTab}
+                showFixWithFalcon={showFixWithFalcon}
+                initialEvalFocus={evalFocus === true}
               />
             </Box>
           </>
         )}
       </Box>
 
-      {/* Share dialog — voice calls share via trace_id, same backend as
-          the trace drawer. The fallback URL points at the voice full-page
-          route so authenticated recipients land directly on the voice UI. */}
-      {(data?.trace_id || data?.id) && (
+      {/* Share dialog — Observe voice calls share their trace; simulation
+          calls share their CallExecution. */}
+      {shareResource && (
         <ShareDialog
           open={shareDialogOpen}
           onClose={() => setShareDialogOpen(false)}
-          resourceType="trace"
-          resourceId={data?.trace_id || data?.id}
-          fallbackShareUrl={
-            projectId && (data?.trace_id || data?.id)
-              ? `${window.location.origin}/dashboard/observe/${projectId}/voice/${data?.trace_id || data?.id}`
-              : undefined
-          }
+          resourceType={shareResource.resourceType}
+          resourceId={shareResource.resourceId}
         />
       )}
 
@@ -611,6 +659,10 @@ const VoiceDetailDrawerV2 = ({
 
 VoiceDetailDrawerV2.propTypes = {
   data: PropTypes.object,
+  // Shown in the header before the call ID, e.g. a trial picker.
+  headerLeading: PropTypes.node,
+  // A multi-agent call: open wider, with more room on the left.
+  wide: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
   onPrev: PropTypes.func,
   onNext: PropTypes.func,
@@ -621,10 +673,19 @@ VoiceDetailDrawerV2.propTypes = {
   onCompareBaseline: PropTypes.func,
   scenarioId: PropTypes.string,
   isLoading: PropTypes.bool,
+  loadError: PropTypes.bool,
+  onRetry: PropTypes.func,
   initialFullscreen: PropTypes.bool,
   embedded: PropTypes.bool,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hidePathTabs: PropTypes.bool,
+  leftPanelTabs: PropTypes.arrayOf(LEFT_PANEL_TAB_SHAPE),
+  leftPanelTab: PropTypes.string,
+  onLeftPanelTabChange: PropTypes.func,
+  errorTurns: PropTypes.object,
+  onOpenLogLine: PropTypes.func,
   hideAnnotationTab: PropTypes.bool,
+  showFixWithFalcon: PropTypes.bool,
 };
 
 export default VoiceDetailDrawerV2;

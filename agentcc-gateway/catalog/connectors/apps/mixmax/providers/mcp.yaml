@@ -1,0 +1,47 @@
+# Mixmax's hosted MCP server with MCP OAuth. Its authorization server
+# (https://app.mixmax.com/oidc) advertises a registration_endpoint, so clients
+# register dynamically (DCR); there is no pre-registered client. PKCE S256 is
+# the only code challenge method, and the token endpoint auth method is none
+# (public client). The protected resource lists the scope meetings:read; the
+# authorization server also lists openid and offline_access.
+# Vendor page (https://success.mixmax.com/en/articles/16548609-connect-other-ai-clients-to-mixmax-mcp,
+# fetched 2026-11-21; page sha256 8f4cb3c39656187f7a797a2f48452f95ed7bfb4d0c6ba4918054eb4f12a4c795)
+# names the server URL and says the client must support Streamable HTTP and
+# OAuth 2.1, that no API key is involved and sign-in happens in the browser.
+# Authorization-server metadata response body sha256
+# e88f7f19654bfee3cc1d1d55fce0dd6ae94f2e2d4b9461cebde08426d0dc1ae3.
+# The server is a Mixmax Labs experiment, so the workspace must enable it.
+schema: "connector-manifest/v1#provider"
+app: mixmax
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.mixmax.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://success.mixmax.com/en/articles/16548609-connect-other-ai-clients-to-mixmax-mcp
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.mixmax.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://success.mixmax.com/en/articles/16548609-connect-other-ai-clients-to-mixmax-mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.mixmax.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

@@ -7,12 +7,15 @@ import PropTypes from "prop-types";
 import { useController } from "react-hook-form";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
-import { createScenarioFileDropHandler } from "./common";
+import {
+  createScenarioFileDropHandler,
+  MAX_SCENARIO_FILE_SIZE,
+} from "./common";
 
 const UploadScriptOption = ({ control }) => {
   const fieldName = "config.scriptUrl";
   const { enqueueSnackbar } = useSnackbar();
-  const { field } = useController({
+  const { field, fieldState } = useController({
     name: fieldName,
     control,
   });
@@ -80,7 +83,7 @@ const UploadScriptOption = ({ control }) => {
         <RHFUpload
           control={control}
           showDropRejection={false}
-          name="fieldName"
+          name={fieldName}
           hidePreview={true}
           uploadIcon={
             <SvgColor
@@ -91,7 +94,15 @@ const UploadScriptOption = ({ control }) => {
           heading="Upload Script"
           description="Upload AI agent scripts for testing scenarios (TEXT/PDF)"
           actionButton={
-            <Button size="small" variant="outlined" color="primary">
+            // field.ref lets a failed Create focus and scroll to this button
+            // when the script file is missing.
+            <Button
+              ref={field.ref}
+              aria-invalid={fieldState.invalid || undefined}
+              size="small"
+              variant="outlined"
+              color="primary"
+            >
               Browse Files
             </Button>
           }
@@ -100,6 +111,8 @@ const UploadScriptOption = ({ control }) => {
             "text/plain": [".txt"],
             "application/pdf": [".pdf"],
           }}
+          maxSize={MAX_SCENARIO_FILE_SIZE}
+          minSize={1}
           sx={{ paddingY: (theme) => theme.spacing(3) }}
           onDrop={handleFileChange}
         />

@@ -1,0 +1,670 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.spendesk.com/reference/introduction",
+    "sha256": "a1493e92692318bc711e6539cf2a14f929786aa1f4ee5054e70911822f201fe6"
+  },
+  "tools": [
+    {
+      "name": "list_sdk_payables",
+      "title": "List Spendesk sdk payables",
+      "description": "Retrieve a paginated list of sdk payables from Spendesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/approved/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sdk payables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sdk_payable",
+      "title": "Get Spendesk sdk payable",
+      "description": "Fetch full details for one Spendesk sdk payable by sdk_payable_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payables/{sdk_payable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/approved/paid"
+          },
+          "sdk_payable_id": {
+            "type": "string",
+            "description": "Spendesk sdk payable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_payable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sdk_payable",
+      "title": "Create Spendesk sdk payable",
+      "description": "Create a new sdk payable record in Spendesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/approved/paid"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier UUID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Payable minor units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "EUR or GBP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "supplier_id",
+          "amount_cents",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sdk_payable",
+      "title": "Update Spendesk sdk payable",
+      "description": "Update fields on an existing Spendesk sdk payable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payables/{sdk_payable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/approved/paid"
+          },
+          "sdk_payable_id": {
+            "type": "string",
+            "description": "Spendesk sdk payable identifier"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier UUID"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Payable minor units"
+          },
+          "currency": {
+            "type": "string",
+            "description": "EUR or GBP"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_payable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sdk_cost_centers",
+      "title": "List Spendesk sdk cost centers",
+      "description": "Retrieve a paginated list of sdk cost centers from Spendesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cost-centers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived centers"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sdk cost centers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sdk_cost_center",
+      "title": "Get Spendesk sdk cost center",
+      "description": "Fetch full details for one Spendesk sdk cost center by sdk_cost_center_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cost-centers/{sdk_cost_center_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived centers"
+          },
+          "sdk_cost_center_id": {
+            "type": "string",
+            "description": "Spendesk sdk cost center identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_cost_center_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sdk_cost_center",
+      "title": "Create Spendesk sdk cost center",
+      "description": "Create a new sdk cost center record in Spendesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cost-centers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived centers"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cost center name"
+          },
+          "code": {
+            "type": "string",
+            "description": "Analytical code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "name",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sdk_cost_center",
+      "title": "Delete Spendesk sdk cost center",
+      "description": "Permanently delete a sdk cost center from Spendesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cost-centers/{sdk_cost_center_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Include archived centers"
+          },
+          "sdk_cost_center_id": {
+            "type": "string",
+            "description": "Spendesk sdk cost center identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_cost_center_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sdk_suppliers",
+      "title": "List Spendesk sdk suppliers",
+      "description": "Retrieve a paginated list of sdk suppliers from Spendesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sdk suppliers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sdk_supplier",
+      "title": "Get Spendesk sdk supplier",
+      "description": "Fetch full details for one Spendesk sdk supplier by sdk_supplier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suppliers/{sdk_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "sdk_supplier_id": {
+            "type": "string",
+            "description": "Spendesk sdk supplier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sdk_supplier",
+      "title": "Create Spendesk sdk supplier",
+      "description": "Create a new sdk supplier record in Spendesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/suppliers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier company name"
+          },
+          "iban": {
+            "type": "string",
+            "description": "Supplier IBAN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sdk_supplier",
+      "title": "Update Spendesk sdk supplier",
+      "description": "Update fields on an existing Spendesk sdk supplier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/suppliers/{sdk_supplier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "sdk_supplier_id": {
+            "type": "string",
+            "description": "Spendesk sdk supplier identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Supplier company name"
+          },
+          "iban": {
+            "type": "string",
+            "description": "Supplier IBAN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_supplier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sdk_settlements",
+      "title": "List Spendesk sdk settlements",
+      "description": "Retrieve a paginated list of sdk settlements from Spendesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "card/wire/reimbursement"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sdk settlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sdk_settlement",
+      "title": "Get Spendesk sdk settlement",
+      "description": "Fetch full details for one Spendesk sdk settlement by sdk_settlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/{sdk_settlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "card/wire/reimbursement"
+          },
+          "sdk_settlement_id": {
+            "type": "string",
+            "description": "Spendesk sdk settlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "sdk_settlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sdk_settlements",
+      "title": "Search Spendesk sdk settlements",
+      "description": "Search and filter Spendesk sdk settlements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/settlements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "card/wire/reimbursement"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sdk settlements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_sdk_journal",
+      "title": "Export Spendesk Accounting Journal",
+      "description": "Generate an accounting journal export batch with receipts and VAT.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/journal-exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Period start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Period end YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_sdk_payable_exported",
+      "title": "Mark Spendesk Payable Exported",
+      "description": "Flag synced Spendesk payables as exported to external ERP.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payables/{payable_id}/mark-exported"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payable_id": {
+            "type": "string",
+            "description": "Payable UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://public-api.spendesk.com",
+        "required": [
+          "payable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

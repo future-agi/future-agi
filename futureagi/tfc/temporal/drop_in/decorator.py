@@ -13,8 +13,11 @@ Usage:
         ...
 """
 
+import asyncio
 import functools
-from typing import Any, Callable, Optional
+import smtplib
+from collections.abc import Callable
+from typing import Any
 
 from django.db import close_old_connections
 
@@ -23,6 +26,27 @@ _ACTIVITY_REGISTRY: dict[str, dict[str, Any]] = {}
 
 # Flag to track if temporalio activity decorator has been applied
 _ACTIVITY_WRAPPERS: dict[str, Callable] = {}
+
+# Used when a caller inside an activity gives no dispatch_timeout_seconds.
+DEFAULT_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = 60
+
+
+def _default_dispatch_timeout() -> float | None:
+    """None outside an activity (web callers keep their behaviour). Inside
+    one, a start that never answers would otherwise hold the activity's
+    thread for ever, past the activity's own timeout. 0 or less: no limit."""
+    from temporalio import activity
+
+    if not activity.in_activity():
+        return None
+    from django.conf import settings
+
+    seconds = getattr(
+        settings,
+        "TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS",
+        DEFAULT_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS,
+    )
+    return float(seconds) if seconds and seconds > 0 else None
 
 
 class AsyncResult:
@@ -48,10 +72,14 @@ class AsyncResult:
 def temporal_activity(
     time_limit: int = 3600,
     queue: str = "default",
-    max_retries: Optional[int] = None,
-    retry_delay: Optional[int] = None,
-    rate_limit: Optional[str] = None,
-    name: Optional[str] = None,
+    max_retries: int | None = None,
+    retry_delay: int | None = None,
+    rate_limit: str | None = None,
+    name: str | None = None,
+    schedule_to_start_timeout: int | None = None,
+    workflow_run_timeout: int | None = None,
+    workflow_execution_timeout: int | None = None,
+    workflow_class: type | None = None,
 ):
     """
     Drop-in replacement decorator for @celery_app.task.
@@ -67,6 +95,12 @@ def temporal_activity(
             max_retries is set explicitly.
         rate_limit: Rate limit string (e.g., "100/s") - stored for reference
         name: Activity name (defaults to function name)
+        workflow_class: Optional dedicated workflow instead of TaskRunnerWorkflow.
+        schedule_to_start_timeout: Optional activity queue wait ceiling in seconds.
+        workflow_run_timeout: Optional workflow-run ceiling in seconds. When set,
+            it must exceed the activity queue wait plus activity execution ceiling.
+        workflow_execution_timeout: Optional total workflow execution ceiling in
+            seconds. When set, it must exceed ``workflow_run_timeout``.
 
     Example:
         @temporal_activity(time_limit=3600, queue="tasks_l")
@@ -78,14 +112,41 @@ def temporal_activity(
     def decorator(func: Callable) -> Callable:
         activity_name = name or func.__name__
 
+        # These overrides are intentionally opt-in so existing activities retain
+        # the drop-in runner's historical 12h/13h/24h timeout contract.  A caller
+        # that opts in cannot create a workflow run that expires before Temporal
+        # has exhausted both the queue-wait and activity-execution budgets.
+        effective_workflow_run_timeout = workflow_run_timeout or 13 * 60 * 60
+        if schedule_to_start_timeout is not None or workflow_run_timeout is not None:
+            effective_schedule_to_start = schedule_to_start_timeout or 12 * 60 * 60
+            if (
+                effective_workflow_run_timeout
+                <= effective_schedule_to_start + time_limit
+            ):
+                raise ValueError(
+                    "workflow_run_timeout must exceed "
+                    "schedule_to_start_timeout + time_limit"
+                )
+        if (
+            workflow_execution_timeout is not None
+            and workflow_execution_timeout <= effective_workflow_run_timeout
+        ):
+            raise ValueError(
+                "workflow_execution_timeout must exceed workflow_run_timeout"
+            )
+
         # Store metadata for later use
         _ACTIVITY_REGISTRY[activity_name] = {
             "func": func,
+            "workflow_class": workflow_class,
             "time_limit": time_limit,
             "queue": queue,
             "max_retries": max_retries,
             "retry_delay": retry_delay,
             "rate_limit": rate_limit,
+            "schedule_to_start_timeout": schedule_to_start_timeout,
+            "workflow_run_timeout": workflow_run_timeout,
+            "workflow_execution_timeout": workflow_execution_timeout,
         }
 
         # Log registration for debugging (using structlog - safe for async)
@@ -147,6 +208,11 @@ def temporal_activity(
                     task_id=options.get("task_id"),
                     id_conflict_policy=options.get("id_conflict_policy"),
                     start_delay=options.get("start_delay"),
+                    dispatch_timeout_seconds=(
+                        options["dispatch_timeout_seconds"]
+                        if "dispatch_timeout_seconds" in options
+                        else _default_dispatch_timeout()
+                    ),
                 )
                 log.info(
                     "apply_async_completed",
@@ -156,9 +222,18 @@ def temporal_activity(
                 # Wrap in AsyncResult for Celery compatibility (task.id works)
                 return AsyncResult(workflow_id)
             except Exception as e:
-                log.exception(
-                    "apply_async_failed", activity_name=activity_name, error=str(e)
-                )
+                from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+                if is_workflow_already_started(e):
+                    log.info(
+                        "apply_async_already_started",
+                        activity_name=activity_name,
+                        task_id=options.get("task_id"),
+                    )
+                else:
+                    log.exception(
+                        "apply_async_failed", activity_name=activity_name, error=str(e)
+                    )
                 raise
 
         def delay(*args, **kwargs):
@@ -187,6 +262,7 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
 
     from tfc.telemetry import otel_sync_to_async
     from tfc.temporal.common.heartbeat import Heartbeater
+    from tfc.utils.email import sanitize_smtp_exception
 
     @activity.defn(name=activity_name)
     async def activity_wrapper(input_data: dict) -> Any:
@@ -216,11 +292,109 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
             activity.logger.info(f"Activity '{activity_name}' completed successfully")
             return {"result": result, "status": "completed"}
 
+        except asyncio.CancelledError:
+            # Timeout, worker shutdown or a cancel request lands here. It is not
+            # an Exception, so without this branch the pass ends with no event
+            # of ours. Nothing is awaited and no payload or message is logged.
+            _log_activity_event(activity, activity_name, "temporal_activity_cancelled")
+            raise
+        except smtplib.SMTPException as e:
+            sanitized_smtp_error = sanitize_smtp_exception(e)
+            activity.logger.error(
+                "Activity '%s' FAILED: %s",
+                activity_name,
+                sanitized_smtp_error,
+                extra={
+                    "tfc_failed_activity": activity_name,
+                    "tfc_error_type": sanitized_smtp_error.smtp_error_type,
+                },
+            )
+            _log_activity_event(
+                activity,
+                activity_name,
+                "temporal_activity_failed",
+                error_type=sanitized_smtp_error.smtp_error_type,
+            )
         except Exception as e:
-            activity.logger.error(f"Activity '{activity_name}' FAILED: {str(e)}")
+            # Preserve the local error reason. The Sentry projection reads only
+            # the code-owned fields, not the message or adapter-supplied context.
+            activity.logger.error(
+                f"Activity '{activity_name}' FAILED: {str(e)}",
+                extra={
+                    "tfc_failed_activity": activity_name,
+                    "tfc_error_type": type(e).__name__,
+                },
+            )
+            _log_activity_event(
+                activity,
+                activity_name,
+                "temporal_activity_failed",
+                error_type=type(e).__name__,
+            )
             raise
 
+        raise sanitized_smtp_error
+
     return activity_wrapper
+
+
+def _max_attempts(activity_name: str) -> int:
+    """Attempts Temporal allows, mirroring the workflow's retry policy."""
+    from tfc.temporal.drop_in.workflow import DEFAULT_RETRY_POLICY
+
+    max_retries = _ACTIVITY_REGISTRY.get(activity_name, {}).get("max_retries")
+    if max_retries is None:
+        return int(DEFAULT_RETRY_POLICY.maximum_attempts)
+    return max(1, int(max_retries) + 1)
+
+
+def _cancel_reason(activity_module) -> str:
+    """Names of the cancellation flags the SDK reports; never raises."""
+    try:
+        details = activity_module.cancellation_details()
+    except Exception:  # noqa: BLE001 - best-effort cancel reason lookup
+        return "unknown"
+    if details is None:
+        return "unknown"
+    names = (
+        "timed_out",
+        "worker_shutdown",
+        "cancel_requested",
+        "not_found",
+        "paused",
+        "reset",
+    )
+    return ",".join(n for n in names if getattr(details, n, False)) or "unknown"
+
+
+def _log_activity_event(
+    activity_module, activity_name: str, event: str, **fields: Any
+) -> None:
+    """One stable event per cancelled or failed pass.
+
+    Carries the activity name, attempt, whether Temporal will retry it and, for
+    a cancel, the reported reason. Never the arguments, result or message.
+    """
+    from tfc.logging.temporal import get_logger
+
+    try:
+        info = activity_module.info()
+        attempt = info.attempt
+        timeout = info.start_to_close_timeout
+        extra = {
+            "attempt": attempt,
+            "final": attempt >= _max_attempts(activity_name),
+            "start_to_close_seconds": (
+                timeout.total_seconds() if timeout is not None else None
+            ),
+        }
+        if event == "temporal_activity_cancelled":
+            extra["reason"] = _cancel_reason(activity_module)
+        get_logger(__name__).warning(
+            event, activity_name=activity_name, **extra, **fields
+        )
+    except Exception:  # noqa: BLE001 - best-effort activity event logging
+        return
 
 
 def _make_db_safe_wrapper(func: Callable) -> Callable:
@@ -237,13 +411,14 @@ def _make_db_safe_wrapper(func: Callable) -> Callable:
     return wrapper
 
 
-def get_temporal_activities() -> list[Callable]:
+def get_temporal_activities(*, queue: str | None = None) -> list[Callable]:
     """
     Get all registered activities as real temporalio activity functions.
     Call this from the worker to get activities for registration.
 
     This lazily creates the real @activity.defn wrappers to avoid
-    protobuf conflicts at import time.
+    protobuf conflicts at import time. When ``queue`` is supplied, return only
+    activities whose decorator metadata targets that queue.
     """
     from tfc.logging.temporal import get_logger
 
@@ -251,6 +426,8 @@ def get_temporal_activities() -> list[Callable]:
 
     activities = []
     for activity_name, info in _ACTIVITY_REGISTRY.items():
+        if queue is not None and info["queue"] != queue:
+            continue
         if activity_name not in _ACTIVITY_WRAPPERS:
             original_func = info["func"]
             # Create wrapper that handles DB connections
@@ -264,7 +441,12 @@ def get_temporal_activities() -> list[Callable]:
     log.info(
         "get_temporal_activities_complete",
         activity_count=len(activities),
-        activities=list(_ACTIVITY_WRAPPERS.keys()),
+        activities=[
+            activity_name
+            for activity_name, info in _ACTIVITY_REGISTRY.items()
+            if queue is None or info["queue"] == queue
+        ],
+        queue=queue,
     )
     return activities
 
@@ -278,7 +460,7 @@ def get_registered_activities() -> list[Callable]:
     ]
 
 
-def get_activity_by_name(name: str) -> Optional[dict]:
+def get_activity_by_name(name: str) -> dict | None:
     """Get activity metadata by name."""
     return _ACTIVITY_REGISTRY.get(name)
 

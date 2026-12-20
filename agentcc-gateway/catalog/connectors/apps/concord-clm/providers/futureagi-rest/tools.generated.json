@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.concordnow.com/",
+    "sha256": "0457d3456c43471d7e4ab30be1c0c2e416aad0f0164a9308c8b8cceac1eea7fb"
+  },
+  "tools": [
+    {
+      "name": "list_concord_agreements",
+      "title": "List Concord CLM concord agreements",
+      "description": "Retrieve a paginated list of concord agreements from Concord CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/NEGOTIATION/COMPLETED/BROKEN"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concord agreements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concord_agreement",
+      "title": "Get Concord CLM concord agreement",
+      "description": "Fetch full details for one Concord CLM concord agreement by concord_agreement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/agreements/{concord_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/NEGOTIATION/COMPLETED/BROKEN"
+          },
+          "concord_agreement_id": {
+            "type": "string",
+            "description": "Concord CLM concord agreement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_concord_agreements",
+      "title": "Search Concord CLM concord agreements",
+      "description": "Search and filter Concord CLM concord agreements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/agreements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/NEGOTIATION/COMPLETED/BROKEN"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for concord agreements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concord_agreement",
+      "title": "Create Concord CLM concord agreement",
+      "description": "Create a new concord agreement record in Concord CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/NEGOTIATION/COMPLETED/BROKEN"
+          },
+          "title": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "template_uid": {
+            "type": "string",
+            "description": "Template UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_concord_agreement",
+      "title": "Update Concord CLM concord agreement",
+      "description": "Update fields on an existing Concord CLM concord agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/1/agreements/{concord_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/NEGOTIATION/COMPLETED/BROKEN"
+          },
+          "concord_agreement_id": {
+            "type": "string",
+            "description": "Concord CLM concord agreement identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "template_uid": {
+            "type": "string",
+            "description": "Template UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concord_deadlines",
+      "title": "List Concord CLM concord deadlines",
+      "description": "Retrieve a paginated list of concord deadlines from Concord CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/deadlines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concord deadlines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concord_deadline",
+      "title": "Get Concord CLM concord deadline",
+      "description": "Fetch full details for one Concord CLM concord deadline by concord_deadline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/deadlines/{concord_deadline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concord_deadline_id": {
+            "type": "string",
+            "description": "Concord CLM concord deadline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_deadline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concord_deadline",
+      "title": "Create Concord CLM concord deadline",
+      "description": "Create a new concord deadline record in Concord CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/1/deadlines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_uid": {
+            "type": "string",
+            "description": "Agreement UID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Renewal or notice deadline"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "agreement_uid",
+          "name",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_concord_deadline",
+      "title": "Delete Concord CLM concord deadline",
+      "description": "Permanently delete a concord deadline from Concord CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/1/deadlines/{concord_deadline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concord_deadline_id": {
+            "type": "string",
+            "description": "Concord CLM concord deadline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_deadline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concord_folders",
+      "title": "List Concord CLM concord folders",
+      "description": "Retrieve a paginated list of concord folders from Concord CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_uid": {
+            "type": "string",
+            "description": "Parent folder UID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concord folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concord_folder",
+      "title": "Get Concord CLM concord folder",
+      "description": "Fetch full details for one Concord CLM concord folder by concord_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/folders/{concord_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_uid": {
+            "type": "string",
+            "description": "Parent folder UID"
+          },
+          "concord_folder_id": {
+            "type": "string",
+            "description": "Concord CLM concord folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concord_folder",
+      "title": "Create Concord CLM concord folder",
+      "description": "Create a new concord folder record in Concord CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_uid": {
+            "type": "string",
+            "description": "Parent folder UID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository folder title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_concord_folder",
+      "title": "Delete Concord CLM concord folder",
+      "description": "Permanently delete a concord folder from Concord CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/1/folders/{concord_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_uid": {
+            "type": "string",
+            "description": "Parent folder UID"
+          },
+          "concord_folder_id": {
+            "type": "string",
+            "description": "Concord CLM concord folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_concord_members",
+      "title": "List Concord CLM concord members",
+      "description": "Retrieve a paginated list of concord members from Concord CLM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/agreements/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum concord members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_concord_member",
+      "title": "Get Concord CLM concord member",
+      "description": "Fetch full details for one Concord CLM concord member by concord_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/agreements/members/{concord_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concord_member_id": {
+            "type": "string",
+            "description": "Concord CLM concord member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_concord_member",
+      "title": "Create Concord CLM concord member",
+      "description": "Create a new concord member record in Concord CLM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/1/agreements/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_uid": {
+            "type": "string",
+            "description": "Agreement UID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Collaborator email"
+          },
+          "permission": {
+            "type": "string",
+            "description": "SIGN/EDIT/READ"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "agreement_uid",
+          "email",
+          "permission"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_concord_member",
+      "title": "Update Concord CLM concord member",
+      "description": "Update fields on an existing Concord CLM concord member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/1/agreements/members/{concord_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "concord_member_id": {
+            "type": "string",
+            "description": "Concord CLM concord member identifier"
+          },
+          "agreement_uid": {
+            "type": "string",
+            "description": "Agreement UID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Collaborator email"
+          },
+          "permission": {
+            "type": "string",
+            "description": "SIGN/EDIT/READ"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "concord_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invite_concord_signer",
+      "title": "Invite Concord Contract Signer",
+      "description": "Invite an external counterparty to review or e-sign a Concord agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/1/agreements/{agreement_uid}/invite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_uid": {
+            "type": "string",
+            "description": "Agreement UID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Counterparty email"
+          },
+          "permission": {
+            "type": "string",
+            "description": "SIGN or NEGOTIATE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "agreement_uid",
+          "email",
+          "permission"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_concord_summary",
+      "title": "Fetch Concord Agreement Metadata",
+      "description": "Retrieve structured commercial terms, dates, and status summary.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/1/agreements/{agreement_uid}/metadata"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_uid": {
+            "type": "string",
+            "description": "Agreement UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.concordnow.com",
+        "required": [
+          "agreement_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

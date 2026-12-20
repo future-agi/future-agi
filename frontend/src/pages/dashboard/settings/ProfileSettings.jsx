@@ -1,10 +1,20 @@
 import React, { useEffect, useState } from "react";
+import PageHeader from "src/components/page-header";
 import { Helmet } from "react-helmet-async";
 import Typography from "@mui/material/Typography";
-import { Box, useTheme, Skeleton, CircularProgress } from "@mui/material";
+import {
+  Box,
+  Button,
+  DialogContent,
+  DialogTitle,
+  useTheme,
+  Skeleton,
+} from "@mui/material";
 import axios, { endpoints } from "src/utils/axios";
 import Tooltip from "@mui/material/Tooltip";
 import ProfileInfoModal from "./ProfileInfoModal";
+import { ClosableDialog } from "src/components/custom-dialog";
+import AccountChangePassword from "src/sections/account/account-change-password";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { enqueueSnackbar } from "notistack";
 import { useAuthContext } from "src/auth/hooks";
@@ -15,6 +25,7 @@ import { LoadingButton } from "@mui/lab";
 import TotpSection from "src/sections/settings/Security/TotpSection";
 import PasskeySection from "src/sections/settings/Security/PasskeySection";
 import RecoveryCodesSection from "src/sections/settings/Security/RecoveryCodesSection";
+import ContentSkeleton from "src/components/content-skeleton";
 
 const ProfileSettings = () => {
   const theme = useTheme();
@@ -35,6 +46,7 @@ const ProfileSettings = () => {
   const [userEmail, setUserEmail] = useState("");
 
   const [openProfileInfoModal, setOpenProfileInfoModal] = useState(false);
+  const [openChangePasswordModal, setOpenChangePasswordModal] = useState(false);
   const [refreshData, setRefreshData] = useState(false);
   const [resetPasswordDisabled, setResetPasswordDisabled] = useState(false);
   const twoFactorEnabled =
@@ -130,27 +142,11 @@ const ProfileSettings = () => {
       <Box
         sx={{ display: "flex", flexDirection: "column", gap: theme.spacing(2) }}
       >
-        <Box>
-          <Typography
-            sx={{
-              typography: "m2",
-              fontWeight: "fontWeightSemiBold",
-              color: "text.primary",
-            }}
-          >
-            Profile Details
-          </Typography>
-          <Typography
-            sx={{
-              typography: "s1",
-              fontWeight: "fontWeightRegular",
-              color: "text.primary",
-              marginTop: (theme) => theme.spacing(0.5),
-            }}
-          >
-            Manage your profile details
-          </Typography>
-        </Box>
+        <PageHeader
+          title="Profile Details"
+          description="Manage your profile details"
+          sx={{ mb: 0 }}
+        />
 
         <Box
           sx={{
@@ -208,7 +204,7 @@ const ProfileSettings = () => {
               </Typography>
               <Tooltip title="Edit Name">
                 <Iconify
-                  icon="fluent:edit-12-regular"
+                  icon="solar:pen-linear"
                   color="text.primary"
                   onClick={() => {
                     trackEvent(Events.editNameClicked);
@@ -305,27 +301,37 @@ const ProfileSettings = () => {
                 **********
               </Typography>
 
-              <LoadingButton
-                variant="outlined"
-                color="primary"
-                size="small"
-                loading={isResettingPassword}
-                onClick={
-                  !resetPasswordDisabled ? handleResetPassword : undefined
-                }
-                sx={{
-                  width: "156px",
-                  "&:disabled": {
-                    color: "common.white",
-                    backgroundColor: "action.hover",
-                  },
-                }}
-                disabled={resetPasswordDisabled}
-              >
-                <Typography variant="s2" fontWeight={"fontWeightMedium"}>
-                  Reset Password
-                </Typography>
-              </LoadingButton>
+              <Box sx={{ display: "flex", gap: theme.spacing(1) }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="small"
+                  onClick={() => setOpenChangePasswordModal(true)}
+                >
+                  Change Password
+                </Button>
+                <LoadingButton
+                  variant="outlined"
+                  color="primary"
+                  size="small"
+                  loading={isResettingPassword}
+                  onClick={
+                    !resetPasswordDisabled ? handleResetPassword : undefined
+                  }
+                  sx={{
+                    width: "156px",
+                    "&:disabled": {
+                      color: "common.white",
+                      backgroundColor: "action.hover",
+                    },
+                  }}
+                  disabled={resetPasswordDisabled}
+                >
+                  <Typography variant="s2" fontWeight={"fontWeightMedium"}>
+                    Reset Password
+                  </Typography>
+                </LoadingButton>
+              </Box>
             </Box>
           </Box>
         </Box>
@@ -344,8 +350,8 @@ const ProfileSettings = () => {
             }}
           >
             <Iconify
-              icon="bx:error"
-              color="red.500"
+              icon="solar:danger-circle-linear"
+              color="status.danger.fg"
               sx={{
                 width: "18px",
                 height: "18px",
@@ -395,7 +401,7 @@ const ProfileSettings = () => {
                 height: "100px",
               }}
             >
-              <CircularProgress size={24} />
+              <ContentSkeleton variant="panel" />
             </Box>
           ) : (
             <Box
@@ -430,6 +436,22 @@ const ProfileSettings = () => {
           fullName={userName}
           setRefreshData={setRefreshData}
         />
+
+        <ClosableDialog
+          open={openChangePasswordModal}
+          onClose={() => setOpenChangePasswordModal(false)}
+          closeLabel="Close change password dialog"
+          maxWidth="sm"
+          fullWidth
+        >
+          <DialogTitle>Change Password</DialogTitle>
+          <DialogContent>
+            <AccountChangePassword
+              embedded
+              onSuccess={() => setOpenChangePasswordModal(false)}
+            />
+          </DialogContent>
+        </ClosableDialog>
       </Box>
     </>
   );

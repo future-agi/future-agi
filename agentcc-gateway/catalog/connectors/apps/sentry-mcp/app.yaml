@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sentry-mcp"
+version: "1.0.0"
+name: "Sentry Remote MCP"
+description: "Official Sentry remote MCP server for triaging production exceptions, Seer root cause, and traces."
+vendor:
+  name: "Sentry"
+  domains:
+    - "sentry.io"
+    - "sentry.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "error-tracking"
+  - "apm"
+  - "mcp"
+tags:
+  - "sentry"
+  - "issues"
+  - "traces"
+  - "mcp"
+docsUrl: "https://docs.sentry.io/product/sentry-mcp/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.sentry.io/product/sentry-mcp/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

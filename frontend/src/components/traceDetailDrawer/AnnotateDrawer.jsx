@@ -2,16 +2,16 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   LinearProgress,
   Link,
   Typography,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDeleteAnnotationLabel } from "./useDeleteAnnotationLabel";
 import PropTypes from "prop-types";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useSelectedNode } from "./useSelectedNode";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
@@ -27,6 +27,7 @@ import FormTextFieldV2 from "../FormTextField/FormTextFieldV2";
 import { createFormSchema } from "./validation/validation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import CreateEditLabel from "src/sections/develop-detail/Annotations/CreateEditLabel/CreateEditLabel";
+import { annotationLabelEventFields } from "src/sections/develop-detail/Annotations/CreateEditLabel/annotationLabelEventFields";
 import { PropertyName } from "src/utils/Mixpanel";
 import { Events } from "src/utils/Mixpanel";
 import { trackEvent } from "src/utils/Mixpanel/mixpanel";
@@ -40,6 +41,7 @@ const AnnotateDrawerChild = ({
   projectId,
   onAnnotationChanges = null,
   showCreateLabel = false,
+  failedReasons = null,
 }) => {
   const [openCreateEditLabel, setOpenCreateEditLabel] = useState(null);
   const { labels, fetchNextPage, isPending, isFetchingNextPage } =
@@ -60,12 +62,44 @@ const AnnotateDrawerChild = ({
   const {
     control,
     handleSubmit,
-    formState: { errors, isDirty },
+    setError,
+    formState: { errors, isDirty, dirtyFields },
   } = useForm({
     defaultValues,
     resolver: zodResolver(formSchema),
     mode: "onChange",
   });
+
+  // A save sends the answers the person changed to a value, with the notes;
+  // an answer left as it was stored, or changed back to it, is not sent
+  // again. With no such answer, changed notes are sent with the answers as
+  // they are, so a note is never lost. With nothing to send, the drawer closes.
+  const submitChangedAnswers = (values, event) => {
+    const { notes, ...answers } = values;
+    const changed = Object.fromEntries(
+      Object.entries(answers).filter(
+        ([labelId, value]) =>
+          dirtyFields[labelId] && value !== "" && value !== undefined,
+      ),
+    );
+    if (Object.keys(changed).length > 0) {
+      return onSubmit({ ...changed, notes }, event);
+    }
+    if (dirtyFields.notes) {
+      return onSubmit({ ...answers, notes }, event);
+    }
+    return onClose();
+  };
+
+  // The server's reason for each label it did not save shows under that
+  // label's field until the field is changed or the form is sent again.
+  useEffect(() => {
+    Object.entries(failedReasons ?? {}).forEach(([labelId, reason]) => {
+      if (reason) {
+        setError(labelId, { type: "server", message: reason });
+      }
+    });
+  }, [failedReasons, setError]);
   const scrollContainer = useScrollEnd(() => {
     if (isPending || isFetchingNextPage) return;
     fetchNextPage();
@@ -88,7 +122,7 @@ const AnnotateDrawerChild = ({
             queryKey: ["project-annotations-labels-paginated", projectId],
           });
           trackEvent(Events.projectAnnotation[variables.type], {
-            [PropertyName.click]: variables,
+            [PropertyName.click]: annotationLabelEventFields(variables),
           });
           setOpenCreateEditLabel(null);
           onAnnotationChanges?.();
@@ -127,6 +161,22 @@ const AnnotateDrawerChild = ({
                   setDeleteLabelId(transformedItem.id);
                 }}
               />
+              {/* A text field shows its message in its own helper text. */}
+              <ShowComponent
+                condition={
+                  transformedItem.type !== "text" &&
+                  Boolean(errors[transformedItem.id]?.message)
+                }
+              >
+                <Typography
+                  component="p"
+                  variant="caption"
+                  color="error.main"
+                  sx={{ mt: 0.5 }}
+                >
+                  {errors[transformedItem.id]?.message}
+                </Typography>
+              </ShowComponent>
             </Box>
           );
         })}
@@ -157,11 +207,8 @@ const AnnotateDrawerChild = ({
             sx={{ mt: 2 }}
             startIcon={
               <SvgColor
-                sx={{
-                  height: 16,
-                  width: 16,
-                  color: "inherit",
-                }}
+                width={16}
+                sx={{ color: "inherit" }}
                 src={"/assets/icons/ic_add.svg"}
               />
             }
@@ -175,22 +222,17 @@ const AnnotateDrawerChild = ({
       </Box>
 
       <Box sx={{ display: "flex", gap: 2, pt: 2, justifyContent: "flex-end" }}>
-        <Button
-          onClick={onClose}
-          variant="outlined"
-          sx={{ padding: "10px 50px" }}
-        >
+        <Button onClick={onClose} variant="outlined">
           Cancel
         </Button>
         <Button
           color="primary"
           variant="contained"
-          sx={{ padding: "10px 50px" }}
           onClick={() => {
             if (!isDirty) {
               onClose();
             } else {
-              handleSubmit(onSubmit)();
+              handleSubmit(submitChangedAnswers)();
             }
           }}
         >
@@ -214,6 +256,7 @@ AnnotateDrawerChild.propTypes = {
   projectId: PropTypes.string,
   showCreateLabel: PropTypes.bool,
   onAnnotationChanges: PropTypes.func,
+  failedReasons: PropTypes.object,
 };
 
 const AnnotateDrawer = ({
@@ -226,6 +269,7 @@ const AnnotateDrawer = ({
   projectId,
   voiceObserveSpanId = null,
   listSpanId = null,
+  failedReasons = null,
 }) => {
   const { selectedNode } = useSelectedNode();
   const { user } = useAuthContext();
@@ -262,8 +306,9 @@ const AnnotateDrawer = ({
     };
   }, [spanAnnotationData]);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
       BackdropProps={{ invisible: true }}
@@ -294,7 +339,7 @@ const AnnotateDrawer = ({
                 </ShowComponent>
               </Typography>
               <IconButton onClick={onClose}>
-                <Iconify icon="mingcute:close-line" width={20} />
+                <Iconify icon="solar:close-linear" width={20} />
               </IconButton>
             </Box>
 
@@ -318,7 +363,7 @@ const AnnotateDrawer = ({
                 mb: 1,
               }}
             >
-              <Typography typography={"m2"} fontWeight={"fontWeightBold"}>
+              <Typography typography={"m2"} fontWeight={"fontWeightSemiBold"}>
                 Label Configuration
               </Typography>
               <Box
@@ -332,7 +377,7 @@ const AnnotateDrawer = ({
                 <Link
                   href="https://docs.futureagi.com/docs/observe/features/manual-tracing/annotating-using-api"
                   underline="always"
-                  color="blue.500"
+                  color="status.info.fg"
                   target="_blank"
                   rel="noopener noreferrer"
                   fontWeight="fontWeightMedium"
@@ -340,7 +385,7 @@ const AnnotateDrawer = ({
                   Learn more
                 </Link>
                 <IconButton onClick={onClose}>
-                  <Iconify icon="mingcute:close-line" width={20} />
+                  <Iconify icon="solar:close-linear" width={20} />
                 </IconButton>
               </Box>
             </Box>
@@ -357,11 +402,12 @@ const AnnotateDrawer = ({
               defaultValues={formDefaultValues}
               projectId={projectId}
               showCreateLabel={Boolean(voiceObserveSpanId)}
+              failedReasons={failedReasons}
             />
           </ShowComponent>
         </Box>
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -375,6 +421,7 @@ AnnotateDrawer.propTypes = {
   projectId: PropTypes.string,
   voiceObserveSpanId: PropTypes.string,
   listSpanId: PropTypes.string,
+  failedReasons: PropTypes.object,
 };
 
 export default AnnotateDrawer;

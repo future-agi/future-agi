@@ -150,6 +150,7 @@ def start_evaluation_batch_workflow(
     max_concurrent: int = 10,
     task_queue: str = "tasks_s",
     workflow_id_prefix: str = "batch",
+    workflow_id: str | None = None,
 ) -> str:
     """
     Start a batch evaluation workflow synchronously.
@@ -161,6 +162,8 @@ def start_evaluation_batch_workflow(
         max_concurrent: Maximum concurrent evaluations
         task_queue: Temporal task queue to use
         workflow_id_prefix: Prefix for workflow ID (useful for CI/CD runs)
+        workflow_id: Optional caller-generated workflow ID so the caller can
+            inspect workflow state if starting raises after Temporal accepted it
 
     Returns:
         The workflow ID
@@ -168,7 +171,7 @@ def start_evaluation_batch_workflow(
     from tfc.temporal.evaluations.types import RunEvaluationBatchWorkflowInput
     from tfc.temporal.evaluations.workflows import RunEvaluationBatchWorkflow
 
-    workflow_id = _get_batch_evaluation_workflow_id(workflow_id_prefix)
+    workflow_id = workflow_id or _get_batch_evaluation_workflow_id(workflow_id_prefix)
 
     handle = start_workflow_sync(
         workflow_class=RunEvaluationBatchWorkflow,

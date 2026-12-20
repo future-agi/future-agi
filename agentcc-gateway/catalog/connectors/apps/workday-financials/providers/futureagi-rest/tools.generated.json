@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://community.workday.com/sites/default/files/file-hosting/restapi/",
+    "sha256": "eefcfabd4b72dfe88600549e573d8c5381f5b2b23cbab3086226ff042cf7d4cd"
+  },
+  "tools": [
+    {
+      "name": "list_wd_acct_journals",
+      "title": "List Workday Financials wd acct journals",
+      "description": "Retrieve a paginated list of wd acct journals from Workday Financials.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/InProgress"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wd acct journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wd_acct_journal",
+      "title": "Get Workday Financials wd acct journal",
+      "description": "Fetch full details for one Workday Financials wd acct journal by wd_acct_journal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/journals/{wd_acct_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/InProgress"
+          },
+          "wd_acct_journal_id": {
+            "type": "string",
+            "description": "Workday Financials wd acct journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_acct_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wd_acct_journal",
+      "title": "Create Workday Financials wd acct journal",
+      "description": "Create a new wd acct journal record in Workday Financials.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/financialManagement/v1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/InProgress"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Workday company WID"
+          },
+          "accounting_date": {
+            "type": "string",
+            "description": "Posting YYYY-MM-DD"
+          },
+          "journal_source": {
+            "type": "string",
+            "description": "Journal source ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "company_id",
+          "accounting_date",
+          "journal_source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wd_acct_journal",
+      "title": "Update Workday Financials wd acct journal",
+      "description": "Update fields on an existing Workday Financials wd acct journal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/financialManagement/v1/journals/{wd_acct_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Posted/Draft/InProgress"
+          },
+          "wd_acct_journal_id": {
+            "type": "string",
+            "description": "Workday Financials wd acct journal identifier"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Workday company WID"
+          },
+          "accounting_date": {
+            "type": "string",
+            "description": "Posting YYYY-MM-DD"
+          },
+          "journal_source": {
+            "type": "string",
+            "description": "Journal source ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_acct_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wd_supplier_invs",
+      "title": "List Workday Financials wd supplier invs",
+      "description": "Retrieve a paginated list of wd supplier invs from Workday Financials.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/supplierInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/Draft/Paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wd supplier invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wd_supplier_inv",
+      "title": "Get Workday Financials wd supplier inv",
+      "description": "Fetch full details for one Workday Financials wd supplier inv by wd_supplier_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/supplierInvoices/{wd_supplier_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/Draft/Paid"
+          },
+          "wd_supplier_inv_id": {
+            "type": "string",
+            "description": "Workday Financials wd supplier inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_supplier_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wd_supplier_inv",
+      "title": "Create Workday Financials wd supplier inv",
+      "description": "Create a new wd supplier inv record in Workday Financials.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/financialManagement/v1/supplierInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/Draft/Paid"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier WID"
+          },
+          "invoice_date": {
+            "type": "string",
+            "description": "Invoice date"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "supplier_id",
+          "invoice_date",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wd_supplier_inv",
+      "title": "Update Workday Financials wd supplier inv",
+      "description": "Update fields on an existing Workday Financials wd supplier inv.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/financialManagement/v1/supplierInvoices/{wd_supplier_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Approved/Draft/Paid"
+          },
+          "wd_supplier_inv_id": {
+            "type": "string",
+            "description": "Workday Financials wd supplier inv identifier"
+          },
+          "supplier_id": {
+            "type": "string",
+            "description": "Supplier WID"
+          },
+          "invoice_date": {
+            "type": "string",
+            "description": "Invoice date"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_supplier_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wd_cost_centers",
+      "title": "List Workday Financials wd cost centers",
+      "description": "Retrieve a paginated list of wd cost centers from Workday Financials.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/costCenters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inactive": {
+            "type": "boolean",
+            "description": "Include inactive centers"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wd cost centers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wd_cost_center",
+      "title": "Get Workday Financials wd cost center",
+      "description": "Fetch full details for one Workday Financials wd cost center by wd_cost_center_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/costCenters/{wd_cost_center_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inactive": {
+            "type": "boolean",
+            "description": "Include inactive centers"
+          },
+          "wd_cost_center_id": {
+            "type": "string",
+            "description": "Workday Financials wd cost center identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_cost_center_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wd_cost_centers",
+      "title": "Search Workday Financials wd cost centers",
+      "description": "Search and filter Workday Financials wd cost centers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/costCenters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inactive": {
+            "type": "boolean",
+            "description": "Include inactive centers"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wd cost centers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_wd_spend_cats",
+      "title": "List Workday Financials wd spend cats",
+      "description": "Retrieve a paginated list of wd spend cats from Workday Financials.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/spendCategories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active categories"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wd spend cats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wd_spend_cat",
+      "title": "Get Workday Financials wd spend cat",
+      "description": "Fetch full details for one Workday Financials wd spend cat by wd_spend_cat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/spendCategories/{wd_spend_cat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active categories"
+          },
+          "wd_spend_cat_id": {
+            "type": "string",
+            "description": "Workday Financials wd spend cat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "wd_spend_cat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_wd_spend_cats",
+      "title": "Search Workday Financials wd spend cats",
+      "description": "Search and filter Workday Financials wd spend cats by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/spendCategories/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active categories"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for wd spend cats"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_wd_supplier_inv",
+      "title": "Cancel Workday Supplier Invoice",
+      "description": "Cancel a drafted or unapproved Workday supplier invoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/financialManagement/v1/supplierInvoices/{invoice_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Supplier invoice WID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Cancellation note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "invoice_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_wd_journal",
+      "title": "Submit Workday Accounting Journal",
+      "description": "Submit a validated Workday accounting journal into approval workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/financialManagement/v1/journals/{journal_id}/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "journal_id": {
+            "type": "string",
+            "description": "Journal WID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_wd_raas_report",
+      "title": "Fetch Workday Financial RaaS Report",
+      "description": "Retrieve structured JSON rows from a published Workday financial report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/financialManagement/v1/customReports/{report_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_name": {
+            "type": "string",
+            "description": "RaaS report alias"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.workday.com",
+        "required": [
+          "report_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

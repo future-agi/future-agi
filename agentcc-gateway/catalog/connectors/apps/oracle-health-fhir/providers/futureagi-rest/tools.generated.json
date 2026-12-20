@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.oracle.com/en/industries/health/millennium-platform-apis/",
+    "sha256": "1c0168abeaebf3e2abe63e35e2f99a01f48dfba540f83c4dc965081581730ed2"
+  },
+  "tools": [
+    {
+      "name": "list_allergy_records",
+      "title": "List Oracle Health FHIR allergy records",
+      "description": "Retrieve a paginated list of allergy records from Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/AllergyIntolerance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum allergy records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_allergy_record",
+      "title": "Get Oracle Health FHIR allergy record",
+      "description": "Fetch full details for one Oracle Health FHIR allergy record by allergy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/AllergyIntolerance/{allergy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "allergy_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR allergy record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "allergy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_allergy_record",
+      "title": "Create Oracle Health FHIR allergy record",
+      "description": "Create a new allergy record record in Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/AllergyIntolerance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_ref": {
+            "type": "string",
+            "description": "Patient FHIR reference"
+          },
+          "snomed_substance": {
+            "type": "string",
+            "description": "SNOMED allergen code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "patient_ref",
+          "snomed_substance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_allergy_record",
+      "title": "Update Oracle Health FHIR allergy record",
+      "description": "Update fields on an existing Oracle Health FHIR allergy record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/AllergyIntolerance/{allergy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "allergy_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR allergy record identifier"
+          },
+          "patient_ref": {
+            "type": "string",
+            "description": "Patient FHIR reference"
+          },
+          "snomed_substance": {
+            "type": "string",
+            "description": "SNOMED allergen code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "allergy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_care_conditions",
+      "title": "List Oracle Health FHIR care conditions",
+      "description": "Retrieve a paginated list of care conditions from Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Condition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum care conditions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_care_condition",
+      "title": "Get Oracle Health FHIR care condition",
+      "description": "Fetch full details for one Oracle Health FHIR care condition by condition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Condition/{condition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "condition_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR care condition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "condition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_care_condition",
+      "title": "Create Oracle Health FHIR care condition",
+      "description": "Create a new care condition record in Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Condition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "icd10_code": {
+            "type": "string",
+            "description": "ICD-10-CM diagnosis code"
+          },
+          "clinical_status": {
+            "type": "string",
+            "description": "active or resolved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "icd10_code",
+          "clinical_status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_care_condition",
+      "title": "Update Oracle Health FHIR care condition",
+      "description": "Update fields on an existing Oracle Health FHIR care condition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Condition/{condition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "condition_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR care condition identifier"
+          },
+          "icd10_code": {
+            "type": "string",
+            "description": "ICD-10-CM diagnosis code"
+          },
+          "clinical_status": {
+            "type": "string",
+            "description": "active or resolved"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "condition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_diagnostic_panels",
+      "title": "List Oracle Health FHIR diagnostic panels",
+      "description": "Retrieve a paginated list of diagnostic panels from Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/DiagnosticReport"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum diagnostic panels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_diagnostic_panel",
+      "title": "Get Oracle Health FHIR diagnostic panel",
+      "description": "Fetch full details for one Oracle Health FHIR diagnostic panel by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/DiagnosticReport/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR diagnostic panel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_diagnostic_panels",
+      "title": "Search Oracle Health FHIR diagnostic panels",
+      "description": "Search and filter Oracle Health FHIR diagnostic panels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/DiagnosticReport/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for diagnostic panels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_diagnostic_panel",
+      "title": "Create Oracle Health FHIR diagnostic panel",
+      "description": "Create a new diagnostic panel record in Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/DiagnosticReport"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_code": {
+            "type": "string",
+            "description": "LAB or RAD report category"
+          },
+          "conclusion": {
+            "type": "string",
+            "description": "Diagnostic interpretation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "category_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clinic_slots",
+      "title": "List Oracle Health FHIR clinic slots",
+      "description": "Retrieve a paginated list of clinic slots from Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Slot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clinic slots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clinic_slot",
+      "title": "Get Oracle Health FHIR clinic slot",
+      "description": "Fetch full details for one Oracle Health FHIR clinic slot by slot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Slot/{slot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slot_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR clinic slot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "slot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clinic_slots",
+      "title": "Search Oracle Health FHIR clinic slots",
+      "description": "Search and filter Oracle Health FHIR clinic slots by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Slot/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for clinic slots"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clinic_slot",
+      "title": "Delete Oracle Health FHIR clinic slot",
+      "description": "Permanently delete a clinic slot from Oracle Health FHIR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Slot/{slot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slot_id": {
+            "type": "string",
+            "description": "Oracle Health FHIR clinic slot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "slot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "book_millennium_appt",
+      "title": "Book Oracle Health appointment",
+      "description": "Reserve an open Millennium clinic slot for an authenticated patient.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Appointment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slot_id": {
+            "type": "string",
+            "description": "FHIR Slot ID"
+          },
+          "patient_ref": {
+            "type": "string",
+            "description": "Patient FHIR reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "slot_id",
+          "patient_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_immunization_hx",
+      "title": "List Millennium immunizations",
+      "description": "Retrieve patient vaccination administration history from Millennium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/r4/ec2458f2-1e24-41c8-b71b-0e701af7583d/Immunization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient": {
+            "type": "string",
+            "description": "Patient FHIR ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://fhir-open.cerner.com",
+        "required": [
+          "patient"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,32 +1,32 @@
+import { runStatusOf } from "./runStatus";
+
 export const STATUS_TYPES = {
   PASS: "pass",
   ERROR: "error",
   UNSET: "unset",
+  RUNNING: "running",
+  CANCELED: "canceled",
 };
 
-export const STATUS_CONFIG = {
-  [STATUS_TYPES.PASS]: {
-    icon: "/assets/icons/status/success.svg",
-    color: "green.500",
-    bgColor: "green.o5",
-    borderColor: "green.500",
-    textColor: "green.500",
-  },
-  [STATUS_TYPES.ERROR]: {
-    icon: "/assets/icons/status/error.svg",
-    color: "red.500",
-    bgColor: "red.o5",
-    borderColor: "red.500",
-    textColor: "red.500",
-  },
-  [STATUS_TYPES.UNSET]: {
-    icon: "/assets/icons/status/unset.svg",
-    color: "text.disabled",
-    bgColor: "action.hover",
-    borderColor: "text.disabled",
-    textColor: "text.disabled",
-  },
-};
+// Legacy shape only: colors/roles are derived, never a second status map.
+export const STATUS_CONFIG = Object.fromEntries(
+  Object.values(STATUS_TYPES).map((status) => {
+    const { role } = runStatusOf(status);
+    const icon =
+      role === "success" ? "success" : role === "danger" ? "error" : "unset";
+    return [
+      status,
+      {
+        icon: `/assets/icons/status/${icon}.svg`,
+        role,
+        color: `status.${role}.fg`,
+        bgColor: `status.${role}.bg`,
+        borderColor: `status.${role}.border`,
+        textColor: `status.${role}.fg`,
+      },
+    ];
+  }),
+);
 
 /**
  * Normalizes a value to lowercase string for comparison
@@ -38,7 +38,7 @@ const normalize = (val) => val?.toString?.()?.toLowerCase?.() || "";
 /**
  * Infers status type from a value using flexible string matching
  * @param {any} value - Value to infer status from
- * @returns {string} Status type (pass, error, or unset)
+ * @returns {string} Status type (pass, error, running, or unset)
  */
 const inferStatus = (value) => {
   const norm = normalize(value);
@@ -46,6 +46,11 @@ const inferStatus = (value) => {
   if (norm.includes("pass") || norm.includes("ok")) return STATUS_TYPES.PASS;
   if (norm.includes("error") || norm.includes("fail"))
     return STATUS_TYPES.ERROR;
+  if (norm.includes("cancel")) return STATUS_TYPES.CANCELED;
+  // Matched after the terminal states so anything that already resolved to
+  // pass/error keeps resolving there (e.g. "run failed" stays ERROR).
+  if (norm.includes("running") || norm.includes("progress"))
+    return STATUS_TYPES.RUNNING;
   return STATUS_TYPES.UNSET;
 };
 
@@ -84,7 +89,9 @@ export const getStatusDetails = ({ status, label }) => {
  * @returns {object} Status configuration object
  */
 export const getStatusConfig = (status) => {
-  return STATUS_CONFIG[status] || STATUS_CONFIG[STATUS_TYPES.UNSET];
+  return Object.hasOwn(STATUS_CONFIG, status)
+    ? STATUS_CONFIG[status]
+    : STATUS_CONFIG[STATUS_TYPES.UNSET];
 };
 
 /**

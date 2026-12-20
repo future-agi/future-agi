@@ -1,10 +1,12 @@
 import { LoadingButton } from "@mui/lab";
-import { IconButton, Stack, Typography, Skeleton } from "@mui/material";
+import { Button, IconButton, Stack, Typography, Skeleton } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
-import React from "react";
+import React, { useState } from "react";
 import { ShowComponent } from "src/components/show";
 import SvgColor from "src/components/svg-color";
+import { ShareDialog } from "src/components/share-dialog";
+import ObserveCommentsButton from "src/components/observeComments/ObserveCommentsButton";
 
 export default function Header({
   rowData,
@@ -16,7 +18,10 @@ export default function Header({
   isNextLoading,
   isPrevLoading,
   initialLoading,
+  projectId,
+  sessionId,
 }) {
+  const [shareOpen, setShareOpen] = useState(false);
   const isAnyLoading = isNextLoading || isPrevLoading || initialLoading;
 
   return (
@@ -70,6 +75,32 @@ export default function Header({
         </Stack>
       </Stack>
       <Stack direction={"row"} alignItems={"center"} gap={1.5}>
+        {projectId && sessionId && (
+          <ObserveCommentsButton
+            projectId={projectId}
+            targetType="session"
+            targetId={sessionId}
+          />
+        )}
+        {sessionId && (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setShareOpen(true)}
+            >
+              Share
+            </Button>
+            {shareOpen && (
+              <ShareDialog
+                open
+                onClose={() => setShareOpen(false)}
+                resourceType="session"
+                resourceId={sessionId}
+              />
+            )}
+          </>
+        )}
         <LoadingButton
           loading={isPrevLoading}
           disabled={!hasPrevTrace || isNextLoading}
@@ -78,9 +109,8 @@ export default function Header({
           variant="outlined"
           startIcon={
             <SvgColor
+              width="20px"
               sx={{
-                height: "20px",
-                width: "20px",
                 bgcolor:
                   !hasPrevTrace || isNextLoading || isPrevLoading
                     ? "divider"
@@ -101,9 +131,8 @@ export default function Header({
           variant="outlined"
           startIcon={
             <SvgColor
+              width="20px"
               sx={{
-                height: "20px",
-                width: "20px",
                 bgcolor:
                   !hasNextTrace || isPrevLoading || isNextLoading
                     ? "divider"
@@ -140,4 +169,6 @@ Header.propTypes = {
   isNextLoading: PropTypes.bool,
   isPrevLoading: PropTypes.bool,
   initialLoading: PropTypes.bool,
+  projectId: PropTypes.string,
+  sessionId: PropTypes.string,
 };

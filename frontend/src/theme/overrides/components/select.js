@@ -16,8 +16,10 @@ export function select(theme) {
       styleOverrides: {
         root: {
           ".MuiFormLabel-root": {
-            "&.MuiInputLabel-shrink.Mui-focused": {
-              backgroundColor: theme.palette.background.paper,
+            // Outlined labels sit above the field (textfield.js), so this
+            // notch padding would only nudge them sideways on focus.
+            "&.MuiInputLabel-shrink.Mui-focused:not(.MuiInputLabel-outlined)": {
+              backgroundColor: "transparent",
               padding: "0 5px",
               borderColor:
                 theme.palette.mode === "light"

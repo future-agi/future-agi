@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.veracode.com/r/c_rest_apis",
+    "sha256": "f27bd937118be5330625c5793d13b6cffacbc161373fdd50bdb4685574b60928"
+  },
+  "tools": [
+    {
+      "name": "list_veracode_apps",
+      "title": "List Veracode veracode apps",
+      "description": "Retrieve a paginated list of veracode apps from Veracode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_compliance": {
+            "type": "string",
+            "description": "PASS/FAIL/CONDITIONAL"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veracode apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veracode_app",
+      "title": "Get Veracode veracode app",
+      "description": "Fetch full details for one Veracode veracode app by veracode_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/applications/{veracode_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_compliance": {
+            "type": "string",
+            "description": "PASS/FAIL/CONDITIONAL"
+          },
+          "veracode_app_id": {
+            "type": "string",
+            "description": "Veracode veracode app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_veracode_apps",
+      "title": "Search Veracode veracode apps",
+      "description": "Search and filter Veracode veracode apps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/applications/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_compliance": {
+            "type": "string",
+            "description": "PASS/FAIL/CONDITIONAL"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for veracode apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_veracode_app",
+      "title": "Create Veracode veracode app",
+      "description": "Create a new veracode app record in Veracode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/appsec/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_compliance": {
+            "type": "string",
+            "description": "PASS/FAIL/CONDITIONAL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application profile name"
+          },
+          "business_criticality": {
+            "type": "string",
+            "description": "VERY_HIGH/HIGH/MEDIUM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "name",
+          "business_criticality"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_veracode_app",
+      "title": "Update Veracode veracode app",
+      "description": "Update fields on an existing Veracode veracode app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/appsec/v1/applications/{veracode_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_compliance": {
+            "type": "string",
+            "description": "PASS/FAIL/CONDITIONAL"
+          },
+          "veracode_app_id": {
+            "type": "string",
+            "description": "Veracode veracode app identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Application profile name"
+          },
+          "business_criticality": {
+            "type": "string",
+            "description": "VERY_HIGH/HIGH/MEDIUM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_veracode_sandboxes",
+      "title": "List Veracode veracode sandboxes",
+      "description": "Retrieve a paginated list of veracode sandboxes from Veracode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veracode sandboxes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veracode_sandbox",
+      "title": "Get Veracode veracode sandbox",
+      "description": "Fetch full details for one Veracode veracode sandbox by veracode_sandbox_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/sandboxes/{veracode_sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "veracode_sandbox_id": {
+            "type": "string",
+            "description": "Veracode veracode sandbox identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_veracode_sandbox",
+      "title": "Create Veracode veracode sandbox",
+      "description": "Create a new veracode sandbox record in Veracode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/appsec/v1/sandboxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Developer sandbox name"
+          },
+          "application_guid": {
+            "type": "string",
+            "description": "App profile GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "name",
+          "application_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_veracode_sandbox",
+      "title": "Delete Veracode veracode sandbox",
+      "description": "Permanently delete a veracode sandbox from Veracode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/appsec/v1/sandboxes/{veracode_sandbox_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "veracode_sandbox_id": {
+            "type": "string",
+            "description": "Veracode veracode sandbox identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_sandbox_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_veracode_policies",
+      "title": "List Veracode veracode policies",
+      "description": "Retrieve a paginated list of veracode policies from Veracode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "APPLICATION or COMPONENT"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veracode policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veracode_policy",
+      "title": "Get Veracode veracode policy",
+      "description": "Fetch full details for one Veracode veracode policy by veracode_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/policies/{veracode_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "APPLICATION or COMPONENT"
+          },
+          "veracode_policy_id": {
+            "type": "string",
+            "description": "Veracode veracode policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_veracode_policy",
+      "title": "Create Veracode veracode policy",
+      "description": "Create a new veracode policy record in Veracode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/appsec/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "APPLICATION or COMPONENT"
+          },
+          "name": {
+            "type": "string",
+            "description": "Security policy name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Policy description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_veracode_policy",
+      "title": "Delete Veracode veracode policy",
+      "description": "Permanently delete a veracode policy from Veracode.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/appsec/v1/policies/{veracode_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "APPLICATION or COMPONENT"
+          },
+          "veracode_policy_id": {
+            "type": "string",
+            "description": "Veracode veracode policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_veracode_findings",
+      "title": "List Veracode veracode findings",
+      "description": "Retrieve a paginated list of veracode findings from Veracode.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/findings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_type": {
+            "type": "string",
+            "description": "STATIC/DYNAMIC/SCA"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum veracode findings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_veracode_finding",
+      "title": "Get Veracode veracode finding",
+      "description": "Fetch full details for one Veracode veracode finding by veracode_finding_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/findings/{veracode_finding_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_type": {
+            "type": "string",
+            "description": "STATIC/DYNAMIC/SCA"
+          },
+          "veracode_finding_id": {
+            "type": "string",
+            "description": "Veracode veracode finding identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "veracode_finding_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_veracode_findings",
+      "title": "Search Veracode veracode findings",
+      "description": "Search and filter Veracode veracode findings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/findings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_type": {
+            "type": "string",
+            "description": "STATIC/DYNAMIC/SCA"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for veracode findings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "propose_veracode_mitigation",
+      "title": "Propose Veracode Mitigation",
+      "description": "Submit a flaw mitigation comment for security reviewer signoff.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/appsec/v1/applications/{app_guid}/findings/{flaw_id}/annotations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_guid": {
+            "type": "string",
+            "description": "Application GUID"
+          },
+          "flaw_id": {
+            "type": "string",
+            "description": "Flaw ID"
+          },
+          "action": {
+            "type": "string",
+            "description": "MITIGATE_BY_DESIGN or FP"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Mitigation details"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "app_guid",
+          "flaw_id",
+          "action",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_veracode_summary",
+      "title": "Fetch Veracode Compliance Report",
+      "description": "Retrieve policy pass/fail summary scorecard for an application.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/appsec/v1/applications/{app_guid}/summary_report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_guid": {
+            "type": "string",
+            "description": "Application GUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.veracode.com",
+        "required": [
+          "app_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

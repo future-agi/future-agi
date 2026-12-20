@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.latch.bio/",
+    "sha256": "08544419249dda76bb04d00cb5cf9d86d1f1ab42b21768cc7f6e66662a72a856"
+  },
+  "tools": [
+    {
+      "name": "list_bio_workflows",
+      "title": "List LatchBio bio workflows",
+      "description": "Retrieve a paginated list of bio workflows from LatchBio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bio workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bio_workflow",
+      "title": "Get LatchBio bio workflow",
+      "description": "Fetch full details for one LatchBio bio workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "LatchBio bio workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bio_workflows",
+      "title": "Search LatchBio bio workflows",
+      "description": "Search and filter LatchBio bio workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for bio workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bio_workflow",
+      "title": "Create LatchBio bio workflow",
+      "description": "Create a new bio workflow record in LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bioinformatics workflow name"
+          },
+          "version": {
+            "type": "string",
+            "description": "Docker image semver"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "name",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_executions",
+      "title": "List LatchBio pipeline executions",
+      "description": "Retrieve a paginated list of pipeline executions from LatchBio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pipeline_execution",
+      "title": "Get LatchBio pipeline execution",
+      "description": "Fetch full details for one LatchBio pipeline execution by exec_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/executions/{exec_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exec_id": {
+            "type": "string",
+            "description": "LatchBio pipeline execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "exec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pipeline_execution",
+      "title": "Create LatchBio pipeline execution",
+      "description": "Create a new pipeline execution record in LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Latch workflow ID"
+          },
+          "params": {
+            "type": "object",
+            "description": "FASTQ input URIs and flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "workflow_id",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pipeline_execution",
+      "title": "Delete LatchBio pipeline execution",
+      "description": "Permanently delete a pipeline execution from LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/executions/{exec_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exec_id": {
+            "type": "string",
+            "description": "LatchBio pipeline execution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "exec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_registry_tables",
+      "title": "List LatchBio registry tables",
+      "description": "Retrieve a paginated list of registry tables from LatchBio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/registry/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum registry tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_registry_table",
+      "title": "Get LatchBio registry table",
+      "description": "Fetch full details for one LatchBio registry table by table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/registry/tables/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "LatchBio registry table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_registry_table",
+      "title": "Create LatchBio registry table",
+      "description": "Create a new registry table record in LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/registry/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sample metadata table name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Latch project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "name",
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_registry_table",
+      "title": "Update LatchBio registry table",
+      "description": "Update fields on an existing LatchBio registry table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/registry/tables/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "LatchBio registry table identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sample metadata table name"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Latch project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_registry_table",
+      "title": "Delete LatchBio registry table",
+      "description": "Permanently delete a registry table from LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/registry/tables/{table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "LatchBio registry table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_latch_pods",
+      "title": "List LatchBio latch pods",
+      "description": "Retrieve a paginated list of latch pods from LatchBio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum latch pods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_latch_pod",
+      "title": "Get LatchBio latch pod",
+      "description": "Fetch full details for one LatchBio latch pod by pod_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pods/{pod_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pod_id": {
+            "type": "string",
+            "description": "LatchBio latch pod identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "pod_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_latch_pod",
+      "title": "Create LatchBio latch pod",
+      "description": "Create a new latch pod record in LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "GPU or high-RAM notebook pod name"
+          },
+          "pod_spec": {
+            "type": "string",
+            "description": "small, medium, or gpu-a10g"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "name",
+          "pod_spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_latch_pod",
+      "title": "Delete LatchBio latch pod",
+      "description": "Permanently delete a latch pod from LatchBio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/pods/{pod_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pod_id": {
+            "type": "string",
+            "description": "LatchBio latch pod identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "pod_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_latch_uri",
+      "title": "Resolve latch:// data URI",
+      "description": "Generate a short-lived HTTPS presigned URL for a Latch Data FASTQ or BAM file.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/ldata/presign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "latch_uri": {
+            "type": "string",
+            "description": "latch:///path/to/file URI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "latch_uri"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_bio_execution",
+      "title": "Abort LatchBio workflow run",
+      "description": "Terminate a running bioinformatics execution and release cloud nodes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/executions/{exec_id}/abort"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exec_id": {
+            "type": "string",
+            "description": "Execution UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.latch.bio",
+        "required": [
+          "exec_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

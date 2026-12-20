@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rossum"
+version: "1.0.1"
+name: "Rossum"
+description: "Cognitive intelligent document processing for queues, schemas, and annotations."
+vendor:
+  name: "Rossum"
+  domains:
+    - "rossum.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "idp"
+  - "document-extraction"
+  - "ocr"
+tags:
+  - "rossum"
+  - "elis"
+  - "queues"
+  - "idp"
+docsUrl: "https://elis.rossum.ai/api/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://elis.rossum.ai/api/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

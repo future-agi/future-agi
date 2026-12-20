@@ -10,6 +10,7 @@ import structlog
 from temporalio import activity
 
 from tfc.temporal.imagine.types import (
+    CONTENT_UNAVAILABLE_ERROR_TYPE,
     FetchTraceInput,
     RunAnalysisInput,
     SaveResultInput,
@@ -18,23 +19,67 @@ from tfc.temporal.imagine.types import (
 logger = structlog.get_logger(__name__)
 
 
+def _require_full_root(root) -> None:
+    """The root's input and output go into the LLM prompt: a side whose full
+    content could not be read fails the analysis (never retried: the content
+    is gone) instead of handing the model a preview as the trace's content."""
+    from temporalio.exceptions import ApplicationError
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    try:
+        require_full_content(root, consumer="imagine_analysis")
+    except TrajectoryContentUnavailable as exc:
+        raise ApplicationError(
+            "Full trace content is unavailable.",
+            type=CONTENT_UNAVAILABLE_ERROR_TYPE,
+            non_retryable=True,
+        ) from exc
+
+
 @activity.defn
 async def fetch_trace_data(input: FetchTraceInput) -> str:
-    """Fetch trace + spans from DB and format as context string for LLM."""
+    """Fetch trace + spans from DB and format as context string for LLM.
+
+    The trace is read only inside the saved view's project. A trace outside
+    it, or a run with no project, is refused before anything is read.
+    """
     from channels.db import database_sync_to_async
+    from django.core.exceptions import ValidationError
+    from temporalio.exceptions import ApplicationError
 
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
 
-    try:
-        trace = await database_sync_to_async(
-            lambda: Trace.objects.select_related("project").get(
+    def _load_trace() -> Trace | None:
+        if not input.project_id:
+            return None
+        try:
+            found: Trace = Trace.objects.select_related("project").get(
                 id=input.trace_id,
+                project_id=input.project_id,
                 project__organization_id=input.org_id,
+                project__deleted=False,
             )
-        )()
-    except Trace.DoesNotExist:
-        return f"Trace {input.trace_id} not found."
+        except (Trace.DoesNotExist, ValueError, ValidationError):
+            return None
+        return found
+
+    trace = await database_sync_to_async(_load_trace)()
+    if trace is None:
+        logger.warning(
+            "imagine_trace_not_in_project",
+            trace_id=input.trace_id,
+            project_id=input.project_id,
+        )
+        raise ApplicationError(
+            "Trace not found in the saved view's project.",
+            type="TraceNotFound",
+            non_retryable=True,
+        )
 
     # Spans now come from ClickHouse via CHSpanReader. The legacy ORM
     # call returned `.values("id", "name", ..., "input", "output", ...)`
@@ -43,10 +88,15 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # JSON-string columns on CH — keep them as strings for the truncated
     # display string below (matches the prior `str(...)[:300]`).
     reader = await database_sync_to_async(get_reader)()
+    trace_project_id = str(trace.project_id)
 
     def _fetch_spans():
         try:
-            return reader.list_by_trace(str(input.trace_id))[:20]
+            # Scoped to the verified trace's project: the same trace id can
+            # exist in another project or organization.
+            return reader.list_by_trace(
+                str(input.trace_id), project_id=trace_project_id
+            )[:20]
         finally:
             reader.close()
 
@@ -79,6 +129,7 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # Root span input/output
     if chspans:
         root = chspans[0]
+        _require_full_root(root)
         inp = str(root.input or "")[:300]
         out = str(root.output or "")[:300]
         if inp:

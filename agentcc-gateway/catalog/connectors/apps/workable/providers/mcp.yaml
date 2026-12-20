@@ -1,0 +1,61 @@
+# Workable's hosted MCP server with OAuth from its own authorization server, which
+# registers clients dynamically. A connection acts as the Workable user who signs in. Workable limits redirect URIs to a pre-approved list, so FutureAGI's callback may need Workable support to allow it. The scopes are the ones the
+# server advertises. EE reads a pre-registered client from its environment and
+# cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: workable
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.workable.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://workable.com/oauth/authorize
+    tokenUrl: https://workable.com/oauth/token
+    scopes: [r_candidates, w_candidates, r_jobs, w_jobs, r_offers, w_offers, r_requisitions, w_requisitions, w_comments, r_account, w_departments, w_members, r_employees, w_employees, r_timeoff, w_timeoff, r_time_tracking, w_time_tracking, r_reviews, w_reviews, r_reports, r_surveys, w_surveys]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+    clientGroup: workable-mcp
+  help: "Ask Workable support to allow this callback URL if sign-in is refused."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://workable.readme.io/reference/workable-mcp-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.workable.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.workable.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.workable.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.workable.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.workable.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }

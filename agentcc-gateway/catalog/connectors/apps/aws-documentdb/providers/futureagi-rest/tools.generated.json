@@ -1,0 +1,747 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/documentdb/latest/developerguide/API_Operations.html",
+    "sha256": "5d9199086dc1092ce27d569ba2a79e54046724f4ba47cf07d46994d655d05a2e"
+  },
+  "tools": [
+    {
+      "name": "list_docdb_clusters",
+      "title": "List Amazon DocumentDB docdb clusters",
+      "description": "Retrieve a paginated list of docdb clusters from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum docdb clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_docdb_cluster",
+      "title": "Get Amazon DocumentDB docdb cluster",
+      "description": "Fetch full details for one Amazon DocumentDB docdb cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_docdb_cluster",
+      "title": "Create Amazon DocumentDB docdb cluster",
+      "description": "Create a new docdb cluster record in Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docdb/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "DocumentDB cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "docdb"
+          },
+          "EngineVersion": {
+            "type": "string",
+            "description": "5.0.0"
+          },
+          "MasterUsername": {
+            "type": "string",
+            "description": "Admin username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterIdentifier",
+          "Engine"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_docdb_cluster",
+      "title": "Update Amazon DocumentDB docdb cluster",
+      "description": "Update fields on an existing Amazon DocumentDB docdb cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/docdb/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb cluster identifier"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "DocumentDB cluster ID"
+          },
+          "Engine": {
+            "type": "string",
+            "description": "docdb"
+          },
+          "EngineVersion": {
+            "type": "string",
+            "description": "5.0.0"
+          },
+          "MasterUsername": {
+            "type": "string",
+            "description": "Admin username"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_docdb_cluster",
+      "title": "Delete Amazon DocumentDB docdb cluster",
+      "description": "Permanently delete a docdb cluster from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/docdb/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_docdb_instances",
+      "title": "List Amazon DocumentDB docdb instances",
+      "description": "Retrieve a paginated list of docdb instances from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum docdb instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_docdb_instance",
+      "title": "Get Amazon DocumentDB docdb instance",
+      "description": "Fetch full details for one Amazon DocumentDB docdb instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_docdb_instance",
+      "title": "Create Amazon DocumentDB docdb instance",
+      "description": "Create a new docdb instance record in Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docdb/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBInstanceIdentifier": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          },
+          "DBInstanceClass": {
+            "type": "string",
+            "description": "e.g. db.r6g.large"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBInstanceIdentifier",
+          "DBClusterIdentifier",
+          "DBInstanceClass"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_docdb_instance",
+      "title": "Update Amazon DocumentDB docdb instance",
+      "description": "Update fields on an existing Amazon DocumentDB docdb instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/docdb/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb instance identifier"
+          },
+          "DBInstanceIdentifier": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Parent cluster ID"
+          },
+          "DBInstanceClass": {
+            "type": "string",
+            "description": "e.g. db.r6g.large"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_docdb_instance",
+      "title": "Delete Amazon DocumentDB docdb instance",
+      "description": "Permanently delete a docdb instance from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/docdb/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_docdb_snapshots",
+      "title": "List Amazon DocumentDB docdb snapshots",
+      "description": "Retrieve a paginated list of docdb snapshots from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum docdb snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_docdb_snapshot",
+      "title": "Get Amazon DocumentDB docdb snapshot",
+      "description": "Fetch full details for one Amazon DocumentDB docdb snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_docdb_snapshot",
+      "title": "Create Amazon DocumentDB docdb snapshot",
+      "description": "Create a new docdb snapshot record in Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docdb/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBClusterSnapshotIdentifier": {
+            "type": "string",
+            "description": "Snapshot ID"
+          },
+          "DBClusterIdentifier": {
+            "type": "string",
+            "description": "Source cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBClusterSnapshotIdentifier",
+          "DBClusterIdentifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_docdb_snapshot",
+      "title": "Delete Amazon DocumentDB docdb snapshot",
+      "description": "Permanently delete a docdb snapshot from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/docdb/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snapshot_id": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_docdb_subnet_groups",
+      "title": "List Amazon DocumentDB docdb subnet groups",
+      "description": "Retrieve a paginated list of docdb subnet groups from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/subnet-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum docdb subnet groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_docdb_subnet_group",
+      "title": "Get Amazon DocumentDB docdb subnet group",
+      "description": "Fetch full details for one Amazon DocumentDB docdb subnet group by subnet_group_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/docdb/subnet-groups/{subnet_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_group_name": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb subnet group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "subnet_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_docdb_subnet_group",
+      "title": "Create Amazon DocumentDB docdb subnet group",
+      "description": "Create a new docdb subnet group record in Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docdb/subnet-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "DBSubnetGroupName": {
+            "type": "string",
+            "description": "Subnet group name"
+          },
+          "DBSubnetGroupDescription": {
+            "type": "string",
+            "description": "Description"
+          },
+          "SubnetIds": {
+            "type": "array",
+            "description": "VPC subnet IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "DBSubnetGroupName",
+          "DBSubnetGroupDescription",
+          "SubnetIds"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_docdb_subnet_group",
+      "title": "Delete Amazon DocumentDB docdb subnet group",
+      "description": "Permanently delete a docdb subnet group from Amazon DocumentDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/docdb/subnet-groups/{subnet_group_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subnet_group_name": {
+            "type": "string",
+            "description": "Amazon DocumentDB docdb subnet group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "subnet_group_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_docdb_cluster",
+      "title": "Failover DocumentDB cluster",
+      "description": "Promote a DocumentDB replica instance to primary writer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docdb/clusters/{cluster_id}/failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "TargetDBInstanceIdentifier": {
+            "type": "string",
+            "description": "Target replica ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_docdb_pitr",
+      "title": "Restore DocumentDB to point in time",
+      "description": "Create a new DocumentDB cluster restored to a historical timestamp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/docdb/clusters/{cluster_id}/restore-pitr"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Source cluster ID"
+          },
+          "TargetDBClusterIdentifier": {
+            "type": "string",
+            "description": "New cluster ID"
+          },
+          "RestoreToTime": {
+            "type": "string",
+            "description": "ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rds.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_id",
+          "TargetDBClusterIdentifier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

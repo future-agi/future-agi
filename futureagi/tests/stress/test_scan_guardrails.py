@@ -10,7 +10,7 @@ Two reportable facts, both against a loadgen-seeded ClickHouse:
      server stayed healthy after the query-level rejection (not a box-wide OOM).
 
   2. HEADROOM — a realistic scanner-sized batch (``_SWEEP_BATCH_SIZE`` trace ids)
-     read under the *real* 4 GiB guardrail completes, and its ``system.query_log``
+     read under the real 36 GiB guardrail completes, and its ``system.query_log``
      peak ``memory_usage`` sits far below the cap. The peak is printed so the PR
      can report the measured number.
 
@@ -51,7 +51,9 @@ def test_scan_read_rejected_at_tiny_cap_server_stays_healthy(stress_dataset):
         with scan_ch_guardrails():
             with ch_query_settings(max_memory_usage=_TINY_MEMORY_CAP):
                 with get_reader() as reader:
-                    reader.list_by_trace_ids(noise.trace_ids)
+                    reader.list_by_trace_ids(
+                        noise.trace_ids, project_id=noise.project_id
+                    )
 
     assert "241" in str(exc_info.value)
 
@@ -66,14 +68,14 @@ def test_scan_read_rejected_at_tiny_cap_server_stays_healthy(stress_dataset):
 
 
 def test_realistic_scan_batch_peaks_below_cap(stress_dataset):
-    """A scanner-sized batch read under the real 4 GiB guardrail; report the peak."""
+    """A scanner-sized batch read under the real 36 GiB guardrail; report the peak."""
     noise = stress_dataset.noise
     batch = noise.trace_ids[:_SWEEP_BATCH_SIZE]  # the scanner reads in these batches
 
     with scan_ch_guardrails():
         with ch_query_budget("scan-guardrail-bench") as budget:
             with get_reader() as reader:
-                spans = reader.list_by_trace_ids(batch)
+                spans = reader.list_by_trace_ids(batch, project_id=noise.project_id)
 
     assert budget.count >= 1, "the tagged scanner read was not captured in query_log"
     peak = budget.max("memory_usage")

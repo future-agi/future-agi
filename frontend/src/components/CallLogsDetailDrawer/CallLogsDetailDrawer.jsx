@@ -1,14 +1,10 @@
-import { Box, Drawer, Grid, Typography, useTheme } from "@mui/material";
+import { Box, Grid, Typography, Tab } from "@mui/material";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import React, { useMemo, useState } from "react";
 
 import { ShowComponent } from "../show";
 import PropTypes from "prop-types";
 import CallLogTranscript from "./CallLogTranscript";
-import {
-  CustomTab,
-  CustomTabs,
-  TabWrapper,
-} from "src/sections/develop/AddDatasetDrawer/AddDatasetStyle";
 import TestDetailDrawerScenarioTable from "src/sections/test-detail/TestDetailDrawer/TestDetailDrawerScenarioTable";
 import { StereoMultiTrackPlayer } from "src/sections/test-detail/TestDetailDrawer/AudioPlayerCustom";
 import TestDetailDrawerRightSection from "src/sections/test-detail/TestDetailDrawer/TestDetailDrawerRightSection";
@@ -23,6 +19,7 @@ import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
 import { useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { buildVoiceCallAnnotationSources } from "src/components/voiceAnnotationSources";
+import SideDrawer from "src/components/side-drawer";
 // import ErrorAnalysis from "src/sections/traceDetailDrawer/ErrorAnalysis";
 
 const CallLogSideDrawerChild = ({ data }) => {
@@ -35,7 +32,6 @@ const CallLogSideDrawerChild = ({ data }) => {
   const filteredTranscript = useMemo(() => {
     return data?.transcript?.filter((item) => item.speaker_role !== "system");
   }, [data]);
-  const theme = useTheme();
 
   const { scenarioId } = useMemo(() => {
     let scenarioPath = null;
@@ -70,8 +66,9 @@ const CallLogSideDrawerChild = ({ data }) => {
         rootSpanId: rootObsSpan?.id,
         module: data?.module,
         callExecutionId: data?.id,
+        projectId: data?.project_id,
       }),
-    [traceId, rootObsSpan?.id, data?.module, data?.id],
+    [traceId, rootObsSpan?.id, data?.module, data?.id, data?.project_id],
   );
 
   return (
@@ -160,29 +157,14 @@ const CallLogSideDrawerChild = ({ data }) => {
                 height: "100%",
               }}
             >
-              <TabWrapper sx={{ height: "38px" }}>
-                <CustomTabs
-                  textColor="primary"
+              <Box sx={{ mb: 1.5 }}>
+                <SegmentedTabs
                   value={currentLeftTab}
                   onChange={(_, value) => setCurrentLeftTab(value)}
-                  TabIndicatorProps={{
-                    style: {
-                      backgroundColor: theme.palette.primary.main,
-                      opacity: 0.08,
-                      height: "100%",
-                      borderRadius: "4px",
-                      cursor: "pointer",
-                    },
-                  }}
                 >
-                  <CustomTab
-                    label="Transcript"
-                    value="Transcript"
-                    disabled={false}
-                    sx={{ paddingY: "4px" }}
-                  />
-                </CustomTabs>
-              </TabWrapper>
+                  <Tab label="Transcript" value="Transcript" disabled={false} />
+                </SegmentedTabs>
+              </Box>
               <ShowComponent condition={currentLeftTab === "Transcript"}>
                 <Box
                   border="1px solid"
@@ -242,12 +224,13 @@ const CallLogSideDrawerChild = ({ data }) => {
         </Grid>
       </Grid>
 
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
+        overlay
         open={annotationSidebarOpen}
         onClose={() => setAnnotationSidebarOpen(false)}
         PaperProps={{
-          sx: { width: 360, zIndex: 20 },
+          sx: { zIndex: 20 },
         }}
         ModalProps={{
           BackdropProps: {
@@ -271,7 +254,7 @@ const CallLogSideDrawerChild = ({ data }) => {
             });
           }}
         />
-      </Drawer>
+      </SideDrawer>
 
       <AddLabelDrawer
         open={addLabelDrawerOpen}
@@ -298,20 +281,17 @@ CallLogSideDrawerChild.propTypes = {
 const CallLogDetailDrawer = () => {
   const { callLogsSideDrawerData, setCallLogsSideDrawerData } =
     useCallLogsSideDrawerStore();
-
   return (
-    <Drawer
+    <SideDrawer
+      size="lg"
       open={!!callLogsSideDrawerData}
       onClose={() => setCallLogsSideDrawerData(null)}
-      anchor="right"
       PaperProps={{
         sx: {
+          width: "90vw",
           height: "100vh",
           position: "fixed",
           zIndex: 10,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "0px !important",
-          backgroundColor: "background.paper",
           display: "flex",
         },
       }}
@@ -325,7 +305,7 @@ const CallLogDetailDrawer = () => {
       }}
     >
       <CallLogSideDrawerChild data={callLogsSideDrawerData} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -9,7 +9,7 @@ const FailedUsersComponent = ({ failedUsers = [] }) => {
       sx={{
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.5,
+        borderRadius: "4px",
         maxHeight: "200px",
         overflowY: "scroll",
       }}
@@ -26,7 +26,7 @@ const FailedUsersComponent = ({ failedUsers = [] }) => {
         typography={"s2_1"}
         fontWeight={"fontWeightSemiBold"}
       >
-        Failed Users:
+        Failed users:
       </Typography>
 
       {failedUsers.map((user) => (

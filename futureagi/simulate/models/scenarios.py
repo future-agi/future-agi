@@ -6,7 +6,7 @@ from django.db import models
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import BaseModel, workspace_scope_q
 
 
 class Scenarios(BaseModel):
@@ -134,3 +134,37 @@ class Scenarios(BaseModel):
             raise ValidationError(
                 {"source": "Source cannot be empty or just whitespace."}
             )
+
+
+def run_test_scenario_scope(run_test) -> models.Q:
+    """Scenarios a run of ``run_test`` may load: those of its organization and,
+    when the run test has a workspace, inside that workspace's scope."""
+    scope = models.Q(organization_id=run_test.organization_id)
+    if run_test.workspace_id:
+        scope &= workspace_scope_q(Scenarios, run_test.workspace)
+    return scope
+
+
+def run_test_column_scope(run_test) -> models.Q:
+    """Columns a run of ``run_test`` may inspect for eval-mapping diagnostics:
+    those belonging to a dataset of its organization and, when the run test has
+    a workspace, inside that workspace's scope."""
+    scope = models.Q(dataset__organization_id=run_test.organization_id)
+    if run_test.workspace_id:
+        workspace = run_test.workspace
+        if getattr(workspace, "is_default", False):
+            ws_q = (
+                models.Q(dataset__workspace=workspace)
+                | models.Q(
+                    dataset__workspace__is_default=True,
+                    dataset__workspace__organization_id=workspace.organization_id,
+                )
+                | models.Q(
+                    dataset__workspace__isnull=True,
+                    dataset__organization_id=workspace.organization_id,
+                )
+            )
+        else:
+            ws_q = models.Q(dataset__workspace=workspace)
+        scope &= ws_q
+    return scope
