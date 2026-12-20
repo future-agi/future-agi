@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { act, renderHook } from "@testing-library/react";
 import {
   LIVE_SOCKET_STATUS,
@@ -112,6 +113,8 @@ describe("useLiveRunSocket", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     FakeWebSocket.instances = [];
+    // Sockets open only once the tab knows its account (open-authenticated-socket).
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-live-run-test");
     globalThis.WebSocket = FakeWebSocket;
     localStorage.clear();
     authState.authenticated = true;

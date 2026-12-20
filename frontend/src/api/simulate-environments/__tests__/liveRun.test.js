@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { StrictMode, createElement } from "react";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -1039,6 +1040,8 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
 
   beforeEach(() => {
     FakeWebSocket.instances = [];
+    // Sockets open only once the tab knows its account (open-authenticated-socket).
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-live-run-test");
     globalThis.WebSocket = FakeWebSocket;
     localStorage.clear();
     authState.authenticated = true;

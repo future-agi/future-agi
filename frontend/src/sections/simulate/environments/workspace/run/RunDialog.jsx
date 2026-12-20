@@ -857,6 +857,8 @@ export default function RunDialog({
     (Boolean(readyView) ||
       readiness.isLoading ||
       (readiness.isError && (!liveViewEnabled || !hasPlanChecks)));
+  // With live view off the readiness row mounts whenever the run is authored, as before.
+  const showReadySection = liveViewEnabled ? showIntegratedReadiness : authored;
   const blockedToolLines = plan.data && !selection?.held_back?.count && (
     <RunBlockedLine
       blockedTools={blockedTools}
@@ -1003,7 +1005,7 @@ export default function RunDialog({
               }}
             />
           )}
-          {showIntegratedReadiness && (
+          {showReadySection && (
             <ReadyToRunSection
               envId={env?.id}
               isBenchmark={Boolean(env?.benchmarkRelease)}
@@ -1103,7 +1105,7 @@ export default function RunDialog({
           disabled={submitting}
           serverError={limitServerError}
         />
-        {!authored && !showIntegratedReadiness && heldNotes}
+        {!showReadySection && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={listed}

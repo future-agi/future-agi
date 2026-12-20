@@ -52,7 +52,8 @@ vi.mock("src/api/harness/harness", async (orig) => ({
     return `key-${keySeq}`;
   }),
 }));
-vi.mock("src/utils/axios", () => ({
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("src/api/simulate-environments/prebuilt", () => ({
