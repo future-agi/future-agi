@@ -1404,6 +1404,71 @@ def test_the_chart_draws_the_changes_marked_as_expected(observe_project, config)
     ]
 
 
+def test_a_mark_made_on_an_explanation_is_drawn_on_its_own_number(
+    observe_project, config
+):
+    """The design: marking Tone v4 as expected puts its break on every Tone
+    chart, not on Resolution rate's. A mark made on an explanation is drawn
+    on charts of the number it explained; one with none behind it on all."""
+    from tracer.models.why import (
+        COMPLETED,
+        EXPECTED,
+        SOURCE_UI,
+        ChangeMarker,
+        WhyExplanation,
+    )
+
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 6)
+
+    def explained(metric):
+        return WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=COMPLETED,
+            request={"metric": metric},
+            result={},
+        )
+
+    def mark(hours_ago, key, explanation=None):
+        metadata = {"event_key": key, "display_name": key}
+        if explanation is not None:
+            metadata["explanation_id"] = str(explanation.id)
+        return ChangeMarker.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            kind=EXPECTED,
+            name=f"Expected change {key}",
+            at=timezone.now() - timedelta(days=2, hours=hours_ago),
+            source=SOURCE_UI,
+            metadata=metadata,
+        )
+
+    eval_id = "906e2edd-a45c-540d-88ba-96b8012f5ff8"
+    mark(3, "Tone v4", explained({"type": "eval_metric", "id": eval_id}))
+    resolution = mark(
+        2,
+        "Resolution step",
+        explained({"type": "topic_measure", "id": "resolution_rate"}),
+    )
+    by_hand = mark(1, "By hand")
+
+    names = [
+        (item["id"], item["name"])
+        for item in read(observe_project, refunds)["markers"]
+        if item["kind"] == EXPECTED
+    ]
+    assert names == [
+        (str(resolution.id), "Resolution step"),
+        (str(by_hand.id), "By hand"),
+    ]
+    upper = {"metric": {"type": "eval_metric", "id": eval_id.upper()}}
+    assert topic_detail._explained_measure(upper) == f"eval:{eval_id}"
+    assert topic_detail._explained_measure({"metric": {"type": "cost"}}) is None
+
+
 def test_a_topic_just_tracked_reads_as_sorting_with_where_it_came_from(
     observe_project, config
 ):

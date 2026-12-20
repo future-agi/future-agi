@@ -558,6 +558,23 @@ describe("InsightsHubPage", () => {
     expect(prefetch.link).not.toHaveBeenCalled();
   });
 
+  it("underlines Reports on an explanation opened from Topics", () => {
+    // The design: the explainer is a Reports page, "the tab underline is on
+    // Insights", whatever tab it was opened from.
+    renderHub({
+      pathname: "/dashboard/insights/p1/reports/why/e1",
+      state: { from: "topics" },
+    });
+    const row = within(tabRow());
+    expect(row.getByRole("button", { name: "Reports" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(row.getByRole("button", { name: "Topics" })).not.toHaveAttribute(
+      "aria-current",
+    );
+  });
+
   it("goes back to Reports when its tab is clicked on a page below it", () => {
     renderHub("/dashboard/insights/p1/reports/why/e1");
     expect(screen.getByText("why page")).toBeInTheDocument();

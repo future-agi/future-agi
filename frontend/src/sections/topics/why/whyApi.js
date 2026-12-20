@@ -4597,6 +4597,9 @@ const isTopicMeasure = (item, report) =>
   !item.id.startsWith(TOPIC_ATTRIBUTE_PREFIX) &&
   (!report || TOPIC_REPORT_MEASURES.includes(item.id));
 
+// The catalog's group of evals, as the explainer's menu heads it.
+const EVALS_GROUP = { id: "evals", label: "Evals" };
+
 /**
  * A lens's measure catalog (`{ default, groups: [{ id, label, items }] }`)
  * as the measures one of its topics can be explained on, in the catalog's
@@ -4607,8 +4610,15 @@ const isTopicMeasure = (item, report) =>
 export function topicMeasureOptions(catalog, { report = false } = {}) {
   const options = [];
   listOf(catalog?.groups).forEach((group) => {
-    const groupLabel = isText(group?.label) ? group.label : "";
     const groupId = isText(group?.id) ? group.id : "";
+    // The explainer's menu heads its evals "Evals", as the design's does;
+    // the catalog's "Your evals" is the Topics measure menu's word.
+    const groupLabel =
+      groupId === EVALS_GROUP.id
+        ? EVALS_GROUP.label
+        : isText(group?.label)
+          ? group.label
+          : "";
     listOf(group?.items).forEach((item) => {
       if (!isTopicMeasure(item, report)) return;
       options.push({
@@ -5441,6 +5451,21 @@ const TOPIC_CHECK_LANES = ["prompt", "model", "agent"];
 // API contract lists it.
 const TOPIC_CHECK_PATH = "/tracer/why/check/";
 
+// A prompt or model change someone marked by hand, saved as
+// "model:marked-<id>:<when>". A release marker is the agent lane's own.
+const MARKED_ID = /^[a-z_]+:marked-/;
+
+/**
+ * Whether a change is one someone marked by hand rather than one the traces
+ * record (a release marker excepted): no session names it, so it cannot be
+ * compared on the same days.
+ */
+export function isMarkedChange(event) {
+  return (
+    event?.kind !== "agent" && isText(event?.id) && MARKED_ID.test(event.id)
+  );
+}
+
 /**
  * The body of the request that runs the same-days check for one change the
  * run did not settle ("Check it"). On a topic's measure, the body of POST
@@ -5462,6 +5487,9 @@ export function checkItRequest(explanation, event) {
     if (metric.run_id || !TOPIC_CHECK_LANES.includes(event?.kind)) {
       return null;
     }
+    // The sessions record no marked prompt or model, so the server answers
+    // that it cannot compare one: the button says so instead.
+    if (isMarkedChange(event)) return null;
     return isText(event?.id)
       ? { explanation_id: String(id), event_id: event.id }
       : null;

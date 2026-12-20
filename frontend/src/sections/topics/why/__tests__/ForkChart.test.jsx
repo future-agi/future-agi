@@ -26,9 +26,10 @@ import ForkChart, {
   placeEndLabels,
   plotScale,
   readoutAt,
+  valueScale,
   withCounterfactual,
 } from "../ForkChart";
-import { countWords } from "../whyApi";
+import { countWords, formatValue } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 // The fixture's series runs Nov 23 to Nov 26 (72 hours); the onset is 46
@@ -321,7 +322,62 @@ describe("labelInk", () => {
   );
 });
 
+describe("valueScale", () => {
+  it("holds every point and band, with ticks that read apart", () => {
+    // The A+B cost story: a band from the days before, the line rising past.
+    const scale = valueScale([
+      { data: [{ y: [0.0478, 0.0492] }, { y: [0.0478, 0.0492] }] },
+      { data: [{ y: 0.0481 }, { y: 0.0491 }, { y: 0.0605 }, { y: 0.061 }] },
+    ]);
+    expect(scale.min).toBeLessThanOrEqual(0.0478);
+    expect(scale.max).toBeGreaterThanOrEqual(0.061);
+    const step = (scale.max - scale.min) / scale.tickAmount;
+    const ticks = Array.from({ length: scale.tickAmount + 1 }, (_, i) =>
+      formatValue(scale.min + i * step, "USD", scale.digits),
+    );
+    expect(new Set(ticks).size).toBe(ticks.length);
+    expect(ticks).toEqual(["$0.045", "$0.05", "$0.055", "$0.06", "$0.065"]);
+  });
+
+  it("never runs below zero for values that are not, and spans a flat line", () => {
+    expect(valueScale([{ data: [{ y: 3 }, { y: 3100 }] }])).toMatchObject({
+      min: 0,
+      max: 4000,
+      tickAmount: 4,
+      digits: 0,
+    });
+    const flat = valueScale([{ data: [{ y: 120 }, { y: 120 }] }]);
+    expect(flat.max).toBeGreaterThan(flat.min);
+    expect(flat.min).toBeLessThanOrEqual(120);
+    expect(flat.max).toBeGreaterThanOrEqual(120);
+    expect(valueScale([{ data: [{ y: null }] }])).toEqual({});
+  });
+});
+
 describe("ForkChart", () => {
+  it("gives a cost the axis of every value it draws, not of the days before", () => {
+    const points = [0.048, 0.049, 0.06, 0.061].map((value, i) => ({
+      t: new Date(at(23 + i)).toISOString(),
+      value,
+    }));
+    renderChart({
+      series: { unit: "USD", points },
+      change: {
+        onset: { t: points[2].t, delta: 0.011 },
+        segments: [{ mean: 0.0485 }, { mean: 0.0605 }],
+      },
+    });
+    const { yaxis } = state.apex.at(-1).options;
+    expect(yaxis.min).toBeLessThanOrEqual(0.048);
+    expect(yaxis.max).toBeGreaterThanOrEqual(0.061);
+    const step = (yaxis.max - yaxis.min) / yaxis.tickAmount;
+    const ticks = Array.from({ length: yaxis.tickAmount + 1 }, (_, i) =>
+      yaxis.labels.formatter(yaxis.min + i * step),
+    );
+    expect(new Set(ticks).size).toBe(ticks.length);
+    expect(ticks).toContain("$0.06");
+  });
+
   it.each(["light", "dark"])(
     "uses the real 0–100 rate range and highlights a move without a cohort in %s",
     (mode) => {

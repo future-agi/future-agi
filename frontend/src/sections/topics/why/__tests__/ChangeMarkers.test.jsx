@@ -198,6 +198,73 @@ describe("changeMarkers", () => {
     expect(marker.events[0].state).toBe("Part cause");
   });
 
+  it("fills and snaps the pair that moved it together, its label kept", () => {
+    // The A+B cost story: two marked changes 20 minutes apart, 14 hours
+    // before the onset, read together; nothing named the cause. An earlier
+    // change with a short label came first in time and took the room.
+    const pair = [
+      change(
+        "model:marked-1",
+        "model",
+        "2026-11-24T08:00:00+00:00",
+        "gpt-5.1 for product answers",
+      ),
+      change(
+        "prompt:marked-2",
+        "prompt",
+        "2026-11-24T08:20:00+00:00",
+        "Product answers prompt v3",
+      ),
+      change("tool:1", "tool", "2026-11-22T10:00:00+00:00", "tool slower"),
+    ];
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        events: [...base.events.filter((e) => e.id !== PROMPT_EVENT), ...pair],
+        cause_event_id: null,
+        waterfall: [
+          { kind: "joint", event_ids: ["model:marked-1", "prompt:marked-2"] },
+        ],
+        sources: [
+          { source: "prompt", state: "partly", event_id: "prompt:marked-2" },
+          { source: "model", state: "partly", event_id: "model:marked-1" },
+        ],
+      },
+    }).result;
+    const markers = changeMarkers(result, RANGE);
+    const lead = markers.find((m) => m.main);
+    expect(lead.label).toBe(
+      "gpt-5.1 for product answers + Product answers prompt v3",
+    );
+    expect(lead.t).toBe(ONSET);
+    expect(lead.events.map((e) => e.state)).toEqual([
+      "Part cause",
+      "Part cause",
+    ]);
+    // On a narrow plot the long label is cut, never dropped.
+    const placed = placeLabels(markers, { left: 40, width: 420 });
+    expect(placed.map((m) => m.key)).toContain(lead.key);
+
+    renderMarkers(result);
+    const dots = screen.getAllByTestId("why-change-marker");
+    const filled = dots.filter((dot) => dot.dataset.fill === "filled");
+    expect(filled).toHaveLength(1);
+    expect(screen.getByTestId("why-change-connector")).toBeInTheDocument();
+  });
+
+  it("names a shared dot for its cause, not its first change", () => {
+    const result = withEvents([
+      change("gateway:1", "gateway", "2026-11-24T21:50:00+00:00", "Routing"),
+    ]);
+    renderMarkers(result);
+    const dots = screen.getAllByTestId("why-change-marker");
+    const dot = dots.find((item) => item.dataset.fill === "filled");
+    expect(dot).toHaveAttribute(
+      "aria-label",
+      "Routing + Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+    );
+  });
+
   it("snaps the cause onto the onset, not the minute it landed", () => {
     const [cause] = changeMarkers(explanation().result, RANGE);
     expect(cause.t).toBe(ONSET);

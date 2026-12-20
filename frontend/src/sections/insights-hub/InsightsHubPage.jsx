@@ -61,7 +61,7 @@ const Loader = () => (
 
 export default function InsightsHubPage() {
   const { observeId } = useParams();
-  const { pathname, search, state } = useLocation();
+  const { pathname, search } = useLocation();
   const [searchParams] = useSearchParams();
   // The tab is the segment after the project, also on a page below a tab (a
   // topic under Topics, an explanation under Reports), whose tab stays
@@ -251,13 +251,11 @@ export default function InsightsHubPage() {
   // The picker can change the project in place, with its details cached, so
   // the boundary resets on a project change as well as a tab change (or a
   // move between a tab and a page below it).
-  // The prototype highlights the entry tab on an investigation.
-  const origin =
-    below[0] === "why" && tabs.includes(state?.from)
-      ? state.from
-      : requestedTab;
+  // An explanation is a Reports page, so Reports stays underlined whichever
+  // tab it was opened from (the design's "the tab underline is on
+  // Insights"); where it came from shows only in its first crumb.
   return frame(
-    origin,
+    requestedTab,
     <TabErrorBoundary
       resetKey={[observeId, requestedTab, ...below].join(":")}
       logMessage="Insights hub tab render failed"

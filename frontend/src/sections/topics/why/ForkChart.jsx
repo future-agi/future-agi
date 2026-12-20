@@ -1056,6 +1056,59 @@ function percentScale(series) {
   return { min, max, tickAmount: (max - min) / step };
 }
 
+// The fewest decimals that write `n` whole: 0 for 25, 4 for 0.0025.
+const decimalsOf = (n) => {
+  for (let d = 0; d < 12; d += 1) {
+    const scaled = n * 10 ** d;
+    if (Math.abs(Math.round(scaled) - scaled) < 1e-6) return d;
+  }
+  return 12;
+};
+
+/**
+ * Any other unit's axis (a cost, a latency, a count): `{ min, max,
+ * tickAmount, digits }`, ticks a step of 1, 2, 2.5 or 5 at the size the
+ * values span apart, around every point and band of every line, never below
+ * zero for values that are not; `digits` the decimals the step needs, so no
+ * two ticks read alike. Left to itself, the chart scaled a mix of ranged
+ * areas and lines from the days before only: a cost that rose from $0.049
+ * to $0.061 ran off an axis that stopped at $0.049, its ticks all "$0.049"
+ * or "$0.048". Empty with no value.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function valueScale(series) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const line of series ?? []) {
+    for (const { y } of line?.data ?? []) {
+      if (y == null) continue;
+      const [low, high] = Array.isArray(y) ? y : [y, y];
+      if (isNumber(low)) lo = Math.min(lo, low);
+      if (isNumber(high)) hi = Math.max(hi, high);
+    }
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return {};
+  // A flat line still gets an axis around it.
+  const span = hi > lo ? hi - lo : Math.abs(hi) || 1;
+  const raw = span / 4;
+  const size = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * size).find((s) => s >= raw);
+  const digits = decimalsOf(step);
+  const round = (n) => Number(n.toFixed(digits));
+  let min = Math.floor(lo / step) * step;
+  if (lo >= 0) min = Math.max(0, min);
+  let max = Math.ceil(hi / step) * step;
+  if (max <= min) max = min + step;
+  min = round(min);
+  max = round(max);
+  return {
+    min,
+    max,
+    tickAmount: Math.max(1, Math.round((max - min) / step)),
+    digits,
+  };
+}
+
 /**
  * Where the plot sits in the chart's box, `{ left, width, bottom, outer }`
  * in px, from the chart's own layout; null when it does not say where
@@ -1718,6 +1771,9 @@ export default function ForkChart({
           }),
         }
       : result;
+  // Any unit but a rate gets its axis from every value drawn (valueScale).
+  const { digits: axisDigits = null, ...axisRest } =
+    unit === "%" ? {} : valueScale(series);
   const options = {
     chart: {
       type: ranges ? "rangeArea" : "line",
@@ -1777,9 +1833,10 @@ export default function ForkChart({
     },
     yaxis: {
       tickAmount: 4,
-      ...(unit === "%" ? percentScale(series) : {}),
+      ...(unit === "%" ? percentScale(series) : axisRest),
       labels: {
-        formatter: (value) => formatValue(value, unit),
+        formatter: (value) =>
+          formatValue(value, unit, unit === "%" ? null : axisDigits),
         style: { fontSize: "11px", colors: theme.palette.text.tertiary },
       },
     },
