@@ -56,7 +56,7 @@ UPDATE_SAFETY = {
         "report and audit event."
     ),
     "reviewer": "nik13",
-    "review": "https://github.com/future-agi/future-agi/pull/0#discussion_r0",
+    "review": "https://github.com/future-agi/future-agi/pull/13453#discussion_r4991940261",
     "large_volume_rehearsal": True,
 }
 
