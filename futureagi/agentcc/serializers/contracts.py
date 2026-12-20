@@ -349,6 +349,36 @@ class GatewayMCPToolTestResponseSerializer(serializers.Serializer):
     result = GatewayMCPToolTestResultSerializer()
 
 
+class GatewayMCPServedToolsQuerySerializer(serializers.Serializer):
+    """Optional narrowing of the served-tools read; blank means none."""
+
+    vs = serializers.CharField(required=False, allow_blank=True, max_length=256)
+    key_id = serializers.CharField(required=False, allow_blank=True, max_length=256)
+    server_id = serializers.CharField(required=False, allow_blank=True, max_length=256)
+
+
+class GatewayMCPServedToolIdentitySerializer(serializers.Serializer):
+    platform = serializers.ChoiceField(choices=("composio", "pipedream", "other"))
+    toolkit_slug = serializers.CharField(allow_blank=True)
+    toolkit_name = serializers.CharField(allow_blank=True)
+    # Serializer.source is a base attribute; here it is the identity's field.
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+
+
+class GatewayMCPServedToolSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    server_id = serializers.CharField()
+    upstream_name = serializers.CharField()
+    revision = serializers.CharField(required=False, allow_blank=True)
+    quarantined = serializers.BooleanField()
+    identity = GatewayMCPServedToolIdentitySerializer()
+
+
+class GatewayMCPServedToolsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayMCPServedToolSerializer(many=True)
+
+
 class GatewayPlaygroundTestResultSerializer(serializers.Serializer):
     status_code = serializers.IntegerField()
     body = serializers.JSONField()
@@ -824,3 +854,29 @@ class SpendSummaryResultSerializer(serializers.Serializer):
 class SpendSummaryResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = SpendSummaryResultSerializer()
+
+
+class AgentccDecisionModelPricingSerializer(serializers.Serializer):
+    input_per_mtok = serializers.FloatField()
+    output_per_mtok = serializers.FloatField()
+
+
+class AgentccDecisionModelSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    object = serializers.CharField()
+    provider = serializers.CharField(help_text=PROVIDER_KEY_HELP_TEXT)
+    format = serializers.CharField()
+    pricing = AgentccDecisionModelPricingSerializer(
+        required=False,
+        help_text="Absent when the gateway has no price for the model.",
+    )
+
+
+class AgentccDecisionModelListSerializer(serializers.Serializer):
+    object = serializers.CharField()
+    data = AgentccDecisionModelSerializer(many=True)  # type: ignore[assignment]
+
+
+class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccDecisionModelListSerializer()

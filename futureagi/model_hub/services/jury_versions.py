@@ -27,6 +27,10 @@ def snapshot_jury(template, snapshot, restore=False):
         return snapshot
     live_jury = (template.config or {}).get("jury")
     if live_jury is None and (not isinstance(snapshot, dict) or "jury" not in snapshot):
+        # An ordinary composite's version records that it has no jury, so a
+        # binding pinned to it never runs a jury saved later.
+        if snapshot is None or isinstance(snapshot, dict):
+            return {**deepcopy(snapshot or {}), "jury": None}
         return snapshot
     result = deepcopy(snapshot or {})
     result.setdefault("jury", deepcopy(live_jury))
@@ -135,13 +139,20 @@ def _selects_saved_jury(template, version_id):
 
 def jury_result_column_type(metric, fallback):
     """Use the binding's saved aggregation when a dataset precreates its column."""
+    from evaluations.engine.version_switch import build_from_version_enabled
+
     template = metric.template
     if template.template_type != "composite":
         return fallback
     binding_version = (metric.config or {}).get("config", {}).get("jury_version_id")
-    version, uses_jury = select_composite_version(
-        template, metric.pinned_version_id or binding_version
-    )
+    # Select the version the runner will run (resolve_jury_runtime): the
+    # metric's pin counts only while evaluators build from saved versions, and
+    # an unpinned binding runs the composite's current definition.
+    pinned = metric.pinned_version_id if build_from_version_enabled() else None
+    selected = pinned or binding_version
+    if not selected:
+        return fallback
+    version, uses_jury = select_composite_version(template, selected)
     if not version or not uses_jury:
         return fallback
     from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type

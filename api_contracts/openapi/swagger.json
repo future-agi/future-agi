@@ -13505,6 +13505,31 @@
                 }
             ]
         },
+        "/agentcc/decisions/models/": {
+            "get": {
+                "operationId": "agentcc_decisions_models_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccDecisionModelListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
         "/agentcc/email-alerts/": {
             "get": {
                 "operationId": "agentcc_email-alerts_list",
@@ -14474,6 +14499,87 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/gateways/{id}/mcp-served-tools/": {
+            "get": {
+                "operationId": "agentcc_gateways_mcp_served_tools",
+                "summary": "The tools the gateway's MCP runtime serves this organization now.",
+                "description": "Read-only, so every active member, Viewer and up, may read it.\n``vs``, ``key_id`` and ``server_id`` narrow the list within the\ncaller's own organization; the organization always comes from the\nsession.",
+                "parameters": [
+                    {
+                        "name": "vs",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    {
+                        "name": "key_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    {
+                        "name": "server_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 256
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/GatewayMCPServedToolsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -22191,6 +22297,79 @@
                     "type": "string"
                 }
             ]
+        },
+        "/agentcc/request-logs/volume/": {
+            "get": {
+                "operationId": "agentcc_request-logs_volume",
+                "description": "Requests, errors and refusals per time bucket, under the list's own filters.",
+                "parameters": [
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "description": "Window start; 24 hours before end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "description": "Window end; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "granularity",
+                        "in": "query",
+                        "description": "Bucket size; hour by default.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "minute",
+                            "hour",
+                            "day",
+                            "week",
+                            "month"
+                        ]
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "description": "IANA zone day buckets start in (the viewer's); UTC by default.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccRequestVolumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/agentcc/request-logs/{id}/": {
             "get": {
@@ -41176,6 +41355,8 @@
                         "enum": [
                             "mean",
                             "median",
+                            "lowest",
+                            "highest",
                             "na_rate",
                             "mode",
                             "max",
@@ -41584,6 +41765,8 @@
                         "enum": [
                             "mean",
                             "median",
+                            "lowest",
+                            "highest",
                             "na_rate",
                             "mode",
                             "max",
@@ -105912,6 +106095,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -113791,8 +113975,8 @@
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
-                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
-                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "summary": "The provider's health, and whether a private GitHub source is offered.",
+                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -120444,6 +120628,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123013,6 +123198,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123141,6 +123327,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123788,6 +123975,7 @@
                         "required": false,
                         "type": "integer",
                         "default": 30,
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -178302,6 +178490,12 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Maximum number of this agent's nodes that may run at the same time.",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -178358,6 +178552,12 @@
                     "title": "Description",
                     "type": "string",
                     "x-nullable": true
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -178441,6 +178641,13 @@
                     "type": "string",
                     "default": "tasks_l",
                     "minLength": 1
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -178670,6 +178877,12 @@
                     "type": "boolean",
                     "readOnly": true
                 },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "description": "Maximum number of this agent's nodes that may run at the same time.",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -178702,6 +178915,12 @@
                     "title": "Description",
                     "type": "string",
                     "x-nullable": true
+                },
+                "max_concurrent_nodes": {
+                    "title": "Max concurrent nodes",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1
                 }
             }
         },
@@ -183639,6 +183858,95 @@
                 }
             }
         },
+        "AgentccDecisionModelPricing": {
+            "description": "Absent when the gateway has no price for the model.",
+            "required": [
+                "input_per_mtok",
+                "output_per_mtok"
+            ],
+            "type": "object",
+            "properties": {
+                "input_per_mtok": {
+                    "title": "Input per mtok",
+                    "type": "number"
+                },
+                "output_per_mtok": {
+                    "title": "Output per mtok",
+                    "type": "number"
+                }
+            }
+        },
+        "AgentccDecisionModel": {
+            "required": [
+                "id",
+                "object",
+                "provider",
+                "format"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "Provider key/name used by the gateway, not a database UUID.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pricing": {
+                    "$ref": "#/definitions/AgentccDecisionModelPricing"
+                }
+            }
+        },
+        "AgentccDecisionModelList": {
+            "required": [
+                "object",
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccDecisionModel"
+                    }
+                }
+            }
+        },
+        "AgentccDecisionModelListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccDecisionModelList"
+                }
+            }
+        },
         "NotificationFilters": {
             "type": "object",
             "properties": {
@@ -185340,6 +185648,94 @@
                 },
                 "result": {
                     "$ref": "#/definitions/GatewayMCPResourceReadResult"
+                }
+            }
+        },
+        "GatewayMCPServedToolIdentity": {
+            "required": [
+                "platform",
+                "toolkit_slug",
+                "toolkit_name"
+            ],
+            "type": "object",
+            "properties": {
+                "platform": {
+                    "title": "Platform",
+                    "type": "string",
+                    "enum": [
+                        "composio",
+                        "pipedream",
+                        "other"
+                    ]
+                },
+                "toolkit_slug": {
+                    "title": "Toolkit slug",
+                    "type": "string"
+                },
+                "toolkit_name": {
+                    "title": "Toolkit name",
+                    "type": "string"
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string"
+                }
+            }
+        },
+        "GatewayMCPServedTool": {
+            "required": [
+                "name",
+                "server_id",
+                "upstream_name",
+                "quarantined",
+                "identity"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "upstream_name": {
+                    "title": "Upstream name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "string"
+                },
+                "quarantined": {
+                    "title": "Quarantined",
+                    "type": "boolean"
+                },
+                "identity": {
+                    "$ref": "#/definitions/GatewayMCPServedToolIdentity"
+                }
+            }
+        },
+        "GatewayMCPServedToolsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GatewayMCPServedTool"
+                    }
                 }
             }
         },
@@ -193615,6 +194011,79 @@
                 },
                 "result": {
                     "$ref": "#/definitions/AgentccRequestLogMetadataValues"
+                }
+            }
+        },
+        "AgentccRequestVolumePoint": {
+            "required": [
+                "bucket",
+                "request_count",
+                "error_count",
+                "refused_count"
+            ],
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+                    "type": "integer"
+                },
+                "refused_count": {
+                    "title": "Refused count",
+                    "description": "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccRequestVolume": {
+            "required": [
+                "granularity",
+                "time_zone",
+                "series"
+            ],
+            "type": "object",
+            "properties": {
+                "granularity": {
+                    "title": "Granularity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "description": "The zone day buckets start in: the tz asked for, or UTC.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccRequestVolumePoint"
+                    }
+                }
+            }
+        },
+        "AgentccRequestVolumeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccRequestVolume"
                 }
             }
         },
@@ -335394,7 +335863,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
@@ -339484,7 +339954,7 @@
                 "model": {
                     "title": "Model",
                     "type": "string",
-                    "default": "gpt-4",
+                    "default": "gpt-4o",
                     "maxLength": 100,
                     "minLength": 1
                 },
@@ -340792,6 +341262,7 @@
                 "summary",
                 "goals",
                 "one_offs",
+                "eval_disagreements",
                 "scoring_warning"
             ],
             "type": "object",
@@ -340851,6 +341322,12 @@
                     }
                 },
                 "one_offs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DebugAnalysisWay"
+                    }
+                },
+                "eval_disagreements": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/DebugAnalysisWay"
@@ -343192,7 +343669,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
@@ -367210,6 +367688,14 @@
                     "title": "Reason",
                     "type": "string",
                     "x-nullable": true
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "enum": [
+                        "sub_goal",
+                        "evaluation"
+                    ]
                 }
             }
         },
@@ -392171,6 +392657,113 @@
                 }
             }
         },
+        "TraceListTableRow": {
+            "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "trace_name": {
+                    "title": "Trace name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "start_time": {
+                    "title": "Start time",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "latency": {
+                    "title": "Latency",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "node_type": {
+                    "title": "Node type",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "cost": {
+                    "title": "Cost",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "prompt_tokens": {
+                    "title": "Prompt tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "completion_tokens": {
+                    "title": "Completion tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "input": {
+                    "title": "Input",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            },
+            "additionalProperties": {
+                "x-json-value": true,
+                "description": "Any valid JSON value.",
+                "x-nullable": true
+            }
+        },
         "TraceObserveListResult": {
             "required": [
                 "metadata",
@@ -392197,13 +392790,7 @@
                     "description": "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
                     "type": "array",
                     "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
-                        }
+                        "$ref": "#/definitions/TraceListTableRow"
                     }
                 },
                 "config": {
@@ -392343,6 +392930,91 @@
                 }
             }
         },
+        "TraceVoiceCallRow": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "call_id": {
+                    "title": "Call id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "phone_number": {
+                    "title": "Phone number",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "customer_name": {
+                    "title": "Customer name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "call_type": {
+                    "title": "Call type",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "ended_reason": {
+                    "title": "Ended reason",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "call_summary": {
+                    "title": "Call summary",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "ended_at": {
+                    "title": "Ended at",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "duration_seconds": {
+                    "title": "Duration seconds",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cost_cents": {
+                    "title": "Cost cents",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": {
+                "x-json-value": true,
+                "description": "Any valid JSON value.",
+                "x-nullable": true
+            }
+        },
         "TraceVoiceCallListResponse": {
             "required": [
                 "count",
@@ -392393,13 +393065,7 @@
                 "results": {
                     "type": "array",
                     "items": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
-                        }
+                        "$ref": "#/definitions/TraceVoiceCallRow"
                     }
                 },
                 "config": {

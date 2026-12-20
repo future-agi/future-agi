@@ -89,6 +89,7 @@ from accounts.services.two_factor_challenge import (
     invalidate_challenges,
 )
 from accounts.utils import (
+    EmailDomainBlocked,
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
@@ -835,6 +836,21 @@ def user_signup(request):
             return _gm.success_response(_login_payload(user), status=status.HTTP_200_OK)
 
         return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
+
+    except EmailDomainBlocked as exc:
+        logger.warning(
+            "signup_rejected_blocked_domain",
+            reason="email_domain_blocked",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+        )
+        return _gm.bad_request(
+            {
+                "error": str(exc),
+                "error_code": "SIGNUP_VALIDATION_FAILED",
+                "field_errors": {"email": [str(exc)]},
+            }
+        )
 
     except WorkEmailRequired as exc:
         logger.info(
