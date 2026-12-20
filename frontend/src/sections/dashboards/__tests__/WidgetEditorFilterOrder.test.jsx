@@ -63,6 +63,12 @@ vi.mock("src/sections/projects/LLMTracing/useCursorAttributeInventory", () => ({
 describe("WidgetEditorView Query tab section order", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.catalog = {
+      metrics: [],
+      isLoading: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+    };
     h.dashboard = {
       id: "dashboard",
       name: "Dashboard",
@@ -144,5 +150,39 @@ describe("WidgetEditorView Query tab section order", () => {
         selectedMetricSources: ["datasets"],
       }),
     ).toBe(false);
+  });
+
+  it("blocks incompatible dataset metrics when a trace filter is already selected", () => {
+    const traceFilter = {
+      id: "service.name",
+      name: "service.name",
+      category: "system",
+      source: "traces",
+    };
+    const datasetMetric = {
+      id: "row_count",
+      name: "row_count",
+      category: "system",
+      source: "datasets",
+    };
+    const traceMetric = {
+      id: "latency",
+      name: "latency",
+      category: "system",
+      source: "traces",
+    };
+
+    expect(
+      isWidgetCatalogOptionAllowed(datasetMetric, "metric", {
+        selectedMetrics: [],
+        selectedFilters: [traceFilter],
+      }),
+    ).toBe(false);
+    expect(
+      isWidgetCatalogOptionAllowed(traceMetric, "metric", {
+        selectedMetrics: [],
+        selectedFilters: [traceFilter],
+      }),
+    ).toBe(true);
   });
 });

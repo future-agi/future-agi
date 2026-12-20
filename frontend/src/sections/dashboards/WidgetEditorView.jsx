@@ -656,6 +656,7 @@ export function buildWidgetCatalogPickerOptions({
   selectedMetricSources = [],
   selectedMetrics = [],
   metricTargetIndex = null,
+  selectedFilters = [],
   selectedBreakdowns = [],
   otherBreakdownCount = 0,
   targetMetricSource = null,
@@ -669,6 +670,7 @@ export function buildWidgetCatalogPickerOptions({
         selectedMetricSources,
         selectedMetrics,
         metricTargetIndex,
+        selectedFilters,
         selectedBreakdowns,
         otherBreakdownCount,
         targetMetricSource,
@@ -863,7 +865,9 @@ export function buildWidgetCursorAttributeOptions(
           selectedMetricSources:
             context.selectedMetricSources?.length > 0
               ? context.selectedMetricSources
-              : ["traces"],
+              : pickerMode === "filter"
+                ? ["traces"]
+                : [],
         }) && isWidgetPickerOptionInCategory(option, context.pickerCategory),
     );
 }
@@ -1237,6 +1241,7 @@ export function isWidgetCatalogOptionAllowed(
     selectedMetricSources = [],
     selectedMetrics = [],
     metricTargetIndex = null,
+    selectedFilters = [],
     selectedBreakdowns = [],
     otherBreakdownCount = 0,
     targetMetricSource = null,
@@ -1246,18 +1251,29 @@ export function isWidgetCatalogOptionAllowed(
     const dimensions = selectedBreakdowns.filter(
       (item) => item.id || item.name,
     );
+    const activeFilters = selectedFilters.filter(
+      (item) => item.id || item.name,
+    );
     const prospectiveMetrics = [
       ...selectedMetrics.filter((_, index) => index !== metricTargetIndex),
       metric,
     ];
-    // Reuse the breakdown guard for both selection orders. A replacement must
-    // remove only its target; retained metrics and saved dimensions stay intact.
+    const prospectiveSources = prospectiveMetrics.map(
+      getWidgetMetricAdapterSource,
+    );
+    // Reuse the breakdown and filter guards for both selection orders so
+    // choosing a metric never silently drops existing global filters or breakdowns.
+    const filtersOk = activeFilters.every((filter) =>
+      isWidgetCatalogOptionAllowed(filter, "filter", {
+        selectedMetrics: prospectiveMetrics,
+        selectedMetricSources: prospectiveSources,
+      }),
+    );
+    if (!filtersOk) return false;
     return dimensions.every((breakdown) =>
       isWidgetCatalogOptionAllowed(breakdown, "breakdown", {
         selectedMetrics: prospectiveMetrics,
-        selectedMetricSources: prospectiveMetrics.map(
-          getWidgetMetricAdapterSource,
-        ),
+        selectedMetricSources: prospectiveSources,
         otherBreakdownCount: dimensions.length - 1,
       }),
     );
@@ -3077,6 +3093,7 @@ function WidgetEditorBody() {
     () => ({
       selectedMetricSources,
       selectedMetrics: metrics,
+      selectedFilters: filters,
       selectedBreakdowns: breakdowns,
       metricTargetIndex: pickerMode === "metric" ? pickerTargetIndex : null,
       otherBreakdownCount: breakdowns.filter(
@@ -3086,6 +3103,7 @@ function WidgetEditorBody() {
     }),
     [
       metrics,
+      filters,
       breakdowns,
       pickerMode,
       pickerTargetIndex,
@@ -3857,15 +3875,6 @@ function WidgetEditorBody() {
         nextMetrics = [...metrics, newMetric];
       }
       setMetrics(nextMetrics);
-      const nextSources = nextMetrics.map(getWidgetMetricAdapterSource);
-      setFilters((prev) =>
-        prev.filter((f) =>
-          isWidgetCatalogOptionAllowed(f, "filter", {
-            selectedMetricSources: nextSources,
-            selectedMetrics: nextMetrics,
-          }),
-        ),
-      );
     } else if (pickerMode === "filter") {
       // For eval metrics with Pass/Fail or Choices, treat as string (selectable options)
       const evalOt = (option.outputType || "").toUpperCase();
