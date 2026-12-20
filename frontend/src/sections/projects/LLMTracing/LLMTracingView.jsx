@@ -225,6 +225,7 @@ import {
   traceIdsFromGridRowIds,
   traceRefsFromGridRowIds,
 } from "./traceGridRowId";
+import { getRequestedTraceAttributeKeys } from "./traceAttributeRequest";
 import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
 import { serializeTraceFiltersForPersistence } from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
@@ -817,6 +818,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     "showNonAnnotated",
     false,
   );
+  const [bookmarkedOnly, setBookmarkedOnly] = useUrlState("bookmarked", false);
   const [showCompare, setShowCompare] = useUrlState("showCompare", false);
   const [compareTracesParam, setCompareTracesParam, removeCompareTracesParam] =
     useUrlState("compareTraces", "");
@@ -3347,6 +3349,40 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const openInsights = useCallback(() => {
     navigate(insightsReportLink(observeId, traceViewSeed));
   }, [observeId, traceViewSeed, navigate]);
+  const openScoreAnalytics = useCallback(() => {
+    if (!observeId) return;
+    navigate(
+      `/dashboard/observe/${observeId}/score-analytics?tab=score-analytics`,
+    );
+  }, [observeId, navigate]);
+  const bulkExportAttributeKeys = useMemo(
+    () =>
+      selectedTab === "trace"
+        ? getRequestedTraceAttributeKeys(columns["primary-trace"])
+        : [],
+    [selectedTab, columns],
+  );
+  const bulkExportConfig = useMemo(() => {
+    if (!observeId || projectSource === PROJECT_SOURCE.SIMULATOR) {
+      return undefined;
+    }
+    const isSpans = selectedTab === "spans";
+    return {
+      projectId: observeId,
+      rowType: isSpans ? "spans" : "traces",
+      filters: isSpans ? spanViewSeed.filters : traceViewSeed.filters,
+      attributeKeys: bulkExportAttributeKeys,
+      bookmarkedOnly: !isSpans && Boolean(bookmarkedOnly),
+    };
+  }, [
+    observeId,
+    projectSource,
+    selectedTab,
+    spanViewSeed.filters,
+    traceViewSeed.filters,
+    bulkExportAttributeKeys,
+    bookmarkedOnly,
+  ]);
 
   const handleResetView = useCallback(() => {
     setViewMode(DEFAULT_DISPLAY_CONFIG.viewMode);
@@ -3355,6 +3391,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setCellHeight(DEFAULT_DISPLAY_CONFIG.cellHeight);
     setShowErrors(DEFAULT_DISPLAY_CONFIG.showErrors);
     setShowNonAnnotated(DEFAULT_DISPLAY_CONFIG.showNonAnnotated);
+    setBookmarkedOnly(false);
     // A saved view's late-column restamp runs whenever the id set changes.
     // Clear that hydration state before Reset removes customs, otherwise the
     // saved hide map immediately overwrites the canonical visibility again.
@@ -4828,6 +4865,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onToggleNonAnnotated={() =>
                 setShowNonAnnotated((current) => !current)
               }
+              bookmarkedOnly={Boolean(bookmarkedOnly)}
+              onToggleBookmarked={
+                selectedTab === "trace" &&
+                projectSource !== PROJECT_SOURCE.SIMULATOR
+                  ? () => setBookmarkedOnly((current) => !current)
+                  : undefined
+              }
               groupBy={groupBy}
               onGroupByChange={handleGroupByChange}
               hiddenGroupByOptions={hiddenGroupByOptions}
@@ -5192,6 +5236,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onInsights={
                 observeId && selectedTab !== "spans" ? openInsights : undefined
               }
+              onScoreAnalytics={
+                observeId && projectSource !== PROJECT_SOURCE.SIMULATOR
+                  ? openScoreAnalytics
+                  : undefined
+              }
+              bulkExport={bulkExportConfig}
             />
             {/* FilterChips moved above graph section */}
             {/* Hidden: Old secondary Trace/Spans tabs — replaced by top-level tab bar */}
@@ -5830,6 +5880,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     canonicalOrderRef={canonicalTraceOrderRef}
                     canonicalColumnsRef={canonicalTraceColumnsRef}
                     showErrors={showErrors}
+                    bookmarkedOnly={Boolean(bookmarkedOnly)}
                     enabled={
                       traceListRequestReady &&
                       selectedTab === "trace" &&
@@ -5869,6 +5920,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     canonicalColumnsRef={canonicalTraceColumnsRef}
                     projectId={observeId}
                     showErrors={showErrors}
+                    bookmarkedOnly={Boolean(bookmarkedOnly)}
                     enabled={
                       traceListRequestReady &&
                       selectedTab === "trace" &&
