@@ -1669,9 +1669,7 @@ def _count_goal(ctx, changes) -> dict | None:
         "now": round(per, 2),
         "previous": round(previous, 2) if previous is not None else None,
         "goal": changes.count_goal(per, previous),
-        "why": changes.count_goal_why(
-            per, previous, before=_goal_before(ctx, changes)
-        ),
+        "why": changes.count_goal_why(per, previous, before=_goal_before(ctx, changes)),
     }
 
 

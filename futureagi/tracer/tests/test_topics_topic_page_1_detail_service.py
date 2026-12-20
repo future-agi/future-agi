@@ -1530,9 +1530,7 @@ def test_a_topic_just_tracked_reads_as_sorting_with_where_it_came_from(
     assert topic["chips"][:2] == ["sorting", "from_ask"]
 
 
-def test_a_topic_being_split_keeps_its_own_and_its_parts_units(
-    observe_project, config
-):
+def test_a_topic_being_split_keeps_its_own_and_its_parts_units(observe_project, config):
     # Its units sort into the parts at once; until they finish, the page
     # reads them all, as the Topics list keeps its count.
     parts = [
