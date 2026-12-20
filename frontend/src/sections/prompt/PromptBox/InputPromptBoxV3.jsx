@@ -1,3 +1,5 @@
+import { sanitizeRichTextHtml } from "src/utils/richTextHtml";
+
 import {
   Box,
   Button,
@@ -42,7 +44,7 @@ Quill.register("formats/generatePrompt", GeneratePromptBolt);
 function parseHtmlToBlocks(htmlString) {
   // Use DOMParser instead of creating element in document
   const parser = new DOMParser();
-  const doc = parser.parseFromString(htmlString, "text/html");
+  const doc = parser.parseFromString(sanitizeRichTextHtml(htmlString), "text/html");
   const nodes = Array.from(doc.body.childNodes);
 
   const blocks = [];
@@ -377,7 +379,7 @@ const InputPromptBoxV3 = ({
       setGeneratePromptVisibility(quill);
       applyFormatting(quill);
     }
-    const text = quillRef.current.getSemanticHTML();
+    const text = sanitizeRichTextHtml(quillRef.current.getSemanticHTML());
     const blocks = parseHtmlToBlocks(text);
     contentField.onChange(blocks);
     if (source === "user") {
