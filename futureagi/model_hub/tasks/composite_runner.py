@@ -436,11 +436,10 @@ class CompositeEvaluationRunner:
             workspace=self.workspace,
             eval_template=self.template,
             status=StatusChoices.COMPLETED,
-            input_data={
-                "row_id": str(row.id),
-                **({"jury_run_id": str(self.jury_run.id)} if self.jury_run else {}),
-            },
+            input_data={"row_id": str(row.id)},
             eval_config={
+                # The dataset jury report finds a run's rows by this key.
+                **({"jury_run_id": str(self.jury_run.id)} if self.jury_run else {}),
                 "composite": True,
                 "aggregation_enabled": self.template.aggregation_enabled,
                 "aggregation_function": self.template.aggregation_function,

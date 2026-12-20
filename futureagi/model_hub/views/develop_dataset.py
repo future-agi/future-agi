@@ -10090,21 +10090,9 @@ class AddUserEvalView(CreateAPIView):
                 validate_required_key_mapping,
             )
 
-            mapping = validated_data.get("config", {}).get("mapping", {})
-            required_keys = get_required_mapping_keys_for_template(template)
             is_composite_eval = (
                 getattr(template, "template_type", "single") == "composite"
             )
-            is_user_custom_eval = bool(
-                template.config and template.config.get("custom_eval", False)
-            )
-            if is_composite_eval or not is_user_custom_eval:
-                missing_keys = validate_required_key_mapping(mapping, required_keys)
-                if missing_keys:
-                    return self._gm.bad_request(
-                        f"Missing required mapping keys: {', '.join(missing_keys)}"
-                    )
-
             if is_composite_eval:
                 # Validate a jury binding's mapping and version before any
                 # write (including the save-as-template copy below).
@@ -10124,6 +10112,18 @@ class AddUserEvalView(CreateAPIView):
                 except serializers.ValidationError as exc:
                     return self._gm.bad_request(_validation_error_message(exc))
                 validated_data["config"] = jury_payload["config"]
+
+            mapping = validated_data.get("config", {}).get("mapping", {})
+            required_keys = get_required_mapping_keys_for_template(template)
+            is_user_custom_eval = bool(
+                template.config and template.config.get("custom_eval", False)
+            )
+            if is_composite_eval or not is_user_custom_eval:
+                missing_keys = validate_required_key_mapping(mapping, required_keys)
+                if missing_keys:
+                    return self._gm.bad_request(
+                        f"Missing required mapping keys: {', '.join(missing_keys)}"
+                    )
 
             try:
                 normalized_runtime_config = normalize_eval_runtime_config(
