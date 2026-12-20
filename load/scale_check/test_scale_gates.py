@@ -519,7 +519,7 @@ class Probes(unittest.TestCase):
             "journey": "j1",
             "implementation": "python-django",
             "version": "x",
-            "metrics": {},
+            "metrics": {"drain.seconds": 60.0},
             "probes": {"main_content_p95_ms": 1000.0, "first_click_p95_ms": 100.0},
         }
         report = run(fx.bundle("j1"), baseline=base)

@@ -44,7 +44,7 @@
       "table": "simulate_hosted_harness_attempt",
       "from": "simulate_hosted_harness_attempt t JOIN simulate_hosted_harness_job j ON j.id = t.job_id LEFT JOIN simulate_hosted_harness_cleanup_receipt r ON r.attempt_id = t.id",
       "org": "j.organization_id",
-      "violation": "t.cleanup_verified_at IS NULL OR r.verified_absent IS NOT TRUE",
+      "violation": "t.provider_ref IS NOT NULL AND t.provider_ref <> '' AND (t.cleanup_verified_at IS NULL OR r.verified_absent IS NOT TRUE)",
       "journeys": ["j1"]
     },
     "HostedHarnessConversationLease.state": {
@@ -164,8 +164,9 @@
       "from": "tracer_trace_investigation_report t",
       "org": "t.organization_id",
       "column": "t.grouping_status",
-      "finished": ["completed", "failed", "not_required"],
-      "non_terminal": ["pending", "stale"],
+      "where": "t.is_current IS TRUE",
+      "finished": ["completed", "failed", "not_required", "stale"],
+      "non_terminal": ["pending"],
       "journeys": ["j4"]
     },
     "RlSession.state": {
@@ -227,7 +228,7 @@
     },
     "j4": {
       "terminal": [{ "check": "TraceInvestigationJob.state", "values": "finished" }],
-      "failed": [{ "check": "TraceInvestigationReport.grouping_status", "values": ["failed"] }],
+      "failed": [{ "check": "TraceInvestigationJob.state", "values": "finished", "and": "t.state = 'cancelled' OR EXISTS (SELECT 1 FROM tracer_trace_investigation_report r WHERE r.job_id = t.id AND r.is_current IS TRUE AND (r.execution_status = 'failed' OR r.grouping_status = 'failed'))" }],
       "reaped": [{ "name": "TraceInvestigationAttempt.expired", "check": "TraceInvestigationAttempt.status", "values": ["expired"] }]
     },
     "j7": {

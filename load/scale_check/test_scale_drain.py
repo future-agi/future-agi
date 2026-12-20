@@ -88,12 +88,37 @@ class SetsFile(unittest.TestCase):
                 "completed",
                 "failed",
                 "not_required",
+                "stale",
             },
             "RlSession.state": {"closed", "expired", "failed"},
         }
         for name, finished in pinned.items():
             with self.subTest(check=name):
                 self.assertEqual(set(SETS["checks"][name]["finished"]), finished)
+
+    def test_a_stale_report_is_finished_and_only_the_current_report_is_read(self):
+        check = SETS["checks"]["TraceInvestigationReport.grouping_status"]
+        self.assertIn("stale", check["finished"])
+        self.assertNotIn("stale", check["non_terminal"])
+        self.assertIn("t.is_current IS TRUE", check["where"])
+        sql = drain.query("x", check, [ORG_A])
+        self.assertIn("t.is_current IS TRUE", sql)
+
+    def test_the_j4_failed_count_has_one_row_per_job_and_names_every_way_to_fail(self):
+        items = SETS["work"]["j4"]["failed"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["check"], "TraceInvestigationJob.state")
+        self.assertEqual(items[0]["values"], "finished")
+        text = items[0]["and"]
+        for part in (
+            "t.state = 'cancelled'",
+            "r.execution_status = 'failed'",
+            "r.grouping_status = 'failed'",
+            "r.is_current IS TRUE",
+            "r.job_id = t.id",
+        ):
+            with self.subTest(part=part):
+                self.assertIn(part, text)
 
     def test_the_conversation_lease_check_covers_control_only_leases(self):
         self.assertIn(
@@ -176,6 +201,14 @@ class Queries(unittest.TestCase):
         )
         self.assertIn("cleanup_verified_at IS NULL", sql)
         self.assertIn("verified_absent IS NOT TRUE", sql)
+
+    def test_the_cleanup_check_skips_an_attempt_that_never_held_a_sandbox(self):
+        sql = drain.query(
+            "HostedHarnessAttempt.cleanup",
+            SETS["checks"]["HostedHarnessAttempt.cleanup"],
+            [ORG_A],
+        )
+        self.assertIn("t.provider_ref IS NOT NULL AND t.provider_ref <> ''", sql)
 
     def test_the_check_name_is_in_the_query_as_a_comment(self):
         sql = drain.query("RlSession.state", SETS["checks"]["RlSession.state"], [ORG_A])
@@ -511,6 +544,7 @@ class EveryFinishedSetIsPinned(unittest.TestCase):
             "completed",
             "failed",
             "not_required",
+            "stale",
         },
         "RlSession.state": {"closed", "expired", "failed"},
     }

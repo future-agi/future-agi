@@ -6,10 +6,13 @@ compared with a baseline carrying the same implementation label.
 """
 
 import json
+import os
 import pathlib
 import statistics
+import tempfile
 
 import scale_gates as gates
+import scale_inputs as inputs
 import scale_metrics as metrics
 
 SCHEMA = "scale-baseline/1"
@@ -46,6 +49,14 @@ def lock(bundles, budgets, locked_at):
                 "interrupted_run",
                 f"run {b['run']['run_id']} was interrupted; an interrupted run is never a baseline",
             )
+    run_ids = [b["run"]["run_id"] for b in bundles]
+    if len(set(run_ids)) != len(run_ids):
+        raise LockRefused(
+            "duplicate_run",
+            "a baseline needs five different runs, not one run repeated",
+        )
+    if not _same(b["run"]["mode"] for b in bundles):
+        raise LockRefused("mixed_mode", "the runs are not all full or all smoke runs")
     labels = [
         (b["run"]["journey"], b["run"]["implementation"], b["run"]["version"])
         for b in bundles
@@ -99,7 +110,10 @@ def lock(bundles, budgets, locked_at):
         if k.startswith("latency."):
             _, phase, cls, _ = k.split(".", 3)
             ceiling = ceilings.get(cls, {}).get(phase)
-            if ceiling is not None and rules["ratchet_factor"] * median[k] > ceiling:
+            if (
+                ceiling is not None
+                and rules["ratchet_factor"] * median[k] > ceiling + EPS
+            ):
                 high.append(k)
     if high:
         raise LockRefused(
@@ -127,13 +141,24 @@ def lock(bundles, budgets, locked_at):
 
 
 def path_for(directory, journey):
+    if journey not in inputs.JOURNEYS:
+        raise BaselineError("a baseline is filed under one of the known journeys")
     return pathlib.Path(directory) / f"{journey}.json"
 
 
 def save(directory, baseline):
+    """Write the file whole or not at all: a half-written baseline would be read as a real one."""
     path = path_for(directory, baseline["journey"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n")
+    text = json.dumps(baseline, indent=2, sort_keys=True) + "\n"
+    handle, scrap = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "w") as out:
+            out.write(text)
+        os.replace(scrap, path)
+    except BaseException:
+        pathlib.Path(scrap).unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -145,11 +170,14 @@ def load(directory, journey):
         found = json.loads(path.read_text())
     except ValueError:
         raise BaselineError(f"{path.name} is not valid JSON") from None
+    except OSError:
+        raise BaselineError(f"{path.name} could not be read") from None
     if not isinstance(found, dict) or found.get("schema") != SCHEMA:
         raise BaselineError(f"{path.name} must be {SCHEMA}")
     if found.get("journey") != journey:
         raise BaselineError(f"{path.name} is for another journey")
-    for key in ("implementation", "version", "metrics"):
-        if key not in found:
-            raise BaselineError(f"{path.name} is missing {key}")
+    try:
+        inputs.validate_baseline(found)
+    except inputs.InputError as exc:
+        raise BaselineError(f"{path.name}: {exc.message}") from None
     return found

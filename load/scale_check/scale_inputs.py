@@ -162,6 +162,7 @@ def validate_load(load):
         for phase, reading in _object(f"load.series.{name}", by_phase).items():
             if phase not in PHASES:
                 _bad(f"load.series.{name}.{phase}", "is not a known phase")
+            reading = _object(f"load.series.{name}.{phase}", reading)
             _integer(
                 f"load.series.{name}.{phase}.count",
                 _key(f"load.series.{name}.{phase}", reading, "count"),
@@ -284,20 +285,38 @@ VALIDATORS = {
 }
 
 
+def validate_baseline(found):
+    """Check a stored baseline the way a run file is checked: a number that is not a real number
+    would otherwise read as no regression."""
+    _object("baseline", found)
+    _string("baseline.journey", _key("baseline", found, "journey"))
+    _string("baseline.implementation", _key("baseline", found, "implementation"))
+    _string("baseline.version", _key("baseline", found, "version"))
+    metrics = _object("baseline.metrics", _key("baseline", found, "metrics"))
+    if not metrics:
+        _bad("baseline.metrics", "must hold at least one number")
+    for key, value in metrics.items():
+        _number(f"baseline.metrics.{key}", value)
+    if "probes" in found:
+        for key, value in _object("baseline.probes", found["probes"]).items():
+            _number(f"baseline.probes.{key}", value)
+    return found
+
+
 def validate(bundle):
     """Check every file in `bundle` and that they agree on the journey. Returns the bundle."""
     validate_run(bundle["run"])
     if bundle["run"]["outcome"] == "interrupted":
         return bundle
     for name in ("load", "drain", "resources"):
-        if bundle.get(name) is None:
+        if name not in bundle:
             raise InputError("missing_file", f"{name}.json is missing")
     for name in FILES[1:]:
-        if bundle.get(name) is not None:
+        if name in bundle:
             VALIDATORS[name](bundle[name])
     journey = bundle["run"]["journey"]
     for name in ("load", "drain", "probes"):
-        if bundle.get(name) is not None and bundle[name]["journey"] != journey:
+        if name in bundle and bundle[name]["journey"] != journey:
             raise InputError(
                 "journey_mismatch",
                 f"{name}.json is for a different journey than run.json",
@@ -305,12 +324,15 @@ def validate(bundle):
     return bundle
 
 
+_MISSING = object()
+
+
 def _read(directory, name, required):
     path = directory / f"{name}.json"
     if not path.is_file():
         if required:
             raise InputError("missing_file", f"{name}.json is missing")
-        return None
+        return _MISSING
     try:
         return json.loads(path.read_text())
     except (ValueError, OSError):
@@ -328,6 +350,6 @@ def load_bundle(path):
     bundle = {"run": run}
     for name in FILES[1:]:
         found = _read(directory, name, name != "probes")
-        if found is not None:
+        if found is not _MISSING:
             bundle[name] = found
     return validate(bundle)

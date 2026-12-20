@@ -10,19 +10,25 @@ Unproven until the scale stack exists: the Temporal, Kafka, mock-daytona and col
 Each has no default; a reader that is not configured stops the adapter instead of reading zero.
 """
 
+import http.client
 import json
 import pathlib
 import re
 import subprocess
+import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCHEMA = "scale-drain/1"
 UUID = re.compile(
-    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
-WORD = re.compile(r"^[A-Za-z0-9_]+$")
-NAME = re.compile(r"^[A-Za-z0-9_.]+$")
+WORD = re.compile(r"[A-Za-z0-9_]+")
+NAME = re.compile(r"[A-Za-z0-9_.]+")
+WHOLE_NUMBER = re.compile(r"(?<![\w.\-])-?\d+(?![\w.])")
+WORK_KEYWORDS = ("finished", "any")
+MAX_ANSWER_BYTES = 1024 * 1024
 FORBIDDEN_SQL = (";", "--", "/*", "*/")
 SQL_FIELDS = ("from", "org", "column", "where", "violation")
 
@@ -31,39 +37,64 @@ class DrainError(Exception):
     pass
 
 
+def _plain(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _work_values(where, values, check):
+    if isinstance(values, str):
+        if values not in WORK_KEYWORDS:
+            raise DrainError(f"{where} must be finished, any or a list of states")
+        return
+    if not isinstance(values, list) or not values:
+        raise DrainError(f"{where} must be finished, any or a list of states")
+    known = set(check.get("finished", [])) | set(check.get("non_terminal", []))
+    for value in values:
+        if not _plain(WORD, value) or value not in known:
+            raise DrainError(f"{where} names a state that check does not have")
+
+
 def validate_sets(sets):
     if sets.get("schema") != "scale-finished-sets/1":
         raise DrainError("finished_sets.json has the wrong schema")
     for name, check in sets["checks"].items():
-        if not NAME.match(name):
+        if not _plain(NAME, name):
             raise DrainError(f"bad check name {name!r}")
         if check["kind"] not in ("state", "violation"):
             raise DrainError(f"{name}: kind must be state or violation")
         for field in SQL_FIELDS:
             text = check.get(field, "")
-            if any(bad in text for bad in FORBIDDEN_SQL):
+            if not isinstance(text, str) or any(bad in text for bad in FORBIDDEN_SQL):
                 raise DrainError(
                     f"{name}.{field} holds a character a query must not carry"
                 )
+        if check["kind"] == "state":
+            if not _plain(NAME, check.get("column")):
+                raise DrainError(f"{name}: a state check needs a column")
+            if not isinstance(check.get("finished"), list) or not check["finished"]:
+                raise DrainError(f"{name}: a state check needs a finished set")
         for field in ("finished", "non_terminal"):
             for value in check.get(field, []):
-                if not WORD.match(value):
+                if not _plain(WORD, value):
                     raise DrainError(
                         f"{name}.{field} holds a value that is not a plain word"
                     )
     for name in sets["infra"]:
-        if not NAME.match(name):
+        if not _plain(NAME, name):
             raise DrainError(f"bad infra name {name!r}")
     for journey, spec in sets["work"].items():
         for group in ("terminal", "failed", "reaped"):
             for item in spec[group]:
+                where = f"work.{journey}.{group}"
                 if item["check"] not in sets["checks"]:
+                    raise DrainError(f"{where} names a check that does not exist")
+                _work_values(where, item.get("values"), sets["checks"][item["check"]])
+                extra = item.get("and", "")
+                if not isinstance(extra, str) or any(
+                    bad in extra for bad in FORBIDDEN_SQL
+                ):
                     raise DrainError(
-                        f"work.{journey}.{group} names a check that does not exist"
-                    )
-                if "and" in item and any(bad in item["and"] for bad in FORBIDDEN_SQL):
-                    raise DrainError(
-                        f"work.{journey}.{group} holds a character a query must not carry"
+                        f"{where} holds a character a query must not carry"
                     )
     return sets
 
@@ -73,9 +104,43 @@ def load_sets(path=None):
     return validate_sets(json.loads(path.read_text()))
 
 
+def _text_list(value):
+    return (
+        isinstance(value, list)
+        and bool(value)
+        and all(isinstance(v, str) for v in value)
+    )
+
+
+def validate_config(config):
+    """Check a drain config file's shape. A shape that would read zero everywhere is refused."""
+    if not isinstance(config, dict):
+        raise DrainError("the drain config must be a JSON object")
+    if not _text_list(config.get("psql")):
+        raise DrainError("psql must be a list of text, the command that opens psql")
+    if not _text_list(config.get("orgs")):
+        raise DrainError("orgs must list the organization ids the run used")
+    commands = config.get("infra_commands")
+    if not isinstance(commands, dict) or not all(
+        isinstance(name, str) and _text_list(argv) for name, argv in commands.items()
+    ):
+        raise DrainError("infra_commands must map each reading to a command list")
+    timeout = config.get("timeout_seconds", 300)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise DrainError("timeout_seconds must be a number above zero")
+    url = config.get("daytona_url")
+    if url is not None and not isinstance(url, str):
+        raise DrainError("daytona_url must be text")
+    return config
+
+
 def _orgs(org_ids):
     for org in org_ids:
-        if not UUID.match(org):
+        if not _plain(UUID, org):
             raise ValueError("an organization id is not a UUID")
     if not org_ids:
         return "ARRAY[]::uuid[]"
@@ -188,11 +253,19 @@ def poll_until_drained(collect_once, clock, sleep, timeout=300, interval=5):
     return result
 
 
-def run_command(argv):
-    """Run a command with no shell and return its text output."""
-    done = subprocess.run(
-        argv, capture_output=True, text=True, timeout=120, check=False
-    )
+def run_command(argv, timeout=120):
+    """Run a command with no shell and return its text output.
+
+    A failure names the program only: the arguments may carry a password.
+    """
+    try:
+        done = subprocess.run(
+            argv, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise DrainError(f"{argv[0]} did not finish in {timeout} seconds") from None
+    except OSError:
+        raise DrainError(f"{argv[0]} could not be started") from None
     if done.returncode != 0:
         raise DrainError(f"{argv[0]} exited {done.returncode}")
     return done.stdout
@@ -200,15 +273,32 @@ def run_command(argv):
 
 def fetch_url(url):
     # Only ever the scale stack's own internal address, named in the drain config.
-    with urllib.request.urlopen(url, timeout=10) as answer:
-        return answer.read().decode()
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise DrainError("a drain address must be http or https")
+    try:
+        with urllib.request.urlopen(url, timeout=10) as answer:
+            body = answer.read(MAX_ANSWER_BYTES + 1)
+        if len(body) > MAX_ANSWER_BYTES:
+            raise DrainError("a drain address answered with more than 1 MiB")
+        return body.decode()
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        OSError,
+        UnicodeDecodeError,
+    ):
+        raise DrainError("a drain address could not be read") from None
 
 
 def _first_int(text, what):
-    found = re.search(r"-?\d+", text)
-    if not found:
-        raise DrainError(f"{what} did not answer with a number")
-    return int(found.group(0))
+    """The one whole number in a command's answer; anything murkier stops the adapter."""
+    found = WHOLE_NUMBER.findall(text)
+    if len(found) != 1:
+        raise DrainError(f"{what} did not answer with exactly one number")
+    number = int(found[0])
+    if number < 0:
+        raise DrainError(f"{what} answered with a negative number")
+    return number
 
 
 class PsqlFetcher:
@@ -220,7 +310,9 @@ class PsqlFetcher:
         self.infra_sources = infra_sources
 
     def count(self, sql):
-        answer = self.runner(self.psql_argv + ["-At", "-c", sql])
+        answer = self.runner(
+            self.psql_argv + ["-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", sql]
+        )
         text = answer.strip()
         if not re.fullmatch(r"\d+", text):
             raise DrainError("psql did not answer with a count")
@@ -249,6 +341,7 @@ def mock_daytona_reader(base_url, opener):
             isinstance(body, dict)
             and isinstance(body.get("count"), int)
             and not isinstance(body["count"], bool)
+            and body["count"] >= 0
         ):
             return body["count"]
         raise DrainError("mock-daytona answered in a shape the adapter does not know")

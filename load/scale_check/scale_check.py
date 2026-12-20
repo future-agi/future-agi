@@ -14,9 +14,11 @@ Standard library only; no Django, no product imports.
 
 import argparse
 import datetime
+import http.client
 import importlib
 import json
 import pathlib
+import subprocess
 import sys
 import time
 
@@ -39,6 +41,17 @@ def _err(text):
     print(text, file=sys.stderr)
 
 
+def _why(exc):
+    """What went wrong, for a message: our own text, or only the kind of system error."""
+    if isinstance(exc, OSError):
+        return (
+            f"{type(exc).__name__} on {pathlib.Path(exc.filename).name}"
+            if exc.filename
+            else type(exc).__name__
+        )
+    return str(exc)
+
+
 def cmd_check(args):
     if args.attempt < 1:
         _err("input_error: --attempt must be 1 or more")
@@ -53,16 +66,20 @@ def cmd_check(args):
     except inputs.InputError as exc:
         _err(f"input_error: {exc}")
         return INPUT_ERROR
-    except (baseline.BaselineError, ValueError) as exc:
-        _err(f"input_error: {exc}")
+    except (baseline.BaselineError, ValueError, OSError) as exc:
+        _err(f"input_error: {_why(exc)}")
         return INPUT_ERROR
     text = gates.render_markdown(report)
     out = pathlib.Path(args.out or args.run_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "report.json").write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n"
-    )
-    (out / "report.md").write_text(text)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "report.json").write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n"
+        )
+        (out / "report.md").write_text(text)
+    except OSError as exc:
+        _err(f"input_error: {_why(exc)}")
+        return INPUT_ERROR
     print(text, end="")
     return EXIT[report["verdict"]]
 
@@ -85,19 +102,29 @@ def cmd_lock(args):
     except baseline.LockRefused as exc:
         _err(f"lock_refused: {exc}")
         return LOCK_REFUSED
+    except (ValueError, OSError) as exc:
+        _err(f"input_error: {_why(exc)}")
+        return INPUT_ERROR
     target = baseline.path_for(args.baseline_dir, locked["journey"])
     if target.exists() and not args.replace:
         _err(
             f"lock_refused: {target.name} already exists; pass --replace to overwrite it"
         )
         return LOCK_REFUSED
-    print(f"wrote {baseline.save(args.baseline_dir, locked)}")
+    try:
+        written = baseline.save(args.baseline_dir, locked)
+    except OSError as exc:
+        _err(f"input_error: {_why(exc)}")
+        return INPUT_ERROR
+    print(f"wrote {written}")
     return 0
 
 
 def cmd_drain(args, runner, opener, clock, sleep):
     try:
-        config = json.loads(pathlib.Path(args.config).read_text())
+        config = drain.validate_config(
+            json.loads(pathlib.Path(args.config).read_text())
+        )
         sources = {name: list(argv) for name, argv in config["infra_commands"].items()}
         if config.get("daytona_url"):
             sources["mock_daytona_active_sandboxes"] = drain.mock_daytona_reader(
@@ -114,12 +141,21 @@ def cmd_drain(args, runner, opener, clock, sleep):
             sleep,
             timeout=config.get("timeout_seconds", 300),
         )
-    except (drain.DrainError, ValueError, KeyError, OSError) as exc:
+        out = pathlib.Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    except (drain.DrainError, ValueError) as exc:
         _err(f"drain adapter stopped: {exc}")
         return DRAIN_ERROR
-    pathlib.Path(args.out).write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n"
-    )
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        http.client.HTTPException,
+        KeyError,
+    ) as exc:
+        # Only the kind of failure: the text of one of these can carry a command's arguments.
+        _err(f"drain adapter stopped: {type(exc).__name__}")
+        return DRAIN_ERROR
     print(
         f"wrote {args.out}: in_flight={result['in_flight']} timed_out={result['details']['timed_out']}"
     )

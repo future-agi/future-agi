@@ -34,10 +34,11 @@ class _Gates:
 
 
 def _pct(part, whole):
-    return 100.0 * part / whole if whole else 0.0
+    """A share of `whole`. Failures with no requests behind them are all failure, not a rate of zero."""
+    return 100.0 * part / whole if whole else (100.0 if part else 0.0)
 
 
-def _latency_gates(gates, bundle, budgets, sets):
+def _latency_gates(gates, bundle, budgets):
     load = bundle["load"]
     min_samples = budgets["min_samples"]
     ceilings = budgets["latency_p95_ms"]
@@ -51,6 +52,10 @@ def _latency_gates(gates, bundle, budgets, sets):
             for r in body["requests"]
             if r["class"] != "other" and r["count"] < min_samples
         ]
+    for name, by_phase in load.get("series", {}).items():
+        for phase, reading in by_phase.items():
+            if reading["count"] < min_samples:
+                under.setdefault(phase, []).append(name)
     measured = metrics.latency(load, min_samples)
     for phase in PHASE_ORDER:
         for cls in sorted(c for (p, c) in measured if p == phase):
@@ -155,13 +160,13 @@ def _drain_gates(gates, bundle, budgets, sets):
         0,
         "; ".join(f"{c['name']}={c['violations']}" for c in stuck),
     )
-    have = {c["name"] for c in details["checks"]} | {
-        i["name"] for i in details["infra"]
-    }
-    required = [n for n, c in sets["checks"].items() if journey in c["journeys"]] + [
-        n for n, js in sets["infra"].items() if journey in js
-    ]
-    absent = [n for n in required if n not in have]
+    have_checks = {c["name"] for c in details["checks"]}
+    have_infra = {i["name"] for i in details["infra"]}
+    absent = [
+        n
+        for n, c in sets["checks"].items()
+        if journey in c["journeys"] and n not in have_checks
+    ] + [n for n, js in sets["infra"].items() if journey in js and n not in have_infra]
     gates.add("drain.required_checks", not absent, len(absent), 0, ", ".join(absent))
     nonzero = [i for i in details["infra"] if i["value"] != 0]
     gates.add(
@@ -214,8 +219,13 @@ def _resource_gates(gates, bundle, budgets):
         c["name"] for c in containers if c["oom_killed"] or c["cgroup_oom_kill"] > 0
     ]
     host_kills = res["host"]["oom_kill_delta"]
-    detail = ", ".join(killed) + (
-        f"; host oom_kill +{host_kills}" if host_kills else ""
+    detail = "; ".join(
+        part
+        for part in (
+            ", ".join(killed),
+            f"host oom_kill +{host_kills}" if host_kills else "",
+        )
+        if part
     )
     gates.add(
         "resources.oom",
@@ -403,10 +413,24 @@ def _regression_gates(gates, bundle, budgets, baseline, attempt):
                 base,
                 f"{rise:+.3f} points against the baseline",
             )
+    if bundle["run"]["mode"] == "full":
+        # A number the baseline holds and this run did not measure (a phase left out, or a
+        # class under the sample floor) is not a pass: the run cannot be compared.
+        for key in sorted(
+            k for k in baseline["metrics"] if k.endswith(".p95_ms") and k not in now
+        ):
+            gates.add(
+                f"regression.{key}",
+                False,
+                "not measured",
+                float(baseline["metrics"][key]),
+                "in the baseline but not measured in this run (a phase left out, or too few samples)",
+            )
     return missing
 
 
 def _check_baseline(bundle, baseline):
+    inputs.validate_baseline(baseline)
     run = bundle["run"]
     if baseline["journey"] != run["journey"]:
         raise inputs.InputError(
@@ -440,6 +464,8 @@ def _skeleton(run, attempt):
 
 def evaluate(bundle, budgets, baseline=None, attempt=1):
     """Return the report for `bundle`. Raises InputError for a bundle or baseline it cannot judge."""
+    if attempt < 1:
+        raise inputs.InputError("bad_value", "attempt must be 1 or more")
     bundle = copy.deepcopy(bundle)
     inputs.validate(bundle)
     report = _skeleton(bundle["run"], attempt)
@@ -450,7 +476,7 @@ def evaluate(bundle, budgets, baseline=None, attempt=1):
         _check_baseline(bundle, baseline)
     sets = scale_drain.load_sets()
     gates = _Gates()
-    report["under_sampled"] = _latency_gates(gates, bundle, budgets, sets)
+    report["under_sampled"] = _latency_gates(gates, bundle, budgets)
     _error_gates(gates, bundle, budgets)
     _drain_gates(gates, bundle, budgets, sets)
     _resource_gates(gates, bundle, budgets)
