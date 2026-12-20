@@ -1,0 +1,43 @@
+# Instantly's hosted MCP server with an Instantly API key sent in the
+# x-instantly-api-key header, which Instantly's guide documents for clients
+# that cannot set Authorization. The guide's other forms (the key raw in
+# Authorization, or in the URL path) are not used: the gateway places a key
+# only with a declared Bearer prefix there, and never puts a key in the URL.
+schema: "connector-manifest/v1#provider"
+app: instantly
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.instantly.ai/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-instantly-api-key
+      secret: true
+      label: API key
+      help: "An Instantly API key, sent in the x-instantly-api-key header."
+      helpUrl: https://developer.instantly.ai/mcp/authentication
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developer.instantly.ai/mcp/authentication
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://developer.instantly.ai/mcp/authentication
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://developer.instantly.ai/mcp/authentication
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

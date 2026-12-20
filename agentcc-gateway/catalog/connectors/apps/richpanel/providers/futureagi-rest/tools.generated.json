@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.richpanel.com/",
+    "sha256": "3c02176274cf3749dc8a6f1a1a466910b0b6b532836edc63be10966fcd2979cb"
+  },
+  "tools": [
+    {
+      "name": "list_richpanel_tickets",
+      "title": "List Richpanel richpanel tickets",
+      "description": "Retrieve a paginated list of richpanel tickets from Richpanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum richpanel tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_richpanel_ticket",
+      "title": "Get Richpanel richpanel ticket",
+      "description": "Fetch full details for one Richpanel richpanel ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Richpanel richpanel ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_richpanel_ticket",
+      "title": "Create Richpanel richpanel ticket",
+      "description": "Create a new richpanel ticket record in Richpanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Ticket priority"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "subject",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_richpanel_ticket",
+      "title": "Update Richpanel richpanel ticket",
+      "description": "Update fields on an existing Richpanel richpanel ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Richpanel richpanel ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Ticket priority"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_richpanel_ticket",
+      "title": "Delete Richpanel richpanel ticket",
+      "description": "Permanently delete a richpanel ticket from Richpanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Richpanel richpanel ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_selfservice_flows",
+      "title": "List Richpanel selfservice flows",
+      "description": "Retrieve a paginated list of selfservice flows from Richpanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum selfservice flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_selfservice_flow",
+      "title": "Get Richpanel selfservice flow",
+      "description": "Fetch full details for one Richpanel selfservice flow by flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Richpanel selfservice flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_selfservice_flow",
+      "title": "Create Richpanel selfservice flow",
+      "description": "Create a new selfservice flow record in Richpanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Order self-service flow name"
+          },
+          "trigger_intent": {
+            "type": "string",
+            "description": "WISMO, return, or cancel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "name",
+          "trigger_intent"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_selfservice_flow",
+      "title": "Update Richpanel selfservice flow",
+      "description": "Update fields on an existing Richpanel selfservice flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/flows/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "Richpanel selfservice flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Order self-service flow name"
+          },
+          "trigger_intent": {
+            "type": "string",
+            "description": "WISMO, return, or cancel"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shopper_profiles",
+      "title": "List Richpanel shopper profiles",
+      "description": "Retrieve a paginated list of shopper profiles from Richpanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shopper profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shopper_profile",
+      "title": "Get Richpanel shopper profile",
+      "description": "Fetch full details for one Richpanel shopper profile by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Richpanel shopper profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shopper_profile",
+      "title": "Create Richpanel shopper profile",
+      "description": "Create a new shopper profile record in Richpanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "uid": {
+            "type": "string",
+            "description": "External store customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shopper_profile",
+      "title": "Update Richpanel shopper profile",
+      "description": "Update fields on an existing Richpanel shopper profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Richpanel shopper profile identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "uid": {
+            "type": "string",
+            "description": "External store customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_order_contexts",
+      "title": "List Richpanel order contexts",
+      "description": "Retrieve a paginated list of order contexts from Richpanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum order contexts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_order_context",
+      "title": "Get Richpanel order context",
+      "description": "Fetch full details for one Richpanel order context by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Richpanel order context identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_order_context",
+      "title": "Create Richpanel order context",
+      "description": "Create a new order context record in Richpanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Ecommerce order number"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "fulfillment_status": {
+            "type": "string",
+            "description": "Shipping state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "order_number",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_order_context",
+      "title": "Delete Richpanel order context",
+      "description": "Permanently delete a order context from Richpanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Richpanel order context identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_richpanel_comment",
+      "title": "Add comment to Richpanel ticket",
+      "description": "Append a reply or internal agent comment to a Richpanel support ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/tickets/{ticket_id}/add-message"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Ticket ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Reply text"
+          },
+          "is_private": {
+            "type": "boolean",
+            "description": "Private note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "ticket_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_richpanel_customer",
+      "title": "Lookup Richpanel customer by email",
+      "description": "Retrieve shopper support history and linked order metadata by email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/email/{email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.richpanel.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

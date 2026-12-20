@@ -1,0 +1,682 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://sendpulse.com/integrations/api",
+    "sha256": "9ae021b6462ebe42360e96ab6ec2402c73d2d1902106dac0f7836401067794d0"
+  },
+  "tools": [
+    {
+      "name": "list_mailing_books",
+      "title": "List SendPulse mailing books",
+      "description": "Retrieve a paginated list of mailing books from SendPulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/addressbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mailing books per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mailing_book",
+      "title": "Get SendPulse mailing book",
+      "description": "Fetch full details for one SendPulse mailing book by book_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/addressbooks/{book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "SendPulse mailing book identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mailing_book",
+      "title": "Create SendPulse mailing book",
+      "description": "Create a new mailing book record in SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/addressbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_name": {
+            "type": "string",
+            "description": "Mailing list book name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "book_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mailing_book",
+      "title": "Update SendPulse mailing book",
+      "description": "Update fields on an existing SendPulse mailing book.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/addressbooks/{book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "SendPulse mailing book identifier"
+          },
+          "book_name": {
+            "type": "string",
+            "description": "Mailing list book name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mailing_book",
+      "title": "Delete SendPulse mailing book",
+      "description": "Permanently delete a mailing book from SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/addressbooks/{book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "SendPulse mailing book identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_campaigns",
+      "title": "List SendPulse sp campaigns",
+      "description": "Retrieve a paginated list of sp campaigns from SendPulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_campaign",
+      "title": "Get SendPulse sp campaign",
+      "description": "Fetch full details for one SendPulse sp campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "SendPulse sp campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_campaign",
+      "title": "Create SendPulse sp campaign",
+      "description": "Create a new sp campaign record in SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender_name": {
+            "type": "string",
+            "description": "From display name"
+          },
+          "sender_email": {
+            "type": "string",
+            "description": "From address"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "list_id": {
+            "type": "integer",
+            "description": "Mailing book ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "sender_name",
+          "sender_email",
+          "subject",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sp_campaign",
+      "title": "Delete SendPulse sp campaign",
+      "description": "Permanently delete a sp campaign from SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "SendPulse sp campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_templates",
+      "title": "List SendPulse sp templates",
+      "description": "Retrieve a paginated list of sp templates from SendPulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_template",
+      "title": "Get SendPulse sp template",
+      "description": "Fetch full details for one SendPulse sp template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SendPulse sp template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_template",
+      "title": "Create SendPulse sp template",
+      "description": "Create a new sp template record in SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Email template title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Base64 HTML body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sp_template",
+      "title": "Update SendPulse sp template",
+      "description": "Update fields on an existing SendPulse sp template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SendPulse sp template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Email template title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Base64 HTML body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_senders",
+      "title": "List SendPulse sp senders",
+      "description": "Retrieve a paginated list of sp senders from SendPulse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/senders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp senders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_sender",
+      "title": "Get SendPulse sp sender",
+      "description": "Fetch full details for one SendPulse sp sender by sender_email.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/senders/{sender_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender_email": {
+            "type": "string",
+            "description": "SendPulse sp sender identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "sender_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_sender",
+      "title": "Create SendPulse sp sender",
+      "description": "Create a new sp sender record in SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/senders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Verified sender address"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sender display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "email",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sp_sender",
+      "title": "Delete SendPulse sp sender",
+      "description": "Permanently delete a sp sender from SendPulse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/senders/{sender_email}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender_email": {
+            "type": "string",
+            "description": "SendPulse sp sender identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "sender_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_sendpulse_emails",
+      "title": "Add subscribers to SendPulse book",
+      "description": "Bulk add subscriber email records with variables to a SendPulse mailing book.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/addressbooks/{book_id}/emails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "integer",
+            "description": "Address book ID"
+          },
+          "emails": {
+            "type": "array",
+            "description": "Subscriber objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "book_id",
+          "emails"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sendpulse_event",
+      "title": "Trigger SendPulse Automation 360 event",
+      "description": "Fire a custom Automation 360 event to start an email or chatbot flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/events/name/{event_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_slug": {
+            "type": "string",
+            "description": "Automation event slug"
+          },
+          "email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sendpulse.com",
+        "required": [
+          "event_slug",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

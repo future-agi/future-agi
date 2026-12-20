@@ -1,20 +1,18 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 import React, { useEffect } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   TextField,
   Typography,
   useTheme,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { Controller, useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 
 export default function DuplicateTaskDialog({
   open,
@@ -22,6 +20,7 @@ export default function DuplicateTaskDialog({
   defaultName = "",
   onSubmit,
   isSubmitting = false,
+  note,
 }) {
   const theme = useTheme();
 
@@ -67,7 +66,12 @@ export default function DuplicateTaskDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <ClosableDialog
+      open={open}
+      onClose={isSubmitting ? undefined : onClose}
+      fullWidth
+      maxWidth="sm"
+    >
       <DialogTitle
         id="duplicate-task-dialog-title"
         sx={{
@@ -78,29 +82,13 @@ export default function DuplicateTaskDialog({
           paddingBottom: theme.spacing(0),
         }}
       >
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
+        <Typography
+          variant="m3"
+          color="text.primary"
+          fontWeight="fontWeightSemiBold"
         >
-          <Typography
-            variant="m3"
-            color="text.primary"
-            fontWeight="fontWeightBold"
-          >
-            Duplicate Task
-          </Typography>
-          <IconButton onClick={onClose} disabled={isSubmitting}>
-            <Iconify
-              icon="mdi:close"
-              width={24}
-              height={24}
-              color="text.primary"
-            />
-          </IconButton>
-        </Box>
+          Duplicate Task
+        </Typography>
       </DialogTitle>
 
       <DialogContent
@@ -115,6 +103,16 @@ export default function DuplicateTaskDialog({
             Create a new task by duplicating the current configuration
           </Typography>
         </Box>
+        {note && (
+          <Typography
+            variant="s2"
+            component="p"
+            color="text.secondary"
+            sx={{ mt: -2, mb: 3 }}
+          >
+            {note}
+          </Typography>
+        )}
 
         <Controller
           name="taskName"
@@ -177,7 +175,7 @@ export default function DuplicateTaskDialog({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -187,4 +185,5 @@ DuplicateTaskDialog.propTypes = {
   defaultName: PropTypes.string,
   onSubmit: PropTypes.func.isRequired,
   isSubmitting: PropTypes.bool,
+  note: PropTypes.string,
 };

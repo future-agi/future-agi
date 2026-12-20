@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, IconButton, Stack, Typography, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
+import "src/utils/ag-grid-setup";
 import { useAgThemePrompt } from "src/hooks/use-ag-theme";
 import "./MultiResult.css";
 import OutputMeta from "./OutputMeta";
@@ -27,7 +28,11 @@ import {
   isValidUrl,
 } from "src/utils/utils";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
-import { PROMPT_RESULT_TYPE_OPTIONS, PROMPT_RESULT_TYPES } from "../common";
+import {
+  PROMPT_RESULT_TYPE_INPUT_CH,
+  PROMPT_RESULT_TYPE_OPTIONS,
+  PROMPT_RESULT_TYPES,
+} from "../common";
 import { parseThinkingContent } from "./thinkingUtils";
 import ThinkingBlock from "./ThinkingBlock";
 import TestAudioPlayer from "src/components/custom-audio/TestAudioPlayer";
@@ -311,11 +316,8 @@ const MultiResult = ({
               placeholder="Output Type"
               options={PROMPT_RESULT_TYPE_OPTIONS}
               inputProps={{
-                size: Math.max(
-                  PROMPT_RESULT_TYPE_OPTIONS.find((o) => o.value === outputType)
-                    ?.label?.length ?? 0,
-                  3,
-                ),
+                size: PROMPT_RESULT_TYPE_INPUT_CH,
+                style: { minWidth: `${PROMPT_RESULT_TYPE_INPUT_CH}ch` },
               }}
               sx={{
                 width: "fit-content",
@@ -343,16 +345,14 @@ const MultiResult = ({
               }}
               sx={{
                 bgcolor: "background.paper",
-                padding: theme.spacing(0.75, 1.5),
-                borderRadius: theme.spacing(0.5),
                 border: "1px solid",
                 borderColor: "divider",
               }}
             >
               <SvgColor
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 16,
+                  width: 16,
                   color: selectedVersion?.is_draft ? "divider" : "text.primary",
                 }}
                 src="/assets/icons/ic_tag.svg"
@@ -377,16 +377,14 @@ const MultiResult = ({
               }}
               sx={{
                 bgcolor: "background.paper",
-                padding: theme.spacing(0.75, 1.5),
-                borderRadius: theme.spacing(0.5),
                 border: "1px solid",
                 borderColor: "divider",
               }}
             >
               <SvgColor
                 sx={{
-                  height: 20,
-                  width: 20,
+                  height: 16,
+                  width: 16,
                   color: selectedVersion?.is_draft ? "divider" : "text.primary",
                 }}
                 src="/assets/icons/ic_template.svg"

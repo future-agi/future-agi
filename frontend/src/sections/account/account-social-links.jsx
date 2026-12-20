@@ -14,7 +14,7 @@ import logger from "src/utils/logger";
 
 // ----------------------------------------------------------------------
 
-export default function AccountSocialLinks({ socialLinks }) {
+export default function AccountSocialLinks({ socialLinks, onSave }) {
   const { enqueueSnackbar } = useSnackbar();
 
   const defaultValues = {
@@ -33,12 +33,20 @@ export default function AccountSocialLinks({ socialLinks }) {
     formState: { isSubmitting },
   } = methods;
 
-  const onSubmit = handleSubmit(async () => {
+  const onSubmit = handleSubmit(async (data) => {
+    if (typeof onSave !== "function") {
+      enqueueSnackbar(
+        "Social link updates are not supported in this view.",
+        { variant: "warning" },
+      );
+      return;
+    }
     try {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      enqueueSnackbar("Update success!");
+      await onSave(data);
+      enqueueSnackbar("Social links saved.", { variant: "success" });
     } catch (error) {
       logger.error("Failed to update social links", error);
+      enqueueSnackbar("Failed to update social links.", { variant: "error" });
     }
   });
 
@@ -62,9 +70,13 @@ export default function AccountSocialLinks({ socialLinks }) {
                       ""
                     }
                     color={
+                      // eslint-disable-next-line no-restricted-syntax -- ds: brand (social network)
                       (link === "facebook" && "#1877F2") ||
+                      // eslint-disable-next-line no-restricted-syntax -- ds: brand (social network)
                       (link === "instagram" && "#DF3E30") ||
+                      // eslint-disable-next-line no-restricted-syntax -- ds: brand (social network)
                       (link === "linkedin" && "#006097") ||
+                      // eslint-disable-next-line no-restricted-syntax -- ds: brand (social network)
                       (link === "twitter" && "#1C9CEA") ||
                       ""
                     }
@@ -90,4 +102,5 @@ export default function AccountSocialLinks({ socialLinks }) {
 
 AccountSocialLinks.propTypes = {
   socialLinks: PropTypes.object,
+  onSave: PropTypes.func,
 };

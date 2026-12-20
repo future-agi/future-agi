@@ -1,5 +1,6 @@
 eval_id: 75
 name: audio_quality
+display_name: "Audio Quality"
 description: Evaluates the overall quality of the given audio, like MOS (Mean Opinion Score) evaluation
 criteria: "You are evaluating the overall technical quality of the audio recording (similar to MOS assessment).\n\n## Criteria\n\
   \n1. Signal clarity: Intended audio content should be clear, distinct, and easily audible.\n   - High score: Every word/sound\
@@ -16,7 +17,8 @@ criteria: "You are evaluating the overall technical quality of the audio recordi
   \ Inputs\n\n<input_audio>{{input_audio}}</input_audio>"
 eval_tags:
 - Audio
-- NLP Metrics
+- Quality
+offered_in_environments: true
 visible_ui: true
 permissions:
   allow_edit: false

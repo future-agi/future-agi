@@ -29,6 +29,7 @@ from model_hub.serializers.dataset_properties import (
 )
 from model_hub.serializers.metric import MetricSerializerNameAndId
 from model_hub.utils.performance_ch import (
+    PerformanceFilterError,
     calculate_performance_details,
     get_all_tags_distribution,
     get_performance_details_query,
@@ -104,8 +105,11 @@ class PerformanceView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, id, *args, **kwargs):
-        user = request.user
-        user_organization = user.organization
+        # The organization authentication resolved (always set outside
+        # /accounts/), not the legacy User.organization FK.
+        user_organization = getattr(request, "organization", None)
+        if user_organization is None:
+            return self._gm.forbidden_response("No organization for this request.")
 
         model = _get_scoped_model(request, id)
         if model is None:
@@ -152,31 +156,37 @@ class PerformanceView(APIView):
                             "key": breakdown_key,
                             "key_id": "",
                         }
-                        details = get_performance_details_query(
-                            user_organization.id,
-                            model.id,
-                            dataset,
-                            filters
-                            + [
-                                extra_filter,
-                            ]
-                            + dataset["filters"],
-                            agg_by,
-                            start_date,
-                            end_date,
-                        )
+                        try:
+                            details = get_performance_details_query(
+                                user_organization.id,
+                                model.id,
+                                dataset,
+                                filters
+                                + [
+                                    extra_filter,
+                                ]
+                                + dataset["filters"],
+                                agg_by,
+                                start_date,
+                                end_date,
+                            )
+                        except PerformanceFilterError as exc:
+                            return self._gm.bad_request(str(exc))
                         data[f"Dataset {datasetIdx + 1}/{property_value}"] = details
 
             else:
-                details = get_performance_details_query(
-                    user_organization.id,
-                    model.id,
-                    dataset,
-                    filters + dataset["filters"],
-                    agg_by,
-                    start_date,
-                    end_date,
-                )
+                try:
+                    details = get_performance_details_query(
+                        user_organization.id,
+                        model.id,
+                        dataset,
+                        filters + dataset["filters"],
+                        agg_by,
+                        start_date,
+                        end_date,
+                    )
+                except PerformanceFilterError as exc:
+                    return self._gm.bad_request(str(exc))
                 data[f"Dataset {datasetIdx + 1}"] = details
 
         return Response(data=data, status=status.HTTP_200_OK)
@@ -213,8 +223,11 @@ class PerformanceDetailsView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, id, *args, **kwargs):
-        user = request.user
-        organization = user.organization
+        # The organization authentication resolved (always set outside
+        # /accounts/), not the legacy User.organization FK.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return self._gm.forbidden_response("No organization for this request.")
 
         model = _get_scoped_model(request, id)
         if model is None:
@@ -238,16 +251,19 @@ class PerformanceDetailsView(APIView):
         if metric_model:
             is_next = False
 
-            performance = calculate_performance_details(
-                organization.id,
-                model.id,
-                dataset,
-                filters,
-                start_date,
-                end_date,
-                offset=offset,
-                limit=limit,
-            )
+            try:
+                performance = calculate_performance_details(
+                    organization.id,
+                    model.id,
+                    dataset,
+                    filters,
+                    start_date,
+                    end_date,
+                    offset=offset,
+                    limit=limit,
+                )
+            except PerformanceFilterError as exc:
+                return self._gm.bad_request(str(exc))
 
             # performance_count = calculate_performance_processing(
             #     organization.id, id, dataset, metric_model
@@ -436,8 +452,11 @@ class PerformanceDetailsExport(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request, id, *args, **kwargs):
-        user = request.user
-        organization = user.organization
+        # The organization authentication resolved (always set outside
+        # /accounts/), not the legacy User.organization FK.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return self._gm.forbidden_response("No organization for this request.")
 
         model = _get_scoped_model(request, id)
         if model is None:
@@ -455,15 +474,18 @@ class PerformanceDetailsExport(APIView):
             model=model,
         ).first()
         if metric_model:
-            performance = calculate_performance_details(
-                organization.id,
-                model.id,
-                dataset,
-                filters,
-                start_date,
-                end_date,
-                unpaginated=True,
-            )
+            try:
+                performance = calculate_performance_details(
+                    organization.id,
+                    model.id,
+                    dataset,
+                    filters,
+                    start_date,
+                    end_date,
+                    unpaginated=True,
+                )
+            except PerformanceFilterError as exc:
+                return self._gm.bad_request(str(exc))
 
             model_input_ids = []
             model_output_ids = []
@@ -630,6 +652,31 @@ class GetPerformanceTagDistributionView(APIView):
         end_date = query_data["end_date"]
         graph_type = query_data["graph_type"]
 
+        try:
+            return self._tag_distribution_response(
+                user_organization,
+                model,
+                datasets,
+                filters,
+                agg_by,
+                start_date,
+                end_date,
+                graph_type,
+            )
+        except PerformanceFilterError as exc:
+            return self._gm.bad_request(str(exc))
+
+    def _tag_distribution_response(
+        self,
+        user_organization,
+        model,
+        datasets,
+        filters,
+        agg_by,
+        start_date,
+        end_date,
+        graph_type,
+    ):
         if graph_type == "all":
             good_tags_distribution = get_all_tags_distribution(
                 user_organization.id,

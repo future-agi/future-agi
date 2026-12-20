@@ -19,9 +19,11 @@ const roleFilterOptions = [
   { label: "Owner", value: `org_${LEVELS.OWNER}` },
   { label: "Admin", value: `org_${LEVELS.ADMIN}` },
   { label: "Member", value: `org_${LEVELS.MEMBER}` },
+  { label: "Operator", value: `org_${LEVELS.OPERATOR}` },
   { label: "Viewer", value: `org_${LEVELS.VIEWER}` },
   { label: "Workspace Admin", value: `ws_${LEVELS.WORKSPACE_ADMIN}` },
   { label: "Workspace Member", value: `ws_${LEVELS.WORKSPACE_MEMBER}` },
+  { label: "Workspace Operator", value: `ws_${LEVELS.WORKSPACE_OPERATOR}` },
   { label: "Workspace Viewer", value: `ws_${LEVELS.WORKSPACE_VIEWER}` },
 ];
 
@@ -35,19 +37,31 @@ const UserHeaders = (props) => {
     setSelectedRole,
   } = props;
 
+  // Below md (the compact Settings shell) the filters wrap to the screen width.
   return (
-    <Box display={"flex"} gap={2}>
+    <Box
+      display={"flex"}
+      gap={2}
+      sx={{
+        flexWrap: { xs: "wrap", md: "nowrap" },
+        width: { xs: "100%", md: "auto" },
+      }}
+    >
       <FormSearchField
         autoFocus
         searchQuery={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
         size="small"
-        sx={{ width: 400 }}
+        sx={{ width: { xs: "100%", md: 400 } }}
         placeholder="Search by name or email"
         InputProps={{
           startAdornment: (
             <InputAdornment position="start">
-              <Iconify icon="eva:search-fill" sx={{ color: "black.500" }} />
+              <Iconify
+                icon="solar:magnifier-linear"
+                width={16}
+                sx={{ color: "text.secondary" }}
+              />
             </InputAdornment>
           ),
         }}
@@ -56,14 +70,14 @@ const UserHeaders = (props) => {
         options={statusOptions}
         value={selectedStatus}
         onChange={setSelectedStatus}
-        sx={{ width: "200px" }}
+        sx={{ width: { xs: "100%", sm: "200px" } }}
         size="small"
       />
       <FormStaticDropdown
         options={roleFilterOptions}
         value={selectedRole}
         onChange={setSelectedRole}
-        sx={{ width: "200px" }}
+        sx={{ width: { xs: "100%", sm: "200px" } }}
         size="small"
       />
     </Box>

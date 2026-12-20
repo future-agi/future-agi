@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.procore.com/reference/rest",
+    "sha256": "bd965128d82c6ffc3de555dfcef66dd55b05186a86084b181904441c5019863b"
+  },
+  "tools": [
+    {
+      "name": "list_jobsite_projects",
+      "title": "List Procore jobsite projects",
+      "description": "Retrieve a paginated list of jobsite projects from Procore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jobsite projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jobsite_project",
+      "title": "Get Procore jobsite project",
+      "description": "Fetch full details for one Procore jobsite project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore jobsite project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jobsite_project",
+      "title": "Create Procore jobsite project",
+      "description": "Create a new jobsite project record in Procore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1.1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Construction jobsite project name"
+          },
+          "company_id": {
+            "type": "integer",
+            "description": "Procore company ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "name",
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jobsite_project",
+      "title": "Update Procore jobsite project",
+      "description": "Update fields on an existing Procore jobsite project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1.1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore jobsite project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Construction jobsite project name"
+          },
+          "company_id": {
+            "type": "integer",
+            "description": "Procore company ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_construction_rfis",
+      "title": "List Procore construction rfis",
+      "description": "Retrieve a paginated list of construction rfis from Procore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/rfis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum construction rfis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_construction_rfi",
+      "title": "Get Procore construction rfi",
+      "description": "Fetch full details for one Procore construction rfi by rfi_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/rfis/{rfi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "rfi_id": {
+            "type": "string",
+            "description": "Procore construction rfi identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "rfi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_construction_rfi",
+      "title": "Create Procore construction rfi",
+      "description": "Create a new construction rfi record in Procore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1.1/projects/{project_id}/rfis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Request for Information subject"
+          },
+          "question": {
+            "type": "string",
+            "description": "Architect/engineer question body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "subject",
+          "question"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_construction_rfi",
+      "title": "Update Procore construction rfi",
+      "description": "Update fields on an existing Procore construction rfi.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1.1/projects/{project_id}/rfis/{rfi_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "rfi_id": {
+            "type": "string",
+            "description": "Procore construction rfi identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Request for Information subject"
+          },
+          "question": {
+            "type": "string",
+            "description": "Architect/engineer question body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "rfi_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_punch_items",
+      "title": "List Procore punch items",
+      "description": "Retrieve a paginated list of punch items from Procore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/punch_items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum punch items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_punch_item",
+      "title": "Get Procore punch item",
+      "description": "Fetch full details for one Procore punch item by punch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/punch_items/{punch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "punch_id": {
+            "type": "string",
+            "description": "Procore punch item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "punch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_punch_item",
+      "title": "Create Procore punch item",
+      "description": "Create a new punch item record in Procore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1.1/projects/{project_id}/punch_items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Punch list deficiency title"
+          },
+          "trade_id": {
+            "type": "integer",
+            "description": "Responsible subcontractor trade ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_punch_item",
+      "title": "Update Procore punch item",
+      "description": "Update fields on an existing Procore punch item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1.1/projects/{project_id}/punch_items/{punch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "punch_id": {
+            "type": "string",
+            "description": "Procore punch item identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Punch list deficiency title"
+          },
+          "trade_id": {
+            "type": "integer",
+            "description": "Responsible subcontractor trade ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "punch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_punch_item",
+      "title": "Delete Procore punch item",
+      "description": "Permanently delete a punch item from Procore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1.1/projects/{project_id}/punch_items/{punch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "punch_id": {
+            "type": "string",
+            "description": "Procore punch item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "punch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drawing_sheets",
+      "title": "List Procore drawing sheets",
+      "description": "Retrieve a paginated list of drawing sheets from Procore.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/drawings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drawing sheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drawing_sheet",
+      "title": "Get Procore drawing sheet",
+      "description": "Fetch full details for one Procore drawing sheet by drawing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/drawings/{drawing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "drawing_id": {
+            "type": "string",
+            "description": "Procore drawing sheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "drawing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_drawing_sheets",
+      "title": "Search Procore drawing sheets",
+      "description": "Search and filter Procore drawing sheets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/drawings/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for drawing sheets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_daily_manpower",
+      "title": "Log Procore daily manpower",
+      "description": "Record subcontractor crew headcount and work hours on a jobsite daily log.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1.1/projects/{project_id}/manpower_logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD log date"
+          },
+          "num_workers": {
+            "type": "integer",
+            "description": "Workers on site"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id",
+          "date",
+          "num_workers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_budget_snapshot",
+      "title": "Fetch Procore project budget",
+      "description": "Retrieve committed cost codes, approved change orders, and forecast to complete.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1.1/projects/{project_id}/budget_views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Procore project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.procore.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

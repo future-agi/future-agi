@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "aws-knowledge-mcp"
+version: "1.0.0"
+name: "AWS Knowledge MCP Server"
+description: "Official AWS remote MCP server providing real-time AWS API docs, regional availability, and guides."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "api.aws"
+    - "github.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "aws"
+  - "cloud-infra"
+  - "mcp"
+tags:
+  - "aws"
+  - "documentation"
+  - "architecture"
+  - "mcp"
+docsUrl: "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

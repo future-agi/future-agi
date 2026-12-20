@@ -7,6 +7,7 @@ import {
   useRunCalls,
 } from "src/api/simulate-environments/runCalls";
 import { useCallExecutionV3Detail } from "src/api/simulate-environments/runDetail";
+import { STEP_PARAM } from "./participants/stepLink";
 
 const ROW_PARAM = "rowId";
 const NOT_FOUND = new Set([400, 403, 404]);
@@ -32,7 +33,9 @@ const detailOptions = {
  *   reads; `tableShown` says the table is (or is about to be) mounted, so its
  *   page is worth waiting for.
  * @returns {{ openCall: ?{ task: Object, source: string, page: ?number },
- *   showCall: (next: ?{ task: Object, source: string, page: ?number }) => void }}
+ *   showCall: (next: ?{ task: Object, source: string, page: ?number }) => void,
+ *   openById: (id: string, stepKey?: ?number) => void,
+ *   openingId: ?string }}  `openingId` is a call asked for by id while another is still shown.
  */
 export default function useOpenCallParam({
   executionId,
@@ -44,15 +47,28 @@ export default function useOpenCallParam({
   const rowId = searchParams.get(ROW_PARAM);
   // The id this page last wrote: any other value came from outside (a link).
   const written = useRef(undefined);
+  // Under React Router v7, setSearchParams transitions asynchronously while
+  // setOpenCall commits immediately; ignore the pre-transition rowId until
+  // searchParams catches up so we do not bounce back to the previous call.
+  const staleRowId = useRef(null);
   const reported = useRef(null);
   const previousRowId = useRef(rowId);
 
+  if (staleRowId.current && rowId !== staleRowId.current) {
+    staleRowId.current = null;
+  }
+
   const writeRowId = useCallback(
     (id) => {
+      if (rowId && rowId !== id) {
+        staleRowId.current = rowId;
+      }
       written.current = id;
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
+          // A step link belongs to its own call: gone once another call opens, or none.
+          if (prev.get(ROW_PARAM) !== id) next.delete(STEP_PARAM);
           if (id) next.set(ROW_PARAM, id);
           else next.delete(ROW_PARAM);
           return next;
@@ -60,7 +76,7 @@ export default function useOpenCallParam({
         { replace: true },
       );
     },
-    [setSearchParams],
+    [rowId, setSearchParams],
   );
 
   const showCall = useCallback(
@@ -71,7 +87,26 @@ export default function useOpenCallParam({
     [writeRowId],
   );
 
-  const pending = rowId && rowId !== written.current ? rowId : null;
+  // Opens a call by id the way a link does (the table's page, else its detail), on a step of its record if given.
+  const openById = useCallback(
+    (id, stepKey = null) =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set(ROW_PARAM, id);
+          if (stepKey != null) next.set(STEP_PARAM, String(stepKey));
+          else next.delete(STEP_PARAM);
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
+
+  const pending =
+    rowId && rowId !== written.current && rowId !== staleRowId.current
+      ? rowId
+      : null;
 
   const page = useRunCalls(executionId, {
     ...(tableQuery ?? {}),
@@ -80,6 +115,13 @@ export default function useOpenCallParam({
   const pageRow =
     pending && tableQuery
       ? page.tasks.find((task) => task.id === pending)
+      : undefined;
+  // A scenario row lists its trials; a trial of a row on the page steps with the table.
+  const pageOwner =
+    pending && tableQuery && !pageRow
+      ? page.tasks.find((task) =>
+          task.trials?.some((trial) => trial.callId === pending),
+        )
       : undefined;
   const pageSettled = !tableShown || (!!tableQuery && !page.isLoading);
 
@@ -97,7 +139,7 @@ export default function useOpenCallParam({
     } else if (detailWanted && detail.data) {
       showCall({
         task: taskFromCallDetail(detail.data),
-        source: "link",
+        source: pageOwner ? "table" : "link",
         page: null,
       });
     } else if (detailWanted && detail.error && reported.current !== pending) {
@@ -108,7 +150,8 @@ export default function useOpenCallParam({
           : "Couldn't load the row",
         { variant: "error" },
       );
-      writeRowId(null);
+      // A call already open (the link came from inside it) stays open; otherwise the bad link is dropped.
+      writeRowId(openCall?.task?.id ?? null);
     }
   }, [
     pending,
@@ -116,8 +159,10 @@ export default function useOpenCallParam({
     detailWanted,
     detail.data,
     detail.error,
+    pageOwner,
     showCall,
     writeRowId,
+    openCall,
   ]);
 
   // The param went away without the page closing the call (e.g. navigation).
@@ -130,5 +175,5 @@ export default function useOpenCallParam({
     }
   }, [rowId]);
 
-  return { openCall, showCall };
+  return { openCall, showCall, openById, openingId: openCall ? pending : null };
 }

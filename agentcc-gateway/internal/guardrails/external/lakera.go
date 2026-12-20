@@ -92,9 +92,12 @@ func (a *lakeraAdapter) buildRequest(ctx context.Context, text string) (*http.Re
 // 1.0 (the dashboard default is 0.8); not flagged scores 0. Configured
 // categories can only narrow a flagged verdict to matching detections.
 func (a *lakeraAdapter) parseResponse(body []byte) *guardrails.CheckResult {
+	if err := validateEnvelope(a, body); err != nil {
+		return guardrails.ExecutionFailure(err.Error())
+	}
 	var resp lakeraResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("failed to parse lakera response: %v", err)}
+		return guardrails.ExecutionFailure(fmt.Sprintf("failed to parse lakera response: %v", err))
 	}
 	// validateEnvelope has already rejected a body without a boolean flagged
 	// (e.g. an endpoint override pointing at another API).

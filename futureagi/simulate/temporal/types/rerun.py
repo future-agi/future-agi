@@ -41,6 +41,11 @@ class RerunCoordinatorInput:
     # All call IDs seen so far (for continue-as-new, preserving cancellation list)
     all_call_ids: Optional[list[str]] = None
 
+    # Per-call eval_only flags for call_execution_ids, aligned by index.
+    # Set on continue-as-new so calls merged with a different mode keep it.
+    # None (or a different length) means every call uses `eval_only`.
+    call_eval_only: list[bool] | None = None
+
 
 @dataclass
 class RerunCoordinatorState:
@@ -61,6 +66,10 @@ class RerunCoordinatorState:
     # All call IDs that have been seen (launched + pending), for cancellation.
     # Preserved across continue-as-new so we can cancel already-launched children.
     all_call_ids: list[str] = field(default_factory=list)
+
+    # Per-call launch attempt counts so relaunched -r2+ children stay
+    # cancellable across continue-as-new checkpoints.
+    launch_counts: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -153,3 +162,4 @@ class CancelRerunCallsInput:
     call_execution_ids: list[str]
     rerun_id: str
     reason: str = "Cancelled by user"
+    child_workflow_ids: list[str] = field(default_factory=list)

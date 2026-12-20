@@ -1,5 +1,6 @@
 eval_id: 165
 name: syntax_validation
+display_name: "Syntax Validation"
 description: Validates code syntax without executing it. Supports Python (via ast.parse), JSON, and basic JavaScript bracket
   validation. Useful for checking if LLM-generated code is syntactically correct.
 eval_tags:

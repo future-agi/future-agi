@@ -17,6 +17,10 @@ data:
   # The `tiered` storage policy the v2 spans schema requires (futureagi/.ci).
   storage-policy.xml: |
     {{- .Files.Get "files/clickhouse/config.d/storage-policy.xml" | nindent 4 }}
+  # deploy/clickhouse/config.d: access_control_improvements pinned to the 25.3
+  # defaults; the SQL workbench principals rely on system.* needing a grant.
+  zz-access-control.xml: |
+    {{- .Files.Get "files/clickhouse/config.d/zz-access-control.xml" | nindent 4 }}
   {{- if $bundled.lowMemory }}
   # deploy/standalone/clickhouse: small caches and merge pools, no system logs.
   zz-small-host.xml: |
@@ -83,7 +87,7 @@ spec:
       labels:
         {{- include "futureagi.datastorePodLabels" $ctx | nindent 8 }}
       annotations:
-        checksum/config: {{ toJson (list $bundled.lowMemory (.Files.Get "files/clickhouse/config.d/zz-small-host.xml") (.Files.Get "files/clickhouse/users.d/zz-small-host.xml")) | sha256sum }}
+        checksum/config: {{ toJson (list $bundled.lowMemory (.Files.Get "files/clickhouse/config.d/zz-small-host.xml") (.Files.Get "files/clickhouse/users.d/zz-small-host.xml") (.Files.Get "files/clickhouse/config.d/zz-access-control.xml")) | sha256sum }}
         # Only this datastore's own credentials: an LLM key does not restart it.
         checksum/secrets: {{ toJson (pick $c "password" "existingSecret" "existingSecretPasswordKey") | sha256sum }}
     spec:
@@ -146,6 +150,10 @@ spec:
             - name: config
               mountPath: /etc/clickhouse-server/config.d/storage-policy.xml
               subPath: storage-policy.xml
+              readOnly: true
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/zz-access-control.xml
+              subPath: zz-access-control.xml
               readOnly: true
             {{- if $bundled.lowMemory }}
             - name: config

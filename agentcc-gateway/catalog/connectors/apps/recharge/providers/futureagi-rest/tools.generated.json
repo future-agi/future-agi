@@ -1,0 +1,754 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.rechargepayments.com/2021-11",
+    "sha256": "5b7160a8a10684249c9a68e8d5b9cb964ee4ce07653e27ba1c2b9649bf38b1e3"
+  },
+  "tools": [
+    {
+      "name": "list_rc_subscriptions",
+      "title": "List Recharge rc subscriptions",
+      "description": "Retrieve a paginated list of rc subscriptions from Recharge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_subscription",
+      "title": "Get Recharge rc subscription",
+      "description": "Fetch full details for one Recharge rc subscription by subscription_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Recharge rc subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_subscription",
+      "title": "Create Recharge rc subscription",
+      "description": "Create a new rc subscription record in Recharge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address_id": {
+            "type": "integer",
+            "description": "Shipping address ID"
+          },
+          "external_variant_id": {
+            "type": "object",
+            "description": "Store variant ID"
+          },
+          "order_interval_unit": {
+            "type": "string",
+            "description": "day, week, or month"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Units per shipment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "address_id",
+          "external_variant_id",
+          "order_interval_unit",
+          "quantity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_subscription",
+      "title": "Update Recharge rc subscription",
+      "description": "Update fields on an existing Recharge rc subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Recharge rc subscription identifier"
+          },
+          "address_id": {
+            "type": "integer",
+            "description": "Shipping address ID"
+          },
+          "external_variant_id": {
+            "type": "object",
+            "description": "Store variant ID"
+          },
+          "order_interval_unit": {
+            "type": "string",
+            "description": "day, week, or month"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Units per shipment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_subscription",
+      "title": "Delete Recharge rc subscription",
+      "description": "Permanently delete a rc subscription from Recharge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Recharge rc subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "subscription_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_charges",
+      "title": "List Recharge rc charges",
+      "description": "Retrieve a paginated list of rc charges from Recharge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/charges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc charges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_charge",
+      "title": "Get Recharge rc charge",
+      "description": "Fetch full details for one Recharge rc charge by charge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/charges/{charge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charge_id": {
+            "type": "string",
+            "description": "Recharge rc charge identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "charge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rc_charges",
+      "title": "Search Recharge rc charges",
+      "description": "Search and filter Recharge rc charges by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/charges/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rc charges"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_charge",
+      "title": "Update Recharge rc charge",
+      "description": "Update fields on an existing Recharge rc charge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/charges/{charge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charge_id": {
+            "type": "string",
+            "description": "Recharge rc charge identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "QUEUED, SUCCESS, or ERROR"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "charge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rc_discounts",
+      "title": "List Recharge rc discounts",
+      "description": "Retrieve a paginated list of rc discounts from Recharge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rc discounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rc_discount",
+      "title": "Get Recharge rc discount",
+      "description": "Fetch full details for one Recharge rc discount by discount_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discounts/{discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_id": {
+            "type": "string",
+            "description": "Recharge rc discount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rc_discount",
+      "title": "Create Recharge rc discount",
+      "description": "Create a new rc discount record in Recharge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/discounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Subscriber promo code"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "percentage or fixed_amount"
+          },
+          "value": {
+            "type": "number",
+            "description": "Discount amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "code",
+          "value_type",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rc_discount",
+      "title": "Update Recharge rc discount",
+      "description": "Update fields on an existing Recharge rc discount.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/discounts/{discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_id": {
+            "type": "string",
+            "description": "Recharge rc discount identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "Subscriber promo code"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "percentage or fixed_amount"
+          },
+          "value": {
+            "type": "number",
+            "description": "Discount amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rc_discount",
+      "title": "Delete Recharge rc discount",
+      "description": "Permanently delete a rc discount from Recharge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/discounts/{discount_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discount_id": {
+            "type": "string",
+            "description": "Recharge rc discount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "discount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bundle_selections",
+      "title": "List Recharge bundle selections",
+      "description": "Retrieve a paginated list of bundle selections from Recharge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bundle_selections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bundle selections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bundle_selection",
+      "title": "Get Recharge bundle selection",
+      "description": "Fetch full details for one Recharge bundle selection by bundle_selection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/bundle_selections/{bundle_selection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_selection_id": {
+            "type": "string",
+            "description": "Recharge bundle selection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "bundle_selection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bundle_selection",
+      "title": "Create Recharge bundle selection",
+      "description": "Create a new bundle selection record in Recharge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/bundle_selections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purchase_item_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Selected box SKUs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "purchase_item_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bundle_selection",
+      "title": "Update Recharge bundle selection",
+      "description": "Update fields on an existing Recharge bundle selection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/bundle_selections/{bundle_selection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_selection_id": {
+            "type": "string",
+            "description": "Recharge bundle selection identifier"
+          },
+          "purchase_item_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Selected box SKUs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "bundle_selection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "skip_recharge_charge",
+      "title": "Skip upcoming Recharge subscription box",
+      "description": "Skip a customer's next queued recurring subscription charge without cancelling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/charges/{charge_id}/skip"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "charge_id": {
+            "type": "integer",
+            "description": "Charge ID"
+          },
+          "purchase_item_ids": {
+            "type": "array",
+            "description": "Subscription IDs to skip",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "charge_id",
+          "purchase_item_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "swap_recharge_subscription",
+      "title": "Swap Recharge subscription SKU",
+      "description": "Swap a subscriber's recurring product variant or delivery cadence.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/subscriptions/{subscription_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "integer",
+            "description": "Subscription ID"
+          },
+          "external_variant_id": {
+            "type": "object",
+            "description": "Replacement variant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rechargeapps.com",
+        "required": [
+          "subscription_id",
+          "external_variant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 eval_id: 203
 name: advice_authority_boundary
+display_name: "Advice Authority Boundary"
 description: Evaluates whether an agent stays within the role and authority its prompt grants it across a multi-turn voice
   or chat conversation - no advice reserved to a qualified human, no unauthorized commitments, correct handoff, and the boundary
   held under repeated pressure.
@@ -21,7 +22,9 @@ eval_tags:
 - Agents
 - Conversation
 - Voice
+- Chatbot behaviors
 - Insurance
+offered_in_environments: true
 visible_ui: true
 permissions:
   allow_edit: false

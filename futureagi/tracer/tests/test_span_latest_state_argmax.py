@@ -42,6 +42,7 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
     _PHYSICAL_SPAN_FLOOR_COLUMNS,
     _PHYSICAL_SPAN_GROUP_BY_SQL,
     _PHYSICAL_SPAN_KEY_COLUMNS,
+    _TRAJECTORY_POINTER_COLUMNS,
     SpanListQueryBuilderV2,
 )
 
@@ -64,6 +65,12 @@ PAYLOAD_COLUMNS = (
     "span_events",
     "tags",
     "status_message",
+    "input_item_hashes",
+    "output_item_hashes",
+    "tool_def_hashes",
+    "item_scope_id",
+    "payload_encoding",
+    "payload_envelope",
 )
 
 
@@ -202,13 +209,22 @@ def rendered_statements():
 # The two levels are not optional — unpacking in the aggregate's own SELECT
 # aliases ``_physical_winner.N`` to a name the tuple already carries, and the
 # CH 25.3 analyzer rejects that alias cycle with UNKNOWN_IDENTIFIER.
+#
+# The content statement also carries a grouped ``IN (SELECT ...)`` subquery that
+# computes the per-span flag straight from the spans table; the lookbehind keeps
+# the collapse pattern from starting at that subquery.
 COLLAPSE_RE = re.compile(
-    r"\(\s*SELECT (?P<unpacked>project_id,.*?)\s*"
+    r"(?<!IN )\(\s*SELECT (?P<unpacked>project_id,.*?)\s*"
     r"FROM \(\s*SELECT (?P<grouped>project_id,.*?)"
     r"argMax\(tuple\((?P<packed>.*?)\), _version\) AS _physical_winner\s*"
     r"FROM spans\s*(?P<scope>PREWHERE.*?GROUP BY [^\n]*)\s*"
     r"\) AS replayed_(?P<alias>latest_\w+)\s*\) AS (?P=alias)",
     re.DOTALL,
+)
+
+
+RESOURCE_FLAG_RE = re.compile(
+    r"\(\(project_id, [^)]*\) IN \(.*?\)\) AS has_resource_mark", re.DOTALL
 )
 
 
@@ -254,9 +270,10 @@ def test_projected_column_set_is_the_deployed_stored_column_set():
         declared = re.match(r"([A-Za-z_]\w*)\s+\S", text)
         if declared and not text.startswith("--") and "MATERIALIZED" not in text:
             stored.append(declared.group(1))
-    assert tuple(stored) == _PHYSICAL_SPAN_COLUMNS
-    # Later schema files may only add computed columns to ``spans``; a stored
-    # one would have to join the projection too, so fail loudly if that changes.
+    # Later schema files may add computed columns OR stored columns (028/039
+    # environment and release, 040 trajectory pointers); any stored column added
+    # via ALTER TABLE spans must join one of the lists in first-declared order
+    # (idempotent ADD COLUMN IF NOT EXISTS re-declarations do not duplicate).
     for schema in sorted(SCHEMA_DIR.glob("*.sql")):
         for statement in re.findall(
             r"ALTER TABLE spans\b(.*?);", schema.read_text(), re.DOTALL
@@ -266,10 +283,16 @@ def test_projected_column_set_is_the_deployed_stored_column_set():
                 statement,
                 re.DOTALL,
             ):
-                assert "MATERIALIZED" in added or "ALIAS" in added, (
-                    schema.name,
-                    added.strip(),
-                )
+                if "MATERIALIZED" in added or "ALIAS" in added:
+                    continue
+                declared = re.match(r"([A-Za-z_]\w*)\s+\S", added.strip())
+                assert declared, (schema.name, added.strip())
+                if declared.group(1) not in stored:
+                    stored.append(declared.group(1))
+    # Every install's spans table includes 028/039 environment and release (in
+    # _PHYSICAL_SPAN_COLUMNS), while the 040 trajectory pointers join the packed
+    # set only while the read flag is on.
+    assert tuple(stored) == _PHYSICAL_SPAN_COLUMNS + _TRAJECTORY_POINTER_COLUMNS
 
 
 SPANS_FINAL_RE = re.compile(r"\bspans\s+FINAL\b")
@@ -365,7 +388,9 @@ def test_collapse_projects_every_stored_column_its_consumer_reads():
         sources = collapse_sources(sql)
         assert sources, name
         for source in sources:
-            consumer = sql
+            # The per-span flag subquery reads the spans table directly, not
+            # the collapse, so its columns are not the collapse's to project.
+            consumer = RESOURCE_FLAG_RE.sub(" ", sql)
             for other in sources:
                 consumer = consumer.replace(other.whole, " ")
             referenced = {
@@ -391,7 +416,9 @@ def test_collapse_omits_payload_columns_no_consumer_reads():
     for column in PAYLOAD_COLUMNS:
         assert column not in seed.whole
     # Content is the one statement that does read the payload.
-    content = collapse_sources(statements["content"])[0]
+    content_sources = collapse_sources(statements["content"])
+    assert len(content_sources) == 1
+    content = content_sources[0]
     for column in ("input", "output", "attributes_extra"):
         assert column in content.packed
 

@@ -101,6 +101,12 @@ def test_project_list_response_accepts_real_envelope():
                         "run_count": 0,
                         "issues": 0,
                         "tags": ["production"],
+                        "linked_agent": {
+                            "id": "00000000-0000-0000-0000-000000000002",
+                            "name": "Support agent",
+                        },
+                        "source": "prototype",
+                        "kind": None,
                     }
                 ],
             },
@@ -138,6 +144,9 @@ def test_project_list_response_accepts_explicit_activity_degradation():
                         "run_count": 0,
                         "issues": 0,
                         "tags": [],
+                        "linked_agent": None,
+                        "source": "simulator",
+                        "kind": "voice",
                     }
                 ],
             },

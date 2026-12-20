@@ -25,6 +25,8 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 import { Helmet } from "react-helmet-async";
 import ChartsGenerator from "./ChartsGenerator";
+import { isIncompleteCost } from "../LLMTracing/GraphSection/common";
+import { TracerProjectGetGraphDataResponse } from "src/generated/api-contracts/api.zod";
 import ChartsDateTimeRangePicker from "./ChartsDateTimeRangePicker";
 import EvaluationCharts from "./EvaluationCharts";
 import { useChartsViewContext } from "./ChartsViewProvider/ChartsViewContext";
@@ -39,6 +41,7 @@ import {
   AGGREGATION_PREPARING_MESSAGE,
   getExactAggregationReadState,
 } from "src/utils/queryReadState";
+import { useEnvironmentScopedFilters } from "../observeEnvironment";
 
 const DateRangeButtonOptions = [
   { title: "Hour", value: "hour" },
@@ -68,11 +71,13 @@ const ChartsView = () => {
     isMoreThan7Days,
     extraFilters,
     setExtraFilters,
-    filters,
+    filters: unscopedFilters,
     handleZoomChange,
     zoomRange,
     isLessThan90Days,
   } = useChartsViewContext();
+  // Narrowed to the Observe header's environment pick (observeEnvironment.js).
+  const filters = useEnvironmentScopedFilters(unscopedFilters);
 
   const [, setIsData] = useState(false);
   const customDatePickerAnc = useRef(null);
@@ -300,6 +305,12 @@ const ChartsView = () => {
     enabled: Boolean(observeId) && filters?.length > 0,
   });
 
+  const costCoverage = useMemo(() => {
+    const coverage = TracerProjectGetGraphDataResponse.shape.result.shape.cost_coverage.parse(
+      graphData?.result?.cost_coverage,
+    );
+    return new Map((coverage || []).map((point) => [point.timestamp, point]));
+  }, [graphData]);
   const systemMetrics = graphData?.result?.system_metrics;
   const latencyLabels = useMemo(
     () => latencyChartLabels(graphData?.result?.system_metric_statistics),
@@ -385,7 +396,8 @@ const ChartsView = () => {
                   data:
                     systemMetrics?.cost?.map((item) => ({
                       x: normalizeTimestamp(item?.timestamp),
-                      y: item?.cost,
+                      y: isIncompleteCost(costCoverage.get(item.timestamp)) ? null : item?.cost,
+                      cost_coverage: costCoverage.get(item.timestamp),
                     })) || [],
                 },
               ],
@@ -396,7 +408,7 @@ const ChartsView = () => {
     }
 
     return [];
-  }, [graphReadState, latencyLabels, systemMetrics]);
+  }, [graphReadState, latencyLabels, systemMetrics, costCoverage]);
 
   const refreshGrid = useCallback(() => {
     queryClient.invalidateQueries({
@@ -460,17 +472,16 @@ const ChartsView = () => {
               variant="outlined"
               size="small"
               sx={{
-                px: 1.5,
                 bgcolor: isFilterOpen ? "action.hover" : "background.paper",
               }}
               onClick={handleFilterToggle}
               startIcon={
                 hasActiveFilter ? (
                   <Badge variant="dot" color="error" overlap="circular">
-                    <Iconify icon="mdi:filter-outline" width={16} />
+                    <Iconify icon="solar:filter-linear" width={16} />
                   </Badge>
                 ) : (
-                  <Iconify icon="mdi:filter-outline" width={16} />
+                  <Iconify icon="solar:filter-linear" width={16} />
                 )
               }
             >
@@ -491,9 +502,6 @@ const ChartsView = () => {
             <Button
               variant="outlined"
               size="small"
-              sx={{
-                px: 1.5,
-              }}
               disabled={isLoading}
               startIcon={
                 <SvgColor

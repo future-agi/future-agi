@@ -37,6 +37,7 @@ from tracer.services.clickhouse.v2.query_builders.user_list import (
     UserListQueryBuilderV2,
 )
 from tracer.services.users_list_manager import UsersListManager
+from tracer.tests._users_seeded_remap import base_ref_sql
 
 pytestmark = pytest.mark.unit
 
@@ -46,10 +47,18 @@ WINDOW_START = datetime(2026, 9, 1, tzinfo=UTC)
 WINDOW_END = datetime(2026, 9, 2, tzinfo=UTC)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SERVICE = "tracer.services.users_list_manager.V2AnalyticsQueryService"
-# ``_USERS_ORIGIN_SHAPES["no_text_witness"]`` in
-# scripts/qa/replay_observe_queries_readonly.py: the unfiltered cursor page.
+# Reviewed unfiltered cursor shape: complete tuple-winner replay, followed by
+# the lexically bound trace-metric tuple before whole-user totals. The former
+# pin expanded the summary proof into each metric's SELECT alias. The current
+# pin adds a source-winner GenAI operation bit and descendant summary proof,
+# excluding explicitly nonadditive retry siblings from its collision veto.
+# Tenant, window, latest-live replay and cursor ordering are unchanged.
+# The seeded-map optimization then seeded the page's survivor map (the eu_remap_seed CTE plus the
+# seeded map) and pinned optimize_move_to_prewhere_if_final = 0 on it. This
+# digest stays the dev 4334051f statement: the test hashes the head statement
+# with exactly those edits reverted (``_users_seeded_remap.base_ref_sql``).
 UNFILTERED_PAGE_DIGEST = (
-    "ba51ea62b5e2f3831b6d9d1e4ab345283c068af90f1795bb7b7082526cd4d4e5"
+    "006a8d93bc8d5d2799441f45d4e36f22e3aae0ce9067ddc68771af012a95eba5"
 )
 
 
@@ -3679,8 +3688,14 @@ def test_seeded_and_unfiltered_candidate_statements_are_byte_identical_to_the_pi
     sql, _ = builder.build_dimension_candidate_query(
         limit=26, window_start=WINDOW_START, window_end=WINDOW_END
     )
-    digest = hashlib.sha256(sql.strip().rstrip(";").encode()).hexdigest()
-    assert digest == UNFILTERED_PAGE_DIGEST
+    # The seeded-map optimization changed exactly its two edits (seed CTE plus seeded map, and
+    # the FINAL pin) since the pin: revert them byte for byte and the rest of
+    # the statement still hashes to the reviewed digest.
+    assert "eu_remap_seed AS (" in sql
+    base = base_ref_sql(sql)
+    digest = hashlib.sha256(base.strip().rstrip(";").encode()).hexdigest()
+    head = hashlib.sha256(sql.strip().rstrip(";").encode()).hexdigest()
+    assert digest == UNFILTERED_PAGE_DIGEST, f"reverted {digest}, head {head}"
     # The seeded shape still renders for callers that ask for it; the walk
     # merely stops the cursor page from issuing it for plain-text filters.
     seeded, _ = UserListQueryBuilderV2(

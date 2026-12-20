@@ -22,25 +22,34 @@ class TestALKSimStatusSerializer:
 
 
 class TestMarkOngoing:
-    @patch("simulate.services.alk_simulate_ingestion.CallExecution")
-    def test_pending_gated_update_returns_true(self, mock_ce):
+    @staticmethod
+    def _locked_lookup(mock_ce, row):
         mock_ce.CallStatus.PENDING = "pending"
         mock_ce.CallStatus.ONGOING = "ongoing"
-        qs = MagicMock()
-        qs.update.return_value = 1
-        mock_ce.objects.filter.return_value = qs
+        mock_ce.SimulationCallType.VOICE = "voice"
+        lookup = mock_ce.objects.select_for_update.return_value.filter
+        lookup.return_value.first.return_value = row
+        return lookup
+
+    @patch("simulate.services.alk_simulate_ingestion.transaction")
+    @patch("simulate.services.alk_simulate_ingestion.CallExecution")
+    def test_pending_gated_flip_returns_true(self, mock_ce, _transaction):
+        row = MagicMock(simulation_call_type="voice", call_metadata={})
+        lookup = self._locked_lookup(mock_ce, row)
 
         assert mark_alk_sim_call_ongoing(SimpleNamespace(id="cid")) is True
         # PENDING-gated so a late ping cannot clobber a terminal result.
-        mock_ce.objects.filter.assert_called_once_with(id="cid", status="pending")
-        qs.update.assert_called_once_with(status="ongoing")
+        lookup.assert_called_once_with(id="cid", status="pending")
+        assert row.status == "ongoing"
+        assert "alk_ongoing_at" in row.call_metadata
+        row.save.assert_called_once_with(
+            update_fields=["status", "call_metadata", "updated_at"]
+        )
 
+    @patch("simulate.services.alk_simulate_ingestion.transaction")
     @patch("simulate.services.alk_simulate_ingestion.CallExecution")
-    def test_no_pending_row_returns_false(self, mock_ce):
-        mock_ce.CallStatus.PENDING = "pending"
-        mock_ce.CallStatus.ONGOING = "ongoing"
-        qs = MagicMock()
-        qs.update.return_value = 0  # already terminal/ongoing -> nothing flipped
-        mock_ce.objects.filter.return_value = qs
+    def test_no_pending_row_returns_false(self, mock_ce, _transaction):
+        # Already terminal/ongoing -> nothing flipped.
+        self._locked_lookup(mock_ce, None)
 
         assert mark_alk_sim_call_ongoing(SimpleNamespace(id="x")) is False

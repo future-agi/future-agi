@@ -2,20 +2,18 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
 import { useParams } from "react-router";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
-import Iconify from "src/components/iconify";
 import { z } from "zod";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
@@ -104,7 +102,13 @@ const UpdateDatasetModal = ({ open, onClose }) => {
   const currentDataset = data?.find((d) => d.datasetId === dataset)?.name;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <ClosableDialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+      fullWidth
+    >
       <DialogTitle
         sx={{
           gap: "10px",
@@ -120,12 +124,9 @@ const UpdateDatasetModal = ({ open, onClose }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography color={"text.primary"} fontWeight={700} fontSize="18px">
+          <Typography color={"text.primary"} fontWeight={600} fontSize="16px">
             Update Dataset Details
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="mdi:close" />
-          </IconButton>
         </Box>
       </DialogTitle>
       {currentDataset?.length && (
@@ -134,7 +135,7 @@ const UpdateDatasetModal = ({ open, onClose }) => {
           onClose={onClose}
         />
       )}
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

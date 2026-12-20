@@ -1,10 +1,14 @@
-import Markdown from "react-markdown";
 import React from "react";
 import PropTypes from "prop-types";
 import styled from "@emotion/styled";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
+import Markdown from "src/utils/safe-markdown";
+
+// rehype-raw stays: callers pass highlight spans (e.g. eval log search) and
+// model output often carries simple HTML. The sanitizer runs after it, and
+// SafeMarkdown limits span styles, images and links in what is left.
 
 const customSanitizeSchema = {
   ...defaultSchema,
@@ -201,18 +205,6 @@ const preprocessMarkdown = (text) => {
   return String(formattedString);
 };
 
-// Custom link component to open in new tab
-const LinkComponent = ({ href, children, ...props }) => (
-  <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
-    {children}
-  </a>
-);
-
-LinkComponent.propTypes = {
-  href: PropTypes.string.isRequired,
-  children: PropTypes.node.isRequired,
-};
-
 const CellMarkdown = ({
   text,
   fontSize = 14,
@@ -236,9 +228,6 @@ const CellMarkdown = ({
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, [rehypeSanitize, customSanitizeSchema]]}
-        components={{
-          a: LinkComponent,
-        }}
       >
         {preprocessMarkdown(text)}
       </Markdown>

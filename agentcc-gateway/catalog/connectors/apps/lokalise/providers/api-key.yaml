@@ -1,0 +1,45 @@
+# Lokalise's hosted MCP server for project management, with an API token in
+# the apikey header (the vendor recommends OAuth but documents the token). The
+# vendor's page calls the server a beta of Lokalise Expert and not available in
+# Vantage. A second server at /mcp/software-development has a different tool
+# set and is not this record.
+# Pages cited (saved bytes):
+#   https://docs.lokalise.com/en/articles/13547066-setting-up-and-using-the-lokalise-mcp-server.md  sha256 99e47087f4a9c6803c31ae43c614e030665d8d82238b9e045b1e123a45ab6a23  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: lokalise
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.lokalise.com/mcp/project-management
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: apikey
+      secret: true
+      label: Lokalise API token
+      help: "A Lokalise API token from your profile settings. A read-only token lists and reads; changing anything needs a read and write token."
+      helpUrl: https://docs.lokalise.com/en/articles/1929556-api-and-ota-tokens
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.lokalise.com/en/articles/13547066-setting-up-and-using-the-lokalise-mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.lokalise.com/en/articles/13547066-setting-up-and-using-the-lokalise-mcp-server.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.lokalise.com/en/articles/13547066-setting-up-and-using-the-lokalise-mcp-server.md
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

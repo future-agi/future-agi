@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.getrewardful.com/",
+    "sha256": "451137d370e73898942bfc2749dc3186237696dcedef433a9f881515a787894f"
+  },
+  "tools": [
+    {
+      "name": "list_rf_affiliates",
+      "title": "List Rewardful rf affiliates",
+      "description": "Retrieve a paginated list of rf affiliates from Rewardful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/affiliates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf affiliates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_affiliate",
+      "title": "Get Rewardful rf affiliate",
+      "description": "Fetch full details for one Rewardful rf affiliate by affiliate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/affiliates/{affiliate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "affiliate_id": {
+            "type": "string",
+            "description": "Rewardful rf affiliate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "affiliate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_affiliate",
+      "title": "Create Rewardful rf affiliate",
+      "description": "Create a new rf affiliate record in Rewardful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/affiliates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Affiliate first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Affiliate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_affiliate",
+      "title": "Update Rewardful rf affiliate",
+      "description": "Update fields on an existing Rewardful rf affiliate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/affiliates/{affiliate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "affiliate_id": {
+            "type": "string",
+            "description": "Rewardful rf affiliate identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Affiliate first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Affiliate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "affiliate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rf_affiliate",
+      "title": "Delete Rewardful rf affiliate",
+      "description": "Permanently delete a rf affiliate from Rewardful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/affiliates/{affiliate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "affiliate_id": {
+            "type": "string",
+            "description": "Rewardful rf affiliate identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "affiliate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_campaigns",
+      "title": "List Rewardful rf campaigns",
+      "description": "Retrieve a paginated list of rf campaigns from Rewardful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_campaign",
+      "title": "Get Rewardful rf campaign",
+      "description": "Fetch full details for one Rewardful rf campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Rewardful rf campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_campaign",
+      "title": "Create Rewardful rf campaign",
+      "description": "Create a new rf campaign record in Rewardful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Affiliate campaign name"
+          },
+          "commission_percent": {
+            "type": "number",
+            "description": "Commission rate percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "name",
+          "commission_percent"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_campaign",
+      "title": "Update Rewardful rf campaign",
+      "description": "Update fields on an existing Rewardful rf campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Rewardful rf campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Affiliate campaign name"
+          },
+          "commission_percent": {
+            "type": "number",
+            "description": "Commission rate percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_affiliate_links",
+      "title": "List Rewardful affiliate links",
+      "description": "Retrieve a paginated list of affiliate links from Rewardful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/affiliate_links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum affiliate links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_affiliate_link",
+      "title": "Get Rewardful affiliate link",
+      "description": "Fetch full details for one Rewardful affiliate link by link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/affiliate_links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Rewardful affiliate link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_affiliate_link",
+      "title": "Create Rewardful affiliate link",
+      "description": "Create a new affiliate link record in Rewardful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/affiliate_links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "affiliate_id": {
+            "type": "string",
+            "description": "Affiliate UUID"
+          },
+          "token": {
+            "type": "string",
+            "description": "Custom referral slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "affiliate_id",
+          "token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_affiliate_link",
+      "title": "Delete Rewardful affiliate link",
+      "description": "Permanently delete a affiliate link from Rewardful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/affiliate_links/{link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "description": "Rewardful affiliate link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rf_commissions",
+      "title": "List Rewardful rf commissions",
+      "description": "Retrieve a paginated list of rf commissions from Rewardful.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/commissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rf commissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rf_commission",
+      "title": "Get Rewardful rf commission",
+      "description": "Fetch full details for one Rewardful rf commission by commission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/commissions/{commission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commission_id": {
+            "type": "string",
+            "description": "Rewardful rf commission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "commission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rf_commission",
+      "title": "Create Rewardful rf commission",
+      "description": "Create a new rf commission record in Rewardful.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/commissions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string",
+            "description": "Attributed sale ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Commission cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "sale_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rf_commission",
+      "title": "Update Rewardful rf commission",
+      "description": "Update fields on an existing Rewardful rf commission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/commissions/{commission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commission_id": {
+            "type": "string",
+            "description": "Rewardful rf commission identifier"
+          },
+          "sale_id": {
+            "type": "string",
+            "description": "Attributed sale ID"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Commission cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "commission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rewardful_referrals",
+      "title": "List Rewardful attributed referrals",
+      "description": "Fetch lead and converted customer referrals attributed to affiliates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/referrals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversion_state": {
+            "type": "string",
+            "description": "lead or conversion"
+          },
+          "affiliate_id": {
+            "type": "string",
+            "description": "Optional affiliate UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_rewardful_payout_paid",
+      "title": "Mark Rewardful payout settled",
+      "description": "Record manual payout settlement for approved affiliate commissions.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/payouts/{payout_id}/mark_as_paid"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payout_id": {
+            "type": "string",
+            "description": "Payout UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getrewardful.com",
+        "required": [
+          "payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

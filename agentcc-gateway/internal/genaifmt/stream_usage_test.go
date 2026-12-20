@@ -12,7 +12,7 @@ func TestStreamUsageScanner(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte(geminiStream))
 
-	prompt, completion, ok := s.Usage()
+	prompt, completion, _, ok := s.Usage()
 	if !ok {
 		t.Fatal("no usage found in a stream that reports it")
 	}
@@ -38,7 +38,7 @@ func TestStreamUsageScannerAcrossChunkBoundaries(t *testing.T) {
 		s.Write([]byte(geminiStream[i:end]))
 	}
 
-	prompt, completion, ok := s.Usage()
+	prompt, completion, _, ok := s.Usage()
 	if !ok || prompt != 9 || completion != 60 {
 		t.Errorf("prompt=%d completion=%d ok=%v, want 9/60/true", prompt, completion, ok)
 	}
@@ -48,7 +48,7 @@ func TestStreamUsageScannerNoUsage(t *testing.T) {
 	var s StreamUsageScanner
 	s.Write([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}` + "\n\n"))
 
-	if _, _, ok := s.Usage(); ok {
+	if _, _, _, ok := s.Usage(); ok {
 		t.Error("reported usage for a stream that carried none — cost must skip, not bill zero")
 	}
 }

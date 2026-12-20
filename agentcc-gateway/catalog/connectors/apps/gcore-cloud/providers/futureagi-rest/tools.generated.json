@@ -1,0 +1,820 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.gcore.com/docs/cloud",
+    "sha256": "71598c48f9f7bad9fab2a54554df56265d2cffaf443101ce19105159ebad4bfb"
+  },
+  "tools": [
+    {
+      "name": "list_gcore_instances",
+      "title": "List Gcore Cloud gcore instances",
+      "description": "Retrieve a paginated list of gcore instances from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/instances/{project_id}/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gcore instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gcore_instance",
+      "title": "Get Gcore Cloud gcore instance",
+      "description": "Fetch full details for one Gcore Cloud gcore instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/instances/{project_id}/{region_id}/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gcore_instance",
+      "title": "Create Gcore Cloud gcore instance",
+      "description": "Create a new gcore instance record in Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/instances/{project_id}/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "flavor": {
+            "type": "string",
+            "description": "Flavor ID"
+          },
+          "volumes": {
+            "type": "array",
+            "description": "Volume specs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "name",
+          "flavor",
+          "volumes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gcore_instance",
+      "title": "Delete Gcore Cloud gcore instance",
+      "description": "Permanently delete a gcore instance from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloud/v1/instances/{project_id}/{region_id}/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gcore_cdn_resources",
+      "title": "List Gcore Cloud gcore cdn resources",
+      "description": "Retrieve a paginated list of gcore cdn resources from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/cdn/resources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gcore cdn resources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gcore_cdn_resource",
+      "title": "Get Gcore Cloud gcore cdn resource",
+      "description": "Fetch full details for one Gcore Cloud gcore cdn resource by resource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/cdn/resources/{resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore cdn resource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gcore_cdn_resource",
+      "title": "Create Gcore Cloud gcore cdn resource",
+      "description": "Create a new gcore cdn resource record in Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/cdn/resources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cname": {
+            "type": "string",
+            "description": "CDN CNAME domain"
+          },
+          "originGroup": {
+            "type": "integer",
+            "description": "Origin group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "cname",
+          "originGroup"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gcore_cdn_resource",
+      "title": "Update Gcore Cloud gcore cdn resource",
+      "description": "Update fields on an existing Gcore Cloud gcore cdn resource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/cloud/v1/cdn/resources/{resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore cdn resource identifier"
+          },
+          "cname": {
+            "type": "string",
+            "description": "CDN CNAME domain"
+          },
+          "originGroup": {
+            "type": "integer",
+            "description": "Origin group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gcore_cdn_resource",
+      "title": "Delete Gcore Cloud gcore cdn resource",
+      "description": "Permanently delete a gcore cdn resource from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloud/v1/cdn/resources/{resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore cdn resource identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gcore_loadbalancers",
+      "title": "List Gcore Cloud gcore loadbalancers",
+      "description": "Retrieve a paginated list of gcore loadbalancers from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/loadbalancers/{project_id}/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gcore loadbalancers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gcore_loadbalancer",
+      "title": "Get Gcore Cloud gcore loadbalancer",
+      "description": "Fetch full details for one Gcore Cloud gcore loadbalancer by lb_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/loadbalancers/{project_id}/{region_id}/{lb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "lb_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore loadbalancer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "lb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gcore_loadbalancer",
+      "title": "Create Gcore Cloud gcore loadbalancer",
+      "description": "Create a new gcore loadbalancer record in Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/loadbalancers/{project_id}/{region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Load balancer name"
+          },
+          "flavor": {
+            "type": "string",
+            "description": "LB flavor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "name",
+          "flavor"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gcore_loadbalancer",
+      "title": "Delete Gcore Cloud gcore loadbalancer",
+      "description": "Permanently delete a gcore loadbalancer from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloud/v1/loadbalancers/{project_id}/{region_id}/{lb_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "lb_id": {
+            "type": "string",
+            "description": "Gcore Cloud gcore loadbalancer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "lb_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gcore_k8s_clusters",
+      "title": "List Gcore Cloud gcore k8s clusters",
+      "description": "Retrieve a paginated list of gcore k8s clusters from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/k8s/{project_id}/{region_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gcore k8s clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gcore_k8s_cluster",
+      "title": "Get Gcore Cloud gcore k8s cluster",
+      "description": "Fetch full details for one Gcore Cloud gcore k8s cluster by cluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/k8s/{project_id}/{region_id}/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Gcore Cloud gcore k8s cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gcore_k8s_cluster",
+      "title": "Create Gcore Cloud gcore k8s cluster",
+      "description": "Create a new gcore k8s cluster record in Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/k8s/{project_id}/{region_id}/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "version": {
+            "type": "string",
+            "description": "K8s version"
+          },
+          "pools": {
+            "type": "array",
+            "description": "Worker node pools",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "name",
+          "version",
+          "pools"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gcore_k8s_cluster",
+      "title": "Delete Gcore Cloud gcore k8s cluster",
+      "description": "Permanently delete a gcore k8s cluster from Gcore Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloud/v1/k8s/{project_id}/{region_id}/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Gcore project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Gcore region ID"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Gcore Cloud gcore k8s cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "purge_gcore_cdn_cache",
+      "title": "Purge Gcore CDN cache",
+      "description": "Invalidate cached files or prefixes across Gcore CDN PoPs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/cdn/resources/{resource_id}/purge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "integer",
+            "description": "CDN resource ID"
+          },
+          "paths": {
+            "type": "array",
+            "description": "URL paths to purge",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "resource_id",
+          "paths"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reboot_gcore_instance",
+      "title": "Reboot Gcore cloud VM",
+      "description": "Trigger a soft or hard reboot on a Gcore compute instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/instances/{project_id}/{region_id}/{instance_id}/reboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "region_id": {
+            "type": "integer",
+            "description": "Region ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gcore.com",
+        "required": [
+          "project_id",
+          "region_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

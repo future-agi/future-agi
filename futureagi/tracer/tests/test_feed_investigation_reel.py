@@ -42,30 +42,57 @@ def test_omega_reel_uses_finding_and_supported_attribution_only():
     receipt = SimpleNamespace(excerpt=excerpt, span_id="span-1", evidence_id="ev-1")
     finding = SimpleNamespace(
         statement="The assistant failed to deliver the requested item",
-        attributions=_RelatedRows([
-            SimpleNamespace(deleted=False, role="decisive", status="supported", span_id="span-1", explanation="The model ignored the requested item"),
-            SimpleNamespace(deleted=False, role="symptom", status="supported", span_id="span-1", explanation="The final reply omitted the item"),
-            SimpleNamespace(deleted=False, role="origin", status="unknown", span_id="span-2"),
-        ]),
+        attributions=_RelatedRows(
+            [
+                SimpleNamespace(
+                    deleted=False,
+                    role="decisive",
+                    status="supported",
+                    span_id="span-1",
+                    explanation="The model ignored the requested item",
+                ),
+                SimpleNamespace(
+                    deleted=False,
+                    role="symptom",
+                    status="supported",
+                    span_id="span-1",
+                    explanation="The final reply omitted the item",
+                ),
+                SimpleNamespace(
+                    deleted=False, role="origin", status="unknown", span_id="span-2"
+                ),
+            ]
+        ),
     )
     report = SimpleNamespace(
         trace_id="trace-1",
-        key_moments=_RelatedRows([SimpleNamespace(
-            deleted=False, kevinified="Unrelated", verbatim="Unrelated",
-            role="origin", span_id="other", status="ok", is_failure=False,
-        )]),
+        key_moments=_RelatedRows(
+            [
+                SimpleNamespace(
+                    deleted=False,
+                    kevinified="Unrelated",
+                    verbatim="Unrelated",
+                    role="origin",
+                    span_id="other",
+                    status="ok",
+                    is_failure=False,
+                )
+            ]
+        ),
         evidence_receipts=_RelatedRows(
             [SimpleNamespace(deleted=False, excerpt="Unrelated", span_id="other")]
         ),
     )
 
     reel = _investigation_reel(
-        report, selected_findings=[(finding, {"decisive": [receipt]})],
-        span_context={("trace-1", "span-1"): {
-            "name": "Recorded operation", "attrs_string": {
-                "input.value": "false", "output.value": "0"
-            },
-        }},
+        report,
+        selected_findings=[(finding, {"decisive": [receipt]})],
+        span_context={
+            ("trace-1", "span-1"): {
+                "name": "Recorded operation",
+                "attrs_string": {"input.value": "false", "output.value": "0"},
+            }
+        },
     )
 
     assert [step["label"] for step in reel] == ["FINDING", "DECISIVE", "SYMPTOM"]
@@ -82,11 +109,75 @@ def test_omega_reel_uses_finding_and_supported_attribution_only():
     assert not any("Unrelated" in str(step) for step in reel)
 
 
+def test_omega_reel_never_shows_an_unavailable_side_as_recorded_io():
+    """A recorded span side whose full content could not be read holds only
+    its stored preview: the step shows no preview for it and lists it under
+    ``content_unavailable``. A typed attribute is still shown, and an
+    unflagged side is unchanged."""
+    finding = SimpleNamespace(
+        statement="Failure",
+        attributions=_RelatedRows(
+            [
+                SimpleNamespace(
+                    deleted=False,
+                    role="decisive",
+                    status="supported",
+                    span_id="span-1",
+                    explanation="Decisive",
+                ),
+                SimpleNamespace(
+                    deleted=False,
+                    role="symptom",
+                    status="supported",
+                    span_id="span-2",
+                    explanation="Symptom",
+                ),
+            ]
+        ),
+    )
+    report = SimpleNamespace(trace_id="trace-1")
+
+    reel = _investigation_reel(
+        report,
+        selected_findings=[(finding, {})],
+        span_context={
+            ("trace-1", "span-1"): {
+                "name": "op",
+                "attrs_string": {},
+                "input": "stored preview",
+                "output": "full answer",
+                "content_unavailable": ["input"],
+            },
+            ("trace-1", "span-2"): {
+                "name": "op",
+                "attrs_string": {"input.value": "exact attribute"},
+                "input": "stored preview",
+                "output": "stored output preview",
+                "content_unavailable": ["input", "output"],
+            },
+        },
+    )
+
+    decisive, symptom = reel[1], reel[2]
+    assert decisive["input_preview"] is None
+    assert decisive["output_preview"] == "full answer"
+    assert decisive["content_unavailable"] == ["input"]
+    assert symptom["input_preview"] == "exact attribute"
+    assert symptom["output_preview"] is None
+    assert symptom["content_unavailable"] == ["output"]
+    assert "stored preview" not in str(reel)
+
+
 def test_omega_attribution_without_receipt_is_not_treated_as_false():
     finding = SimpleNamespace(
-        statement="A failed handoff", attributions=_RelatedRows([
-            SimpleNamespace(deleted=False, role="origin", status="supported", span_id="span-1")
-        ]),
+        statement="A failed handoff",
+        attributions=_RelatedRows(
+            [
+                SimpleNamespace(
+                    deleted=False, role="origin", status="supported", span_id="span-1"
+                )
+            ]
+        ),
     )
     reel = _investigation_reel(None, selected_findings=[(finding, {})])
     assert [step["label"] for step in reel] == ["FINDING", "ORIGIN"]
@@ -97,9 +188,14 @@ def test_omega_attribution_without_receipt_is_not_treated_as_false():
 
 def test_recorded_span_read_is_project_scoped_and_rejects_other_trace():
     finding = SimpleNamespace(
-        statement="Failure", attributions=_RelatedRows([
-            SimpleNamespace(deleted=False, role="decisive", status="supported", span_id="span-1")
-        ]),
+        statement="Failure",
+        attributions=_RelatedRows(
+            [
+                SimpleNamespace(
+                    deleted=False, role="decisive", status="supported", span_id="span-1"
+                )
+            ]
+        ),
     )
 
     class Reader:
@@ -112,8 +208,11 @@ def test_recorded_span_read_is_project_scoped_and_rejects_other_trace():
         def list_by_ids(self, ids, **kwargs):
             assert ids == ["span-1"]
             assert kwargs["project_id"] == "project-1"
-            assert kwargs["include_heavy"] is False
-            assert "attrs_string" in kwargs["columns"]
+            # What the recording gate reads of the span besides what the reel
+            # serves: its attributes_extra and metadata.
+            assert kwargs["include_heavy"] is True
+            for column in ("attrs_string", "attributes_extra", "metadata"):
+                assert column in kwargs["columns"]
             return [
                 {"id": "span-1", "trace_id": "trace-1", "attrs_string": {}},
                 {"id": "span-1", "trace_id": "other-trace", "attrs_string": {}},

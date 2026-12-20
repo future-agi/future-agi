@@ -19,6 +19,8 @@ def ensure_hosted_harness_conversation_runtime(
 ) -> str:
     """Start or reuse the replaceable managed runtime for one durable conversation."""
     from simulate.models import HostedHarnessConversation
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_conversation import fail_source_mismatch
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     close_old_connections()
@@ -33,17 +35,28 @@ def ensure_hosted_harness_conversation_runtime(
             endpoint_base_url=endpoint_base_url,
         )
         return str(lease.id) if lease is not None else ""
+    except HostedHarnessError as exc:
+        if exc.code != "conversation_source_snapshot_changed":
+            raise
+        fail_source_mismatch(conversation_id, exc.message)
+        return ""
     finally:
         close_old_connections()
 
 
-def schedule_conversation_runtime(conversation_id: str, endpoint_base_url: str):
-    """Ask for a runtime; requests for one conversation coalesce while a start is running."""
+def schedule_conversation_runtime(
+    conversation_id: str, endpoint_base_url: str, *, wakeup: str | None = None
+):
+    """Ask for a runtime; requests for one conversation coalesce while a start runs.
+
+    A ``wakeup`` uses its own task ID so a start already running cannot absorb it;
+    repeated wakeups with the same tag still coalesce."""
     from temporalio.common import WorkflowIDConflictPolicy
 
+    task_id = f"hosted-conversation-runtime-{conversation_id}"
     return ensure_hosted_harness_conversation_runtime.apply_async(
         args=[conversation_id, endpoint_base_url],
-        task_id=f"hosted-conversation-runtime-{conversation_id}",
+        task_id=f"{task_id}-{wakeup}" if wakeup else task_id,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
 
@@ -53,8 +66,13 @@ def promote_hosted_harness_conversation_checkpoint(
     conversation_id: str, turn_sequence: int
 ) -> str:
     """Publish a finished chat turn's workspace to its environment."""
-    from simulate.services.hosted_harness import HostedHarnessError
-    from simulate.services.hosted_harness_conversation import promote_turn_checkpoint
+    from simulate.services.hosted_harness import HostedHarnessError, is_harness_refusal
+    from simulate.services.hosted_harness_conversation import (
+        promote_turn_checkpoint,
+        record_platform_landing_refused,
+        report_checkpoint_rejection,
+        start_chat_after_platform_landing,
+    )
 
     try:
         environment = promote_turn_checkpoint(conversation_id, turn_sequence)
@@ -62,19 +80,40 @@ def promote_hosted_harness_conversation_checkpoint(
         if exc.retryable:
             raise
         # A checkpoint that cannot be published stays unpublished; retrying cannot fix it.
-        logger.error(
+        # A 4xx refusal is an outcome of the turn, not a fault: no error event.
+        log = logger.warning if is_harness_refusal(exc) else logger.error
+        log(
             "hosted_conversation_checkpoint_rejected",
             conversation_id=conversation_id,
             code=exc.code,
             message=exc.message,
         )
+        if exc.code in {
+            "scenario_key_retired",
+            "scenario_key_taken",
+            "draft_changed",
+            "conversation_checkpoint_stale",
+            "starting_record_not_as_seeded",
+        }:
+            # The person has to act (rename, or ask again), so they need to see why.
+            report_checkpoint_rejection(conversation_id, exc.message)
+        record_platform_landing_refused(
+            conversation_id=conversation_id, turn_sequence=turn_sequence
+        )
+        start_chat_after_platform_landing(
+            conversation_id=conversation_id, turn_sequence=turn_sequence
+        )
         return ""
+    start_chat_after_platform_landing(
+        conversation_id=conversation_id, turn_sequence=turn_sequence
+    )
     return str(environment.id) if environment is not None else ""
 
 
 @temporal_activity(time_limit=120, max_retries=0, queue="default")
 def recover_hosted_harness_conversations() -> dict[str, int]:
     """Restart chat runtimes that died holding messages; the next tick retries a failure."""
+    from simulate.services.harness_designs import recover_reviewed_designs
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_conversation import (
         recover_stalled_conversations,
@@ -94,8 +133,15 @@ def recover_hosted_harness_conversations() -> dict[str, int]:
                 conversation_id, base_url
             )
         )
+        if dispatched := recover_reviewed_designs(base_url):
+            counts["reviewed_designs_dispatched"] = dispatched
     finally:
         close_old_connections()
-    if counts.get("restarted") or counts.get("settled") or counts.get("abandoned"):
+    if (
+        counts.get("restarted")
+        or counts.get("settled")
+        or counts.get("abandoned")
+        or counts.get("reaped")
+    ):
         logger.info("hosted_conversation_recovery", **counts)
     return counts

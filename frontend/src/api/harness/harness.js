@@ -5,34 +5,47 @@ const jobsPath = () => apiPath("/simulate/api/harness-jobs/");
 const jobPath = (id) => apiPath("/simulate/api/harness-jobs/{id}/", { id });
 const cancelPath = (id) =>
   apiPath("/simulate/api/harness-jobs/{id}/cancel/", { id });
-const adjustPath = (id) =>
-  apiPath("/simulate/api/harness-jobs/{id}/adjust/", { id });
 const preflightPath = () => apiPath("/simulate/api/harness-jobs/preflight/");
 const sourcesPath = () => apiPath("/simulate/api/harness-jobs/sources/");
 const secretFilesPath = () =>
   apiPath("/simulate/api/harness-jobs/secret-files/");
-const secretValuesPath = () =>
-  apiPath("/simulate/api/harness-jobs/secret-values/");
-const extendPath = (id) =>
-  apiPath("/simulate/api/harness-jobs/{id}/extend/", { id });
 const conversationMessagesPath = (id) =>
   apiPath("/simulate/api/harness-jobs/{id}/conversation/messages/", { id });
+const conversationHistoryPath = (id) =>
+  apiPath("/simulate/api/harness-jobs/{id}/conversation/history/", { id });
 const scenariosPath = (id) =>
   apiPath("/simulate/api/harness-jobs/{id}/scenarios/", { id });
-const scenarioCoveragePath = (id) =>
-  apiPath("/simulate/api/harness-jobs/{id}/scenarios/coverage/", { id });
 const amendScenariosPath = (id) =>
   apiPath("/simulate/api/harness-jobs/{id}/scenarios/amend/", { id });
 
 export const listHarnessJobs = async () => (await axios.get(jobsPath())).data;
 
-// `crypto.randomUUID` is not available in every browser/webview context.  This
-// key is only used to make a create request idempotent; failing to construct it
-// must never prevent the request from leaving the browser.
+// `crypto.randomUUID` is not available in every browser/webview context (browsers
+// offer it only in secure contexts, so not on a self-hosted install served over
+// plain HTTP). Without it a version 4 UUID is made from `crypto.getRandomValues`,
+// which every context has. This key makes a create request idempotent and names a
+// fit's progress; failing to construct it must never prevent the request from
+// leaving the browser.
 export const harnessIdempotencyKey = () => {
-  const randomUUID = globalThis.crypto?.randomUUID;
+  const cryptoApi = globalThis.crypto;
+  const randomUUID = cryptoApi?.randomUUID;
   if (typeof randomUUID === "function") {
-    return randomUUID.call(globalThis.crypto);
+    return randomUUID.call(cryptoApi);
+  }
+  if (typeof cryptoApi?.getRandomValues === "function") {
+    const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"));
+    return [
+      hex.slice(0, 4),
+      hex.slice(4, 6),
+      hex.slice(6, 8),
+      hex.slice(8, 10),
+      hex.slice(10, 16),
+    ]
+      .map((part) => part.join(""))
+      .join("-");
   }
   return `harness-${Date.now().toString(36)}-${Math.random()
     .toString(36)
@@ -65,15 +78,17 @@ export const uploadHarnessSecretFile = async (formData) =>
       timeout: 60000,
     })
   ).data;
-export const storeHarnessSecretValues = async (environmentValues) =>
+// `eventsAfter` limits the builder chat's events to the newer ones, oldest first
+// and a page at a time; without it the newest ones come.
+export const getHarnessJob = async (id, { eventsAfter } = {}) =>
   (
-    await axios.post(secretValuesPath(), {
-      environment_values: environmentValues,
-    })
+    await axios.get(
+      jobPath(id),
+      eventsAfter !== undefined
+        ? { params: { events_after: eventsAfter } }
+        : {},
+    )
   ).data;
-export const getHarnessJob = async (id) => (await axios.get(jobPath(id))).data;
-export const adjustHarnessJob = async (id, payload) =>
-  (await axios.post(adjustPath(id), payload)).data;
 // The contract marks this endpoint runtimeRequestValidation: true against
 // HarnessJobAction, so it must be sent an object. Posting no body at all makes the
 // validator parse `undefined`, which fails before the request ever leaves the browser.
@@ -84,11 +99,15 @@ export const cancelHarnessJob = async (id, reason) => {
   if (trimmed) body.reason = trimmed.slice(0, 500);
   return (await axios.post(cancelPath(id), body)).data;
 };
-// The RL-environment chat, once terminal, drives follow-ups: "add 5 scenarios with more
-// neutral happy flows" adds scenarios against the saved world; a message with no count
-// just reruns the saved suite.
-export const extendHarnessJob = async (id, payload) =>
-  (await axios.post(extendPath(id), payload)).data;
+
+// A page of builder chat `kind` (messages or events), oldest first: the ones
+// just before a sequence, or the messages around one (its id).
+export const listHarnessChatHistory = async (id, { kind, before, around }) =>
+  (
+    await axios.get(conversationHistoryPath(id), {
+      params: { kind, before, around },
+    })
+  ).data;
 
 // Post a turn into the live builder conversation. `payload` carries the required
 // { content, client_request_id, kind } and, for a reply to a blocking question,
@@ -112,21 +131,6 @@ export const listHarnessScenarios = async (id, params = {}) => {
   const query = search.toString();
   return (await axios.get(`${scenariosPath(id)}${query ? `?${query}` : ""}`))
     .data;
-};
-
-export const getHarnessScenarioCoverage = async (id, params = {}) => {
-  const search = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value === undefined || value === null || value === "") return;
-    // A repeated key is one property's OR-set, so an array has to stay several params.
-    (Array.isArray(value) ? value : [value]).forEach((one) =>
-      search.append(key, String(one)),
-    );
-  });
-  const query = search.toString();
-  return (
-    await axios.get(`${scenarioCoveragePath(id)}${query ? `?${query}` : ""}`)
-  ).data;
 };
 
 // Edit a finished run's authored suite. `changes` is a batch, and the reply is one receipt per

@@ -1,16 +1,16 @@
 import base64
 import io
 import os
+import re
 import threading
 import time
 from typing import Any
 
 import numpy as np
 import requests
+import structlog
 from PIL import Image
 from requests.adapters import HTTPAdapter
-
-import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -37,6 +37,26 @@ SERVING_UNAVAILABLE_MESSAGE = (
 # is picked up quickly, long enough that a missing host costs one DNS lookup
 # per process every half minute instead of one per embedding call.
 SERVING_PROBE_TTL_SECONDS = 30
+
+# Providers whose model is a Hugging Face Hub id: `name` or `owner/name`,
+# never a path or a URL.
+HUB_MODEL_PROVIDERS = frozenset({"huggingface", "sentence_transformers"})
+_HUB_MODEL_ID = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95})(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95}))?"
+)
+HUB_MODEL_ID_MESSAGE = (
+    "The embedding model must be a Hugging Face model id, like owner/name."
+)
+
+
+def is_hub_model_id(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and _HUB_MODEL_ID.fullmatch(value) is not None
+        and ".." not in value
+    )
+
+
 SERVING_PROBE_TIMEOUT_SECONDS = 2
 
 
@@ -62,8 +82,8 @@ class ModelServingClient:
     def __init__(self, base_url: str | None = None):
         self.base_url = base_url or serving_base_url()
 
-        self.default_timeout = int(os.getenv('MODEL_SERVING_TIMEOUT', '120'))
-        self.max_retries = int(os.getenv('MODEL_SERVING_MAX_RETRIES', '3'))
+        self.default_timeout = int(os.getenv("MODEL_SERVING_TIMEOUT", "120"))
+        self.max_retries = int(os.getenv("MODEL_SERVING_MAX_RETRIES", "3"))
 
         self.session = self._create_session()
 
@@ -76,18 +96,27 @@ class ModelServingClient:
             max_retries=self.max_retries,  # Built-in retry support
             pool_connections=10,
             pool_maxsize=20,
-            pool_block=False
+            pool_block=False,
         )
 
         session.mount("http://", adapter)
         session.mount("https://", adapter)
 
-        session.headers.update({
-            'Content-Type': 'application/json',
-            'User-Agent': 'ModelServingClient/1.0'
-        })
+        session.headers.update(
+            {"Content-Type": "application/json", "User-Agent": "ModelServingClient/1.0"}
+        )
+        auth_headers = _serving_auth_headers()
+        if auth_headers:
+            session.headers.update(auth_headers)
 
         return session
+
+    def _sync_auth_header(self) -> None:
+        auth_headers = _serving_auth_headers()
+        if auth_headers:
+            self.session.headers["Authorization"] = auth_headers["Authorization"]
+        else:
+            self.session.headers.pop("Authorization", None)
 
     def _require_serving(self) -> None:
         """Fail fast on the cached probe verdict. Without it, every call to a
@@ -95,11 +124,14 @@ class ModelServingClient:
         if not serving_available(self.base_url):
             raise ServingUnavailableError()
 
-    def _make_request(self, endpoint: str, data: dict[str, Any], timeout: int | None = None) -> dict[str, Any]:
+    def _make_request(
+        self, endpoint: str, data: dict[str, Any], timeout: int | None = None
+    ) -> dict[str, Any]:
         """Make a request to the serving service with built-in retry."""
         url = f"{self.base_url}/model/v1{endpoint}"
         request_timeout = timeout or self.default_timeout
         self._require_serving()
+        self._sync_auth_header()
 
         try:
             logger.debug(f"Making request to {url}")
@@ -113,11 +145,11 @@ class ModelServingClient:
 
             # Handle response status codes
             if response.status_code == 200:
-                response_json= response.json()
+                response_json = response.json()
                 if response_json["embeddings"]:
                     if isinstance(response_json["embeddings"][0], list):
                         # import numpy as np
-                        response_json["embeddings"]=response_json["embeddings"][0]
+                        response_json["embeddings"] = response_json["embeddings"][0]
 
                         # response_json["embeddings"]=np.array(response_json["embeddings"][0]).tolist()
                         # print(f"Response embeddings: {response_json['embeddings']}, type of embeddings: {type(response_json['embeddings'])}")
@@ -135,13 +167,17 @@ class ModelServingClient:
             raise TimeoutError(f"Request timed out after {request_timeout}s")
         except requests.exceptions.ConnectionError as e:
             logger.error(f"Connection error to serving service: {e}")
-            mark_serving_unavailable(self.base_url)
+            # A fresh probe decides the shared verdict: one reset on a healthy
+            # service must not fail every other call until the TTL expires.
+            serving_available(self.base_url, use_cache=False)
             raise ConnectionError(f"Failed to connect to serving service: {e}")
         except requests.exceptions.RequestException as e:
             logger.error(f"Request to serving service failed: {e}")
             raise RuntimeError(f"Request failed: {e}")
 
-    def embed_text(self, text: str | list[str], model_name: str = "text_embedding") -> list[float]:
+    def embed_text(
+        self, text: str | list[str], model_name: str = "text_embedding"
+    ) -> list[float]:
         """
         ✅ IMPROVED: Get text embeddings from the serving service with input validation.
         """
@@ -151,16 +187,15 @@ class ModelServingClient:
         # Ensure text is in the right format
         if isinstance(text, str):
             text_list = [text]
-        else:
+        elif isinstance(text, list):
             text_list = text
+        else:
+            text_list = [str(text)]
 
         if not all(isinstance(t, str) for t in text_list):
             raise ValueError("All text inputs must be strings")
 
-        data = {
-            "text": text_list,
-            "input_type": "text"
-        }
+        data = {"text": text_list, "input_type": "text"}
 
         try:
             response = self._make_request("/embed", data)
@@ -186,6 +221,7 @@ class ModelServingClient:
         self._require_serving()
 
         data = {"text": texts, "input_type": "text"}
+        self._sync_auth_header()
         response = self.session.post(
             f"{self.base_url}/model/v1/embed", json=data, timeout=self.default_timeout
         )
@@ -196,12 +232,13 @@ class ModelServingClient:
             # Contract violation — caller decides how to fall back rather
             # than us silently returning misaligned vectors.
             raise ValueError(
-                f"serving returned {len(embeddings)} embeddings for "
-                f"{len(texts)} texts"
+                f"serving returned {len(embeddings)} embeddings for {len(texts)} texts"
             )
         return embeddings
 
-    def embed_image(self, image: str | Image.Image | bytes, model_name: str = "image_embedding") -> list[float]:
+    def embed_image(
+        self, image: str | Image.Image | bytes, model_name: str = "image_embedding"
+    ) -> list[float]:
         """
         ✅ IMPROVED: Get image embeddings from the serving service with better image handling.
         """
@@ -210,10 +247,7 @@ class ModelServingClient:
 
         processed_image = self._process_image_input(image)
 
-        data = {
-            "image": processed_image,
-            "input_type": "image"
-        }
+        data = {"image": processed_image, "input_type": "image"}
 
         try:
             response = self._make_request("/embed/image", data)
@@ -247,7 +281,11 @@ class ModelServingClient:
             logger.error(f"Audio embedding failed: {e}")
             raise
 
-    def embed_image_text(self, content: str | Image.Image | bytes, model_name: str = "image_text_embedding") -> list[float]:
+    def embed_image_text(
+        self,
+        content: str | Image.Image | bytes,
+        model_name: str = "image_text_embedding",
+    ) -> list[float]:
         """
         Get image-text embeddings from the serving service.
 
@@ -264,7 +302,7 @@ class ModelServingClient:
 
         if isinstance(content, str):
             stripped = content.strip()
-            if stripped.startswith(("http://", "https://", "data:")):
+            if stripped.lower().startswith(("http://", "https://", "data:")):
                 data["image"] = self._process_image_input(content)
             else:
                 data["text"] = content
@@ -282,13 +320,15 @@ class ModelServingClient:
     def get_syn_data_embedding(self, text: str | list[str]) -> list[float]:
         """Get synthetic data embeddings from the serving service."""
         self._require_serving()
-        data = {
-            "text": text,
-            "input_type": "text"
-        }
+        data = {"text": text, "input_type": "text"}
         try:
             # Session handles retries automatically via HTTPAdapter
-            response = self.session.post(f"{self.base_url}/model/v1/embed/syn-data", json=data, timeout=self.default_timeout)
+            self._sync_auth_header()
+            response = self.session.post(
+                f"{self.base_url}/model/v1/embed/syn-data",
+                json=data,
+                timeout=self.default_timeout,
+            )
             # Handle response status codes
             if response.status_code == 200:
                 return response.json()["embeddings"]
@@ -306,21 +346,53 @@ class ModelServingClient:
     def _process_image_input(self, image: str | Image.Image | bytes) -> str:
         """
         ✅ NEW: Process different image input formats into base64.
+
+        External http(s):// URLs are pre-fetched through the SSRF guard here
+        and encoded as data URIs so model serving never fetches untrusted
+        URLs directly.
         """
         if isinstance(image, str):
-            # Already a string (URL or base64)
+            stripped = image.strip()
+            if stripped.lower().startswith(("http://", "https://")):
+                from tfc.utils.ssrf_guard import safe_fetch
+                from tfc.utils.storage_client import storage_endpoint_address
+
+                resp = safe_fetch(
+                    stripped,
+                    method="GET",
+                    timeout=10,
+                    total_timeout=15,
+                    max_bytes=20 * 1024 * 1024,
+                    refuse_address=storage_endpoint_address,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch image URL (HTTP {resp.status_code})"
+                    )
+                content_type = (
+                    (resp.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    content_type if content_type.startswith("image/") else "image/jpeg"
+                )
+                encoded = base64.b64encode(resp.content).decode("utf-8")
+                return f"data:{mime};base64,{encoded}"
+            # Already a data URI or base64 string
             return image
         elif isinstance(image, Image.Image):
             # Convert PIL Image to base64
             buffer = io.BytesIO()
             # Use format from image if available, otherwise default to JPEG
-            format_name = getattr(image, 'format', 'JPEG') or 'JPEG'
+            format_name = getattr(image, "format", "JPEG") or "JPEG"
             image.save(buffer, format=format_name)
-            image_data = base64.b64encode(buffer.getvalue()).decode('utf-8')
+            image_data = base64.b64encode(buffer.getvalue()).decode("utf-8")
             return f"data:image/{format_name.lower()};base64,{image_data}"
         elif isinstance(image, bytes):
             # Convert bytes to base64
-            image_data = base64.b64encode(image).decode('utf-8')
+            image_data = base64.b64encode(image).decode("utf-8")
             return f"data:image/jpeg;base64,{image_data}"
         else:
             raise ValueError(f"Unsupported image type: {type(image)}")
@@ -328,17 +400,46 @@ class ModelServingClient:
     def _process_audio_input(self, audio_data) -> str:
         """
         ✅ NEW: Process different audio input formats.
+
+        External http(s):// URLs are pre-fetched through the SSRF guard with
+        a strict size cap so model serving never performs unguarded or
+        unbounded outbound audio downloads.
         """
         if isinstance(audio_data, str):
-            # If it's already a string, check it it is a link else assume it's base64 encoded
-            if audio_data.startswith('http://') or audio_data.startswith('https://'):
-                return audio_data
-            elif not audio_data.startswith('data:'):
+            stripped = audio_data.strip()
+            if stripped.lower().startswith(("http://", "https://")):
+                from tfc.utils.ssrf_guard import safe_fetch
+                from tfc.utils.storage_client import storage_endpoint_address
+
+                resp = safe_fetch(
+                    stripped,
+                    method="GET",
+                    timeout=15,
+                    total_timeout=30,
+                    max_bytes=25 * 1024 * 1024,
+                    refuse_address=storage_endpoint_address,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch audio URL (HTTP {resp.status_code})"
+                    )
+                content_type = (
+                    (resp.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    content_type if content_type.startswith("audio/") else "audio/mpeg"
+                )
+                encoded = base64.b64encode(resp.content).decode("utf-8")
+                return f"data:{mime};base64,{encoded}"
+            elif not audio_data.startswith("data:"):
                 return f"data:audio/wav;base64,{audio_data}"
             return audio_data
         elif isinstance(audio_data, bytes):
             # Convert bytes to base64
-            audio_b64 = base64.b64encode(audio_data).decode('utf-8')
+            audio_b64 = base64.b64encode(audio_data).decode("utf-8")
             return f"data:audio/wav;base64,{audio_b64}"
         elif isinstance(audio_data, list):
             # If it's a waveform array, convert to base64
@@ -350,14 +451,14 @@ class ModelServingClient:
 
             # Create a temporary WAV file in memory
             buffer = io.BytesIO()
-            with wave.open(buffer, 'wb') as wav_file:
+            with wave.open(buffer, "wb") as wav_file:
                 wav_file.setnchannels(1)  # Mono
                 wav_file.setsampwidth(2)  # 16-bit
                 wav_file.setframerate(16000)  # 16kHz sample rate
                 wav_file.writeframes((audio_array * 32767).astype(np.int16).tobytes())
 
             # Convert to base64
-            audio_b64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+            audio_b64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
             return f"data:audio/wav;base64,{audio_b64}"
         elif isinstance(audio_data, np.ndarray):
             # If it's a numpy array, convert to base64
@@ -366,14 +467,14 @@ class ModelServingClient:
 
             # Create a temporary WAV file in memory
             buffer = io.BytesIO()
-            with wave.open(buffer, 'wb') as wav_file:
+            with wave.open(buffer, "wb") as wav_file:
                 wav_file.setnchannels(1)  # Mono
                 wav_file.setsampwidth(2)  # 16-bit
                 wav_file.setframerate(16000)  # 16kHz sample rate
                 wav_file.writeframes((audio_data * 32767).astype(np.int16).tobytes())
 
             # Convert to base64
-            audio_b64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+            audio_b64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
             return f"data:audio/wav;base64,{audio_b64}"
         else:
             raise ValueError(f"Unsupported audio type: {type(audio_data)}")
@@ -388,6 +489,7 @@ class ModelServingClient:
         """
         try:
             url = f"{self.base_url}/model/v1/models"
+            self._sync_auth_header()
             response = self.session.get(url, timeout=10)
             response.raise_for_status()
             return response.json()
@@ -400,7 +502,7 @@ class ModelServingClient:
         text: list[str],
         model_provider: str,
         model_name: str,
-        model_params: dict[str, Any] | None = None
+        model_params: dict[str, Any] | None = None,
     ) -> list[list[float]]:
         """
         Get embeddings from the model_serving API.
@@ -414,33 +516,48 @@ class ModelServingClient:
         Returns:
             A list of embeddings.
         """
+        if model_provider in HUB_MODEL_PROVIDERS and not is_hub_model_id(model_name):
+            raise ValueError(HUB_MODEL_ID_MESSAGE)
         self._require_serving()
         endpoint = f"{self.base_url}/model/v1/infer/{model_provider}"
 
         # ✅ IMPROVED: Pass model name correctly based on provider
         params = model_params or {}
         params["model"] = model_name
-        
+
         request_body: dict[str, Any] = {
             "text": text,
             "input_type": "text",
-            "model_params": params
+            "model_params": params,
         }
 
         try:
             logger.info(f"Requesting embeddings from {endpoint} for model {model_name}")
-            response = self.session.post(endpoint, json=request_body,timeout=30000)
+            self._sync_auth_header()
+            response = self.session.post(endpoint, json=request_body, timeout=30000)
 
-             # Handle response status codes
+            # Handle response status codes
             if response.status_code == 200:
-                response_json= response.json()
+                response_json = response.json()
                 if response_json["embeddings"]:
                     if isinstance(response_json["embeddings"][0], list):
                         # import numpy as np
-                        response_json["embeddings"]=response_json["embeddings"][0]
+                        response_json["embeddings"] = response_json["embeddings"][0]
 
                 logger.info("Successfully received embeddings.")
                 return response_json["embeddings"]
+            elif response.status_code == 422:
+                # The model server refused the request's model or parameters;
+                # pass its reason on (for example a size limit) instead of a
+                # bare status line.
+                try:
+                    detail = response.json().get("detail")
+                except ValueError:
+                    detail = None
+                raise ValueError(
+                    f"The model server refused model '{model_name}': "
+                    f"{detail or response.reason}"
+                )
             else:
                 response.raise_for_status()  # Raise an exception for bad status codes
 
@@ -457,7 +574,7 @@ class ModelServingClient:
         """
         ✅ NEW: Properly close the session and clean up resources.
         """
-        if hasattr(self, 'session'):
+        if hasattr(self, "session"):
             self.session.close()
             logger.debug("Model serving client session closed")
 
@@ -491,6 +608,14 @@ def serving_base_url() -> str:
     return os.getenv("MODEL_SERVING_URL", "http://serving:8080").strip().rstrip("/")
 
 
+def _serving_auth_headers() -> dict[str, str]:
+    """Return bearer auth headers when MODEL_SERVING_API_TOKEN is configured."""
+    token = (os.getenv("MODEL_SERVING_API_TOKEN") or "").strip()
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {}
+
+
 def _probe(base_url: str) -> bool:
     # Plain GET, no retry adapter: a missing host should cost one lookup.
     # A server that answers but has no /health (an older serving image, the
@@ -501,7 +626,9 @@ def _probe(base_url: str) -> bool:
         )
         if response.status_code == 404:
             response = requests.get(
-                f"{base_url}/model/v1/models", timeout=SERVING_PROBE_TIMEOUT_SECONDS
+                f"{base_url}/model/v1/models",
+                headers=_serving_auth_headers() or None,
+                timeout=SERVING_PROBE_TIMEOUT_SECONDS,
             )
         return response.status_code == 200
     except requests.RequestException:
@@ -521,12 +648,20 @@ def serving_available(base_url: str | None = None, use_cache: bool = True) -> bo
         return False
 
     cached = _probe_cache.get(base)
-    if use_cache and cached and time.monotonic() - cached[1] < SERVING_PROBE_TTL_SECONDS:
+    if (
+        use_cache
+        and cached
+        and time.monotonic() - cached[1] < SERVING_PROBE_TTL_SECONDS
+    ):
         return cached[0]
 
     with _probe_lock:
         cached = _probe_cache.get(base)
-        if use_cache and cached and time.monotonic() - cached[1] < SERVING_PROBE_TTL_SECONDS:
+        if (
+            use_cache
+            and cached
+            and time.monotonic() - cached[1] < SERVING_PROBE_TTL_SECONDS
+        ):
             return cached[0]
         available = _probe(base)
         _probe_cache[base] = (available, time.monotonic())

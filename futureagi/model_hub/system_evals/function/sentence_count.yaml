@@ -1,5 +1,6 @@
 eval_id: 153
 name: sentence_count
+display_name: "Sentence Count"
 description: Checks if the sentence count of text falls within a specified range. Useful for enforcing structural constraints
   on generated text.
 eval_tags:

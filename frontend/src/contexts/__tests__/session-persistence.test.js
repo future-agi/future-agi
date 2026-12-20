@@ -178,6 +178,84 @@ describe("the tab's pinned org is the last-resort owner", () => {
   });
 });
 
+describe("a workspace switch names its destination", () => {
+  beforeEach(() => {
+    axios.post.mockReset();
+    assigned.length = 0;
+    delete axios.defaults.headers.common["X-Workspace-Id"];
+    // Auth is still loading, so nothing seeds or clears the tab's workspace
+    // while the switch runs.
+    auth.current = { authenticated: false, loading: true, user: null };
+    sessionStorage.setItem("organizationId", ORG_A);
+    writeSessionWorkspace({
+      id: "ws-1",
+      name: "Analytics",
+      displayName: "Analytics",
+      role: "Owner",
+      wsLevel: 15,
+      orgId: ORG_A,
+    });
+  });
+
+  it("sends the destination as the request's workspace header", async () => {
+    axios.post.mockResolvedValue({
+      data: {
+        workspace: { id: "ws-2", name: "Research", display_name: "Research" },
+        user_role: "Member",
+      },
+    });
+
+    const { result } = renderHook(() => useWorkspace(), {
+      wrapper: WorkspaceProvider,
+    });
+    await act(() => result.current.switchWorkspace("ws-2", "ws-1"));
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/workspaces/switch/",
+      { old_workspace_id: "ws-1", new_workspace_id: "ws-2" },
+      { headers: { "X-Workspace-Id": "ws-2" } },
+    );
+    expect(readSessionWorkspaceForOrg(ORG_A)?.id).toBe("ws-2");
+    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-2");
+    expect(assigned).toEqual(["/dashboard/develop"]);
+  });
+
+  it("leaves the tab on its workspace when the switch is refused", async () => {
+    const refusal = {
+      status: false,
+      type: "permission_error",
+      code: "tenant_selection_unavailable",
+      detail: "Access denied to this workspace",
+      message: "Access denied to this workspace",
+      result: "Access denied to this workspace",
+      statusCode: 403,
+    };
+    axios.post.mockRejectedValue(refusal);
+
+    const { result } = renderHook(() => useWorkspace(), {
+      wrapper: WorkspaceProvider,
+    });
+    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-1");
+
+    await act(async () => {
+      await expect(
+        result.current.switchWorkspace("ws-2", "ws-1"),
+      ).rejects.toBe(refusal);
+    });
+
+    expect(result.current.currentWorkspaceId).toBe("ws-1");
+    expect(readSessionWorkspaceForOrg(ORG_A)).toMatchObject({
+      id: "ws-1",
+      name: "Analytics",
+      role: "Owner",
+      wsLevel: 15,
+      orgId: ORG_A,
+    });
+    expect(axios.defaults.headers.common["X-Workspace-Id"]).toBe("ws-1");
+    expect(assigned).toEqual([]);
+  });
+});
+
 describe("logging out must leave nothing for the next user in the tab", () => {
   // sessionStorage survives navigation within a tab and logout() itself only
   // removes the 2FA and user-id keys, so the org and workspace rows are cleared
