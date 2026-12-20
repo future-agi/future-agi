@@ -242,9 +242,7 @@ def test_call_serializer_keeps_the_recording_where_kept(organization, workspace,
     assert "user_api_key" not in data["call_metadata"]
     assert "customer_livekit_api_secret" not in data["call_metadata"]
     assert data["call_metadata"] == {
-        k: v
-        for k, v in _call_metadata().items()
-        if k not in CALL_METADATA_SECRET_KEYS
+        k: v for k, v in _call_metadata().items() if k not in CALL_METADATA_SECRET_KEYS
     }
 
 

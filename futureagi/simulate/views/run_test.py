@@ -567,18 +567,15 @@ def _run_test_summary_queryset(queryset):
         "agent_definition",
         fields=RunTestListAgentSerializer.Meta.fields,
     )
-    return (
-        queryset.only(
-            "id",
-            "name",
-            "source_type",
-            "agent_definition_id",
-            "created_at",
-        )
-        .prefetch_related(
-            Prefetch("scenarios", queryset=scenario_queryset),
-            Prefetch("simulate_eval_configs", queryset=eval_config_queryset),
-        )
+    return queryset.only(
+        "id",
+        "name",
+        "source_type",
+        "agent_definition_id",
+        "created_at",
+    ).prefetch_related(
+        Prefetch("scenarios", queryset=scenario_queryset),
+        Prefetch("simulate_eval_configs", queryset=eval_config_queryset),
     )
 
 

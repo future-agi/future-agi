@@ -2183,9 +2183,7 @@ def build_call_detail_page_context(
     # scenario belongs to the call's own run tenant; a call without an entry
     # serves no scenario. Graphs are read only for those scenarios.
     owned_call_scenarios = owned_call_scenario_map(call_ids)
-    scenario_ids: set[str] = {
-        entry["id"] for entry in owned_call_scenarios.values()
-    }
+    scenario_ids: set[str] = {entry["id"] for entry in owned_call_scenarios.values()}
     scenario_graphs_by_scenario: dict[str, Any] = dict.fromkeys(scenario_ids)
     if scenario_ids:
         for graph in ScenarioGraph.objects.filter(
