@@ -281,8 +281,8 @@ def _shown_name(name: str | None, kind: str | None) -> str | None:
     return name
 
 
-def _short_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+def short_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
 
 
 def _log_fields(
@@ -298,7 +298,7 @@ def _log_fields(
     if path is not None:
         fields["path"] = path
     fields["message_len"] = len(message)
-    fields["message_sha256"] = _short_sha256(message)
+    fields["message_sha256"] = short_sha256(message)
     return fields
 
 

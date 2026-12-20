@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 from collections.abc import Callable
 from typing import Any
@@ -15,6 +14,7 @@ from simulate.services.harness_refusals import (
     is_our_side,
     our_side_sentence,
     refusal_sentence,
+    short_sha256,
     unknown_refusal_sentence,
 )
 
@@ -201,35 +201,32 @@ class HarnessSandboxClient:
                 detail = body.get("detail")
             raw_body = response.text or ""
             if response.status_code < 500 and response.status_code not in {408, 429}:
-                if not connect:
-                    if not is_json:
-                        raise HarnessSandboxRejected(
-                            response.status_code, _kit_text(raw_body[:500])
-                        )
-                    if detail is None:
-                        logger.warning(
-                            "harness_sandbox_rejected_without_detail",
-                            status_code=response.status_code,
-                            path=path,
-                            body_len=len(raw_body),
-                            body_sha256=_short_sha256(raw_body),
-                        )
-                        raise HarnessSandboxRejected(
-                            response.status_code, _kit_text(None)
-                        )
-                    raise HarnessSandboxRejected(
-                        response.status_code, _kit_text(detail)
-                    )
                 if not is_json:
                     logger.error(
                         "harness_sandbox_non_json_refusal",
                         status_code=response.status_code,
                         path=path,
                         body_len=len(raw_body),
-                        body_sha256=_short_sha256(raw_body),
+                        body_sha256=short_sha256(raw_body),
                     )
                     raise HarnessSandboxUnavailable(
                         our_side_sentence("sandbox_unexpected_response")
+                    )
+                if not connect:
+                    messages = _messages(detail)
+                    if not messages:
+                        logger.warning(
+                            "harness_sandbox_rejected_without_detail",
+                            status_code=response.status_code,
+                            path=path,
+                            body_len=len(raw_body),
+                            body_sha256=short_sha256(raw_body),
+                        )
+                        raise HarnessSandboxRejected(
+                            response.status_code, "unknown error"
+                        )
+                    raise HarnessSandboxRejected(
+                        response.status_code, _kit_text(detail)
                     )
                 if _all_our_side(detail):
                     raise HarnessSandboxUnavailable(
@@ -273,17 +270,26 @@ class HarnessSandboxClient:
                 status_code=response.status_code,
                 path=path,
                 detail_len=len(raw_detail),
-                detail_sha256=_short_sha256(raw_detail),
+                detail_sha256=short_sha256(raw_detail),
             )
             raise HarnessSandboxUnavailable(
                 f"The agent sandbox couldn't take this right now "
                 f"(HTTP {response.status_code}). Try again in a few minutes."
             )
-        return response.json()
-
-
-def _short_sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+        try:
+            return response.json()
+        except ValueError:
+            raw_body = response.text or ""
+            logger.error(
+                "harness_sandbox_non_json_response",
+                status_code=response.status_code,
+                path=path,
+                body_len=len(raw_body),
+                body_sha256=short_sha256(raw_body),
+            )
+            raise HarnessSandboxUnavailable(
+                our_side_sentence("sandbox_unexpected_response")
+            ) from None
 
 
 def _messages(detail: Any) -> list[str]:
@@ -293,7 +299,7 @@ def _messages(detail: Any) -> list[str]:
     for error in items:
         if isinstance(error, dict):
             raw = error.get("msg")
-            if raw is None or (isinstance(raw, str) and not raw.strip()):
+            if not isinstance(raw, str) or not raw.strip():
                 raw = error.get("message")
             message = raw if isinstance(raw, str) else ""
         elif isinstance(error, str):
@@ -337,7 +343,7 @@ def _refusal_message(
             status_code=status_code,
             path=path,
             detail_len=len(raw),
-            detail_sha256=_short_sha256(raw),
+            detail_sha256=short_sha256(raw),
         )
         return unknown_refusal_sentence()
     return _format_sentences(

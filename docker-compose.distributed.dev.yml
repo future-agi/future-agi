@@ -130,7 +130,8 @@ services:
       ALK_SANDBOX_PORT: 8788
       ALK_SANDBOX_ROOT: /var/lib/alk-sandbox
       # The sandbox refuses to start on 0.0.0.0 without a token. The backend
-      # sends the same value; the check below stops the profile when it's empty.
+      # sends the same value; the check below stops the profile when it's empty
+      # or contains whitespace.
       ALK_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
       # The Docker daemon is on the host. Mount the workspace at the same
       # absolute path inside the runner so Compose bind mounts resolve to a
@@ -186,7 +187,9 @@ services:
     restart: unless-stopped
 
   # Fails the local-sandbox profile, with the reason, when a setting the
-  # sandbox needs is missing. Gets only whether each one is set, never a value.
+  # sandbox needs is missing or invalid. Gets only whether the non-token
+  # settings are set; ALK_HARNESS_SANDBOX_TOKEN is passed solely for
+  # empty/whitespace validation and is never printed.
   alk-harness-sandbox-check:
     profiles:
       - local-sandbox

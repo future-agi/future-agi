@@ -91,7 +91,16 @@ def test_merged_backend_and_sandbox_share_sandbox_token_without_duplicate():
 
 @pytest.mark.parametrize(
     "bad_token",
-    ["", "   ", " tok-secret-99", "tok-secret-99 ", "tok secret-99", "tok\tsecret-99"],
+    [
+        "",
+        "   ",
+        " tok-secret-99",
+        "tok-secret-99 ",
+        "tok secret-99",
+        "tok\tsecret-99",
+        "tok\nsecret-99",
+        "tok\rsecret-99",
+    ],
     ids=[
         "empty",
         "whitespace-only",
@@ -99,6 +108,8 @@ def test_merged_backend_and_sandbox_share_sandbox_token_without_duplicate():
         "trailing-space",
         "interior-space",
         "tab",
+        "newline",
+        "carriage-return",
     ],
 )
 def test_sandbox_check_rejects_missing_or_whitespace_harness_sandbox_token(bad_token):
@@ -130,8 +141,11 @@ def test_sandbox_check_rejects_missing_or_whitespace_harness_sandbox_token(bad_t
     )
     assert bad.returncode == 1
     assert "ALK_HARNESS_SANDBOX_TOKEN" in bad.stderr
-    assert "tok-secret-99" not in bad.stderr
-    assert "tok-secret-99" not in bad.stdout
+    assert "secret-99" not in bad.stderr
+    assert "secret-99" not in bad.stdout
+    if bad_token.strip():
+        assert bad_token not in bad.stderr
+        assert bad_token not in bad.stdout
 
 
 def test_sandbox_check_accepts_non_whitespace_harness_sandbox_token():
@@ -152,3 +166,5 @@ def test_sandbox_check_accepts_non_whitespace_harness_sandbox_token():
         check=False,
     )
     assert present.returncode == 0
+    assert "tok-valid-99" not in present.stderr
+    assert "tok-valid-99" not in present.stdout

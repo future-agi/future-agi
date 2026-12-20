@@ -355,3 +355,38 @@ def test_configuration_refusal_sentence_always_logs_error_and_stays_our_side(
             },
         )
     ]
+
+
+def test_refusal_sentence_logs_status_code_and_path_and_handles_surrogates(logged):
+    platform_msg = "github_commit_sha_required"
+    unknown_msg = "unexpected-\ud800-prose"
+
+    refusal_sentence(platform_msg, status_code=400, path="/v1/jobs")
+    refusal_sentence(unknown_msg, status_code=422, path="/v1/jobs")
+
+    assert logged == [
+        (
+            "error",
+            "harness_sandbox_refusal_on_our_side",
+            {
+                "code": "github_commit_sha_required",
+                "status_code": 400,
+                "path": "/v1/jobs",
+                "message_len": len(platform_msg),
+                "message_sha256": _short_sha256(platform_msg),
+            },
+        ),
+        (
+            "warning",
+            "harness_sandbox_refusal_unknown",
+            {
+                "code": None,
+                "status_code": 422,
+                "path": "/v1/jobs",
+                "message_len": len(unknown_msg),
+                "message_sha256": hashlib.sha256(
+                    unknown_msg.encode("utf-8", errors="replace")
+                ).hexdigest()[:12],
+            },
+        ),
+    ]
