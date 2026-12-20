@@ -10,6 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import requests
+import urllib3
 
 from simulate.services import hosted_harness_ingress, sandbox_relay
 from simulate.services.hosted_sandbox.base import (
@@ -119,10 +121,83 @@ def test_sandbox_preview_invalidate_and_bypass_cache_refreshes_preview(monkeypat
     assert third.headers["X-Preview-Token"] == "tok-3"
     assert calls["get"] == 3
 
-    # Bypass also refreshes the cache so subsequent normal call hits v3.
+    # A bypass probe never writes the shared entry: the next normal call still hits v2.
     fourth = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=300)
-    assert fourth.headers["X-Preview-Token"] == "tok-3"
+    assert fourth.headers["X-Preview-Token"] == "tok-2"
     assert calls["get"] == 3
+
+
+def test_short_lived_bypass_probe_is_never_reused_for_a_long_lived_request(monkeypatch):
+    """A liveness probe mints a 60 s URL; a caller asking for 15 min must not get it."""
+    fake_cache = _DictCache()
+    provider, calls = _fake_provider()
+    monkeypatch.setattr(sandbox_relay, "cache", fake_cache)
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "get_sandbox_provider", lambda: provider
+    )
+
+    probe = sandbox_relay.sandbox_preview(
+        "sbx-1", 8080, expires_in_seconds=60, bypass_cache=True
+    )
+    assert fake_cache.store == {}
+    long_lived = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=900)
+    assert long_lived.url != probe.url
+    assert calls["preview"] == 2
+
+
+def test_cached_preview_with_too_little_lifetime_left_is_not_reused(monkeypatch):
+    """A preview cached from a short grant is refused for a caller needing a longer one."""
+    fake_cache = _DictCache()
+    provider, calls = _fake_provider()
+    monkeypatch.setattr(sandbox_relay, "cache", fake_cache)
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "get_sandbox_provider", lambda: provider
+    )
+
+    short = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=60)
+    long_lived = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=900)
+    assert long_lived.url != short.url
+    assert calls["preview"] == 2
+    # The fresh long-lived preview replaced the entry and now serves both kinds of caller.
+    again = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=900)
+    shorter = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=300)
+    assert again.url == long_lived.url == shorter.url
+    assert calls["preview"] == 2
+
+
+def test_cached_preview_is_refused_once_its_remaining_lifetime_runs_low(monkeypatch):
+    fake_cache = _DictCache()
+    provider, calls = _fake_provider()
+    now = {"t": 1_000_000.0}
+    monkeypatch.setattr(sandbox_relay, "cache", fake_cache)
+    monkeypatch.setattr(sandbox_relay.time, "time", lambda: now["t"])
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "get_sandbox_provider", lambda: provider
+    )
+
+    first = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=900)
+    now["t"] += 30  # still has 870 s of the 900 s asked for: reused
+    assert sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=900) == first
+    assert calls["preview"] == 1
+    now["t"] += 60  # 810 s left, less than a fresh one could have aged to: refused
+    refreshed = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=900)
+    assert refreshed != first
+    assert calls["preview"] == 2
+
+
+def test_cache_entry_without_lifetime_is_ignored(monkeypatch):
+    fake_cache = _DictCache()
+    provider, calls = _fake_provider()
+    monkeypatch.setattr(sandbox_relay, "cache", fake_cache)
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "get_sandbox_provider", lambda: provider
+    )
+    key = sandbox_relay._preview_cache_key(provider.name, "sbx-1", 8080)
+    fake_cache.store[key] = {"url": "https://old.example", "headers": {}}
+
+    preview = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=300)
+    assert preview.url != "https://old.example"
+    assert calls["preview"] == 1
 
 
 def test_sandbox_preview_ttl_bounded_by_grant_expiry(monkeypatch):
@@ -327,3 +402,138 @@ def test_rl_sessions_sandbox_gone_bypasses_preview_cache_and_drop_preview_evicts
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert "invalidate_sandbox_preview" in drop_calls
+
+
+def _ingress_setup(monkeypatch, provider_ref: str = "sbx-retry-2"):
+    grant = hosted_harness_ingress.IngressGrant(
+        attempt_id=uuid.uuid4(),
+        port=8080,
+        expires_at=time.time() + 300,
+    )
+    attempt = SimpleNamespace(id=grant.attempt_id, provider_ref=provider_ref)
+    monkeypatch.setattr(hosted_harness_ingress, "_grant_from_token", lambda _t: grant)
+    monkeypatch.setattr(hosted_harness_ingress, "_active_attempt", lambda _g: attempt)
+    monkeypatch.setattr(
+        hosted_harness_ingress,
+        "sandbox_preview",
+        lambda ref, port, *, expires_in_seconds, bypass_cache=False: SandboxPreview(
+            url="https://sbx.e2b.example", headers={}
+        ),
+    )
+    monkeypatch.setattr(
+        hosted_harness_ingress, "invalidate_sandbox_preview", lambda ref, port: None
+    )
+    return SimpleNamespace(
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        META={"QUERY_STRING": ""},
+        read=lambda _n: b'{"event": "message"}',
+    )
+
+
+class _OkResp:
+    status_code = 200
+    headers = {"Content-Type": "text/plain"}
+
+    def iter_content(self, chunk_size=65536):
+        yield b"ok"
+
+    def close(self):
+        pass
+
+
+def _refused() -> requests.ConnectionError:
+    reason = urllib3.exceptions.NewConnectionError(None, "connection refused")
+    return requests.ConnectionError(
+        urllib3.exceptions.MaxRetryError(None, "https://sbx.e2b.example", reason)
+    )
+
+
+@pytest.mark.parametrize(
+    "first_error",
+    [
+        pytest.param(lambda: requests.ConnectTimeout("connect timed out"), id="connect"),
+        pytest.param(_refused, id="refused"),
+    ],
+)
+def test_proxy_ingress_request_retries_when_the_request_never_left(
+    monkeypatch, first_error
+):
+    req = _ingress_setup(monkeypatch)
+    sends: list[bytes] = []
+
+    def fake_request(*_a, **kw):
+        sends.append(kw["data"])
+        if len(sends) == 1:
+            raise first_error()
+        return _OkResp()
+
+    monkeypatch.setattr(hosted_harness_ingress.requests, "request", fake_request)
+
+    resp = hosted_harness_ingress.proxy_ingress_request(req, "tok", "webhook")
+    assert resp.status_code == 200
+    assert len(sends) == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(lambda: requests.ReadTimeout("read timed out"), id="read-timeout"),
+        pytest.param(
+            lambda: requests.ConnectionError(
+                urllib3.exceptions.ProtocolError(
+                    "Connection aborted.", ConnectionResetError(104, "reset")
+                )
+            ),
+            id="aborted-after-send",
+        ),
+    ],
+)
+def test_proxy_ingress_request_never_resends_a_body_the_sandbox_may_have_handled(
+    monkeypatch, error
+):
+    req = _ingress_setup(monkeypatch)
+    sends: list[bytes] = []
+
+    def fake_request(*_a, **kw):
+        sends.append(kw["data"])
+        raise error()
+
+    monkeypatch.setattr(hosted_harness_ingress.requests, "request", fake_request)
+
+    with pytest.raises(hosted_harness_ingress.HostedHarnessError) as excinfo:
+        hosted_harness_ingress.proxy_ingress_request(req, "tok", "webhook")
+    assert excinfo.value.status_code == 502
+    assert len(sends) == 1
+
+
+def test_proxy_ingress_request_never_resends_after_the_body_stream_breaks(monkeypatch):
+    req = _ingress_setup(monkeypatch)
+    sends: list[bytes] = []
+
+    class _BrokenStream(_OkResp):
+        def iter_content(self, chunk_size=65536):
+            yield b"partial"
+            raise requests.exceptions.ChunkedEncodingError("connection broken")
+
+    def fake_request(*_a, **kw):
+        sends.append(kw["data"])
+        return _BrokenStream()
+
+    monkeypatch.setattr(hosted_harness_ingress.requests, "request", fake_request)
+
+    with pytest.raises(hosted_harness_ingress.HostedHarnessError):
+        hosted_harness_ingress.proxy_ingress_request(req, "tok", "webhook")
+    assert len(sends) == 1
+
+
+def test_request_never_sent_classification():
+    never_sent = hosted_harness_ingress._request_never_sent
+    assert never_sent(requests.ConnectTimeout("x"))
+    assert never_sent(requests.exceptions.SSLError("handshake"))
+    assert never_sent(_refused())
+    assert not never_sent(requests.ReadTimeout("x"))
+    assert not never_sent(requests.exceptions.ChunkedEncodingError("x"))
+    assert not never_sent(
+        requests.ConnectionError(urllib3.exceptions.ProtocolError("Connection aborted."))
+    )

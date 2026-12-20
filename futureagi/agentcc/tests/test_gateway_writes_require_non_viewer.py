@@ -150,6 +150,11 @@ GATEWAY_WRITES = [
     ("set-budget", {"level": "org", "config": {"limit": 50}}),
     ("remove-budget", {"level": "org"}),
     (
+        "update-alert-channel",
+        {"name": "ops", "channel": {"name": "ops", "type": "log"}},
+    ),
+    ("test-alert-channel", {"name": "ops"}),
+    (
         "update-mcp-server",
         {"server_id": "search", "config": {"url": "https://mcp.example.com/search"}},
     ),
@@ -159,6 +164,7 @@ GATEWAY_WRITES = [
     ("submit-batch", {"requests": [{"model": "gpt-4o", "messages": []}]}),
     ("cancel-batch", {"batch_id": "batch-test-1"}),
     ("test-playground", {"prompt": "Hello", "model": "gpt-4o"}),
+    ("test-playground-stream", {"prompt": "Hello", "model": "gpt-4o"}),
     ("test-mcp-tool", {"name": "search", "arguments": {}}),
     # Sent as POST, the health probe gets the same rule as every change.
     ("health_check", {}),
@@ -293,6 +299,8 @@ ADMIN_ONLY_WRITE_IDS = frozenset(
                 "remove-guardrail",
                 "set-budget",
                 "remove-budget",
+                "update-alert-channel",
+                "test-alert-channel",
                 "update-mcp-server",
                 "remove-mcp-server",
                 "update-mcp-guardrails",

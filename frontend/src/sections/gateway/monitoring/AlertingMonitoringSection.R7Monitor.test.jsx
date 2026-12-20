@@ -24,6 +24,13 @@ vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "default", isLoading: false }),
 }));
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useTestAlertChannel: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateAlertChannel: () => ({
+    mutate: vi.fn(),
+    isPending: false,
+    isError: false,
+    error: null,
+  }),
   useGatewayConfig: () => ({ data: mock.config, isLoading: false }),
   useProviderHealth: () => ({ data: null }),
   useUpdateConfig: () => ({

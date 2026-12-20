@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"math"
@@ -45,15 +47,14 @@ func hasTrustedAccountPoolAdminContext(ctx context.Context) bool {
 
 // initAccountPools initializes the encrypted multi-account provider pool engine.
 func (s *Server) initAccountPools(redisClient *redisstate.Client) {
+	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
+	requireDurable := s.hosted || config.IsCloudDeployment()
 	storePath := strings.TrimSpace(os.Getenv("GATEWAY_POOL_STORE_PATH"))
-	if storePath == "" && s.configPath != "" {
+	if storePath == "" && !requireDurable && s.configPath != "" {
 		if wd, err := os.Getwd(); err == nil && wd != "" {
 			storePath = filepath.Join(wd, "account-pools.json")
 		}
 	}
-
-	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
-	requireDurable := s.hosted || config.IsCloudDeployment()
 	vault, err := accountpool.NewVaultFromEnvRequired(requireDurable)
 	if err != nil {
 		s.accountPoolInitErr = err
@@ -112,7 +113,25 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 	})
 	s.accountPoolMgr = mgr
 	s.accountPoolHandler = accountpool.NewHTTPHandler(mgr, s.resolveAccountPoolCaller)
+	s.accountPoolHandler.SetTrustedAdminCheck(func(r *http.Request) bool {
+		return hasTrustedAccountPoolAdminContext(r.Context())
+	})
 	s.accountPoolTestLimiter = newPoolTestRateLimiter()
+	if cpURL, cpTok := s.controlPlaneAccountPoolEndpoint(); cpURL != "" && cpTok != "" {
+		mgr.SetOnCredentialsRefreshed(func(workspaceID, accountID string, mat accountpool.CredentialMaterial) {
+			go pushRefreshedOAuthCredentialsToControlPlane(cpURL, cpTok, workspaceID, accountID, mat)
+		})
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			nPol, nAcc, rehydErr := RehydrateAccountPoolFromControlPlane(ctx, mgr, cpURL, cpTok, nil)
+			if rehydErr != nil {
+				slog.Warn("account pool startup rehydration failed", "error", rehydErr)
+			} else if nPol > 0 || nAcc > 0 {
+				slog.Info("account pool rehydrated from control plane", "policies", nPol, "accounts", nAcc)
+			}
+		}()
+	}
 	mgr.StartModelRefreshTicker(context.Background(), 30*time.Minute)
 }
 
@@ -977,10 +996,15 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 			if modelName == "" {
 				modelName = rc.Model
 			}
-			if calc, ok := db.CalculateCost(modelName, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+			// Priced at the request's start, as the cost plugin prices it.
+			at := rc.StartTime
+			if at.IsZero() {
+				at = modeldb.Now()
+			}
+			if calc, ok := db.CalculateProviderCostAt(modelName, "", "", u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}, at); ok && calc > 0 {
 				usd = calc
 			} else if rc.Model != "" && rc.Model != modelName {
-				if calc, ok := db.CalculateCost(rc.Model, u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}); ok && calc > 0 {
+				if calc, ok := db.CalculateProviderCostAt(rc.Model, "", "", u.PromptTokens, u.CompletionTokens, modeldb.CostOptions{}, at); ok && calc > 0 {
 					usd = calc
 				}
 			}
@@ -993,4 +1017,190 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		TotalTokens:      totalTokens,
 		USDUsed:          usd,
 	})
+}
+
+func (s *Server) controlPlaneAccountPoolEndpoint() (string, string) {
+	var base, tok string
+	if s.cfg != nil {
+		base = strings.TrimSpace(s.cfg.ControlPlane.URL)
+		tok = strings.TrimSpace(s.cfg.ControlPlane.AdminToken)
+	}
+	if base == "" {
+		base = strings.TrimSpace(os.Getenv("AGENTCC_CONTROL_PLANE_URL"))
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("AGENTCC_CONTROL_PLANE_TOKEN"))
+	}
+	if tok == "" {
+		tok = strings.TrimSpace(os.Getenv("AGENTCC_ADMIN_TOKEN"))
+	}
+	return strings.TrimRight(base, "/"), tok
+}
+
+type controlPlanePoolPolicyExport struct {
+	WorkspaceID          string  `json:"workspace_id"`
+	FallbackToBYOK       bool    `json:"fallback_to_byok"`
+	Strategy             string  `json:"strategy"`
+	DefaultStrategy      string  `json:"default_strategy"`
+	ManagedPromptCaching *bool   `json:"managed_prompt_caching"`
+	SoftBalanceCapPct    float64 `json:"soft_balance_cap_pct"`
+	StickyAffinityTTLSec int     `json:"sticky_affinity_ttl_sec"`
+}
+
+type controlPlanePoolStateResponse struct {
+	Policies []controlPlanePoolPolicyExport `json:"policies"`
+	Accounts []struct {
+		WorkspaceID string                              `json:"workspace_id"`
+		OwnerUserID string                              `json:"owner_user_id"`
+		Account     accountpool.RehydrateAccountPayload `json:"account"`
+	} `json:"accounts"`
+}
+
+const (
+	rehydrateMaxAttempts    = 3
+	rehydrateInitialBackoff = 100 * time.Millisecond
+)
+
+func rehydrateAccountPoolOnce(
+	ctx context.Context,
+	controlPlaneURL string,
+	adminToken string,
+	httpClient *http.Client,
+) (controlPlanePoolStateResponse, bool, error) {
+	var payload controlPlanePoolStateResponse
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		strings.TrimRight(controlPlaneURL, "/")+"/agentcc/account-pools/internal/state/",
+		nil,
+	)
+	if err != nil {
+		return payload, false, err
+	}
+	req.Header.Set("X-Agentcc-Admin-Token", adminToken)
+	req.Header.Set("Accept", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return payload, true, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		return payload, retryable, errors.New("control plane state returned status " + strconv.Itoa(resp.StatusCode))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return payload, false, err
+	}
+	return payload, false, nil
+}
+
+// RehydrateAccountPoolFromControlPlane fetches persisted pool policies and mirrored
+// OAuth accounts from Django at startup with bounded retry/backoff so policy settings
+// and OAuth accounts survive a Redis/file store wipe without waiting for an admin UI visit.
+func RehydrateAccountPoolFromControlPlane(
+	ctx context.Context,
+	mgr *accountpool.Manager,
+	controlPlaneURL string,
+	adminToken string,
+	httpClient *http.Client,
+) (int, int, error) {
+	if mgr == nil || strings.TrimSpace(controlPlaneURL) == "" || strings.TrimSpace(adminToken) == "" {
+		return 0, 0, nil
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 3 * time.Second}
+	}
+
+	var (
+		payload controlPlanePoolStateResponse
+		err     error
+	)
+	backoff := rehydrateInitialBackoff
+	for attempt := 1; attempt <= rehydrateMaxAttempts; attempt++ {
+		var retryable bool
+		payload, retryable, err = rehydrateAccountPoolOnce(ctx, controlPlaneURL, adminToken, httpClient)
+		if err == nil || !retryable || attempt == rehydrateMaxAttempts {
+			break
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 0, 0, ctx.Err()
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+
+	def := accountpool.DefaultPoolPolicy()
+	nPolicies := 0
+	for _, pol := range payload.Policies {
+		if strings.TrimSpace(pol.WorkspaceID) == "" {
+			continue
+		}
+		strategy := strings.TrimSpace(pol.Strategy)
+		if strategy == "" {
+			strategy = strings.TrimSpace(pol.DefaultStrategy)
+		}
+		managedPromptCaching := def.ManagedPromptCaching
+		if pol.ManagedPromptCaching != nil {
+			managedPromptCaching = *pol.ManagedPromptCaching
+		}
+		if err := mgr.RehydratePolicy(pol.WorkspaceID, accountpool.PoolPolicy{
+			FallbackToBYOK:       pol.FallbackToBYOK,
+			Strategy:             accountpool.Strategy(strategy),
+			ManagedPromptCaching: managedPromptCaching,
+			SoftBalanceCapPct:    pol.SoftBalanceCapPct,
+			StickyAffinityTTLSec: pol.StickyAffinityTTLSec,
+		}); err == nil {
+			nPolicies++
+		}
+	}
+	nAccounts := 0
+	for _, item := range payload.Accounts {
+		if err := mgr.RehydrateAccount(item.WorkspaceID, item.OwnerUserID, item.Account); err == nil {
+			nAccounts++
+		}
+	}
+	return nPolicies, nAccounts, nil
+}
+
+func pushRefreshedOAuthCredentialsToControlPlane(
+	controlPlaneURL string,
+	adminToken string,
+	workspaceID string,
+	accountID string,
+	mat accountpool.CredentialMaterial,
+) {
+	bodyBytes, err := json.Marshal(map[string]any{
+		"workspace_id": workspaceID,
+		"account_id":   accountID,
+		"credentials":  mat,
+	})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		strings.TrimRight(controlPlaneURL, "/")+"/agentcc/account-pools/internal/mirror/",
+		bytes.NewReader(bodyBytes),
+	)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agentcc-Admin-Token", adminToken)
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("failed to mirror refreshed OAuth credentials to control plane", "account_id", accountID, "error", err)
+		return
+	}
+	_ = resp.Body.Close()
 }

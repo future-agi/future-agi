@@ -90,6 +90,19 @@ services:
       <<: *production-backend-env
     command: ["--check", "--advisory"]
 
+  # Check-only, like the jobs above: reports OrgApiKey seal status. The
+  # post-rollout step is an operator step once every backend, worker and
+  # fi-collector runs the release (deploy/README.md, "Upgrading a production
+  # install").
+  post-rollout-reconcile:
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    env_file: !reset []
+    environment:
+      <<: *production-backend-env
+      STARTUP_DB_MUTATION_MODE: disabled
+    entrypoint: ["python", "manage.py", "seal_org_api_keys"]
+    command: ["--status"]
+
   backend:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
     # Stops Compose on an empty AGENTCC_ADMIN_TOKEN. Only Compose reads this

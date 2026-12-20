@@ -27,15 +27,16 @@ type streamCapture struct {
 }
 
 type capturedChoice struct {
-	index        int
-	content      strings.Builder
-	finishReason string
-	tools        []*capturedTool
-	refusal      strings.Builder
-	hasRefusal   bool
-	audio        *models.MessageAudio
-	audioData    strings.Builder
-	transcript   strings.Builder
+	index              int
+	content            strings.Builder
+	finishReason       string
+	nativeFinishReason string
+	tools              []*capturedTool
+	refusal            strings.Builder
+	hasRefusal         bool
+	audio              *models.MessageAudio
+	audioData          strings.Builder
+	transcript         strings.Builder
 }
 
 type capturedTool struct {
@@ -62,7 +63,8 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		d := choice.Delta
 		hasContent := d.Content != nil && *d.Content != ""
 		hasFinish := choice.FinishReason != nil && *choice.FinishReason != ""
-		if !hasContent && !hasFinish && len(d.ToolCalls) == 0 && d.Refusal == nil && d.Audio == nil {
+		hasNativeFinish := choice.NativeFinishReason != nil && *choice.NativeFinishReason != ""
+		if !hasContent && !hasFinish && !hasNativeFinish && len(d.ToolCalls) == 0 && d.Refusal == nil && d.Audio == nil {
 			continue
 		}
 		cc := c.choice(choice.Index)
@@ -94,6 +96,9 @@ func (c *streamCapture) observe(chunk models.StreamChunk) {
 		// Finish reasons are recorded even after the payload reached its bound.
 		if hasFinish {
 			cc.finishReason = *choice.FinishReason
+		}
+		if hasNativeFinish {
+			cc.nativeFinishReason = *choice.NativeFinishReason
 		}
 	}
 }
@@ -265,7 +270,12 @@ func (c *streamCapture) applyTo(resp *models.ChatCompletionResponse) {
 		for _, tool := range tools {
 			msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{ID: tool.id, Type: tool.kind, Function: models.FunctionCall{Name: tool.name.String(), Arguments: tool.arguments.String()}})
 		}
-		choices = append(choices, models.Choice{Index: cc.index, Message: msg, FinishReason: cc.finishReason})
+		choices = append(choices, models.Choice{
+			Index:              cc.index,
+			Message:            msg,
+			FinishReason:       cc.finishReason,
+			NativeFinishReason: cc.nativeFinishReason,
+		})
 	}
 	if len(choices) > 0 {
 		resp.Choices = choices

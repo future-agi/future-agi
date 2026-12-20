@@ -12,7 +12,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Box,
   Button,
-  IconButton,
   InputAdornment,
   InputBase,
   Stack,
@@ -626,20 +625,11 @@ export default function CommandPalette({ host = "app" }) {
             </InputAdornment>
           }
           endAdornment={
-            touch ? (
-              <IconButton
-                size="large"
-                aria-label="Close command palette"
-                onClick={close}
-                sx={{ mr: 1 }}
-              >
-                <Iconify icon="solar:close-linear" width={20} />
-              </IconButton>
-            ) : (
-              <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
+            touch ? null : (
+              <KeyCap sx={{ mr: 1, typography: "s3", height: 20 }}>Esc</KeyCap>
             )
           }
-          sx={{ height: 52, typography: "m3" }}
+          sx={{ height: 52, typography: "m3", pr: 6 }}
         />
       </Box>
       {runMessage && (

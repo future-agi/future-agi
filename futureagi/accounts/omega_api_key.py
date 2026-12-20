@@ -23,6 +23,8 @@ import hmac
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
+from accounts.api_key_policy import is_retired_key
+from accounts.key_scopes import SCOPE_FULL, refuse_scoped_key_request
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey
 from tfc.routers import primary_required
@@ -70,7 +72,7 @@ def authenticate_api_key(api_key: str, secret_key: str) -> OrgApiKey:
             enabled=False
         )
         raise refused()
-    if not key.enabled or key.is_expired:
+    if not key.enabled or key.is_expired or is_retired_key(key):
         raise refused()
     if key.type != PERSONAL_KEY_TYPE:
         raise PermissionDenied(
@@ -86,6 +88,7 @@ def authenticate_api_key(api_key: str, secret_key: str) -> OrgApiKey:
         is_active=True,
     ).exists():
         raise refused()
+    refuse_scoped_key_request(None, key)
     return key
 
 
@@ -106,9 +109,11 @@ def key_is_current(key_id, user, organization) -> bool:
             type=PERSONAL_KEY_TYPE,
             enabled=True,
         )
-        .only("pk", "expires_at")
+        .only("pk", "expires_at", "type", "scope", "retired_at", "retired_reason")
         .first()
     )
-    if key is None:
+    if key is None or is_retired_key(key):
+        return False
+    if (getattr(key, "scope", None) or SCOPE_FULL) != SCOPE_FULL:
         return False
     return key.expires_at is None or key.expires_at > timezone.now()

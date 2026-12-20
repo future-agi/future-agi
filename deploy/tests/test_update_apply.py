@@ -56,7 +56,7 @@ PROJECT = "fagi-test"
 SECRET = "Zx9-super-secret-key-value-0042"
 PG_SECRET = "pg-hunter2-password"
 OPERATOR_PEPPER = "operator-pepper-from-the-secret-store-0123456789"
-PEPPER_LINE = f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\n"
+PEPPER_LINE = f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\n"
 BACKUP = "/opt/backup/run --all"
 TARGET = "v1.1.0"
 VERSIONS = ("v1.0.0", "v1.1.0", "v1.2.0")
@@ -677,7 +677,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
                 self.assertEqual(self.env_bytes(), text.encode())
 
     def test_killed_apply_restores_duplicate_definitions_and_intervening_interpolation(self):
-        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\n'
+        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\n'
                              'export FUTURE_AGI_VERSION : "v0.9.0"  # first\r\n'
                              'MIDDLE=${FUTURE_AGI_VERSION}\r\n'
                              '  FUTURE_AGI_VERSION= v1.0.0 # last'))
@@ -972,6 +972,22 @@ class ApplySuccessTests(UpdaterCase):
             ("compose", ("up", "-d", "--no-build"), True),
             ("wait_standalone",),
             ("containers",),
+            (
+                "compose",
+                (
+                    "exec",
+                    "-T",
+                    "-w",
+                    "/app/backend",
+                    "app",
+                    "sh",
+                    "-c",
+                    'if [ -z "${INTEGRATION_ENCRYPTION_KEY:-}" ] && [ -r /data/.integration-encryption-key ]; then '
+                    'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
+                    "exec python manage.py seal_org_api_keys --status --check",
+                ),
+                False,
+            ),
             ("receipt", "succeeded"),
             ("clear_journal",),
         ])
@@ -1122,11 +1138,19 @@ class ApplyModeTests(UpdaterCase):
         self.build("distributed")
         self.apply()
         calls = self.compose_calls()
-        self.assertEqual(calls, [("config", "--quiet"), ("pull", "backend", "frontend", "worker"),
-                                 ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200")])
+        self.assertEqual(
+            calls,
+            [
+                ("config", "--quiet"),
+                ("pull", "backend", "frontend", "worker"),
+                ("up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"),
+                ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+            ],
+        )
         self.assertIn(("wait_api",), self.log)
         self.assertNotIn(("wait_standalone",), self.log)
-        self.assertLess(self.log.index(("compose", calls[-1], True)), self.log.index(("wait_api",)))
+        self.assertLess(self.log.index(("compose", calls[2], True)), self.log.index(("wait_api",)))
+        self.assertGreater(self.log.index(("compose", calls[3], False)), self.log.index(("wait_api",)))
 
     def test_standalone_never_uses_compose_wait(self):
         self.apply()
@@ -1140,6 +1164,52 @@ class ApplyModeTests(UpdaterCase):
                 self.build("distributed")
                 self.apply(updater=self.updater(FUTURE_AGI_UPDATE_WAIT_TIMEOUT_SECONDS=value))
                 self.assertIn(("up", "-d", "--no-build", "--wait", "--wait-timeout", value), self.compose_calls())
+
+
+    def test_distributed_apply_fails_closed_when_seal_org_api_keys_check_fails(self):
+        self.build("distributed")
+        self.inst.failures["exec"] = InstallError(
+            "`docker compose exec -T backend python manage.py seal_org_api_keys --status --check` failed with exit code 1"
+        )
+        with self.assertRaises(UpdateError) as ctx:
+            self.apply()
+        self.assertIn("seal_org_api_keys --status --check", str(ctx.exception))
+        receipt = self.last_receipt()
+        self.assertEqual(receipt["status"], "failed_during_rollout")
+        self.assertIn(
+            ("exec", "-T", "backend", "python", "manage.py", "seal_org_api_keys", "--status", "--check"),
+            self.compose_calls(),
+        )
+
+    def test_standalone_apply_runs_seal_org_api_keys_check_and_fails_closed(self):
+        self.apply()
+        exec_calls = [c for c in self.compose_calls() if c[0] == "exec"]
+        self.assertEqual(len(exec_calls), 1)
+        self.assertEqual(exec_calls[0][:6], ("exec", "-T", "-w", "/app/backend", "app", "sh"))
+        self.assertIn("seal_org_api_keys --status --check", exec_calls[0][-1])
+        self.assertGreater(
+            self.log.index(("compose", exec_calls[0], False)),
+            self.log.index(("wait_standalone",)),
+        )
+
+        # Fail closed when --status --check returns non-zero in Standalone.
+        self.build("standalone")
+        self.inst.failures["exec"] = InstallError("seal_org_api_keys --status --check failed")
+        with self.assertRaises(UpdateError):
+            self.apply()
+        self.assertEqual(self.last_receipt()["status"], "failed_during_rollout")
+
+    def test_rollback_skips_seal_org_api_keys_check(self):
+        self.applied()
+        self.rollback()
+        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+
+    def test_production_apply_defers_seal_org_api_keys_check_to_post_rollout(self):
+        self.build("production")
+        staged_by(self)
+        self.apply(finishing_plan(self))
+        self.assertNotIn("exec", [c[0] for c in self.compose_calls()])
+        self.assertIn("reconcile_oss_upgrade_data --phase post-rollout", self.out.getvalue())
 
     def test_distributed_changes_every_version_key_only(self):
         self.build("distributed")
@@ -1188,13 +1258,13 @@ class ApplyModeTests(UpdaterCase):
 
 class EnvFileFidelityTests(UpdaterCase):
     def test_crlf_line_endings_are_kept(self):
-        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
 
     def test_crlf_restored_byte_for_byte_after_failure(self):
-        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
@@ -4123,7 +4193,7 @@ class StagedUpdateTests(UpdaterCase):
         self.assertEqual({c["component"]: c["current_tags"] for c in receipt["components"]},
                          {"standalone": ["v1.0.0"]})
         # The staged images are on the host with their signed digests: verified again, not pulled again.
-        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up"])
+        self.assertEqual([c[0] for c in self.compose_calls()], ["config", "up", "exec"])
         self.assertEqual([e[1] for e in self.log if e[0] == "env_write"], [{}])
         self.assertNotIn(("env_restore",), self.log)
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", "v1.1.0"))
@@ -6240,7 +6310,7 @@ class Round4PullOnlyWhatIsNeededTests(UpdaterCase):
         self.apply(finishing_plan(self))
         receipt = self.last_receipt()
         self.assertEqual((receipt["status"], receipt["resumes"]), ("succeeded", str(staged)))
-        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up"])
+        self.assertEqual([call[0] for call in self.compose_calls()], ["config", "up", "exec"])
         self.assertEqual(self.inst.running["app"]["image_id"], id_of("futureagi/standalone", TARGET))
         self.assertIn("Already on this host with the expected digest, not pulled: futureagi/standalone:v1.1.0",
                       self.out.getvalue())

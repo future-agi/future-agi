@@ -156,6 +156,8 @@ def sanitize_provider_refusal_message(
     # httpx's own status text names the request URL and a docs link.
     raw_msg = re.sub(r"\s+for url '[^']*'", "", raw_msg)
     raw_msg = re.sub(r"\s*For more information check:\s*\S+", "", raw_msg)
+    # Redact any remaining URLs (such as internal gateway routes quoted in error bodies).
+    raw_msg = re.sub(r"https?://[^\s'\"<>]+", "[redacted-url]", raw_msg)
     cleaned = re.sub(r"litellm\.\w+:\s*", "", raw_msg)
     cleaned = re.sub(r"litellm\.\w+\s*", "", cleaned)
     cleaned = re.sub(r"^(?:OpenAIException|APIError)\s*-\s*", "", cleaned)

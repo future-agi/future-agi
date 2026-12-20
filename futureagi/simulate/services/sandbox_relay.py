@@ -34,7 +34,9 @@ MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 READ_CHUNK_BYTES = 64 * 1024
 PREVIEW_CACHE_MAX_TTL_SECONDS = 60
-_PREVIEW_CACHE_KEY_PREFIX = "sandbox_relay:preview:v1:"
+# A cached preview must outlive one whole relayed call (connect + read deadline).
+PREVIEW_CACHE_MIN_REMAINING_SECONDS = 60
+_PREVIEW_CACHE_KEY_PREFIX = "sandbox_relay:preview:v2:"
 HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
@@ -47,10 +49,22 @@ HOP_BY_HOP_HEADERS = frozenset(
         "upgrade",
     }
 )
+INBOUND_CREDENTIAL_HEADERS = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-api-secret",
+    }
+)
 RESPONSE_HEADERS_TO_SKIP = HOP_BY_HOP_HEADERS | {
     "content-length",
     "content-encoding",
     "set-cookie",
+    "content-security-policy",
+    "x-content-type-options",
+    "content-disposition",
 }
 
 
@@ -123,6 +137,30 @@ def _preview_cache_key(provider_name: str, provider_ref: str, port: int) -> str:
     return f"{_PREVIEW_CACHE_KEY_PREFIX}{digest}"
 
 
+def _cached_preview_usable(cached: Any, expires_in_seconds: int) -> bool:
+    """Whether a cache entry may stand in for a freshly minted preview of this lifetime.
+
+    A fresh preview would be valid for ``expires_in_seconds``. A cached one is accepted
+    only if it is valid for at least that long minus the cache window (the most a fresh
+    preview could have aged while cached), and never with less than the relay deadline
+    left, so no caller gets a URL that expires sooner than it relies on.
+    """
+    if not (
+        isinstance(cached, dict)
+        and isinstance(cached.get("url"), str)
+        and cached["url"].startswith("https://")
+        and isinstance(cached.get("headers"), dict)
+        and isinstance(cached.get("valid_until"), (int, float))
+    ):
+        return False
+    remaining = float(cached["valid_until"]) - time.time()
+    needed = max(
+        PREVIEW_CACHE_MIN_REMAINING_SECONDS,
+        int(expires_in_seconds) - _preview_cache_max_ttl(),
+    )
+    return remaining >= needed
+
+
 def invalidate_sandbox_preview(
     provider_ref: str,
     port: int,
@@ -154,7 +192,12 @@ def sandbox_preview(
 
     Caches resolved ``(url, headers)`` per ``(provider, provider_ref, port)``
     with a short bounded TTL (fail-open on cache errors) so repeated relayed
-    requests do not call ``provider.get()`` on every HTTP hit.
+    requests do not call ``provider.get()`` on every HTTP hit. A cached preview is
+    reused only while it still has about as much lifetime left as the caller asks for
+    (see ``_cached_preview_usable``), so a short-lived URL minted for one caller is never
+    handed to a caller that keeps it for longer. ``bypass_cache`` reads nothing and writes
+    nothing. The entry holds the provider's preview headers (an access token, or a signed
+    URL), for at most ``PREVIEW_CACHE_MAX_TTL_SECONDS``.
     """
     provider = hosted_sandbox.get_sandbox_provider()
     provider_name = _provider_cache_name(provider)
@@ -166,12 +209,7 @@ def sandbox_preview(
         except _cache_exception_types() as exc:
             logger.warning("sandbox_relay_preview_cache_get_failed: %s", exc)
             cached = None
-        if (
-            isinstance(cached, dict)
-            and isinstance(cached.get("url"), str)
-            and cached["url"].startswith("https://")
-            and isinstance(cached.get("headers"), dict)
-        ):
+        if _cached_preview_usable(cached, expires_in_seconds):
             return SandboxPreview(
                 url=cached["url"],
                 headers=dict(cached["headers"]),
@@ -188,11 +226,19 @@ def sandbox_preview(
     if not preview.url.startswith("https://"):
         raise ValueError("sandbox callback target is not HTTPS")
 
+    if bypass_cache:
+        # A probe (liveness check, stale-preview retry) asks for whatever lifetime suits it,
+        # often a short one; it never becomes the shared entry other callers reuse.
+        return preview
     ttl = max(1, min(_preview_cache_max_ttl(), int(expires_in_seconds)))
     try:
         cache.set(
             cache_key,
-            {"url": preview.url, "headers": dict(preview.headers)},
+            {
+                "url": preview.url,
+                "headers": dict(preview.headers),
+                "valid_until": time.time() + int(expires_in_seconds),
+            },
             timeout=ttl,
         )
     except _cache_exception_types() as exc:
@@ -379,3 +425,20 @@ def read_bounded_response(
     if (aborted is not None and aborted.is_set()) or clock() > deadline:
         raise RelayDeadlineExceededError("upstream response timed out")
     return content
+
+
+def _is_json_content_type(content_type: str) -> bool:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    return media_type == "application/json" or media_type.endswith("+json")
+
+
+def apply_relayed_response_headers(response: Any, upstream_headers: Any) -> None:
+    """Copy allowed upstream headers onto ``response`` and apply safe defaults."""
+    for name, value in upstream_headers.items():
+        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
+            response[name] = value
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "sandbox; default-src 'none'"
+    content_type = str(response.get("Content-Type") or "")
+    if not _is_json_content_type(content_type):
+        response["Content-Disposition"] = "attachment"

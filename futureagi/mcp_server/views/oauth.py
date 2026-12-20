@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import decrypt_message
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
+from accounts.waitlist.gate import org_is_gated
 from mcp_server.constants import build_oauth_consent_groups
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
@@ -698,6 +699,11 @@ class MCPOAuthTokenView(APIView):
                 error_description="Invalid code_verifier",
             )
 
+        if org_is_gated(auth_code.organization_id):
+            return self._invalid_token_response(
+                request, error="invalid_grant", status=400, reason="waitlisted"
+            )
+
         code_binding = get_legacy_code_binding(auth_code.pk) or {}
         expected_connection_id = code_binding.get("connection_id")
         expected_generation = code_binding.get("connection_generation")
@@ -991,6 +997,11 @@ class MCPOAuthTokenView(APIView):
                 status=400,
                 reason="refresh_session_invalidated",
                 error_description="Authorize again to renew this grant",
+            )
+
+        if org_is_gated(org_id):
+            return self._invalid_token_response(
+                request, error="invalid_grant", status=400, reason="waitlisted"
             )
 
         # A malformed scope cannot be reconstructed from dashboard settings.

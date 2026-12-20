@@ -3,7 +3,7 @@
 Daytona can mint a no-header signed preview URL. E2B instead protects its public
 host with a traffic-access-token header, so customer/provider traffic goes through
 this platform URL. The relay signs only the attempt and port; it resolves the
-sandbox and provider header server-side on every request.
+sandbox and provider header server-side, reusing a recent lookup for a short time.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from time import monotonic, time
 from urllib.parse import quote, urlsplit
 
 import requests
+import urllib3
 from django.conf import settings
 from django.core import signing
 from django.core.signing import BadSignature, SignatureExpired
@@ -25,11 +26,12 @@ from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import (
     HOP_BY_HOP_HEADERS,
+    INBOUND_CREDENTIAL_HEADERS,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
-    RESPONSE_HEADERS_TO_SKIP,
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
+    apply_relayed_response_headers,
     invalidate_sandbox_preview,
     read_bounded_response,
     relay_deadline_guard,
@@ -360,11 +362,40 @@ def _request_headers(request, provider_headers) -> dict[str, str]:
         name: value
         for name, value in request.headers.items()
         if name.lower() not in HOP_BY_HOP_HEADERS
+        and name.lower() not in INBOUND_CREDENTIAL_HEADERS
         and name.lower() not in {"host", "content-length", "accept-encoding"}
     }
     headers["Accept-Encoding"] = "identity"
     headers.update(provider_headers)
     return headers
+
+
+def _request_never_sent(exc: BaseException) -> bool:
+    """Whether a relay failure happened before any request bytes reached the sandbox.
+
+    True for a connect timeout, a TLS handshake failure, or a connection that could not be
+    opened (refused, unreachable, DNS failure). Read timeouts and connections dropped
+    mid-exchange are False: the sandbox may already have received and acted on the body.
+    """
+    if isinstance(exc, (requests.ConnectTimeout, requests.exceptions.SSLError)):
+        return True
+    if not isinstance(exc, requests.ConnectionError):
+        return False
+    seen: set[int] = set()
+    pending: list[object] = [exc]
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, urllib3.exceptions.NewConnectionError):
+            return True
+        if isinstance(current, BaseException):
+            pending.extend(current.args)
+            pending.append(getattr(current, "reason", None))
+            pending.append(current.__cause__)
+            pending.append(current.__context__)
+    return False
 
 
 def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpResponse:
@@ -388,19 +419,12 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
                 )
             else:
                 invalidate_sandbox_preview(str(attempt.provider_ref), grant.port)
-                try:
-                    preview = sandbox_preview(
-                        str(attempt.provider_ref),
-                        grant.port,
-                        expires_in_seconds=preview_ttl,
-                        bypass_cache=True,
-                    )
-                except TypeError:
-                    preview = sandbox_preview(
-                        str(attempt.provider_ref),
-                        grant.port,
-                        expires_in_seconds=preview_ttl,
-                    )
+                preview = sandbox_preview(
+                    str(attempt.provider_ref),
+                    grant.port,
+                    expires_in_seconds=preview_ttl,
+                    bypass_cache=True,
+                )
             dest_url = target_url(
                 preview.url,
                 target_path,
@@ -478,11 +502,18 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
                     status_code = upstream.status_code
                     upstream_headers = upstream.headers
                 break
-            except requests.RequestException:
+            except requests.RequestException as exc:
                 if upstream is not None and callable(getattr(upstream, "close", None)):
                     upstream.close()
                     upstream = None
-                if relay_attempt == 0 and monotonic() < deadline:
+                # Retry only when the request provably never reached the sandbox. A read
+                # timeout or a connection dropped after sending may mean the sandbox already
+                # handled the body, and sending it again could make the agent act twice.
+                if (
+                    relay_attempt == 0
+                    and _request_never_sent(exc)
+                    and monotonic() < deadline
+                ):
                     continue
                 raise
     except RelayResponseTooLargeError:
@@ -523,7 +554,5 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             upstream.close()
 
     response = HttpResponse(content, status=status_code)
-    for name, value in upstream_headers.items():
-        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
-            response[name] = value
+    apply_relayed_response_headers(response, upstream_headers)
     return response

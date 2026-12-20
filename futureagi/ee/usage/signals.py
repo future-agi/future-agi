@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models.signals import post_delete, post_save
 
 logger = structlog.get_logger(__name__)
@@ -66,11 +66,31 @@ def _on_plan_entitlement_change(sender, instance, **kwargs) -> None:
         _schedule_gateway_push(getattr(instance, "organization_id", None))
 
 
+def _on_organization_created(sender, instance, created: bool = False, **kwargs) -> None:
+    del sender, kwargs
+    if not created:
+        return
+    from ee.usage.services.usage_ingest import (
+        bind_organization_to_auto_bind_credentials,
+    )
+
+    try:
+        with transaction.atomic():
+            bind_organization_to_auto_bind_credentials(instance)
+    except DatabaseError:
+        logger.warning(
+            "ledger_credential_autobind_on_org_create_failed",
+            org_id=str(getattr(instance, "pk", "")),
+            exc_info=True,
+        )
+
+
 def connect_signals() -> None:
-    """Connect retention and entitlement post_save/post_delete receivers.
+    """Connect retention, entitlement, and ledger credential auto-bind receivers.
 
     Each receiver has a ``dispatch_uid``, so calling this again connects nothing new.
     """
+    from accounts.models.organization import Organization
     from ee.usage.models.retention_policy import OrganizationRetentionPolicy
     from ee.usage.models.usage import PlanEntitlement
 
@@ -93,4 +113,9 @@ def connect_signals() -> None:
         _on_plan_entitlement_change,
         sender=PlanEntitlement,
         dispatch_uid="usage_entitlement_gateway_push_delete",
+    )
+    post_save.connect(
+        _on_organization_created,
+        sender=Organization,
+        dispatch_uid="usage_ledger_autobind_org_save",
     )

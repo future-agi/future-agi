@@ -10,7 +10,7 @@ from rest_framework.test import APIClient
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.views.two_factor_views import _compute_new_org_flag
+from accounts.services.two_factor_login import compute_new_org_flag
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -46,9 +46,9 @@ def test_compute_new_org_flag_matches_token_login_rules():
         is_new=True, role=OrganizationRoles.MEMBER.value, level=Level.MEMBER
     )
 
-    assert _compute_new_org_flag(owner_new) is True
-    assert _compute_new_org_flag(owner_existing) is False
-    assert _compute_new_org_flag(member_new) is False
+    assert compute_new_org_flag(owner_new) is True
+    assert compute_new_org_flag(owner_existing) is False
+    assert compute_new_org_flag(member_new) is False
 
 
 @pytest.mark.django_db
@@ -70,7 +70,7 @@ def test_two_factor_totp_and_recovery_verify_include_new_org():
         ),
         patch("accounts.views.two_factor_views.consume_challenge"),
         patch(
-            "accounts.views.two_factor_views.issue_tokens",
+            "accounts.services.two_factor_login.issue_tokens",
             return_value=fake_tokens,
         ),
     ):
@@ -93,7 +93,7 @@ def test_two_factor_totp_and_recovery_verify_include_new_org():
         ),
         patch("accounts.views.two_factor_views.consume_challenge"),
         patch(
-            "accounts.views.two_factor_views.issue_tokens",
+            "accounts.services.two_factor_login.issue_tokens",
             return_value=fake_tokens,
         ),
         patch(

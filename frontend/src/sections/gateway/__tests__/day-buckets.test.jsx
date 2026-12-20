@@ -68,6 +68,10 @@ vi.mock("../logs/hooks/useRequestLogs", async (importOriginal) => ({
   }),
 }));
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock("../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, default: { ...actual.default, get } };

@@ -147,6 +147,19 @@ func TestKeyScopeWiring(t *testing.T) {
 		t.Fatal("the refused call reached the upstream")
 	}
 
+	// The key admin API reads the plugin's spend store: a budgeted key's
+	// spend is readable, not "unreadable" for want of a store.
+	_, keyBody := getWithRetry(t, base+"/-/keys/"+keyStore.Lookup(open).ID, "Bearer "+cfg.Admin.Token)
+	var keyResp struct {
+		Budget struct {
+			State    string   `json:"state"`
+			SpentUSD *float64 `json:"spent_usd"`
+		} `json:"budget"`
+	}
+	if err := json.Unmarshal([]byte(keyBody), &keyResp); err != nil || keyResp.Budget.State != "ok" || keyResp.Budget.SpentUSD == nil {
+		t.Fatalf("GET /-/keys/{id} budget: %s, want state ok with spent_usd", keyBody)
+	}
+
 	// A route outside the scope: the key gate's 403.
 	if code, _ := getWithRetry(t, base+"/v1/models", "Bearer "+open); code != http.StatusForbidden {
 		t.Fatalf("GET /v1/models with a scoped key: %d, want 403", code)

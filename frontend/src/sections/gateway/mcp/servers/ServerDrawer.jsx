@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -29,6 +30,7 @@ import { callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
 
@@ -336,7 +338,7 @@ export default function ServerDrawer({
 
           {runtimeOff ? (
             <RuntimeNotice />
-          ) : canEdit ? (
+          ) : isGatewayControlHidden("mcpServedTools") ? null : canEdit ? (
             <ServedToolsPanel
               key={serverId}
               gatewayId={gatewayId}
@@ -388,8 +390,11 @@ export default function ServerDrawer({
             <Section
               title="Recent tool calls"
               actions={
-                <Button
-                  variant="text"
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
+                  typography="s2"
                   onClick={() =>
                     navigate(
                       `${mcpUrl}?tab=calls&server=${encodeURIComponent(row.id)}`,
@@ -397,7 +402,7 @@ export default function ServerDrawer({
                   }
                 >
                   View all
-                </Button>
+                </Link>
               }
             >
               {callsLoading ? (
@@ -436,16 +441,22 @@ export default function ServerDrawer({
 
           {!runtimeOff && (credentialVault || credentialVaultOff) && (
             <Box>
-              <Button
-                variant="text"
+              <Link
+                component="button"
+                type="button"
+                underline="always"
+                typography="s2"
                 disabled={credentialVaultOff}
                 aria-describedby={
                   credentialVaultOff ? "mcp-manage-credentials-off" : undefined
                 }
                 onClick={() => navigate(`${mcpUrl}?tab=credentials`)}
+                sx={{
+                  "&:disabled": { color: "text.disabled", cursor: "default" },
+                }}
               >
                 Manage credentials
-              </Button>
+              </Link>
               {credentialVaultOff && (
                 <Typography
                   id="mcp-manage-credentials-off"
