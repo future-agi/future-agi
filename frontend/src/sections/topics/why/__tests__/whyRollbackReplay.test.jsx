@@ -107,7 +107,7 @@ describe("rollbackReleaseAction", () => {
     expect(action).toEqual({
       id: ROLLBACK_RELEASE,
       label: "Restore Agent 1.8",
-      tip: "Roll back to Agent 1.8 · back near 91% · Made in your deploy pipeline",
+      tip: "Roll back to Agent 1.8 · back near 91% · Made where the agent is deployed",
       release: {
         current: "Agent 1.9",
         previous: "Agent 1.8",
@@ -199,7 +199,7 @@ describe("Restore for an agent release", () => {
     expect(onClicked).toHaveBeenCalledWith(ROLLBACK_RELEASE);
     const panel = screen.getByRole("dialog", { name: "Restore Agent 1.8" });
     expect(
-      within(panel).getByText("Made in your deploy pipeline"),
+      within(panel).getByText("Made where the agent is deployed"),
     ).toBeInTheDocument();
     expect(within(panel).getByText("New sessions only")).toBeInTheDocument();
     expect(within(panel).getByText("After rolling back")).toBeInTheDocument();
@@ -208,7 +208,7 @@ describe("Restore for an agent release", () => {
     );
     // Nothing pretends the rollback is made here.
     expect(within(panel).getByTestId("why-rollback-where")).toHaveTextContent(
-      "roll back to Agent 1.8 in your deploy pipeline",
+      "Roll back to Agent 1.8 where the agent is deployed",
     );
     expect(axios.post).not.toHaveBeenCalled();
   });
@@ -270,7 +270,7 @@ describe("Restore for an agent release", () => {
     expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
-  it("reads Restored once the rollback is recorded", async () => {
+  it("reads Rollback recorded once a rollback marker is recorded", async () => {
     vi.mocked(axios.get).mockResolvedValue(
       markers([
         {
@@ -284,7 +284,7 @@ describe("Restore for an agent release", () => {
     renderAction(action());
     await waitFor(() =>
       expect(screen.getByTestId("why-verdict-action")).toHaveTextContent(
-        "Restored Agent 1.8",
+        "Rollback recorded",
       ),
     );
     expect(screen.getByTestId("why-verdict-action")).toBeDisabled();

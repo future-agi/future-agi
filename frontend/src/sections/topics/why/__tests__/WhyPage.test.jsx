@@ -2476,6 +2476,12 @@ describe("The verdict's action", () => {
     renderPage();
     expect(action()).toHaveTextContent("Test each change");
   });
+
+  it("offers no replay to a Viewer, since a replay spends credits", () => {
+    state.query = loaded(overlapExplanation());
+    renderPage(URL, { role: "workspace_viewer" });
+    expect(action()).toBeNull();
+  });
 });
 
 describe("Restore", () => {

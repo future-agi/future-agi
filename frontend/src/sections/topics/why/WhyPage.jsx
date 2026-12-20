@@ -1546,7 +1546,8 @@ export default function WhyPage() {
     changeOf(result)?.delta,
   );
   // Rolling back an agent release, or the replay that splits changes that
-  // landed together, where the verdict has no other action.
+  // landed together, where the verdict has no other action. A replay would
+  // spend credits, so it takes the role starting a run does.
   const action =
     primaryAction(result, {
       worse: actionIsWorse,
@@ -1554,7 +1555,7 @@ export default function WhyPage() {
       scoped: isScopedRequest(explanation.request),
     }) ??
     rollbackReleaseAction(result, { worse: actionIsWorse }) ??
-    replayAction(result);
+    (canAlert ? replayAction(result) : null);
   const restoring = action?.id === ACTION.RESTORE_PROMPT ? action : null;
   // While Restore is the primary action, the ⋯ menu still opens the prompt.
   const promptLink = restoring

@@ -21,12 +21,13 @@ import { recordMarker, useWhyMarkers, whyKeys } from "./whyApi";
 
 // "Restore Agent 1.8": the verdict's button when an agent release caused a
 // change for the worse. Its drawer says what rolling back should bring the
-// number to. The release ships from the team's own deploy pipeline, so the
+// number to. The release ships from wherever the agent is deployed, so the
 // rollback is made there; once it is out, the drawer records it as a
 // release marker, the way the product records any rollback. Once one is
-// recorded, the button stays as a disabled "Restored Agent 1.8".
+// recorded, the button stays as a disabled "Rollback recorded": the page
+// knows it was recorded, not that the rollback is live.
 
-const LANDS = "Made in your deploy pipeline";
+const LANDS = "Made where the agent is deployed";
 
 function Row({ name, children, testId, secondary = false }) {
   return (
@@ -186,7 +187,7 @@ export function RollbackReleaseDrawer({
           </Stack>
         )}
         <Alert severity="info" data-testid="why-rollback-where">
-          {`Future AGI doesn't deploy your agent, so roll back to ${previous} in your deploy pipeline. Once it is out, record it here: the charts and new explanations then show the rollback.`}
+          {`Roll back to ${previous} where the agent is deployed; this page can't change it. Once it is out, record it here: the charts and new explanations then show the rollback.`}
         </Alert>
         {error && (
           <Alert severity="error" data-testid="why-rollback-error">
@@ -252,7 +253,7 @@ export default function RollbackReleaseButton({
             disabled
             startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
           >
-            {`Restored ${action.release.previous}`}
+            Rollback recorded
           </Button>
         </Box>
       </Tooltip>

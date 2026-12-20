@@ -1,8 +1,8 @@
 import { comparisonFor, eventById, formatValue, unitOf } from "./whyApi";
 
 // Rolling back an agent release that caused a change for the worse. The
-// release ships from the team's own deploy pipeline, which Future AGI does
-// not drive, so the rollback itself is made there. What the page can do is
+// release ships from wherever the agent is deployed, which the Why page
+// cannot change, so the rollback itself is made there. What the page can do is
 // say what rolling back should bring the number to, and record the
 // rollback once it is out: as the product records any rollback, a release
 // marker named for the version rolled back to, with `kind_note` set to
@@ -80,7 +80,7 @@ export function rollbackReleaseAction(result, { worse = null } = {}) {
       isNumber(without)
         ? `back near ${formatValue(without, unitOf(result))}`
         : "",
-      "Made in your deploy pipeline",
+      "Made where the agent is deployed",
     ]
       .filter(Boolean)
       .join(" · "),
