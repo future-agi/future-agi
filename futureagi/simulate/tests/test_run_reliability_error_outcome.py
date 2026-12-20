@@ -510,9 +510,7 @@ def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
 
     reliability = build_run_reliability(execution)
     rel_failed = sorted(
-        row["scenario_key"]
-        for row in reliability["rows"]
-        if row["verdict"] == "failed"
+        row["scenario_key"] for row in reliability["rows"] if row["verdict"] == "failed"
     )
     rel_not_scored = sorted(
         row["scenario_key"]
@@ -529,4 +527,3 @@ def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
     assert not_scored_pick == ["sc-env-err"]
     assert not_scored_pick == rel_not_scored
     assert len(not_scored_pick) == reliability["not_scored"] == 1
-
