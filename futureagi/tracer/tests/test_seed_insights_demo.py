@@ -595,6 +595,34 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     categories = {item["id"]: item for item in run.result["categories"]}
     assert categories["refund-status-1"]["parent_id"] == "refund-status"
 
+    # The report comparing the release's topic by version reads that topic
+    # only, so its findings are the release's story: each about the topic
+    # or one of its subtopics, number first in a finding's few words, and
+    # the topic's unresolved rate among the differences, higher on the
+    # release.
+    from tracer.management.commands import _insights_demo_compare as compare
+
+    release = seed.SUPPORT.release
+    compared = InsightRun.no_workspace_objects.get(pk=compare.compare_run_id(run.id))
+    assert compared.status == "completed"
+    assert compared.scope["compare"]["a"]["label"] == release.name
+    topic = release.topic
+    subtopics = [k for k, c in categories.items() if c.get("parent_id") == topic]
+    topic_ids = {topic, *subtopics}
+    findings = compared.result["summary"]["findings"]
+    assert findings
+    for item in findings:
+        assert set(item["category_ids"]) <= topic_ids, item
+        assert re.match(r"^\d+ of \d+ \(\d+%\) · \S", item["headline"]), item
+        assert len(item["headline"].split()) <= 10, item["headline"]
+    unresolved = [
+        d
+        for d in compared.result["contrast"]["differences"]
+        if d["id"] == f"unresolved:{topic}"
+    ]
+    assert unresolved, compared.result["contrast"]["differences"]
+    assert unresolved[0]["a"]["value"] > unresolved[0]["b"]["value"]
+
 
 def test_track_an_order_has_a_cheaper_route(organization, workspace):
     """The design's cheaper route (Cut the cost, the Cheaper model step,

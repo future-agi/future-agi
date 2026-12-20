@@ -447,11 +447,21 @@ export default function NewReport({
     search: settledScope.search,
     enabled: !fixed && Boolean(count.data) && !serverExamples,
   });
+  // No sessions counted beside a check still out doesn't yet mean an empty
+  // scope: a project without sessions counts traces once the check answers.
+  // Until then the form is still counting, not saying the scope is empty.
+  const sessionsUnconfirmed =
+    !fixed &&
+    probing &&
+    hasSessions.isLoading &&
+    draft.unit === "sessions" &&
+    count.data?.total === 0;
   // A new scope is being counted; a Users count still climbing ("N+") is
   // read again on its own and needn't hold anything up.
   const counting =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       count.isLoading ||
       count.isPlaceholderData ||
       settledScope !== countScope);
@@ -472,6 +482,7 @@ export default function NewReport({
   const scopePending =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       settledScope !== countScope ||
       (!countFresh && !count.isError && countedKey !== countKey));
   const population = fixed

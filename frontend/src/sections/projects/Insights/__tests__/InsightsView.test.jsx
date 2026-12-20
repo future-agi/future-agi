@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -2233,6 +2234,62 @@ describe("InsightsView", () => {
         screen.getByRole("button", { name: "Run report" }),
       ).not.toBeDisabled(),
     );
+  });
+
+  it("keeps counting when no sessions are counted before the check answers", async () => {
+    // The sessions count answers 0 first; the check answers later.
+    const counted = mocks.post.getMockImplementation();
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/" && body?.unit === "sessions"
+        ? ok({
+            population: 0,
+            population_is_lower_bound: false,
+            sample_size: 0,
+          })
+        : counted(url, body),
+    );
+    let answerCheck;
+    const check = new Promise((resolve) => {
+      answerCheck = resolve;
+    });
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      unit === "sessions" && limit === 1
+        ? check
+        : Promise.resolve({
+            items: population.slice(0, limit),
+            total: 108,
+            totalIsLowerBound: false,
+            truncated: false,
+          }),
+    );
+    renderAt("?new=1&lens=failures");
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toEqual(["sessions"]));
+    // Let the empty count land.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    // Not yet an empty scope: the project may have no sessions at all.
+    expect(screen.getByText("Counting the sessions…")).toBeInTheDocument();
+    expect(
+      screen.queryByText("There are no sessions in this scope."),
+    ).toBeNull();
+    expect(screen.queryByText(/\b0 sessions\b/)).toBeNull();
+
+    answerCheck({
+      items: [],
+      total: 0,
+      totalIsLowerBound: false,
+      truncated: false,
+    });
+    await waitFor(() => expect(units()).toEqual(["sessions", "traces"]));
+    expect(
+      (await screen.findAllByText(/Analysing all 108 traces/)).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("There are no sessions in this scope."),
+    ).toBeNull();
   });
 
   it("counts sessions while the check for sessions is still out", async () => {
