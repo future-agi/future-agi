@@ -53,10 +53,10 @@ interface NodeTemplatesResponse {
   result: { node_templates: Array<{ id: string; name: string }> };
 }
 
-test('AGENT-E2E-025: an HTTP Request node keeps its config across a saved-agent draft and rejects out-of-range settings', {
+test('AGENT-E2E-026: an HTTP Request node keeps its config across a saved-agent draft and rejects out-of-range settings', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'AGENT-E2E-025',
+    id: 'AGENT-E2E-026',
     area: 'agents',
     userGoal:
       'A developer adds an HTTP Request node to an agent; its method, URL, headers and body survive saving, a draft created from the saved agent and a reload, and the server refuses settings the form would never allow',

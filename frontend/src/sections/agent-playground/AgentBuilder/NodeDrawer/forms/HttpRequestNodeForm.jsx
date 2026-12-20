@@ -222,7 +222,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
               Headers
             </Typography>
             <IconButton size="small" onClick={handleAddHeaderRow}>
-              <Iconify icon="solar:add-circle-outline" width={20} />
+              <Iconify icon="solar:add-circle-linear" width={20} />
             </IconButton>
           </Stack>
 
@@ -250,7 +250,7 @@ export default function HttpRequestNodeForm({ nodeId }) {
                 size="small"
                 onClick={() => handleRemoveHeaderRow(row.id)}
               >
-                <Iconify icon="solar:trash-bin-trash-outline" width={18} />
+                <Iconify icon="solar:trash-bin-trash-linear" width={18} />
               </IconButton>
             </Stack>
           ))}

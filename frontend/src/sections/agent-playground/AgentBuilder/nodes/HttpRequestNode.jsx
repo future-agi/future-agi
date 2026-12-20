@@ -35,9 +35,6 @@ const HttpRequestNode = ({ id, data, isConnectable, selected }) => {
         label={method}
         size="small"
         sx={{
-          height: 18,
-          fontSize: 10,
-          fontWeight: "fontWeightBold",
           bgcolor: "transparent",
           border: 1,
           borderColor: "currentColor",
