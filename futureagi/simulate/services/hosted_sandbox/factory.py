@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
+from typing import Any
 
 from django.conf import settings
 
@@ -32,10 +34,67 @@ def sandbox_provider_name() -> str:
     return name
 
 
+# One provider instance per worker process and configuration. Building a
+# provider re-reads settings and, for Daytona, creates a new SDK client, so a
+# fresh instance on every poll or command wastes work. Instances hold only
+# configuration set in __init__, so sharing them across threads is safe.
+_PROVIDER_CACHE_LOCK = threading.Lock()
+_PROVIDER_CACHE: dict[tuple[Any, ...], SandboxRuntimeProvider] = {}
+
+
+def clear_sandbox_provider_cache() -> None:
+    """Drop cached provider instances (tests, or after a settings reload)."""
+    with _PROVIDER_CACHE_LOCK:
+        _PROVIDER_CACHE.clear()
+
+
+def _provider_cache_key(name: str) -> tuple[Any, ...]:
+    # The key mirrors every setting the provider constructor reads, plus the
+    # class itself, so a changed setting or a patched class builds a new one.
+    if name == "e2b":
+        return (
+            name,
+            E2BSandboxRuntimeProvider,
+            str(getattr(settings, "E2B_API_KEY", "") or ""),
+            str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or ""),
+            str(getattr(settings, "ALK_E2B_TEMPLATE_BUILD_ID", "") or ""),
+            str(getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or ""),
+            str(getattr(settings, "ALK_E2B_CODING_AGENT_TEMPLATE_REFERENCE", "") or ""),
+            # Same reads as E2BSandboxRuntimeProvider.configured_resources(),
+            # inlined so a patched provider class needs no such method.
+            int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+            int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+            int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
+        )
+    return (
+        name,
+        DaytonaSandboxRuntimeProvider,
+        str(getattr(settings, "DAYTONA_API_KEY", "") or ""),
+        str(getattr(settings, "ALK_DAYTONA_SNAPSHOT", "") or ""),
+        str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or ""),
+        str(getattr(settings, "ALK_DAYTONA_SNAPSHOT_DIGEST", "") or ""),
+        getattr(settings, "DAYTONA_API_URL", None),
+        getattr(settings, "DAYTONA_TARGET", None),
+        getattr(settings, "DAYTONA_ORGANIZATION_ID", None),
+    )
+
+
 def get_sandbox_provider() -> SandboxRuntimeProvider:
-    if sandbox_provider_name() == "e2b":
-        return E2BSandboxRuntimeProvider()
-    return DaytonaSandboxRuntimeProvider()
+    name = sandbox_provider_name()
+    key = _provider_cache_key(name)
+    with _PROVIDER_CACHE_LOCK:
+        cached = _PROVIDER_CACHE.get(key)
+    if cached is not None:
+        return cached
+    # Built outside the lock: construction can import the SDK. A failed build
+    # (missing SDK or settings) raises and is never cached.
+    provider: SandboxRuntimeProvider = (
+        E2BSandboxRuntimeProvider()
+        if name == "e2b"
+        else DaytonaSandboxRuntimeProvider()
+    )
+    with _PROVIDER_CACHE_LOCK:
+        return _PROVIDER_CACHE.setdefault(key, provider)
 
 
 def sandbox_runtime_reference() -> tuple[str, str]:
