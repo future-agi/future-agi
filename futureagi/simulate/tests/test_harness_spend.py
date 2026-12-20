@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 
 from simulate.models import HostedHarnessJob
 from simulate.services.hosted_harness import create_hosted_job
@@ -434,15 +436,16 @@ def test_cleanup_conversation_runtime_reads_spend_before_deleting_chat_only_sand
     from simulate.services import hosted_harness_gateway as gateway
 
     job = _job(organization)
-    conversation = HostedHarnessConversation.no_workspace_objects.create(
-        job=job, organization=organization
-    )
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
     lease = HostedHarnessConversationLease.no_workspace_objects.create(
         conversation=conversation,
         organization=organization,
         provider_ref="sbx-chat-cleanup",
         control_only=True,
         state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=10),
     )
     events: list[str] = []
     builder_ledger = (
@@ -492,9 +495,7 @@ def test_delete_chat_sandbox_reads_spend_before_deleting_retired_sandbox(
     from simulate.services import hosted_harness_gateway as gateway
 
     job = _job(organization)
-    conversation = HostedHarnessConversation.no_workspace_objects.create(
-        job=job, organization=organization
-    )
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
     events: list[str] = []
     builder_ledger = (
         b'{"total_usd": 0.19, "unpriced_turns": 0, '
