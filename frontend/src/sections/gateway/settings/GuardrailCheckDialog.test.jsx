@@ -170,6 +170,31 @@ describe("GuardrailCheckDialog action", () => {
     expect(onSave.mock.calls[0][1]).toMatchObject({
       action: "warn",
       confidence_threshold: 0.6,
+      config: { remediation: "mask" },
+    });
+  });
+
+  it("preserves config.remediation across action edits and disabled-check saves", async () => {
+    const onSave = vi.fn();
+    renderDialog({
+      ...pii,
+      onSave,
+      initialData: {
+        enabled: false,
+        action: "block",
+        confidence_threshold: 0.8,
+        config: { remediation: "redact" },
+      },
+    });
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      action: "warn",
+      config: { remediation: "redact" },
     });
   });
 });
