@@ -425,6 +425,7 @@ const NULLABLE_REFS = {
 
 function hasNullableFields(name) {
   return (
+    name === "AgentccAPIKeyListItem" ||
     name.startsWith("SimulationEvidence") ||
     name.startsWith("AgentFixIssue") ||
     name in NULLABLE_REFS ||

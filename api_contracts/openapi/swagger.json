@@ -2141,6 +2141,69 @@
                     "accounts"
                 ]
             },
+            "post": {
+                "operationId": "accounts_keys_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountsEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SystemKeyRotateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "parameters": []
         },
         "/accounts/logout/": {
@@ -2762,8 +2825,8 @@
         "/accounts/organization/2fa-policy/affected-keys/": {
             "get": {
                 "operationId": "accounts_organization_2fa-policy_affected-keys_list",
-                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.",
-                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey), with that user.\nOnce the grace period ends these keys get ``2fa_required`` on the REST API\nand over Langfuse Basic auth; machine keys are never listed. Keys are listed\nwhether or not the policy is on, so admins can preview it. Organization\nadmins and owners only, from an organization-wide caller: a workspace-bound\nkey and a support session cannot read it.",
+                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - 2FA affected keys.",
+                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey) in ``keys``, along\nwith machine keys (system, coding_agent, rl_trainer) created or read\nwithout a second factor (or legacy system keys with no audit history) in\n``machine_keys`` and non-2FA reads of the active system key in\n``system_key_reads``. Once the grace period ends personal keys get\n``2fa_required`` on the REST API and over Langfuse Basic auth. Keys are\nlisted whether or not the policy is on, so admins can preview it.\nOrganization admins and owners only, from an organization-wide caller: a\nworkspace-bound key and a support session cannot read it.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -10979,32 +11042,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccAPIKey"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/AgentccAPIKeyListResponse"
                         }
                     },
                     "default": {
@@ -70974,14 +71012,26 @@
                     {
                         "name": "tag",
                         "in": "query",
+                        "description": "One tag or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "label",
                         "in": "query",
+                        "description": "One label or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "sort",
@@ -72440,14 +72490,26 @@
                     {
                         "name": "tag",
                         "in": "query",
+                        "description": "One tag or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "label",
                         "in": "query",
+                        "description": "One label or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "sort",
@@ -93202,6 +93264,123 @@
                 }
             ]
         },
+        "/model-hub/skills/{skill_id}/versions/{number}/labels/": {
+            "put": {
+                "operationId": "model-hub_skills_versions_labels_update",
+                "description": "Make the labels on one version exactly the supplied list, atomically.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SkillsHubSetVersionLabelsRequest"
+                        }
+                    },
+                    {
+                        "name": "skill_id",
+                        "in": "path",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "number",
+                        "in": "path",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 1
+                    }
+                ],
+                "responses": {
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "410": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "428": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsConflictError"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsChecksError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SkillsVersionLabelSetResultResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "Skills"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "skill_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "number",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/skills/{skill_id}/versions/{number}/restore/": {
             "post": {
                 "operationId": "model-hub_skills_versions_restore_create",
@@ -98625,6 +98804,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -98665,6 +98850,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"
@@ -99168,6 +99359,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -99208,6 +99405,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"
@@ -173360,6 +173563,60 @@
                 }
             }
         },
+        "SystemKeyRotateData": {
+            "required": [
+                "id",
+                "api_key",
+                "secret_key",
+                "previous_key_id",
+                "rotated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "secret_key": {
+                    "title": "Secret key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "previous_key_id": {
+                    "title": "Previous key id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "rotated_at": {
+                    "title": "Rotated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "SystemKeyRotateResponse": {
+            "required": [
+                "status",
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data": {
+                    "$ref": "#/definitions/SystemKeyRotateData"
+                }
+            }
+        },
         "LogoutRequest": {
             "type": "object",
             "properties": {
@@ -173757,12 +174014,161 @@
                 }
             }
         },
+        "OrgTwoFactorAffectedMachineKey": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "api_key",
+                "workspace_id",
+                "workspace_name",
+                "created_at",
+                "expires_at",
+                "minted_by_id",
+                "minted_by_name",
+                "minted_by_email",
+                "reason",
+                "can_rotate"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "system",
+                        "coding_agent",
+                        "rl_trainer"
+                    ]
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "minted_by_id": {
+                    "title": "Minted by id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "minted_by_name": {
+                    "title": "Minted by name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "minted_by_email": {
+                    "title": "Minted by email",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "minted_without_2fa",
+                        "read_without_2fa",
+                        "untraced_history"
+                    ]
+                },
+                "can_rotate": {
+                    "title": "Can rotate",
+                    "type": "boolean"
+                }
+            }
+        },
+        "OrgTwoFactorSystemKeyRead": {
+            "required": [
+                "id",
+                "key_id",
+                "api_key",
+                "read_at",
+                "user_id",
+                "user_name",
+                "user_email"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "user_email": {
+                    "title": "User email",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "OrgTwoFactorAffectedKeysResponse": {
             "required": [
                 "require_2fa",
                 "status",
                 "grace_ends_at",
-                "keys"
+                "keys",
+                "machine_keys",
+                "system_key_reads",
+                "has_active_system_key"
             ],
             "type": "object",
             "properties": {
@@ -173790,6 +174196,22 @@
                     "items": {
                         "$ref": "#/definitions/OrgTwoFactorAffectedKey"
                     }
+                },
+                "machine_keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorAffectedMachineKey"
+                    }
+                },
+                "system_key_reads": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorSystemKeyRead"
+                    }
+                },
+                "has_active_system_key": {
+                    "title": "Has active system key",
+                    "type": "boolean"
                 }
             }
         },
@@ -180353,6 +180775,158 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "AgentccAPIKeyListItem": {
+            "required": [
+                "id",
+                "project",
+                "user",
+                "gateway_key_id",
+                "key_prefix",
+                "name",
+                "owner",
+                "status",
+                "allowed_models",
+                "allowed_providers",
+                "metadata",
+                "metadata_enforcement",
+                "last_used_at",
+                "expires_at",
+                "organization",
+                "workspace",
+                "created_at",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "user": {
+                    "title": "User",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "gateway_key_id": {
+                    "title": "Gateway key id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "key_prefix": {
+                    "title": "Key prefix",
+                    "type": "string",
+                    "maxLength": 20
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "owner": {
+                    "title": "Owner",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "revoked",
+                        "expired"
+                    ]
+                },
+                "allowed_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "allowed_providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "AgentccAPIKeyListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccAPIKeyListItem"
+                    }
                 }
             }
         },
@@ -256288,6 +256862,13 @@
                     "title": "Release revision",
                     "type": "integer"
                 },
+                "protected_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "retry_at": {
                     "title": "Retry at",
                     "type": "string",
@@ -279359,6 +279940,154 @@
                 },
                 "result": {
                     "$ref": "#/definitions/SkillsHubFilesByHashResult"
+                }
+            }
+        },
+        "SkillsHubSetVersionLabelsRequest": {
+            "required": [
+                "labels",
+                "expected_release_revision"
+            ],
+            "type": "object",
+            "properties": {
+                "labels": {
+                    "description": "The complete list of labels this version should have.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+                        "minLength": 1
+                    },
+                    "maxItems": 20
+                },
+                "expected_release_revision": {
+                    "title": "Expected release revision",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "expected_digest": {
+                    "title": "Expected digest",
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 500
+                }
+            }
+        },
+        "SkillsHubVersionLabelSetResult": {
+            "required": [
+                "version",
+                "labels",
+                "added",
+                "moved",
+                "removed",
+                "unchanged",
+                "release_revision",
+                "changed"
+            ],
+            "type": "object",
+            "properties": {
+                "version": {
+                    "required": [
+                        "id",
+                        "number",
+                        "digest"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "title": "Id",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "number": {
+                            "title": "Number",
+                            "type": "integer"
+                        },
+                        "digest": {
+                            "title": "Digest",
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "moved": {
+                    "type": "array",
+                    "items": {
+                        "required": [
+                            "label",
+                            "from_version"
+                        ],
+                        "type": "object",
+                        "properties": {
+                            "label": {
+                                "title": "Label",
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "from_version": {
+                                "title": "From version",
+                                "type": "integer"
+                            }
+                        }
+                    }
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unchanged": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "release_revision": {
+                    "title": "Release revision",
+                    "type": "integer"
+                },
+                "changed": {
+                    "title": "Changed",
+                    "type": "boolean"
+                }
+            }
+        },
+        "SkillsVersionLabelSetResultResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SkillsHubVersionLabelSetResult"
                 }
             }
         },
@@ -312312,6 +313041,9 @@
                 "csat_reason",
                 "failure_domain",
                 "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on",
                 "diff"
             ],
             "type": "object",
@@ -312560,6 +313292,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 },
                 "diff": {
@@ -313440,7 +314189,8 @@
                     "type": "string",
                     "enum": [
                         "remove",
-                        "edit"
+                        "edit",
+                        "add"
                     ]
                 },
                 "kind": {
@@ -313663,8 +314413,7 @@
         "DesignEditRequest": {
             "required": [
                 "op",
-                "kind",
-                "id"
+                "kind"
             ],
             "type": "object",
             "properties": {
@@ -313673,7 +314422,8 @@
                     "type": "string",
                     "enum": [
                         "remove",
-                        "edit"
+                        "edit",
+                        "add"
                     ]
                 },
                 "kind": {
@@ -313689,8 +314439,7 @@
                 "id": {
                     "title": "Id",
                     "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
+                    "maxLength": 255
                 },
                 "text": {
                     "title": "Text",
@@ -341680,7 +342429,10 @@
                 "csat_status",
                 "csat_reason",
                 "failure_domain",
-                "failure_code"
+                "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on"
             ],
             "type": "object",
             "properties": {
@@ -342294,6 +343046,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }
@@ -346139,7 +346908,10 @@
                 "csat_status",
                 "csat_reason",
                 "failure_domain",
-                "failure_code"
+                "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on"
             ],
             "type": "object",
             "properties": {
@@ -346387,6 +347159,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }

@@ -396,8 +396,10 @@ optionally lowers its deliberation (for example `minimal`) where the model suppo
 
 Each hosted sandbox launch first mints its own short-lived gateway key through
 `AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
-ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` (default `false`) decides what happens when that
-key cannot be minted:
+ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
+minted. Unset or blank, it is `false` on a self-hosted install and `true` when
+`CLOUD_DEPLOYMENT` names a Future AGI Cloud region; an explicit value wins either way, so
+`false` turns it off on Cloud.
 
 - Off: the launch still starts. Normal builds, certify/prove validations and release runs
   fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
@@ -407,7 +409,7 @@ key cannot be minted:
   `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
   back to `AGENTCC_HARNESS_API_KEY`.
 
-Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control
+Turn it on for multi-tenant self-hosted installs, where sandboxes run code you do not control
 and must never hold the long-lived platform key. Set it on the backend and on every worker
 that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
 
@@ -892,13 +894,17 @@ and earlier releases cannot read the result. It prints one JSON summary and is
 idempotent, so running it again changes nothing. Before a later rollback, see
 [update/README.md](update/README.md#roll-back).
 
-The step leaves Model Hub provider credentials in their current format, which
-this release reads either way. It encrypts them only when
-`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` reaches it, and production
-containers do not take that setting from `deploy/.env.production`. To include
-them, add `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` to the post-rollout
-command above. Before a later rollback to an earlier release, convert them back
-to the format earlier releases read:
+The step also encrypts Model Hub provider and BYOK credentials that earlier
+releases stored in the reversible legacy encoding, and new and edited
+credentials are written encrypted by default. Both need a persistent, valid
+`INTEGRATION_ENCRYPTION_KEY`; without one, credentials keep the legacy
+encoding, the backend logs `model_hub_credential_fernet_default_unavailable`,
+and the step reports `skipped_no_encryption_key`. A credential the step cannot
+convert keeps its stored value and is counted in `failed_rows`. To keep the
+legacy encoding while pods of a release that cannot read `enc::` still run,
+pass `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` to the backend and to this
+step, and drop it once the rollout finishes. Before a later rollback to an
+earlier release, convert them back to the format earlier releases read:
 
 ```bash
 $COMPOSE run --rm --no-deps \
@@ -1041,11 +1047,11 @@ Compose refuses to start the overlay until each of these is set:
 | Setting | What it is |
 | --- | --- |
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
-| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
+| `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file shared by `omega-gateway`, `omega-ee`, and (in Distributed) `backend`; `OMEGA_HOST_EVENTS_KEY_ID` / `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
 | `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
-| `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://redis:6379/0` in the distributed Omega overlay; empty in Standalone so pooling stays disabled unless pointed at Django's Redis). |
+| `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://redis:6379/0` in the distributed Omega overlay alongside the shared `backend` host-events keyring; empty in Standalone so pooling stays disabled unless pointed at Django's Redis). |
 | `OMEGA_EE_IMAGE` | Opt-in `omega-ee` runtime image used by `--profile omega-ee` (and `./bin/install --with-omega`); defaults to local tag `futureagi/omega-ee:local` and starts with self-host sandbox env (`OMEGA_RELEASE_PROFILE=selfhost`, `OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`, `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). |
 
 `./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
@@ -1197,4 +1203,4 @@ Passkey registration derives `WEBAUTHN_ORIGIN` from `WEBAUTHN_ORIGIN`, `FRONTEND
 
 ### External object-storage bucket privacy
 
-When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, and `environment-contracts/`.
+When using an external S3-compatible bucket instead of the bundled MinIO store, keep these object prefixes private (deny anonymous reads): `agent-fix/`, `harness-sources/`, `code-archives/`, `harness-conversations/`, `falcon-ai/`, `agent-contracts/`, `harness-environments/`, `harness-suites/`, `harness-authoring/`, `harness-sealed/`, `harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`, `harness-releases/`, `harness-diagnostics/`, `environment-source-imports/`, `environment-source-snapshots/`, `harness-design-documents/`, `harness-trial-media/`, `knowledge-base/`, `rl-logs/`, `compare/`, and `environment-contracts/`.

@@ -31,6 +31,14 @@ def _clean_ephemeral_state():
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _self_hosted_by_default(settings):
+    """Run as a self-hosted install unless a test sets ``CLOUD_DEPLOYMENT``: an
+    unset ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` means "required" on Cloud, so
+    the ambient deployment would otherwise change what these tests check."""
+    settings.CLOUD_DEPLOYMENT = ""
+
+
 def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_long_lived(
     monkeypatch,
 ):
@@ -1312,3 +1320,82 @@ def test_revoke_by_ref_cache_miss_checks_other_lease_and_avoids_check_then_act_r
     fake_client.revoke_key.assert_called_once_with("key-predeploy-1")
     assert _ACTIVE_KEY_IDS.get("chat-conv-3") == "key-concurrent-2"
     assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-3") == "key-concurrent-2"
+
+
+@pytest.mark.parametrize(
+    ("deployment", "value", "required"),
+    [
+        # Unset or blank: the deployment decides. Cloud regions refuse rather than
+        # hand the shared key to a sandbox; a self-hosted install keeps the fallback.
+        ("US", None, True),
+        ("EU", None, True),
+        ("DEV", None, True),
+        (" us ", None, True),
+        ("US", "", True),
+        ("US", "   ", True),
+        ("", None, False),
+        ("false", None, False),
+        ("selfhosted", None, False),
+        ("", "", False),
+        # An explicit value wins in either direction.
+        ("US", "false", False),
+        ("EU", "0", False),
+        ("DEV", "off", False),
+        ("", "true", True),
+        ("", "1", True),
+        ("", " ON ", True),
+        ("", "no", False),
+    ],
+)
+def test_ephemeral_keys_required_default_follows_the_deployment(
+    settings, monkeypatch, deployment, value, required
+):
+    from simulate.services.sandbox_ephemeral_key import _ephemeral_keys_required
+
+    settings.CLOUD_DEPLOYMENT = deployment
+    if value is None:
+        monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    else:
+        monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", value)
+
+    assert _ephemeral_keys_required() is required
+
+
+def test_cloud_default_refuses_a_launch_without_admin_token(settings, monkeypatch):
+    """On Future AGI Cloud with the setting unset, a launch that cannot mint its
+    per-run key is refused instead of receiving the shared harness key."""
+    settings.CLOUD_DEPLOYMENT = "US"
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-static-harness-key")
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _platform_simulator_material(
+            run_id="attempt-cloud-default-1",
+            organization_id=READING_ORG,
+            ttl_seconds=600,
+        )
+
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert exc_info.value.status_code == 503
+    assert "sk-shared-static-harness-key" not in str(exc_info.value)
+
+
+def test_cloud_rollback_value_keeps_the_shared_key_fallback(settings, monkeypatch):
+    """``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=false`` turns the Cloud default off."""
+    settings.CLOUD_DEPLOYMENT = "US"
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "false")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-static-harness-key")
+
+    env = _platform_simulator_material(
+        run_id="attempt-cloud-rollback-1",
+        organization_id=READING_ORG,
+        ttl_seconds=600,
+    )
+
+    assert env["AGENTCC_API_KEY"] == "sk-shared-static-harness-key"

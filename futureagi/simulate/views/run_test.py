@@ -6572,7 +6572,6 @@ def _execution_summaries(request, run_test, status_filter: str) -> Response:
             "id",
             "status",
             "created_at",
-            "execution_metadata",
             "agent_version__version_name",
         )
         .order_by("-created_at")
@@ -10042,6 +10041,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
             if eval_configs.count() != len(eval_config_ids):
                 return self._gm.bad_request(eval_config_not_found)
 
+            from simulate.services.hosted_harness import HostedHarnessError
+
             try:
                 call_execution_count = regrade_run_evals(
                     run_test,
@@ -10072,6 +10073,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     status.HTTP_409_CONFLICT,
                     "Grading is already running on this run.",
                 )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
             except RegradeDispatchFailed as dispatch_failed:
                 # The runs and calls are back as they were, so the page can
                 # offer a retry instead of an error.

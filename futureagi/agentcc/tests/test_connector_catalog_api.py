@@ -740,6 +740,12 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
 @pytest.mark.parametrize(
     "sunset_app_id",
     [
+        "akeneo",
+        "backstage-spotify",
+        "harbor-registry",
+        "moodle-lms",
+        "orthanc-dicom",
+        "prometheus-api",
         "dev-to",
         "openweather",
         "sec-edgar",

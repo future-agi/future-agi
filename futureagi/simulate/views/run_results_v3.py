@@ -690,6 +690,9 @@ class RunCallSerializer(serializers.Serializer):
         choices=HARNESS_FAILURE_DOMAINS, allow_null=True
     )
     failure_code = serializers.CharField(allow_null=True)
+    background_noise = serializers.CharField(allow_null=True)
+    background_noise_label = serializers.CharField(allow_null=True)
+    background_noise_on = serializers.BooleanField(allow_null=True)
 
 
 class FacetValueSerializer(serializers.Serializer):
@@ -1147,6 +1150,9 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
         choices=HARNESS_FAILURE_DOMAINS, allow_null=True
     )
     failure_code = serializers.CharField(allow_null=True)
+    background_noise = serializers.CharField(allow_null=True)
+    background_noise_label = serializers.CharField(allow_null=True)
+    background_noise_on = serializers.BooleanField(allow_null=True)
 
     class Meta(CallExecutionDetailSerializer.Meta):
         fields = [
@@ -1180,6 +1186,9 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "csat_reason",
             "failure_domain",
             "failure_code",
+            "background_noise",
+            "background_noise_label",
+            "background_noise_on",
         ]
 
 
@@ -1650,6 +1659,9 @@ def build_call_execution_detail(
             "csat_reason": normalized["csat_reason"],
             "failure_domain": normalized["failure_domain"],
             "failure_code": normalized["failure_code"],
+            "background_noise": normalized.get("background_noise"),
+            "background_noise_label": normalized.get("background_noise_label"),
+            "background_noise_on": normalized.get("background_noise_on"),
             "visual_evidence": build_visual_evidence(call),
         }
     )

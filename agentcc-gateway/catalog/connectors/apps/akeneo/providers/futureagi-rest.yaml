@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "akeneo"
 id: "futureagi-rest"
-version: "2.0.3"
+version: "2.0.4"
 kind: "rest"
 hostKind: "self_hosted"
 publisher: "futureagi"
@@ -55,7 +55,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-20"
 sources:
   - fact: "upstream.spec"
     url: "https://api.akeneo.com/documentation/resources.yaml"

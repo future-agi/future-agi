@@ -7,6 +7,7 @@ import {
   ROW_ACTION_LABEL,
   AWAITING_APPROVAL_TOOLTIP,
   BUILDING_TOOLTIP,
+  STALE_BUILD_TOOLTIP,
   READING_AGENT_TOOLTIP,
   READING_SOURCES_TOOLTIP,
   APPLYING_SOURCES_TOOLTIP,
@@ -31,22 +32,27 @@ export default function RowActionsMenu({
 }) {
   const active = menuFor?.row;
   const { canEdit, canRun } = useSimulationAccess();
-  // Nothing to run yet: it's being built, reading sources, or waiting on review.
-  const unbuilt = [
-    ENV_STATUS.AWAITING_APPROVAL,
-    ENV_STATUS.NEEDS_INPUT,
-    ENV_STATUS.NEEDS_REVIEW,
-    ENV_STATUS.READING,
-    ENV_STATUS.READING_SOURCES,
-    ENV_STATUS.APPLYING_SOURCES,
-    ENV_STATUS.ADDING_SOURCES,
-    ENV_STATUS.SOURCE_FAILED,
-    ENV_STATUS.BUILDING,
-    ENV_STATUS.FINALIZING,
-    ENV_STATUS.CANCELLING,
-  ].includes(active?.status);
-  const unbuiltTooltip =
-    active?.status === ENV_STATUS.AWAITING_APPROVAL
+  // Nothing to run yet: it's being built, reading sources, waiting on review,
+  // or timed out with no build progress.
+  const isStaleBuild = Boolean(active?.staleBuild);
+  const unbuilt =
+    isStaleBuild ||
+    [
+      ENV_STATUS.AWAITING_APPROVAL,
+      ENV_STATUS.NEEDS_INPUT,
+      ENV_STATUS.NEEDS_REVIEW,
+      ENV_STATUS.READING,
+      ENV_STATUS.READING_SOURCES,
+      ENV_STATUS.APPLYING_SOURCES,
+      ENV_STATUS.ADDING_SOURCES,
+      ENV_STATUS.SOURCE_FAILED,
+      ENV_STATUS.BUILDING,
+      ENV_STATUS.FINALIZING,
+      ENV_STATUS.CANCELLING,
+    ].includes(active?.status);
+  const unbuiltTooltip = isStaleBuild
+    ? STALE_BUILD_TOOLTIP
+    : active?.status === ENV_STATUS.AWAITING_APPROVAL
       ? AWAITING_APPROVAL_TOOLTIP
       : active?.status === ENV_STATUS.READING
         ? READING_AGENT_TOOLTIP

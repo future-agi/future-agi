@@ -133,6 +133,7 @@ from simulate.services.hosted_harness import (
     claim_dispatch,
     current_run_receipts,
     design_ignored,
+    execution_manifest_for_job,
     executions_without_result,
     fail_build_request_not_sent,
     fail_ignored_design,
@@ -482,11 +483,15 @@ def is_fast_simulation_poll_job(job: HostedHarnessJob | None) -> bool:
     if job is None:
         return False
     metadata = (job.payload or {}).get("metadata") or {}
-    return bool(
-        metadata.get("simulation_only")
-        and metadata.get("execution_manifest")
-        and not metadata.get("provided_bundle")
-        and not metadata.get("scenario_extend")
+    if (
+        not metadata.get("simulation_only")
+        or metadata.get("provided_bundle")
+        or metadata.get("scenario_extend")
+    ):
+        return False
+    return bool(metadata.get("execution_manifest")) or (
+        getattr(job, "id", None) is not None
+        and HostedHarnessExecution.no_workspace_objects.filter(job_id=job.id).exists()
     )
 
 
@@ -1980,8 +1985,9 @@ def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
     falling back to the platform-wide ``AGENTCC_INTERNAL_API_KEY``. Sandbox launches
     attempt to replace this shared harness key with a per-run scoped ephemeral gateway
     key (falling back to a per-run ``reading_model_credentials`` token on non-calling
-    paths, or failing closed with HTTP 503 on calling paths when
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is true).
+    paths, or failing closed with HTTP 503 on calling paths when per-run keys are
+    required: ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY``, which defaults to on for
+    Future AGI Cloud and off for self-hosted installs).
     """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
@@ -2125,9 +2131,9 @@ def _require_ephemeral_sandbox_key(
 
     Calls ``_mint_ephemeral_sandbox_key`` whenever ``simulator_env`` carries a
     gateway key. When issuance returns ``None``, fails closed with HTTP 503
-    (``sandbox_ephemeral_key_unavailable``) only if
-    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is true; otherwise keeps the
-    configured ``AGENTCC_HARNESS_API_KEY`` fallback in ``simulator_env``.
+    (``sandbox_ephemeral_key_unavailable``) only if per-run keys are required
+    (``_ephemeral_keys_required``: on by default for Future AGI Cloud); otherwise
+    keeps the configured ``AGENTCC_HARNESS_API_KEY`` fallback in ``simulator_env``.
     """
     has_gateway_key = bool(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
@@ -4269,14 +4275,18 @@ def _apply_failure_attribution(
     preflight_reason: str | None = None,
 ):
     from simulate.services.harness_failure_attribution import (
-        AUTHORING_VALIDATION_FAILED,
+        REASON_ATTRIBUTION,
         Attribution,
         agent_domain_failure,
         attribute,
         attribution_enabled,
+        authoring_validation_log_tail,
         enrich_guest_from_failure_dict,
         harness_owned_failure,
+        is_authoring_validation_code,
         new_incident_ref,
+        seed_decision,
+        seed_known_causes,
         strip_untrusted_public_keys,
     )
 
@@ -4284,24 +4294,34 @@ def _apply_failure_attribution(
         return None, []
 
     failure = attempt.terminal_failure
-    raw_details = failure.get("details")
-    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
-    is_authoring_validation = failure.get("code") == AUTHORING_VALIDATION_FAILED
+    raw_code = str(failure.get("code") or "").strip()
+    is_authoring_validation = is_authoring_validation_code(raw_code)
+    is_harness_owned = harness_owned_failure(failure)
+    effective_guest = enrich_guest_from_failure_dict(
+        _coerce_guest_record(guest), failure
+    )
+    seed_fields = seed_decision(
+        failure,
+        effective_guest,
+        platform_cause=platform_cause,
+        preflight_reason=preflight_reason,
+        exit_code=exit_code,
+        harness_owned=is_harness_owned,
+    )
     verdict = attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
-        guest=enrich_guest_from_failure_dict(_coerce_guest_record(guest), failure),
+        guest=effective_guest,
         preflight_reason=preflight_reason,
         message=(
             str(failure.get("message") or "") if is_authoring_validation else None
         ),
         log_tail=(
-            str(details.get("guest_log_tail") or "")
-            if is_authoring_validation
-            else None
+            authoring_validation_log_tail(failure) if is_authoring_validation else None
         ),
-        harness_owned=harness_owned_failure(failure),
+        harness_owned=is_harness_owned,
         agent_domain=agent_domain_failure(failure),
+        seed_fields=seed_fields,
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature
@@ -4310,12 +4330,48 @@ def _apply_failure_attribution(
     else:
         attempt.incident_ref = None
     base_failure = strip_untrusted_public_keys(attempt.terminal_failure)
+    base_failure.pop("exit_code", None)
+    persisted_reason_code = (
+        effective_guest.reason_code
+        if effective_guest is not None
+        and effective_guest.reason_code is not None
+        and effective_guest.reason_code in REASON_ATTRIBUTION
+        else None
+    )
+    guest_cause_candidate = (
+        effective_guest.cause.strip()
+        if effective_guest is not None and effective_guest.cause
+        else ""
+    )
+    persisted_guest_cause = (
+        guest_cause_candidate if guest_cause_candidate in seed_known_causes() else None
+    )
+    existing_reason = base_failure.get("reason_code")
     attempt.terminal_failure = {
         **base_failure,
         "evidence_source": verdict.evidence_source,
         "public_code": verdict.code,
         **({"public_fields": verdict.fields} if verdict.fields else {}),
         **({"public_language": verdict.language} if verdict.language else {}),
+        **(
+            {"exit_code": exit_code}
+            if isinstance(exit_code, int) and not isinstance(exit_code, bool)
+            else {}
+        ),
+        **(
+            {"reason_code": persisted_reason_code}
+            if persisted_reason_code
+            and existing_reason in (None, "", "repair_exhausted")
+            and persisted_reason_code != existing_reason
+            else {}
+        ),
+        **(
+            {"guest_cause": persisted_guest_cause}
+            if persisted_guest_cause
+            and persisted_guest_cause != base_failure.get("cause")
+            and not base_failure.get("guest_cause")
+            else {}
+        ),
     }
     return verdict, ["failure_attribution", "failure_signature", "incident_ref"]
 
@@ -15571,6 +15627,14 @@ def prepare_dispatch_payload(
         }
     )
     metadata.update(url_gym.dispatch_metadata(job if job is not None else payload))
+    if (
+        job is not None
+        and metadata.get("simulation_only")
+        and not metadata.get("execution_manifest")
+    ):
+        manifest = execution_manifest_for_job(job)
+        if manifest:
+            metadata["execution_manifest"] = manifest
     dispatched["metadata"] = metadata
     config = dict(agent.get("config") or {})
     connector = str(agent.get("connector") or "").lower()

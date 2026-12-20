@@ -534,6 +534,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 enabled=True,
                 deleted=False,
             )
+            .exclude(type="system")
             .order_by("pk")
             .values_list("pk", "api_key", "secret_key")
         )

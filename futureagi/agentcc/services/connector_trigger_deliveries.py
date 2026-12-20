@@ -81,12 +81,23 @@ def _omega_ee_base_url() -> str:
 
 
 def _omega_ee_internal_token() -> str:
-    configured = (
+    configured_os_key = (
+        getattr(settings, "OMEGA_OS_API_KEY", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
+    configured_internal = (
         getattr(settings, "OMEGA_EE_INTERNAL_TOKEN", "")
         if getattr(settings, "configured", False)
         else ""
     )
-    return (os.getenv("OMEGA_EE_INTERNAL_TOKEN") or configured or "").strip()
+    return (
+        os.getenv("OMEGA_OS_API_KEY")
+        or configured_os_key
+        or os.getenv("OMEGA_EE_INTERNAL_TOKEN")
+        or configured_internal
+        or ""
+    ).strip()
 
 
 def _valid_dispatch_base_url(url: str) -> bool:
@@ -158,8 +169,9 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
         "Accept": "application/json",
         "Content-Type": "application/json",
         "Authorization": f"Bearer {token}",
+        "X-Omega-Api-Key": token,
         "Idempotency-Key": correlation_id,
-        "X-Omega-Organization-Id": delivery.org_id,
+        "X-Omega-Org": delivery.org_id,
     }
     ca_file = (os.getenv("OMEGA_HOST_EVENTS_CA_FILE") or "").strip()
     verify_tls: bool | str = ca_file if ca_file else True

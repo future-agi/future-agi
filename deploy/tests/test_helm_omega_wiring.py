@@ -26,12 +26,24 @@ import rendered_omega_checks as roc
 
 # helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
 # chart refuses to render without one ("API key pepper" in the chart README).
-RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+RENDER_ONLY_PEPPER = [
+    "--set-string",
+    "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00",
+]
 
 
 def _helm_template(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["helm", "template", "futureagi", str(CHART), "-n", "futureagi", *RENDER_ONLY_PEPPER, *args],
+        [
+            "helm",
+            "template",
+            "futureagi",
+            str(CHART),
+            "-n",
+            "futureagi",
+            *RENDER_ONLY_PEPPER,
+            *args,
+        ],
         check=check,
         capture_output=True,
         text=True,
@@ -604,7 +616,9 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             str(CHART / "ci" / "omega.yaml"),
         ]
 
-        # Default (external non-TLS Redis without insecure override): left unset so cloud-mode gateway boots with pooling off.
+        # Default (external non-TLS Redis): defaults to stack Redis DB 0 URL and sets
+        # OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on so cloud-mode gateway boots
+        # with API-key assertion pooling ON by default.
         default_docs = _load_docs(_helm_template(*base_args).stdout)
         gw = next(
             d
@@ -613,31 +627,92 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             and d["metadata"]["name"] == "futureagi-omega-gateway"
         )
         genv = _env_map(gw["spec"]["template"]["spec"]["containers"][0])
-        self.assertNotIn("OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL", genv)
+        self.assertEqual(
+            genv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
+            "redis://redis.example.internal:6379/0",
+        )
+        self.assertEqual(
+            genv["OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD"]["value"],
+            "on",
+        )
         self.assertNotIn("REDIS_PASSWORD", genv)
 
-        # Non-TLS external Redis with OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on: falls back to stack Redis DB 0 URL.
-        insecure_docs = _load_docs(
+        # Default (bundled non-TLS Redis): also wires stack Redis DB 0 URL with pooling ON.
+        bundled_docs = _load_docs(
             _helm_template(
-                *base_args,
-                "--set",
-                "omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on",
+                "-f",
+                str(CHART / "examples" / "bundled.yaml"),
+                "-f",
+                str(CHART / "examples" / "ingress.yaml"),
+                "-f",
+                str(CHART / "ci" / "omega.yaml"),
             ).stdout
         )
-        igw = next(
+        bgw = next(
             d
-            for d in insecure_docs
+            for d in bundled_docs
             if d["kind"] == "Deployment"
             and d["metadata"]["name"] == "futureagi-omega-gateway"
         )
-        ienv = _env_map(igw["spec"]["template"]["spec"]["containers"][0])
+        benv = _env_map(bgw["spec"]["template"]["spec"]["containers"][0])
         self.assertEqual(
-            ienv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
-            "redis://redis.example.internal:6379/0",
+            benv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
+            "redis://:$(REDIS_PASSWORD)@futureagi-redis:6379/0",
         )
-        self.assertNotIn("REDIS_PASSWORD", ienv)
+        self.assertIn("REDIS_PASSWORD", benv)
+        self.assertEqual(
+            benv["OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD"]["value"],
+            "on",
+        )
 
-        # Non-TLS external Redis with password secret and no insecure flag: does not inject REDIS_PASSWORD either.
+        # Explicit OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=off: strict TLS opt-out leaves
+        # non-TLS stack Redis unset and does not inject REDIS_PASSWORD.
+        strict_docs = _load_docs(
+            _helm_template(
+                *base_args,
+                "--set",
+                "redis.existingSecret=stack-redis-secret",
+                "--set",
+                "omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=off",
+            ).stdout
+        )
+        sgw_strict = next(
+            d
+            for d in strict_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        senv_strict = _env_map(sgw_strict["spec"]["template"]["spec"]["containers"][0])
+        self.assertNotIn("OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL", senv_strict)
+        self.assertNotIn("REDIS_PASSWORD", senv_strict)
+        self.assertEqual(
+            senv_strict["OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD"]["value"],
+            "off",
+        )
+
+        # Explicit empty OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL="" disables pooling without
+        # enabling insecure cloud Redis.
+        disabled_docs = _load_docs(
+            _helm_template(
+                *base_args,
+                "--set",
+                "omega.gateway.extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=",
+            ).stdout
+        )
+        dgw = next(
+            d
+            for d in disabled_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        denv = _env_map(dgw["spec"]["template"]["spec"]["containers"][0])
+        self.assertEqual(
+            denv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
+            "",
+        )
+        self.assertNotIn("OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD", denv)
+
+        # Non-TLS external Redis with password secret: injects REDIS_PASSWORD alongside default URL.
         non_tls_pw_docs = _load_docs(
             _helm_template(
                 *base_args,
@@ -652,10 +727,21 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             and d["metadata"]["name"] == "futureagi-omega-gateway"
         )
         ntenv = _env_map(ntgw["spec"]["template"]["spec"]["containers"][0])
-        self.assertNotIn("OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL", ntenv)
-        self.assertNotIn("REDIS_PASSWORD", ntenv)
+        self.assertEqual(
+            ntenv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
+            "redis://:$(REDIS_PASSWORD)@redis.example.internal:6379/0",
+        )
+        self.assertEqual(
+            ntenv["OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD"]["value"],
+            "on",
+        )
+        self.assertEqual(
+            ntenv["REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"],
+            "stack-redis-secret",
+        )
 
-        # Default (external Redis with TLS + password secret): injects REDIS_PASSWORD and rediss:// URL.
+        # Default (external Redis with TLS + password secret): injects REDIS_PASSWORD and rediss:// URL
+        # WITHOUT setting OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD.
         tls_docs = _load_docs(
             _helm_template(
                 *base_args,
@@ -676,6 +762,7 @@ class TestHelmOmegaValuesSchema(unittest.TestCase):
             tenv["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]["value"],
             "rediss://:$(REDIS_PASSWORD)@redis.example.internal:6379/0",
         )
+        self.assertNotIn("OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD", tenv)
         self.assertEqual(
             tenv["REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"],
             "stack-redis-secret",

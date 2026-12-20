@@ -780,6 +780,9 @@ def test_personal_account_signup_keeps_work_email_rule(identity_server, monkeypa
     before, users = AuthToken.objects.count(), User.objects.count()
     client, response = _callback()
     _assert_refused(client, response, before, WORK_EMAIL_REQUIRED_MESSAGE.encode())
+    assert parse_qs(urlparse(response["Location"]).query)["reason_code"] == [
+        "work_email_required"
+    ]
     assert User.objects.count() == users
     assert not User.objects.filter(email=personal).exists()
     assert not MicrosoftIdentityLink.objects.exists()

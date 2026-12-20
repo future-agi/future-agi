@@ -2,15 +2,16 @@ import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React from "react";
+import { useAuthTranslate } from "src/locales/use-locales";
 import { Field, Head, Ic, LinkBtn, Tile } from "src/sections/auth/signal/parts";
 import axios, { endpoints } from "src/utils/axios";
 import logger from "src/utils/logger";
 
-const PasswordSentLogin = ({
-  email,
-  emailLabel = "Email address",
-  setRegisterSuccess,
-}) => {
+const PasswordSentLogin = ({ email, emailLabel, setRegisterSuccess }) => {
+  const { t } = useAuthTranslate();
+  const resolvedEmailLabel =
+    emailLabel ?? t("auth.emailLabel", { defaultValue: "Email address" });
+
   const { mutate: handleResendPassword, isPending: isResending } = useMutation({
     mutationFn: (email) =>
       axios.post(endpoints.auth.passwordResetInitiate, {
@@ -22,8 +23,10 @@ const PasswordSentLogin = ({
     onSuccess: () => {
       enqueueSnackbar({
         variant: "success",
-        message:
-          "A link to set your password has been sent to your registered email address.",
+        message: t("auth.passwordLinkSentSuccess", {
+          defaultValue:
+            "A link to set your password has been sent to your registered email address.",
+        }),
         autoHideDuration: 3000,
       });
     },
@@ -31,7 +34,9 @@ const PasswordSentLogin = ({
       logger.error("Resending the set-password link failed", err);
       enqueueSnackbar({
         variant: "error",
-        message: "Could not resend the link. Please try again.",
+        message: t("auth.passwordLinkSentError", {
+          defaultValue: "Could not resend the link. Please try again.",
+        }),
         autoHideDuration: 3000,
       });
     },
@@ -41,23 +46,30 @@ const PasswordSentLogin = ({
     <>
       <Tile>{Ic.mail(20)}</Tile>
       <Head
-        title="Set your password"
-        sub="Open the link we sent to your email to set your password."
+        title={t("auth.passwordSentTitle", {
+          defaultValue: "Set your password",
+        })}
+        sub={t("auth.passwordSentSub", {
+          defaultValue:
+            "Open the link we sent to your email to set your password.",
+        })}
       />
-      <Field label={emailLabel} value={email} readOnly />
+      <Field label={resolvedEmailLabel} value={email} readOnly />
       <div className="sg-row">
         <span className="sg-muted">
-          Didn&apos;t receive the link?{" "}
+          {t("auth.didntReceiveLink", {
+            defaultValue: "Didn't receive the link?",
+          })}{" "}
           <LinkBtn
             disabled={isResending}
             onClick={() => !isResending && handleResendPassword(email)}
           >
             {isResending && <span className="sg-mini" />}
-            Resend
+            {t("auth.resend", { defaultValue: "Resend" })}
           </LinkBtn>
         </span>
         <LinkBtn onClick={() => setRegisterSuccess(false)}>
-          Back to sign up
+          {t("auth.backToSignUp", { defaultValue: "Back to sign up" })}
         </LinkBtn>
       </div>
     </>
