@@ -403,3 +403,130 @@ def test_db_surfaces_agree_on_non_hosted_errored_calls(organization, workspace):
     assert err_result["trials_scored"] == 1
     assert env_result["result"] == "not_scored"
     assert env_result["trials_scored"] == 0
+
+
+@pytest.mark.django_db
+def test_rerun_keys_matches_reliability_failed_and_not_scored_counts(
+    organization, workspace
+):
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessJob,
+        HostedHarnessScenario,
+        RunTest,
+        Scenarios,
+        TestExecution,
+    )
+    from simulate.services.harness_provider import _rerun_keys
+    from simulate.services.run_results_v3_queries import build_run_reliability
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+    from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Rerun failed parity run",
+        organization=organization,
+        workspace=workspace,
+    )
+    scenario = Scenarios.objects.create(
+        name="Rerun failed scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        trials=1,
+    )
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_test=run_test,
+        test_execution=execution,
+        name="rerun-failed-env",
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=4,
+        payload={"source": {"kind": "github"}, "metadata": {}},
+    )
+
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={
+            "harness_scenario_key": "sc-pass",
+            "harness_outcome_status": "passed",
+        },
+    )
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        call_metadata={"harness_scenario_key": "sc-err"},
+    )
+    skipped_call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.CANCELLED,
+        call_metadata={
+            "harness_scenario_key": "sc-skipped",
+            "harness_outcome_status": "skipped",
+        },
+    )
+    HostedHarnessScenario.objects.create(
+        job=job,
+        scenario_key="sc-skipped",
+        call_execution=skipped_call,
+    )
+    hosted_env_err = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        call_metadata={
+            "harness_scenario_key": "sc-env-err",
+            "harness_outcome_status": "error",
+        },
+    )
+    HostedHarnessScenario.objects.create(
+        job=job,
+        scenario_key="sc-env-err",
+        call_execution=hosted_env_err,
+    )
+
+    specs = live_eval_specs_by_run_test({run_test.id})
+    scanned = scan_run_verdicts([execution], specs)[execution.id]
+    assert scanned["scenario_outcomes"]["sc-skipped"] == ["error"]
+    assert scanned["scenario_rollup_outcomes"]["sc-skipped"] == ["failed"]
+    assert scanned["scenario_rollup_outcomes"]["sc-err"] == ["failed"]
+    assert scanned["scenario_rollup_outcomes"]["sc-env-err"] == ["error"]
+
+    reliability = build_run_reliability(execution)
+    rel_failed = sorted(
+        row["scenario_key"]
+        for row in reliability["rows"]
+        if row["verdict"] == "failed"
+    )
+    rel_not_scored = sorted(
+        row["scenario_key"]
+        for row in reliability["rows"]
+        if row["verdict"] == "not_scored"
+    )
+
+    failed_pick = _rerun_keys(job, "failed")
+    not_scored_pick = _rerun_keys(job, "not_scored")
+
+    assert failed_pick == ["sc-err", "sc-skipped"]
+    assert failed_pick == rel_failed
+    assert len(failed_pick) == reliability["scenarios_failed"] == 2
+    assert not_scored_pick == ["sc-env-err"]
+    assert not_scored_pick == rel_not_scored
+    assert len(not_scored_pick) == reliability["not_scored"] == 1
+

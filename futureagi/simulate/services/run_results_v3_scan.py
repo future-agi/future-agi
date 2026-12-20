@@ -1352,6 +1352,7 @@ class RunVerdictRollup(TypedDict):
 
     trial_pass: TrialPass
     scenario_outcomes: dict[str, list[str]]
+    scenario_rollup_outcomes: dict[str, list[str]]
     scenario_counts: ScenarioCounts
     graded_passed: int
     graded_measured: int
@@ -1534,6 +1535,7 @@ def scan_run_verdicts(
                 excluded_not_comparable.get(exec_uuid, 0),
             ),
             "scenario_outcomes": scenarios_map,
+            "scenario_rollup_outcomes": rollup_map,
             "scenario_counts": scenario_counts(
                 scenario_result(one, ended=ended) for one in rollup_map.values()
             ),

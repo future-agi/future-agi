@@ -735,6 +735,20 @@ def scenario_outcomes(
     }
 
 
+def scenario_rollup_outcomes(
+    executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
+) -> dict[Any, dict[str, list[str]]]:
+    """Each run's rollup-normalised trial outcomes by scenario, from one scan."""
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}
+    return {
+        run_id: rollup["scenario_rollup_outcomes"]
+        for run_id, rollup in scan_run_verdicts(executions, specs).items()
+    }
+
+
 def _scenario_counts_of(
     executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
 ) -> dict[Any, ScenarioCounts]:

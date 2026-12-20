@@ -252,7 +252,12 @@ def _read_compare_facts(
 
 
 def _counts(rows: Iterable[dict[str, Any]]) -> tuple[int, int, int]:
-    """Count passed, decided and undecided trials for a scenario's movement."""
+    """Count passed, decided and undecided trials for a scenario's movement.
+
+    Movement stays on raw ``result_outcome`` so unrun errors without a sealed
+    failure domain remain outside the statistical comparison denominator, while
+    scenario results and run totals use ``_rollup_outcome``.
+    """
     passed = failed = undecided = 0
     for row in rows:
         outcome = row["result_outcome"]

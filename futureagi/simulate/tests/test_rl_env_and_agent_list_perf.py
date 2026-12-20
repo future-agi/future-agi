@@ -135,6 +135,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     return {
         "trial_pass": trial_pass_from(comparable, not_comparable),
         "scenario_outcomes": by_scenario,
+        "scenario_rollup_outcomes": by_scenario_rollup,
         "scenario_counts": scenario_counts(
             scenario_result(outcomes, ended=run_ended(execution))
             for outcomes in by_scenario_rollup.values()
@@ -294,6 +295,9 @@ def test_scan_run_verdicts_matches_sql_read_model_in_one_bounded_query(
         assert {k: sorted(v) for k, v in actual["scenario_outcomes"].items()} == {
             k: sorted(v) for k, v in expected["scenario_outcomes"].items()
         }
+        assert {
+            k: sorted(v) for k, v in actual["scenario_rollup_outcomes"].items()
+        } == {k: sorted(v) for k, v in expected["scenario_rollup_outcomes"].items()}
 
     # Verify exclude_call_ids matches the SQL reference too.
     assert excluded_call_id is not None
