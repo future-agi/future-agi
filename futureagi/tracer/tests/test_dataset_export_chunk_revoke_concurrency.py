@@ -189,9 +189,9 @@ def test_concurrent_workspace_deactivation_blocks_and_refuses_chunk():
             .values_list("pk", flat=True)
         )
         assert locked == [workspace.pk]
-        Workspace.no_workspace_objects.using("default").filter(
-            pk=workspace.pk
-        ).update(is_active=False)
+        Workspace.no_workspace_objects.using("default").filter(pk=workspace.pk).update(
+            is_active=False
+        )
 
     refusal = _run_two_connection_lock_check(
         _deactivate_workspace, scope, dataset, project, org
