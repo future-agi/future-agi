@@ -10,8 +10,7 @@ export const CreateOptimizationValidation = z.object({
     .string({ message: "Please select a optimization type." })
     .min(1, "Please select a optimization type"),
   environment: z.number({
-    message: "Please select a environment",
-    invalid_type_error: "Please select a environment",
+    error: "Please select a environment",
   }),
   version: z
     .string({ message: "Please select a version" })

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 
+import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
+
 const { prepareSourceForBuild, redactSource } = await import(
   "../prepareSourceForBuild"
 );
@@ -84,6 +86,18 @@ describe("prepareSourceForBuild", () => {
     expect(credentialValues).toEqual({ OPENAI_API_KEY: "sk-1" });
   });
 
+  it("sends a pasted multiline value as parsed and trims typed one-line values", async () => {
+    const pem = "-----BEGIN-----\nabc\n-----END-----\n";
+    const pasted = parseDotEnv(`PEM="${pem}"`);
+    expect(pasted.PEM).toBe(pem);
+    const { credentialValues } = await prepareSourceForBuild({
+      kind: "repo",
+      value: "acme/bot",
+      envValues: { ...pasted, TYPED_KEY: " sk-1 ", BLANK: "  \n " },
+    });
+    expect(credentialValues).toEqual({ PEM: pem, TYPED_KEY: "sk-1" });
+  });
+
   it("has nothing to send when there are no credentials", async () => {
     const { draft, credentialValues } = await prepareSourceForBuild({
       kind: "repo",
@@ -110,5 +124,42 @@ describe("prepareSourceForBuild", () => {
       LIVEKIT_API_KEY: "lk-key",
       LIVEKIT_API_SECRET: "lk-secret",
     });
+  });
+
+  it("sends a livekit phone routing check's values to preflight only, never to the build", async () => {
+    const { draft, credentialValues, buildCredentialValues } = await prepareSourceForBuild({
+      kind: "platform",
+      provider: "livekit",
+      agentMode: "prompt",
+      prompt: "You handle returns.",
+      preflightOnlyCredentials: true,
+      apiKey: "lk-key",
+      apiSecret: "lk-secret",
+      verifyLivekitUrl: "wss://demo.livekit.cloud",
+      verifyAgentName: "returns-agent",
+    });
+    expect(credentialValues).toEqual({
+      LIVEKIT_API_KEY: "lk-key",
+      LIVEKIT_API_SECRET: "lk-secret",
+      LIVEKIT_URL: "wss://demo.livekit.cloud",
+      LIVEKIT_AGENT_NAME: "returns-agent",
+    });
+    expect(buildCredentialValues).toEqual({});
+    expect(draft).toStrictEqual({
+      kind: "platform",
+      provider: "livekit",
+      agentMode: "prompt",
+      prompt: "You handle returns.",
+    });
+  });
+
+  it("sends the same credential values to the build when they are not preflight-only", async () => {
+    const { credentialValues, buildCredentialValues } = await prepareSourceForBuild({
+      kind: "platform",
+      provider: "vapi",
+      agentId: "asst_x",
+      apiKey: "sk-live-123",
+    });
+    expect(buildCredentialValues).toEqual(credentialValues);
   });
 });

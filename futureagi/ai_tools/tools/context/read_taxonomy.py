@@ -47,12 +47,19 @@ class ReadTaxonomyTool(BaseTool):
 
     def _eval_types(self, context: ToolContext) -> ToolResult:
         try:
+            from django.db.models import Q
+
+            from model_hub.models.choices import OwnerChoices
             from model_hub.models.evals_metric import EvalTemplate
 
             templates = (
-                EvalTemplate.objects.filter(
-                    organization=context.organization,
-                    workspace=context.workspace,
+                EvalTemplate.no_workspace_objects.filter(deleted=False)
+                .filter(
+                    Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True)
+                    | Q(
+                        organization=context.organization,
+                        workspace=context.workspace,
+                    )
                 )
                 .values_list("name", "description", "owner", "eval_tags")
                 .order_by("name")[:50]
@@ -65,7 +72,7 @@ class ReadTaxonomyTool(BaseTool):
 
             if not rows:
                 return ToolResult(
-                    content="## Evaluation Types\n\n_No evaluation templates found in this workspace._"
+                    content="## Evaluation Types\n\n_No evaluation templates found._"
                 )
 
             table = markdown_table(["Name", "Owner", "Description", "Tags"], rows)

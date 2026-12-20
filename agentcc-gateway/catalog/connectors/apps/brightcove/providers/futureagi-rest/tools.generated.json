@@ -1,0 +1,844 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apis.support.brightcove.com/cms/index.html",
+    "sha256": "e6df0b6336955cbe11b9fab2743270de36fd236b7f5b1136021ae8f89376016c"
+  },
+  "tools": [
+    {
+      "name": "list_cms_videos",
+      "title": "List Brightcove cms videos",
+      "description": "Retrieve a paginated list of cms videos from Brightcove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cms videos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cms_video",
+      "title": "Get Brightcove cms video",
+      "description": "Fetch full details for one Brightcove cms video by video_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Brightcove cms video identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cms_videos",
+      "title": "Search Brightcove cms videos",
+      "description": "Search and filter Brightcove cms videos by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/videos/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cms videos"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cms_video",
+      "title": "Create Brightcove cms video",
+      "description": "Create a new cms video record in Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/videos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brightcove video title"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "External catalog reference ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cms_video",
+      "title": "Update Brightcove cms video",
+      "description": "Update fields on an existing Brightcove cms video.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Brightcove cms video identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Brightcove video title"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "External catalog reference ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cms_video",
+      "title": "Delete Brightcove cms video",
+      "description": "Permanently delete a cms video from Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Brightcove cms video identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ingest_profiles",
+      "title": "List Brightcove ingest profiles",
+      "description": "Retrieve a paginated list of ingest profiles from Brightcove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ingest profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ingest_profile",
+      "title": "Get Brightcove ingest profile",
+      "description": "Fetch full details for one Brightcove ingest profile by profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Brightcove ingest profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ingest_profile",
+      "title": "Create Brightcove ingest profile",
+      "description": "Create a new ingest profile record in Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Transcode ladder profile name"
+          },
+          "renditions": {
+            "type": "array",
+            "description": "HLS/DASH rendition definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "name",
+          "renditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ingest_profile",
+      "title": "Update Brightcove ingest profile",
+      "description": "Update fields on an existing Brightcove ingest profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/accounts/{account_id}/profiles/{profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "Brightcove ingest profile identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Transcode ladder profile name"
+          },
+          "renditions": {
+            "type": "array",
+            "description": "HLS/DASH rendition definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cue_points",
+      "title": "List Brightcove cue points",
+      "description": "Retrieve a paginated list of cue points from Brightcove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}/cue_points"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Target video ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cue points per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cue_point",
+      "title": "Get Brightcove cue point",
+      "description": "Fetch full details for one Brightcove cue point by cue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}/cue_points/{cue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Target video ID"
+          },
+          "cue_id": {
+            "type": "string",
+            "description": "Brightcove cue point identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id",
+          "cue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cue_point",
+      "title": "Create Brightcove cue point",
+      "description": "Create a new cue point record in Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}/cue_points"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Target video ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad or chapter cue label"
+          },
+          "time": {
+            "type": "number",
+            "description": "Cue point offset in seconds"
+          },
+          "cue_type": {
+            "type": "string",
+            "description": "AD or CODE cue type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id",
+          "name",
+          "time",
+          "cue_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cue_point",
+      "title": "Delete Brightcove cue point",
+      "description": "Permanently delete a cue point from Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}/cue_points/{cue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Target video ID"
+          },
+          "cue_id": {
+            "type": "string",
+            "description": "Brightcove cue point identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id",
+          "cue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_playlists",
+      "title": "List Brightcove smart playlists",
+      "description": "Retrieve a paginated list of smart playlists from Brightcove.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart playlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_playlist",
+      "title": "Get Brightcove smart playlist",
+      "description": "Fetch full details for one Brightcove smart playlist by playlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "playlist_id": {
+            "type": "string",
+            "description": "Brightcove smart playlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_playlist",
+      "title": "Create Brightcove smart playlist",
+      "description": "Create a new smart playlist record in Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Playlist display title"
+          },
+          "playlist_type": {
+            "type": "string",
+            "description": "EXPLICIT or ACTIVATED_NEWEST_TO_OLDEST"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "name",
+          "playlist_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_smart_playlist",
+      "title": "Delete Brightcove smart playlist",
+      "description": "Permanently delete a smart playlist from Brightcove.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/accounts/{account_id}/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "playlist_id": {
+            "type": "string",
+            "description": "Brightcove smart playlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_dynamic_ingest",
+      "title": "Trigger Brightcove dynamic ingest",
+      "description": "Start cloud transcoding of a remote master mezzanine file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}/ingest-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Target video ID"
+          },
+          "master_url": {
+            "type": "string",
+            "description": "Signed mezzanine file URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id",
+          "master_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_playback_sources",
+      "title": "Get Brightcove HLS sources",
+      "description": "Retrieve adaptive bitrate HLS and DASH manifest URLs for a video.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{account_id}/videos/{video_id}/sources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Brightcove account ID"
+          },
+          "video_id": {
+            "type": "string",
+            "description": "Target video ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cms.api.brightcove.com",
+        "required": [
+          "account_id",
+          "video_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

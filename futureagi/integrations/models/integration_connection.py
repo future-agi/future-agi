@@ -20,6 +20,7 @@ class IntegrationPlatform(models.TextChoices):
     MESSAGE_QUEUE = "message_queue", "Message Queue"
     LINEAR = "linear", "Linear"
     SLACK = "slack", "Slack"
+    GITHUB = "github", "GitHub"
 
 
 class IntegrationCategory(models.TextChoices):
@@ -49,11 +50,36 @@ PLATFORM_CATEGORY: dict[str, IntegrationCategory] = {
     IntegrationPlatform.MESSAGE_QUEUE.value: IntegrationCategory.DATA_SYNC,
     IntegrationPlatform.LINEAR.value: IntegrationCategory.ACTION_ONLY,
     IntegrationPlatform.SLACK.value: IntegrationCategory.ACTION_ONLY,
+    IntegrationPlatform.GITHUB.value: IntegrationCategory.ACTION_ONLY,
 }
 
 ACTION_ONLY_PLATFORMS: frozenset[str] = frozenset(
     p for p, cat in PLATFORM_CATEGORY.items() if cat == IntegrationCategory.ACTION_ONLY
 )
+
+# Platforms the gateway's request logs are exported to (push). Every other
+# data-sync platform imports into a FutureAGI project.
+EXPORT_PLATFORMS: frozenset[str] = frozenset(
+    {
+        IntegrationPlatform.DATADOG.value,
+        IntegrationPlatform.POSTHOG.value,
+        IntegrationPlatform.MIXPANEL.value,
+        IntegrationPlatform.CLOUD_STORAGE.value,
+        IntegrationPlatform.MESSAGE_QUEUE.value,
+    }
+)
+
+# Platforms whose address the user enters (a Langfuse or PostHog instance).
+# Every other platform's destination follows from its credentials
+# (integrations/services/export_destinations.py).
+HOST_URL_PLATFORMS: frozenset[str] = frozenset(
+    {IntegrationPlatform.LANGFUSE.value, IntegrationPlatform.POSTHOG.value}
+)
+
+# Organization-scoped platforms are shared across every workspace in the
+# organization (one live connection per organization, readable from every
+# workspace, managed by organization admins/owners).
+ORG_SCOPED_PLATFORMS: frozenset[str] = frozenset({IntegrationPlatform.GITHUB.value})
 
 
 class ConnectionStatus(models.TextChoices):
@@ -169,3 +195,8 @@ class IntegrationConnection(BaseModel):
 
     def __str__(self):
         return f"{self.get_platform_display()}: {self.display_name} ({self.status})"
+
+    def delete(self, using=None, keep_parents=False):
+        from integrations.services.disconnect import disconnect_integration
+
+        return disconnect_integration(self)

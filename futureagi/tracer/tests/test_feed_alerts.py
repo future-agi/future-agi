@@ -238,7 +238,14 @@ class TestAlertRuleService:
         monkeypatch.setattr(
             rules.CredentialManager, "decrypt", lambda value: {"bot_token": "xoxb-test"}
         )
-        rule = _rule(organization, workspace, user, slack_connection, observe_project)
+        rule = _rule(
+            organization,
+            workspace,
+            user,
+            slack_connection,
+            observe_project,
+            name="Ops & <!channel>",
+        )
         with (
             patch(
                 "integrations.services.slack_service.SlackService.validate_channel",
@@ -257,7 +264,10 @@ class TestAlertRuleService:
             )
 
         assert result == {"sent": True, "slack_ts": "123.456"}
-        assert post.call_args.args[1] == "C0123456789"
+        assert post.call_args.args[1:] == (
+            "C0123456789",
+            "[Test] Error Feed alert: Ops &amp; &lt;!channel&gt;",
+        )
 
 
 def test_rule_serializer_keys_invalid_occurrence_threshold():
@@ -601,7 +611,11 @@ class TestAlertEventPipeline:
 
         # 99 -> 100 fires. A re-eval retires a member (99) and assign brings it
         # back (100): the same threshold must not fire again.
-        for key, before, after in (("up-1", 99, 100), ("down", 100, 99), ("up-2", 99, 100)):
+        for key, before, after in (
+            ("up-1", 99, 100),
+            ("down", 100, 99),
+            ("up-2", 99, 100),
+        ):
             events._queue_event(crossing(key, before, after))
 
         assert (

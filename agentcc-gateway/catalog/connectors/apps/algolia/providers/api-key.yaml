@@ -1,0 +1,66 @@
+# Public MCP accepts a per-user secured key overriding its stored Search API key.
+# This is not Algolia Productivity MCP, which documents interactive OAuth.
+# Without the header, Public MCP falls back to its stored key. To require the
+# header, the vendor says to delete that stored key, deriving secured keys from
+# a different parent key because deleting their parent invalidates them too.
+# URL patterns below admit conservative single-label/single-segment identifiers;
+# they are catalog input restrictions, not claims about all vendor identifiers.
+schema: "connector-manifest/v1#provider"
+app: algolia
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{appId}.algolia.net/mcp/1/{serverId}/mcp
+  urlVariables:
+    appId:
+      description: "The application ID from your Public MCP URL, in lowercase."
+      pattern: '^[a-z0-9]+$'
+      scope: org
+    serverId:
+      description: "The MCP instance identifier (UNIQ_ID) from the URL copied in the Algolia dashboard."
+      pattern: '^[A-Za-z0-9_-]+$'
+      scope: org
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-algolia-api-key
+      secret: true
+      label: Secured API key
+      help: "Supply a secured API key restricting the user's access; it overrides the MCP server's stored key. Requests without this header use the stored key, so follow Algolia's guide if you need to require per-user authentication."
+      helpUrl: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_metered }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+  - fact: transport.kind
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+  - fact: transport.urlVariables.appId
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+  - fact: transport.urlVariables.serverId
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+  - fact: auth.kind
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+  - fact: auth.credentialParts
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+  - fact: pricing.model
+    url: https://www.algolia.com/doc/guides/model-context-protocol/public-mcp.md
+    fetchedAt: 2026-11-17
+x-omega: { oss: exclude }

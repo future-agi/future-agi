@@ -9,6 +9,8 @@ make the metric age out and the alert silently go dark."""
 
 from __future__ import annotations
 
+import copy
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from unittest import mock
@@ -20,6 +22,9 @@ from tracer.models.monitor import MonitorMetricTypeChoices
 from tracer.services.clickhouse.query_builders import monitor_metrics as mm
 from tracer.services.clickhouse.query_builders.monitor_metrics import (
     MonitorMetricsQueryBuilder,
+)
+from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
+    MonitorMetricsQueryBuilderV2,
 )
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
@@ -205,9 +210,13 @@ def test_attr_filter_start_date_bound_in_all_families(family: str) -> None:
     # subqueries other filter types (scores/evals/end-user) can emit.
     b = _builder(filters=ATTR_FILTER)
     if family == "value":
-        sql, params = b.build_metric_value_query(MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END)
+        sql, params = b.build_metric_value_query(
+            MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END
+        )
     elif family == "historical":
-        sql, params = b.build_historical_stats_query(MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END)
+        sql, params = b.build_historical_stats_query(
+            MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END
+        )
     else:
         sql, params = b.build_time_series_query(
             MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END, 3600
@@ -247,3 +256,86 @@ def test_dashboard_default_stays_unscoped() -> None:
     fb = ClickHouseFilterBuilder(table="spans", project_id=PROJECT_ID)
     clause, _ = fb.translate(ATTR_FILTER["span_attributes_filters"])
     assert "%(start_date)s" not in clause
+
+
+# --- TH-11542: typed metadata.<key> span-attribute filters ------------------
+
+TYPED_METADATA_FILTERS = {
+    "span_attributes_filters": [
+        {
+            "column_id": "metadata.retry_count",
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "number",
+                "filter_op": "greater_than",
+                "filter_value": 2,
+            },
+        },
+        {
+            "column_id": "metadata.vip",
+            "filter_config": {
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_type": "boolean",
+                "filter_op": "equals",
+                "filter_value": True,
+            },
+        },
+    ]
+}
+
+
+def _validated_typed_metadata_filters() -> dict[str, Any]:
+    from tracer.serializers.monitor import UserAlertMonitorSerializer
+
+    validated = UserAlertMonitorSerializer().validate_filters(
+        copy.deepcopy(TYPED_METADATA_FILTERS)
+    )
+    assert [f["column_id"] for f in validated["span_attributes_filters"]] == [
+        "metadata.retry_count",
+        "metadata.vip",
+    ]
+    return validated
+
+
+def test_typed_metadata_filters_validate_and_compile_to_typed_maps() -> None:
+    # Ingest derives metadata.<key> into span_attr_num / span_attr_bool; a
+    # monitor on a normal metric must accept those filters and compile them
+    # to the typed map predicates with the dotted key bound, not inlined.
+    validated = _validated_typed_metadata_filters()
+    b = _builder(filters=validated)
+    assert {"metadata.retry_count", "metadata.vip"} <= set(b._filter_params.values())
+    assert "'metadata.retry_count'" not in b._filter_clause
+    assert "'metadata.vip'" not in b._filter_clause
+    sql, params = b.build_metric_value_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END
+    )
+    rendered = finalize_query(sql, params)
+    assert "mapContains(span_attr_num, 'metadata.retry_count')" in rendered
+    assert re.search(r"span_attr_num\['metadata\.retry_count'\] > 2(\.0)?\b", rendered)
+    assert "mapContains(span_attr_bool, 'metadata.vip')" in rendered
+    assert "span_attr_bool['metadata.vip'] = 1" in rendered
+    assert "span_attr_str['metadata." not in rendered
+
+
+def test_typed_metadata_filters_compile_to_v2_typed_maps() -> None:
+    # The v2 (CH 25.3) monitor builder: the same filters must
+    # land on attrs_number / attrs_bool (the CH 25.3 typed maps ingest writes
+    # the derived metadata.<key> into), with the dotted key still bound.
+    b = MonitorMetricsQueryBuilderV2(
+        project_id=PROJECT_ID, filters=_validated_typed_metadata_filters()
+    )
+    sql, params = b.build_metric_value_query(
+        MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END
+    )
+    bound = list(params.values())
+    assert "metadata.retry_count" in bound
+    assert "metadata.vip" in bound
+    assert "'metadata.retry_count'" not in sql
+    assert "'metadata.vip'" not in sql
+    assert "span_attr_" not in sql, "v1 map token survived the v2 rewrite"
+    rendered = finalize_query(sql, params)
+    assert "mapContains(attrs_number, 'metadata.retry_count')" in rendered
+    assert re.search(r"attrs_number\['metadata\.retry_count'\] > 2(\.0)?\b", rendered)
+    assert "mapContains(attrs_bool, 'metadata.vip')" in rendered
+    assert "attrs_bool['metadata.vip'] = 1" in rendered
+    assert "attrs_string['metadata." not in rendered

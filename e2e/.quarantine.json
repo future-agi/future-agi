@@ -1,18 +1,16 @@
 [
   {
-    "id": "OBS-E2E-012",
-    "reason": "The voice-call grid only renders for a project whose tracer_project.source is 'simulator'; OTLP ingestion creates it as 'prototype', so the seeded project shows the trace grid and the call row is never clickable. Needs the harness to set source after seeding.",
-    "owner": "commitPirate",
-    "issue": "TH-7758",
-    "added": "2026-09-01",
-    "expires": "2026-11-05"
+    "id": "GW-E2E-009",
+    "reason": "batch submit is not available on this release; delegated batch support is tracked internally",
+    "owner": "oss",
+    "added": "2026-12-12",
+    "expires": "2027-01-26"
   },
   {
-    "id": "OBS-E2E-013",
-    "reason": "Same blocker as OBS-E2E-012 - the seeded project does not render the voice-call grid.",
-    "owner": "commitPirate",
-    "issue": "TH-7758",
-    "added": "2026-09-01",
-    "expires": "2026-11-05"
+    "id": "GW-E2E-018",
+    "reason": "batch submit is not available on this release; delegated batch support is tracked internally",
+    "owner": "oss",
+    "added": "2026-12-12",
+    "expires": "2027-01-26"
   }
 ]

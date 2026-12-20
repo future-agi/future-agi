@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "elementary-data"
+version: "1.0.0"
+name: "Elementary Data"
+description: "dbt-native data observability reporting test results, anomaly alerts, and lineage."
+vendor:
+  name: "Elementary"
+  domains:
+    - "elementary-data.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-observability"
+  - "dbt"
+  - "data-quality"
+tags:
+  - "elementary"
+  - "dbt-tests"
+  - "anomalies"
+  - "lineage"
+docsUrl: "https://docs.elementary-data.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.elementary-data.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

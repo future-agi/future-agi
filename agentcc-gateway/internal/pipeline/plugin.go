@@ -75,14 +75,42 @@ type PostParallel interface {
 	IsPostParallel() bool
 }
 
-// PostPriority is an optional interface for a plugin whose response-side work
-// must run at another point than its request-side check. Budgets check spend
-// early, before guardrails, but record it only after the cost plugin has
-// priced the request; the cache stores a response only after the output
-// guardrails have passed it. Sequential post-plugins run in PostPriority
-// order, and a plugin without it keeps its Priority.
+// PostOrdered is an optional interface for a plugin whose post-processing
+// must run at a different point than its Priority puts it. Sequential post
+// plugins run in ascending PostPriority, which defaults to Priority.
+type PostOrdered interface {
+	PostPriority() int
+}
+
+// PostPriority is an alias for PostOrdered used by plugins that customize
+// their sequential post-processing order.
 type PostPriority interface {
 	PostPriority() int
+}
+
+// PostCommit is an optional interface for a plugin whose response-side work
+// publishes the response for reuse by later requests, as the cache does. The
+// engine runs these plugins after every sequential post-plugin, whatever its
+// PostPriority, and only for a response all of them accepted on a request
+// that recorded no error. A handler's ResponseCommit runs before them, and the
+// PostParallel observers after them.
+type PostCommit interface {
+	IsPostCommit() bool
+}
+
+func postPriority(p Plugin) int {
+	if po, ok := p.(PostOrdered); ok {
+		return po.PostPriority()
+	}
+	return p.Priority()
+}
+
+// AccessGate is an optional interface for a plugin whose request-side check
+// decides whether the caller may use the gateway at all, such as the address
+// lists and the key's own restrictions. Engine.CheckAccess runs these checks
+// alone, for handlers that call a provider without the whole pipeline.
+type AccessGate interface {
+	IsAccessGate() bool
 }
 
 // SkipOnCacheHit is an optional interface plugins can implement to indicate

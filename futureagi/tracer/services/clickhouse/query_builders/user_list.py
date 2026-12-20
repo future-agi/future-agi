@@ -24,8 +24,10 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
     literal_survivor_map_subquery,
     resolved_id_expr,
+    seeded_survivor_map_subquery,
     survivor_map_subquery,
 )
+from tracer.services.users_walk_witness import canonical_picked_text_values
 
 # Native span dimensions the Users table has no per-user aggregate for.
 # ``SYSTEM_METRIC_MAP`` resolves each of these to a physical ``spans`` column,
@@ -73,8 +75,8 @@ class MatchingActivityWitness:
     and value blooms) or ``native`` (a native span-dimension leaf, the users
     graph's own per-span flag). ``sql``/``params`` are the predicate every
     slice, instant, existence and estimate statement puts in ``WHERE``. A raw
-    witness names its attribute ``key`` and ``kind`` (``text``, ``number`` or
-    ``boolean``); a native one the filter index of its leaf (``leaf_index``)
+    witness names its attribute ``key`` and ``kind`` (``text``, ``canonical_text``,
+    ``number`` or ``boolean``); a native one the filter index of its leaf (``leaf_index``)
     and its column (``key``, display only). ``index_pruned`` says whether a skip index
     is known to serve the predicate, so an empty slice costs only its fixed
     overhead; it is False for a native witness (only ``idx_status`` serves one
@@ -91,7 +93,7 @@ class MatchingActivityWitness:
 
     family: Literal["raw", "native"]
     key: str
-    kind: Literal["text", "number", "boolean", "native"]
+    kind: Literal["text", "canonical_text", "number", "boolean", "native"]
     sql: str
     params: dict[str, Any] = field(default_factory=dict)
     leaf_index: int | None = None
@@ -190,6 +192,13 @@ _SEEDED_PAGE_READ_SETTINGS = (
     "SETTINGS optimize_aggregation_in_order = 0, "
     "optimize_distinct_in_order = 0, optimize_read_in_order = 0"
 )
+# The page that seeds its survivor map filters ``end_user_id_remap
+# FINAL`` on the non-key ``new_id``, which is exact only after the FINAL merge.
+# ClickHouse 25.3 defaults to this value; the statement states it in its own
+# SETTINGS clause. Its readers also send it as query settings: the Users
+# manager in ``_USER_LIST_READ_SETTINGS``, and instant eval (which reads this
+# statement wrapped in ``FROM (...)``) in ``instant_eval_users._READ_SETTINGS``.
+_SEEDED_REMAP_READ_SETTINGS = "SETTINGS optimize_move_to_prewhere_if_final = 0"
 
 
 def _touched_survivor_map_subquery(
@@ -231,7 +240,9 @@ def _latest_user_usage_sql(*, include_num_sessions: bool = False) -> str:
     state. Wrapping nullable fields in the row tuple also prevents argMax from
     reviving an older non-null owner/end time.
     """
-    coverage = usage_coverage_sql(attrs="spans.attrs_string", prefix="spans.")
+    coverage = usage_coverage_sql(
+        attrs="spans.attrs_string", prefix="spans.", include_summary=True
+    )
     known_fact = """(
         spans.total_tokens > 0 OR spans.prompt_tokens > 0
         OR spans.completion_tokens > 0 OR spans.observation_type = 'llm'
@@ -718,6 +729,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 kind=kind,
                 sql=witness,
                 params=params,
+                index_pruned=kind != "canonical_text",
                 identity=canonical_filter_leaf(item),
             )
             rank = witness_selectivity_rank(item, found)
@@ -802,12 +814,35 @@ class UserListQueryBuilder(BaseQueryBuilder):
             # This is an existing Users raw-attribute leaf, not a trace native alias.
             config["col_type"] = "SPAN_ATTRIBUTE"
             try:
-                plans = compile_trace_filter_plans([{**item, "filter_config": config}])
+                plans = compile_trace_filter_plans(
+                    [{**item, "filter_config": config}],
+                    project_ids=self.project_ids or self.project_id,
+                )
             except (TypeError, ValueError):
                 continue
             if len(plans) != 1:
                 continue
             plan = plans[0]
+            if (
+                plan.scope == "any"
+                and not plan.exclude_group_matches
+                and canonical_picked_text_values(item)
+            ):
+                # Raw equality is not exhaustive for canonical JSON/boolean
+                # strings. Discover by presence in bounded time slices, then
+                # certify values and their newest matching time in Python.
+                yield (
+                    item,
+                    "canonical_text",
+                    "mapContains(attrs_string, %(canonical_text_key)s)",
+                    {
+                        "canonical_text_key": str(
+                            item.get("column_id") or item.get("columnId")
+                        )
+                    },
+                    False,
+                )
+                continue
             operation = config.get("filter_op") or config.get("filterOp")
             witness = plan.raw_graph_value_witness_predicate or ""
             seedable = bool(witness)
@@ -825,8 +860,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             raw_values = config.get("filter_value", config.get("filterValue"))
             values = raw_values if isinstance(raw_values, list) else [raw_values]
             # Users canonicalizes boolean/JSON-looking text and uses Python's
-            # Unicode lower(). Do not narrow those domains with a raw string
-            # comparison. Unsupported shapes keep the complete existing path.
+            # Unicode lower(). Do not narrow those domains with raw equality.
+            # Unsupported shapes keep the complete existing path.
             plain_text = (
                 (config.get("filter_type") or config.get("filterType"))
                 in {"text", "string"}
@@ -1246,6 +1281,68 @@ class UserListQueryBuilder(BaseQueryBuilder):
             return f"{alias}.project_id IN %(project_ids)s"
         return f"{alias}.project_id = %(project_id)s"
 
+    def _curated_user_ctes(self) -> str:
+        """Canonical curated membership and labels, shared by exact admissions."""
+        resolved_curated_eu = resolved_id_expr("eu.end_user_id", "eu_remap")
+        empty_scope_filter = "AND 0 = 1" if self.empty_scope else ""
+        canonical_search_filter = (
+            "WHERE positionCaseInsensitive(user_id, %(search)s) > 0"
+            if self.search
+            else ""
+        )
+        end_user_filter = (
+            "AND eu.end_user_id = toUUID(%(end_user_id)s)" if self.end_user_id else ""
+        )
+        candidate_end_user_filter = (
+            "HAVING end_user_id IN %(candidate_end_user_ids)s"
+            if self.candidate_end_user_ids
+            else ""
+        )
+        candidate_curated_filter = (
+            "AND eu.end_user_id IN %(candidate_scan_end_user_ids)s"
+            if self.candidate_end_user_ids
+            else ""
+        )
+        return f"""
+        filtered_end_users_raw AS (
+            SELECT
+                eu.project_id,
+                eu.end_user_id,
+                eu.user_id,
+                eu.user_id_type,
+                eu.user_id_hash,
+                eu.first_seen,
+                eu.version
+            FROM end_users AS eu FINAL
+            WHERE eu.organization_id = toUUID(%(org_id)s)
+              AND eu.is_deleted = 0
+              AND notEmpty(eu.user_id)
+              AND {self._project_predicate("eu")}
+              {empty_scope_filter}
+              {candidate_curated_filter}
+              {end_user_filter}
+        ),
+        filtered_end_users AS (
+            SELECT
+                {resolved_curated_eu} AS end_user_id,
+                argMax(eu.user_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id,
+                argMax(eu.user_id_type, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_type,
+                argMax(eu.user_id_hash, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_hash,
+                min(eu.first_seen) AS first_seen,
+                argMax(eu.project_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS project_id
+            FROM filtered_end_users_raw AS eu
+            LEFT JOIN eu_survivor_map AS eu_remap
+                ON eu.end_user_id = eu_remap.any_id
+            GROUP BY end_user_id
+            {candidate_end_user_filter}
+        ),
+        searched_end_users AS (
+            SELECT *
+            FROM filtered_end_users
+            {canonical_search_filter}
+        )
+        """.strip()
+
     def _candidate_page_ctes(
         self,
         *,
@@ -1290,25 +1387,6 @@ class UserListQueryBuilder(BaseQueryBuilder):
         output_where, output_params = self._output_where()
         self.params.update(output_params)
 
-        empty_scope_filter = "AND 0 = 1" if self.empty_scope else ""
-        canonical_search_filter = (
-            "WHERE positionCaseInsensitive(user_id, %(search)s) > 0"
-            if self.search
-            else ""
-        )
-        end_user_filter = (
-            "AND eu.end_user_id = toUUID(%(end_user_id)s)" if self.end_user_id else ""
-        )
-        candidate_end_user_filter = (
-            "HAVING end_user_id IN %(candidate_end_user_ids)s"
-            if self.candidate_end_user_ids
-            else ""
-        )
-        candidate_curated_filter = (
-            "AND eu.end_user_id IN %(candidate_scan_end_user_ids)s"
-            if self.candidate_end_user_ids
-            else ""
-        )
         final_filter = f"WHERE {output_where}" if output_where else ""
         if label_witness:
             self.params.update(label_witness_params or {})
@@ -1350,14 +1428,28 @@ class UserListQueryBuilder(BaseQueryBuilder):
             pagination = ""
             total_count_select = "0 AS total_count"
 
+        seed_remap = False
         if self.candidate_end_user_ids:
             eu_map, finite_map_params = self._finite_end_user_map(
                 candidate_param="candidate_end_user_ids"
             )
             self.params.update(finite_map_params)
-        else:
+        elif scalar_witness:
+            # The reverse alias join of the scalar acquisition enumerates every
+            # alias of a resolved user, which is not a lookup keyed on a seeded
+            # id. It keeps the global map until it has its own proof.
             eu_map = survivor_map_subquery("end_user_id_remap")
-        resolved_curated_eu = resolved_id_expr("eu.end_user_id", "eu_remap")
+        else:
+            # This map is probed only with the raw curated ids and the
+            # latest_end_user_id of every replayed span. eu_remap_seed covers
+            # both, so the seeded map answers every probe as the global map
+            # does, without building the map for the whole remap table.
+            seed_remap = True
+            eu_map = seeded_survivor_map_subquery(
+                "end_user_id_remap",
+                seed_cte="eu_remap_seed",
+                seed_column="seed_end_user_id",
+            )
         resolved_latest_eu = resolved_id_expr("latest_end_user_id", "span_eu_remap")
         scalar_ctes = ""
         candidate_span_filter = (
@@ -1503,6 +1595,34 @@ class UserListQueryBuilder(BaseQueryBuilder):
           )
         """
         )
+        # The seed of the seeded survivor map: every id the map is probed with.
+        # The end_users arm reads every version of the scoped curated rows (a
+        # superset of what filtered_end_users_raw keeps after FINAL). The spans
+        # arm repeats latest_candidate_spans' PREWHERE, the same
+        # replay_identity_filter string, so it reads every user any replayed
+        # span version carries. A larger seed stays exact. The output alias is
+        # not end_user_id, so the null filter reads the column.
+        empty_scope_seed_filter = "AND 0 = 1" if self.empty_scope else ""
+        remap_seed_cte = (
+            f"""
+        eu_remap_seed AS (
+            SELECT eu.end_user_id AS seed_end_user_id
+            FROM end_users AS eu
+            WHERE eu.organization_id = toUUID(%(org_id)s)
+              AND {self._project_predicate("eu")}
+              {empty_scope_seed_filter}
+            UNION ALL
+            SELECT assumeNotNull(end_user_id) AS seed_end_user_id
+            FROM spans
+            PREWHERE {self._project_predicate("spans")}
+              AND toDate(start_time) BETWEEN toDate(%(start_date)s) AND toDate(%(end_date)s)
+              {replay_identity_filter}
+              AND isNotNull(end_user_id)
+              {empty_scope_seed_filter}
+        ),"""
+            if seed_remap
+            else ""
+        )
         usage_ctes = f"""
     {identity_acquisition_cte}
     latest_candidate_spans AS (
@@ -1565,46 +1685,10 @@ class UserListQueryBuilder(BaseQueryBuilder):
         GROUP BY end_user_id
     )
         """
-        ctes = f"""
+        ctes = f"""{remap_seed_cte}
         eu_survivor_map AS ({eu_map}),
         {scalar_ctes}
-        filtered_end_users_raw AS (
-            SELECT
-                eu.project_id,
-                eu.end_user_id,
-                eu.user_id,
-                eu.user_id_type,
-                eu.user_id_hash,
-                eu.first_seen,
-                eu.version
-            FROM end_users AS eu FINAL
-            WHERE eu.organization_id = toUUID(%(org_id)s)
-              AND eu.is_deleted = 0
-              AND notEmpty(eu.user_id)
-              AND {self._project_predicate("eu")}
-              {empty_scope_filter}
-              {candidate_curated_filter}
-              {end_user_filter}
-        ),
-        filtered_end_users AS (
-            SELECT
-                {resolved_curated_eu} AS end_user_id,
-                argMax(eu.user_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id,
-                argMax(eu.user_id_type, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_type,
-                argMax(eu.user_id_hash, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS user_id_hash,
-                min(eu.first_seen) AS first_seen,
-                argMax(eu.project_id, tuple(eu.end_user_id = {resolved_curated_eu}, eu.version)) AS project_id
-            FROM filtered_end_users_raw AS eu
-            LEFT JOIN eu_survivor_map AS eu_remap
-                ON eu.end_user_id = eu_remap.any_id
-            GROUP BY end_user_id
-            {candidate_end_user_filter}
-        ),
-        searched_end_users AS (
-            SELECT *
-            FROM filtered_end_users
-            {canonical_search_filter}
-        ),
+        {self._curated_user_ctes()},
         {usage_ctes},
         base_rows AS (
             SELECT
@@ -1690,6 +1774,9 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """
         if self.candidate_end_user_ids or scalar_witness:
             query = f"{query.rstrip()}\n        {_SEEDED_PAGE_READ_SETTINGS}"
+        else:
+            # The branch _candidate_page_ctes renders eu_remap_seed for.
+            query = f"{query.rstrip()}\n        {_SEEDED_REMAP_READ_SETTINGS}"
         return query, params
 
     def build_relation_filter_user_query(
@@ -2329,7 +2416,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
             UNION DISTINCT
             SELECT end_user_id
             FROM end_users FINAL
-            WHERE end_user_id IN %(candidate_end_user_ids)s
+            WHERE {self._project_predicate("end_users")}
+              AND end_user_id IN %(candidate_end_user_ids)s
         ),
         candidate_span_identities AS (
             SELECT DISTINCT
@@ -2973,8 +3061,11 @@ class UserListQueryBuilder(BaseQueryBuilder):
         """Build a lightweight eval-pass-rate query for a page of user IDs.
 
         Runs AFTER the main ``build()`` query returns the paginated page.
-        Only joins eval_logger against the page's users (not all users),
-        avoiding the expensive full-table FINAL scan in the hot path.
+        Only joins eval_logger against the page's users (not all users), so
+        the main page query never touches eval_logger. The eval table is
+        still read under FINAL here; the join compares its trace_id, in its
+        declared type, to the page key cast to that type. Users with no
+        matching eval row are absent and filled in by the caller.
         """
         project_config_map = {
             str(project_id): tuple(
@@ -3035,8 +3126,15 @@ class UserListQueryBuilder(BaseQueryBuilder):
             avg(eval_scan.output_float) AS avg_output_float
         FROM {eval_table} AS eval_scan FINAL
         INNER JOIN user_traces AS ut
-            ON eval_scan.trace_id = toUUIDOrNull(ut.trace_id)
+            -- Legacy loggers may store text. Inspect the declared type without
+            -- reading a logger row, and cast only keys from the bounded page.
+            ON eval_scan.trace_id = accurateCastOrNull(ut.trace_id,
+                toTypeName(assumeNotNull((SELECT probe.trace_id FROM {eval_table} AS probe LIMIT 0))))
         WHERE {eval_nd}
+          -- A String logger stores trace-less evals as ''; an empty page key
+          -- must not match them. With the page key non-empty, the equality
+          -- cannot reach an eval-side '' row, so no eval-side filter is needed.
+          AND ut.trace_id != ''
           AND {eval_scope_filter}
         GROUP BY ut.end_user_id
         """

@@ -67,6 +67,7 @@ const TaskHeader = ({
   actions,
   nameEditable = true,
   backTo,
+  selectionSummary,
 }) => {
   const navigate = useNavigate();
   const { role } = useAuthContext();
@@ -95,6 +96,8 @@ const TaskHeader = ({
         display: "flex",
         justifyContent: "space-between",
         alignItems: "center",
+        flexWrap: "wrap",
+        gap: 1,
         px: 2,
         py: 1.25,
         borderBottom: "1px solid",
@@ -103,14 +106,21 @@ const TaskHeader = ({
         backgroundColor: "background.paper",
       }}
     >
+      {/* On a phone the name, project and status take a full-width row of
+          their own and wrap inside it, so the actions sit below them. */}
       <Box
-        sx={{
+        sx={(theme) => ({
           display: "flex",
           alignItems: "center",
           gap: 1.5,
           minWidth: 0,
           flex: 1,
-        }}
+          [theme.breakpoints.down("md")]: {
+            flexWrap: "wrap",
+            flexBasis: "100%",
+            rowGap: 1,
+          },
+        })}
       >
         {backTo && (
           <Tooltip title="Back">
@@ -123,11 +133,17 @@ const TaskHeader = ({
             </IconButton>
           </Tooltip>
         )}
-        <Breadcrumbs separator="/" sx={{ fontSize: "13px" }}>
+        <Breadcrumbs
+          separator="/"
+          sx={(theme) => ({
+            fontSize: "12px",
+            [theme.breakpoints.down("md")]: { flexBasis: "100%", minWidth: 0 },
+          })}
+        >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "13px" }}
+            sx={{ cursor: "pointer", fontSize: "12px" }}
             onClick={() => navigate("/dashboard/tasks")}
           >
             Tasks
@@ -149,7 +165,7 @@ const TaskHeader = ({
               variant="standard"
               sx={{
                 "& .MuiInputBase-input": {
-                  fontSize: "13px",
+                  fontSize: "12px",
                   fontWeight: 600,
                   py: 0.25,
                 },
@@ -160,9 +176,16 @@ const TaskHeader = ({
               <Typography
                 color="text.primary"
                 fontWeight={600}
-                sx={{ fontSize: "13px" }}
+                component="h1"
+                sx={{
+                  fontSize: "12px",
+                  // Breaks between words; a word is split only if it alone
+                  // is wider than the line. Unlike break-word, it also lets
+                  // a long name with no spaces shrink to the line on a phone.
+                  overflowWrap: "anywhere",
+                }}
               >
-                {mode === "create" ? "Create Task" : name || "Untitled Task"}
+                {mode === "create" ? "Create task" : name || "Untitled task"}
               </Typography>
               {mode === "edit" && nameEditable && (
                 <Tooltip title="Rename">
@@ -197,9 +220,19 @@ const TaskHeader = ({
       </Box>
 
       {actions && (
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            flexWrap: "wrap",
+          }}
+        >
           {actions}
         </Box>
+      )}
+      {selectionSummary && (
+        <Box sx={{ flexBasis: "100%", minWidth: 0 }}>{selectionSummary}</Box>
       )}
     </Box>
   );
@@ -214,6 +247,7 @@ TaskHeader.propTypes = {
   actions: PropTypes.node,
   nameEditable: PropTypes.bool,
   backTo: PropTypes.string,
+  selectionSummary: PropTypes.node,
 };
 
 export default TaskHeader;

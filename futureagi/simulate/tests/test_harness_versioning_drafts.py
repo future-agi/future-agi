@@ -18,6 +18,7 @@ from simulate.models import (
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
+    HostedHarnessAttempt,
     HostedHarnessConversation,
     HostedHarnessConversationEvent,
     HostedHarnessConversationLease,
@@ -31,7 +32,11 @@ from simulate.services.harness_provider import serialize_job
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.run_warnings import preview_run
 from simulate.services.harness_versioning.versions import move_default, record_authoring
-from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    VersionPicks,
+    hash_secret,
+)
 from simulate.services.hosted_harness_conversation import (
     enqueue_message,
     ensure_conversation,
@@ -75,6 +80,25 @@ STALE = json.dumps({"files": []})
 def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
     settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+
+
+class _Stops(list):
+    error: Exception | None = None
+
+
+@pytest.fixture(autouse=True)
+def stops(monkeypatch):
+    from simulate.tasks import harness_nudges
+
+    recorded = _Stops()
+
+    def record(conversation_id, provider_ref):
+        if recorded.error is not None:
+            raise recorded.error
+        recorded.append((conversation_id, provider_ref))
+
+    monkeypatch.setattr(harness_nudges, "schedule_sandbox_stop", record)
+    return recorded
 
 
 def _conversation(environment):
@@ -195,8 +219,9 @@ class TestChatWritesADraft:
         assert _draft(environment, "environment") is None
         assert environment.suite_version_id == s1.id
         assert environment.scenario_count == 2
-        assert environment.payload["metadata"]["authoring_object_key"] == (
-            metadata["authoring_object_key"]
+        assert (
+            environment.payload["metadata"]["authoring_object_key"]
+            == (metadata["authoring_object_key"])
         )
         assert rows == set(
             HostedHarnessScenario.no_workspace_objects.filter(
@@ -642,15 +667,30 @@ def _run_of(environment, key):
     return run
 
 
-def _lease(conversation, state="active"):
+_UNSET = object()
+
+
+def _lease(
+    conversation,
+    state="active",
+    *,
+    provider_ref=None,
+    attempt=None,
+    control_only=False,
+    heartbeat_at=_UNSET,
+):
     return HostedHarnessConversationLease.no_workspace_objects.create(
         conversation=conversation,
-        provider_ref=f"sandbox-{conversation.id}",
+        provider_ref=(
+            provider_ref if provider_ref is not None else f"sandbox-{conversation.id}"
+        ),
         state=state,
+        attempt=attempt,
+        control_only=control_only,
         token_hash="t" * 64,
         fence_hash="f" * 64,
         expires_at=timezone.now() + timedelta(minutes=10),
-        heartbeat_at=timezone.now(),
+        heartbeat_at=timezone.now() if heartbeat_at is _UNSET else heartbeat_at,
     )
 
 
@@ -699,6 +739,293 @@ class TestLeases:
         assert running.state == "expired"
 
 
+class TestRetireStopsSandbox:
+    def test_an_idle_running_chat_is_stopped_after_commit(
+        self, user, workspace, storage, stops, django_capture_on_commit_callbacks
+    ):
+        environment = _built(user, workspace, "d-stop-one")
+        conversation = _conversation(environment)
+        lease = _lease(conversation)
+
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            assert drafts.retire_chat_runtime(environment) == 1
+
+        lease.refresh_from_db()
+        assert lease.state == "expired"
+        assert stops == []
+        assert len(callbacks) == 1
+        callbacks[0]()
+        assert stops == [(str(conversation.id), f"sandbox-{conversation.id}")]
+
+    def test_active_and_stale_starting_leases_with_real_refs_stop_in_one_batch(
+        self, user, workspace, storage, stops, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness_conversation import RUNTIME_START_SECONDS
+
+        environment = _built(user, workspace, "d-stop-batch")
+        active_chat = _conversation(environment)
+        stale_chat = ensure_conversation(_run_of(environment, "stop-stale-run"))
+        null_hb_chat = ensure_conversation(_run_of(environment, "stop-null-hb-run"))
+        fresh_chat = ensure_conversation(_run_of(environment, "stop-fresh-run"))
+
+        active_lease = _lease(active_chat)
+        stale_lease = _lease(
+            stale_chat,
+            "starting",
+            provider_ref=f"sandbox-stale-{stale_chat.id}",
+            heartbeat_at=timezone.now() - timedelta(seconds=RUNTIME_START_SECONDS + 5),
+        )
+        null_hb_lease = _lease(
+            null_hb_chat,
+            "starting",
+            provider_ref=f"sandbox-nullhb-{null_hb_chat.id}",
+            heartbeat_at=None,
+        )
+        fresh_lease = _lease(
+            fresh_chat,
+            "starting",
+            provider_ref=f"sandbox-fresh-{fresh_chat.id}",
+            heartbeat_at=timezone.now(),
+        )
+
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            assert drafts.retire_chat_runtime(environment) == 3
+
+        assert len(callbacks) == 1
+        callbacks[0]()
+        for lease in (active_lease, stale_lease, null_hb_lease):
+            lease.refresh_from_db()
+            assert lease.state == "expired"
+        fresh_lease.refresh_from_db()
+        assert fresh_lease.state == "starting"
+        assert set(stops) == {
+            (str(active_chat.id), f"sandbox-{active_chat.id}"),
+            (str(stale_chat.id), f"sandbox-stale-{stale_chat.id}"),
+            (str(null_hb_chat.id), f"sandbox-nullhb-{null_hb_chat.id}"),
+        }
+
+    @pytest.mark.parametrize("ref_kind", ["real", "pending"])
+    def test_a_fresh_starting_lease_is_excluded_from_stop_and_bulk_expire(
+        self,
+        user,
+        workspace,
+        storage,
+        stops,
+        django_capture_on_commit_callbacks,
+        ref_kind,
+    ):
+        environment = _built(user, workspace, f"d-stop-fresh-{ref_kind}")
+        conversation = _conversation(environment)
+        ref = (
+            f"sandbox-{conversation.id}"
+            if ref_kind == "real"
+            else f"pending:{uuid.uuid4()}"
+        )
+        lease = _lease(
+            conversation, "starting", provider_ref=ref, heartbeat_at=timezone.now()
+        )
+
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            assert drafts.retire_chat_runtime(environment) == 0
+
+        lease.refresh_from_db()
+        assert lease.state == "starting"
+        assert callbacks == []
+        assert stops == []
+
+    @pytest.mark.parametrize(
+        "state, ref_kind",
+        [
+            ("active", "pending"),
+            ("starting", "pending"),
+            ("starting", "blank"),
+        ],
+    )
+    def test_a_retireable_lease_without_a_real_sandbox_is_expired_not_stopped(
+        self,
+        user,
+        workspace,
+        storage,
+        stops,
+        django_capture_on_commit_callbacks,
+        state,
+        ref_kind,
+    ):
+        from simulate.services.hosted_harness_conversation import RUNTIME_START_SECONDS
+
+        environment = _built(user, workspace, f"d-stop-{state}-{ref_kind}")
+        conversation = _conversation(environment)
+        ref = f"pending:{uuid.uuid4()}" if ref_kind == "pending" else ""
+        heartbeat_at = (
+            timezone.now() - timedelta(seconds=RUNTIME_START_SECONDS + 5)
+            if state == "starting"
+            else timezone.now()
+        )
+        lease = _lease(conversation, state, provider_ref=ref, heartbeat_at=heartbeat_at)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert drafts.retire_chat_runtime(environment) == 1
+
+        lease.refresh_from_db()
+        assert lease.state == "expired"
+        assert stops == []
+
+    def test_a_running_turn_keeps_its_sandbox(
+        self, user, workspace, storage, stops, django_capture_on_commit_callbacks
+    ):
+        environment = _built(user, workspace, "d-stop-busy")
+        conversation = _conversation(environment)
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(active_invocation_id="turn-1")
+        lease = _lease(conversation)
+
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            assert drafts.retire_chat_runtime(environment) == 0
+
+        lease.refresh_from_db()
+        assert lease.state == "active"
+        assert callbacks == []
+        assert stops == []
+
+    def test_an_attempts_lease_is_left_alone(
+        self, user, workspace, storage, stops, django_capture_on_commit_callbacks
+    ):
+        environment = _built(user, workspace, "d-stop-attempt")
+        conversation = _conversation(environment)
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=_run_of(environment, "stop-attempt-run"),
+            attempt_number=1,
+            token_hash=hash_secret("a"),
+            fence_hash=hash_secret("b"),
+            expires_at=timezone.now(),
+        )
+        lease = _lease(conversation, attempt=attempt, control_only=True)
+
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            assert drafts.retire_chat_runtime(environment) == 0
+
+        lease.refresh_from_db()
+        assert lease.state == "active"
+        assert callbacks == []
+        assert stops == []
+
+    def test_a_lease_restarted_meanwhile_is_left_alone(
+        self,
+        user,
+        workspace,
+        storage,
+        stops,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        environment = _built(user, workspace, "d-stop-race")
+        conversation = _conversation(environment)
+        lease = _lease(conversation)
+        manager = HostedHarnessConversationLease.no_workspace_objects
+        original = manager.filter
+
+        def restarted_first(*args, **kwargs):
+            if "id" in kwargs:
+                original(id=kwargs["id"]).update(provider_ref="sandbox-new")
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(manager, "filter", restarted_first)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert drafts.retire_chat_runtime(environment) == 0
+
+        lease.refresh_from_db()
+        assert lease.state == "active"
+        assert lease.provider_ref == "sandbox-new"
+        assert stops == []
+
+    def test_a_fresh_starting_lease_that_activates_before_bulk_expire_stays_active(
+        self,
+        user,
+        workspace,
+        storage,
+        stops,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services import hosted_harness_conversation
+
+        environment = _built(user, workspace, "d-stop-starting-race")
+        conversation = _conversation(environment)
+        lease = _lease(
+            conversation,
+            "starting",
+            provider_ref=f"pending:{uuid.uuid4()}",
+            heartbeat_at=timezone.now(),
+        )
+        original_stop = hosted_harness_conversation.stop_chat_sandboxes_after_commit
+        activated = False
+
+        def activate_between_read_and_bulk_expire(pending_stops):
+            nonlocal activated
+            activated = True
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id
+            ).update(state="active", provider_ref="sandbox-started")
+            return original_stop(pending_stops)
+
+        monkeypatch.setattr(
+            hosted_harness_conversation,
+            "stop_chat_sandboxes_after_commit",
+            activate_between_read_and_bulk_expire,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert drafts.retire_chat_runtime(environment) == 0
+
+        assert activated is True
+        lease.refresh_from_db()
+        assert lease.state == "active"
+        assert lease.provider_ref == "sandbox-started"
+        assert stops == []
+
+    def test_the_first_failed_stop_ends_the_loop_retains_markers_and_succeeds(
+        self,
+        user,
+        workspace,
+        storage,
+        monkeypatch,
+        caplog,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.chat_sandbox_cleanup import _PREFIX
+        from simulate.tasks import harness_nudges
+
+        environment = _built(user, workspace, "d-stop-three")
+        first = _conversation(environment)
+        second = ensure_conversation(_run_of(environment, "stop-three-run-a"))
+        third = ensure_conversation(_run_of(environment, "stop-three-run-b"))
+        leases = [_lease(one) for one in (first, second, third)]
+        attempts = []
+
+        def slow(conversation_id, provider_ref):
+            attempts.append((conversation_id, provider_ref))
+            raise TimeoutError("temporal frontend is slow")
+
+        monkeypatch.setattr(harness_nudges, "schedule_sandbox_stop", slow)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            assert drafts.retire_chat_runtime(environment) == 3
+
+        assert len(attempts) == 1
+        for lease in leases:
+            lease.refresh_from_db()
+            assert lease.state == "expired"
+        failures = [
+            r for r in caplog.records if "stop_chat_sandboxes_failed" in r.message
+        ]
+        assert len(failures) == 1
+        assert "skipped=2" in failures[0].message
+        retained = [key for key in storage.objects if key.startswith(_PREFIX)]
+        assert len(retained) == 3
+
+
 class TestSave:
     def test_save_makes_the_draft_the_next_default(
         self, user, workspace, storage, django_capture_on_commit_callbacks
@@ -740,8 +1067,9 @@ class TestSave:
         ] == [*NAMES[:2], EXTRA]
         metadata = environment.payload["metadata"]
         assert metadata["authoring_object_key"] != first_pair
-        assert f"{environment.environment_version_id}:{suite.id}" in (
-            metadata["default_pairs"]
+        assert (
+            f"{environment.environment_version_id}:{suite.id}"
+            in (metadata["default_pairs"])
         )
         assert metadata["authoring_revision"] in suite.documents["authoring_revisions"]
         assert not HarnessSuiteValidation.no_workspace_objects.filter(
@@ -761,6 +1089,89 @@ class TestSave:
         assert HostedHarnessScenario.all_objects.get(
             job=environment, scenario_key=_key(NAMES[1])
         ).deleted
+
+    def test_save_drafts_refuses_worker_only_scenario_and_accepts_task_plus_worker(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        environment = _built(user, workspace, "d-save-worker-only")
+        _publish(environment, storage, sequence=10)
+        draft = _draft(environment)
+        docs = dict(draft.documents or {})
+        scenarios = [dict(one) for one in docs.get("scenarios") or []]
+        scenarios[0]["sub_goals"] = [{"name": "w_check", "subject": "worker:refund"}]
+        docs["scenarios"] = scenarios
+        HarnessSuiteVersion._base_manager.filter(id=draft.id).update(documents=docs)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _save_drafts(environment, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        worker_key = scenarios[0].get("scenario_key") or scenarios[0].get("name")
+        assert worker_key in refused.value.message
+        assert "worker sub-goals" in refused.value.message
+
+        scenarios[0]["sub_goals"] = [
+            {"name": "refunded", "subject": "task"},
+            {"name": "w_check", "subject": "worker:refund"},
+        ]
+        docs["scenarios"] = scenarios
+        HarnessSuiteVersion._base_manager.filter(id=draft.id).update(documents=docs)
+        saved = _save_drafts(environment, user=user)
+        assert saved["saved"]["suite"]["id"] == str(draft.id)
+
+    def test_validate_drafts_refuses_worker_only_scenario(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning import candidates, review
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.tests.test_harness_versioning_backfill import (
+            _agent_version,
+            _definition,
+        )
+        from simulate.tests.test_harness_versioning_record import _scenario
+
+        environment = _built(user, workspace, "d-validate-worker-only")
+        agent = _agent_version(_definition(user, workspace))
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=agent
+        )
+        environment.refresh_from_db()
+        scenarios = [
+            *(_scenario(name) for name in NAMES[:2]),
+            _scenario(
+                EXTRA,
+                sub_goals=[{"name": "w_check", "subject": "worker:refund"}],
+            ),
+        ]
+        _publish(
+            environment,
+            storage,
+            sequence=10,
+            **{"scenarios.json": json.dumps(scenarios)},
+        )
+        draft = _draft(environment)
+        reviewed = review.draft_review(environment)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(candidates, "validation_available", lambda _env: True)
+            with pytest.raises(HostedHarnessError) as refused:
+                candidates.validate_drafts(
+                    environment,
+                    expected_revisions={"suite": draft.revision},
+                    expected_review_digest=reviewed["review_digest"],
+                    user=user,
+                )
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert "refund-status" in refused.value.message
+        assert "worker sub-goals" in refused.value.message
 
     def test_save_after_a_roll_back_is_stale(
         self, user, workspace, storage, auth_client
@@ -1503,7 +1914,7 @@ class TestRetiredKeys:
         self, user, workspace, storage
     ):
         environment = self._dropped(user, workspace, storage, "d-retired-save")
-        with patch.object(drafts, "_refuse"):
+        with patch.object(drafts, "refuse_scenario_keys"):
             _publish(environment, storage, NAMES[:2], sequence=10)
 
         with pytest.raises(HostedHarnessError) as refused:
@@ -1570,8 +1981,17 @@ class TestApi:
 
         assert response.status_code == 200
         body = response.json()
-        assert set(body) == {"environment", "suite", "set_aside"}
+        assert set(body) == {
+            "environment",
+            "suite",
+            "set_aside",
+            "validation",
+            "candidates",
+            "validation_required",
+        }
         assert body["environment"] is None and body["set_aside"] == []
+        # Nothing validated yet.
+        assert (body["validation"], body["candidates"]) == (None, None)
         suite = body["suite"]
         assert suite["status"] == "draft" and suite["label"] is None
         assert suite["stale"] is False and suite["revision"] == 1
@@ -1645,7 +2065,8 @@ class TestApi:
         )
 
         assert saved.status_code == 200, saved.content
-        assert set(saved.json()) == {"saved", "versions"}
+        # `not_active`: the saved cases that cannot run until validated (section 4.14).
+        assert set(saved.json()) == {"saved", "versions", "not_active"}
         assert saved.json()["saved"]["suite"]["label"] == "v2"
         # The save route takes only POST; no route takes another piece.
         assert (
@@ -1837,6 +2258,49 @@ class TestExtend:
         assert environment.scenario_count == 2
         assert response.json()["job"]["job_id"] == str(environment.id)
 
+    @pytest.mark.requires_ee
+    def test_a_rerun_extend_at_the_plan_limit_saves_nothing(
+        self, user, workspace, storage, auth_client, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+        from simulate.services import harness_usage
+        from simulate.services.harness_provider import HostedHarnessProvider
+
+        environment = _built(user, workspace, "d-extend-limit")
+        assert environment.payload["metadata"].get("authoring_object_key")
+        scenario_count = environment.scenario_count
+        monkeypatch.setattr(drafts, "drafts_apply", lambda job: False)
+        monkeypatch.setattr(
+            harness_usage, "require_harness_authoring", lambda org: None
+        )
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(
+            metering,
+            "check_usage",
+            lambda *args, **kwargs: CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="voice_sim_minutes",
+                reason="Free plan limit reached",
+            ),
+        )
+        reruns = []
+        monkeypatch.setattr(
+            HostedHarnessProvider,
+            "rerun_saved",
+            lambda *args, **kwargs: reruns.append(args) or {},
+        )
+
+        response = self._extend(auth_client, environment)
+
+        assert response.status_code == 402, response.content
+        assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+        assert reruns == []
+        environment.refresh_from_db()
+        assert environment.scenario_count == scenario_count
+        assert "scenario_extend" not in environment.payload["metadata"]
+
     def test_the_cap_counts_what_the_builder_will_save(
         self, user, workspace, storage, auth_client, settings
     ):
@@ -1861,6 +2325,34 @@ class TestExtend:
 
         assert refused.status_code == 422
         assert refused.json()["error"] == "scenario_limit_exceeded"
+
+    def test_the_cap_counts_none_once_an_edit_emptied_the_suite(
+        self, user, workspace, storage, auth_client, settings
+    ):
+        from simulate.services import hosted_harness_conversation
+
+        settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+        environment = _built(user, workspace, "d-extend-emptied")
+        live = HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+        assert live.exists()
+        # An edit removed every scenario; the count the build asked for stays.
+        harness_scenarios.index_scenarios(environment, [], prune=True)
+        assert not live.exists()
+        with (
+            patch(
+                "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime"
+            ),
+            patch(
+                "simulate.services.harness_usage.require_harness_authoring",
+                return_value=None,
+            ),
+            patch.object(
+                hosted_harness_conversation, "CHAT_CHECKPOINT_MAX_SCENARIOS", 3
+            ),
+        ):
+            response = self._extend(auth_client, environment, 3)
+
+        assert response.status_code == 200, response.content
 
     def test_a_retired_chat_cannot_take_the_request(
         self, user, workspace, storage, auth_client
@@ -2146,8 +2638,9 @@ class TestEnqueue:
         assert message.payload["_author_id"] == str(user.id)
         assert "_origin" not in message.payload
         assert message.payload["mode"] == "edit"
-        assert message.payload["_environment_revision"] == (
-            environment.payload["metadata"]["authoring_revision"]
+        assert (
+            message.payload["_environment_revision"]
+            == (environment.payload["metadata"]["authoring_revision"])
         )
 
     def test_a_given_revision_is_stamped_without_reading_storage(
@@ -2315,7 +2808,7 @@ class TestStepFourteenInterface:
         )
 
         with (
-            patch.object(drafts, "_default_pair", return_value=pair) as ladder,
+            patch.object(drafts, "pair_archive", return_value=pair) as ladder,
             transaction.atomic(),
         ):
             locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -2502,3 +2995,111 @@ class TestChatReads:
         settings.HARNESS_VERSIONING_ENABLED = False
 
         assert "drafts" not in conversation_overview(conversation)
+
+
+def test_failed_change_blocks_only_its_key(user, workspace, storage, auth_client):
+    from unittest.mock import patch
+
+    from simulate.services import hosted_harness_conversation as conversation_service
+
+    environment = _built(user, workspace, "d-failed-change")
+    conversation = _conversation(environment)
+    conversation_service.HostedHarnessConversation.no_workspace_objects.filter(
+        id=conversation.id
+    ).update(latest_workspace_digest="sha256:abc")
+    with (
+        patch.object(
+            conversation_service, "promote_latest_checkpoint", return_value=environment
+        ),
+        patch.object(drafts, "drafts_apply", return_value=True),
+        patch.object(drafts, "draft_changes", return_value={}),
+    ):
+        said = conversation_service.publish_conversation_workspace(
+            conversation,
+            digest="sha256:abc",
+            failed_scenarios=[{"scenario_key": "refund-a", "reason": "bad check"}],
+        )
+
+    assert said["applied"] is True
+    assert said["failed"] == [{"scenario_key": "refund-a", "reason": "bad check"}]
+    environment.refresh_from_db()
+    assert conversation_service.failed_changes(environment) == {"refund-a": "bad check"}
+
+
+def test_failed_scenarios_must_name_a_key_and_a_text_reason():
+    from simulate.serializers.hosted_harness_conversation import (
+        HarnessConversationPublishSerializer,
+    )
+
+    def valid(failed):
+        return HarnessConversationPublishSerializer(
+            data={"digest": "sha256:abc", "failed_scenarios": failed}
+        ).is_valid()
+
+    assert valid([{"scenario_key": "refund-a", "reason": "bad check"}])
+    assert valid([{"scenario_key": "refund-a"}])
+    assert not valid([{"reason": "no key"}])
+    assert not valid([{"scenario_key": "refund-a", "reason": {"nested": 1}}])
+    assert not valid(["refund-a"])
+    assert not valid([{"scenario_key": "k"}] * 201)
+
+
+def test_failed_change_reason_is_its_first_written_line(user, workspace, storage):
+    from simulate.services.hosted_harness_conversation import record_failed_changes
+
+    environment = _built(user, workspace, "d-failed-reason")
+
+    kept = record_failed_changes(
+        environment,
+        [
+            {"scenario_key": " refund-a ", "reason": "\n\n  bad check  \nTraceback"},
+            {"scenario_key": "refund-b", "reason": "   "},
+            {"scenario_key": "  ", "reason": "no key"},
+        ],
+    )
+
+    assert kept == {"refund-a": "bad check", "refund-b": "it could not be loaded"}
+
+
+def test_a_later_save_of_the_same_environment_keeps_the_cleared_set(
+    user, workspace, storage
+):
+    from simulate.services.hosted_harness_conversation import (
+        failed_changes,
+        record_failed_changes,
+    )
+
+    environment = _built(user, workspace, "d-failed-stale")
+    record_failed_changes(environment, [{"scenario_key": "refund-a", "reason": "bad"}])
+    record_failed_changes(environment, [])
+    # What discard_draft's candidate drop does with the locked row it holds.
+    environment.save(update_fields=["payload", "updated_at"])
+
+    environment.refresh_from_db()
+    assert failed_changes(environment) == {}
+
+
+def test_discard_with_no_suite_draft_clears_a_failed_change(user, workspace, storage):
+    from simulate.services.hosted_harness_conversation import (
+        failed_changes,
+        record_failed_changes,
+    )
+
+    environment = _built(user, workspace, "d-failed-no-draft")
+    record_failed_changes(environment, [{"scenario_key": "refund-a", "reason": "bad"}])
+    assert drafts.open_draft(environment, "suite") is None
+
+    drafts.discard_draft(environment, "suite", user=user)
+
+    environment.refresh_from_db()
+    assert failed_changes(environment) == {}
+
+
+def test_a_changed_contract_field_counts_as_an_unsaved_change():
+    """A builder change to a contract field such as the participants counts, so the bar never reads 0 changes."""
+    draft = type("Draft", (), {"diff": {"contract": {"fields": ["workers"]}}})()
+
+    changes = drafts._changes(draft, "environment")
+
+    assert changes["contract_fields"] == 1
+    assert sum(changes.values()) == 1

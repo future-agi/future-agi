@@ -34,7 +34,12 @@ const OutputTypeConfig = ({
   // scores, pass threshold) remains editable. Used to prevent users from
   // switching the fundamental output shape while still letting them tune it.
   categoryLocked = false,
+  // L7c g7 (evalcreate:output-type): Create offers no Choices output: a
+  // choice label never reaches a judged cell, so the option is absent there
+  // (an eval that already is Choices still shows it).
+  hideChoices = false,
   isJevModel = false,
+  modelLabel = "Jev",
 }) => {
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
@@ -144,6 +149,7 @@ const OutputTypeConfig = ({
                 // with no choices. Jev scores use ordered levels, and Jev
                 // rejects choice scores on a rubric, so skip the row there.
                 if (
+                  !hideChoices &&
                   (val === "deterministic" ||
                     (val === "percentage" && !isJevModel)) &&
                   Object.keys(choiceScores || {}).length === 0
@@ -166,11 +172,13 @@ const OutputTypeConfig = ({
                 control={<Radio size="small" disabled={radioDisabled} />}
                 label="Scoring"
               />
-              <FormControlLabel
-                value="deterministic"
-                control={<Radio size="small" disabled={radioDisabled} />}
-                label="Choices"
-              />
+              {hideChoices && outputType !== "deterministic" ? null : (
+                <FormControlLabel
+                  value="deterministic"
+                  control={<Radio size="small" disabled={radioDisabled} />}
+                  label="Choices"
+                />
+              )}
             </RadioGroup>
           </Box>
         </CustomTooltip>
@@ -180,7 +188,7 @@ const OutputTypeConfig = ({
       {outputType === "percentage" && (
         <>
           {/* Score mapping */}
-          {(!isJevModel || Object.keys(choiceScores || {}).length > 0) && (
+          {!hideChoices && (!isJevModel || Object.keys(choiceScores || {}).length > 0) && (
             <Box>
               <Typography
                 variant="caption"
@@ -211,7 +219,7 @@ const OutputTypeConfig = ({
                     placeholder="Choice name"
                     sx={{
                       flex: 1,
-                      "& .MuiInputBase-root": { fontSize: "13px", height: 30 },
+                      "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
                     }}
                   />
                   <Typography
@@ -356,7 +364,7 @@ const OutputTypeConfig = ({
                   placeholder="Choice name"
                   sx={{
                     flex: 1,
-                    "& .MuiInputBase-root": { fontSize: "13px", height: 30 },
+                    "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
                   }}
                 />
                 <Typography
@@ -377,7 +385,7 @@ const OutputTypeConfig = ({
                       [label]: map[e.target.value] ?? 0.5,
                     });
                   }}
-                  sx={{ minWidth: 120, fontSize: "13px", height: 30 }}
+                  sx={{ minWidth: 120, fontSize: "12px", height: 30 }}
                   renderValue={(val) => (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <Box
@@ -486,8 +494,8 @@ const OutputTypeConfig = ({
             />
             {isJevModel && (
               <Typography variant="caption" color="text.secondary">
-                Jev selects one choice only. Your multi-choice setting is
-                preserved.
+                {modelLabel} selects one choice only. Your multi-choice setting
+                is preserved.
               </Typography>
             )}
           </Box>
@@ -499,6 +507,7 @@ const OutputTypeConfig = ({
 
 OutputTypeConfig.propTypes = {
   outputType: PropTypes.oneOf(["pass_fail", "percentage", "deterministic"]),
+  hideChoices: PropTypes.bool,
   onOutputTypeChange: PropTypes.func.isRequired,
   choiceScores: PropTypes.object,
   onChoiceScoresChange: PropTypes.func.isRequired,
@@ -509,6 +518,7 @@ OutputTypeConfig.propTypes = {
   disabled: PropTypes.bool,
   categoryLocked: PropTypes.bool,
   isJevModel: PropTypes.bool,
+  modelLabel: PropTypes.string,
 };
 
 export default OutputTypeConfig;

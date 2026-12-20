@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.justworks.com",
+    "sha256": "12e19966d636b2b2061284b1214126993f30b3dbbd9567d5ff6016f8c7dec082"
+  },
+  "tools": [
+    {
+      "name": "list_jw_employees",
+      "title": "List Justworks jw employees",
+      "description": "Retrieve a paginated list of jw employees from Justworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jw employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jw_employee",
+      "title": "Get Justworks jw employee",
+      "description": "Fetch full details for one Justworks jw employee by jw_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{jw_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_employee_id": {
+            "type": "string",
+            "description": "Justworks jw employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jw_employee",
+      "title": "Create Justworks jw employee",
+      "description": "Create a new jw employee record in Justworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "work_email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "work_email",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jw_employee",
+      "title": "Update Justworks jw employee",
+      "description": "Update fields on an existing Justworks jw employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employees/{jw_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_employee_id": {
+            "type": "string",
+            "description": "Justworks jw employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "work_email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jw_employee",
+      "title": "Delete Justworks jw employee",
+      "description": "Permanently delete a jw employee from Justworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/employees/{jw_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_employee_id": {
+            "type": "string",
+            "description": "Justworks jw employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jw_payments",
+      "title": "List Justworks jw payments",
+      "description": "Retrieve a paginated list of jw payments from Justworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jw payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jw_payment",
+      "title": "Get Justworks jw payment",
+      "description": "Fetch full details for one Justworks jw payment by jw_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{jw_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_payment_id": {
+            "type": "string",
+            "description": "Justworks jw payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jw_payment",
+      "title": "Create Justworks jw payment",
+      "description": "Create a new jw payment record in Justworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "payment_type": {
+            "type": "string",
+            "description": "bonus, commission, or reimbursement"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "Amount in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "employee_id",
+          "payment_type",
+          "amount_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jw_pto_requests",
+      "title": "List Justworks jw pto requests",
+      "description": "Retrieve a paginated list of jw pto requests from Justworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pto-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jw pto requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jw_pto_request",
+      "title": "Get Justworks jw pto request",
+      "description": "Fetch full details for one Justworks jw pto request by jw_pto_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pto-requests/{jw_pto_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_pto_request_id": {
+            "type": "string",
+            "description": "Justworks jw pto request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_pto_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jw_pto_request",
+      "title": "Create Justworks jw pto request",
+      "description": "Create a new jw pto request record in Justworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pto-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "employee_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jw_pto_request",
+      "title": "Update Justworks jw pto request",
+      "description": "Update fields on an existing Justworks jw pto request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pto-requests/{jw_pto_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_pto_request_id": {
+            "type": "string",
+            "description": "Justworks jw pto request identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_pto_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jw_departments",
+      "title": "List Justworks jw departments",
+      "description": "Retrieve a paginated list of jw departments from Justworks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jw departments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jw_department",
+      "title": "Get Justworks jw department",
+      "description": "Fetch full details for one Justworks jw department by jw_department_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/departments/{jw_department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_department_id": {
+            "type": "string",
+            "description": "Justworks jw department identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jw_department",
+      "title": "Create Justworks jw department",
+      "description": "Create a new jw department record in Justworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Department name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jw_department",
+      "title": "Update Justworks jw department",
+      "description": "Update fields on an existing Justworks jw department.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/departments/{jw_department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jw_department_id": {
+            "type": "string",
+            "description": "Justworks jw department identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Department name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "jw_department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_jw_benefits_enrollments",
+      "title": "Fetch Justworks benefits plans",
+      "description": "Retrieve medical, dental, and 401(k) enrollment summaries.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/benefits/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Optional employee ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_jw_pto",
+      "title": "Approve Justworks PTO request",
+      "description": "Approve a team member's time-off request in Justworks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pto-requests/{request_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "PTO request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justworks.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

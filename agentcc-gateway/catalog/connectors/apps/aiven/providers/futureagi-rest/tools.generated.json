@@ -1,0 +1,839 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.aiven.io/doc/",
+    "sha256": "a84e4c701b79fda096ba147db06885534af445d4079efe09c8781651ab4468b1"
+  },
+  "tools": [
+    {
+      "name": "list_aiven_services",
+      "title": "List Aiven aiven services",
+      "description": "Retrieve a paginated list of aiven services from Aiven.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/service"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Aiven project name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aiven services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aiven_service",
+      "title": "Get Aiven aiven service",
+      "description": "Fetch full details for one Aiven aiven service by service_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/service/{service_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Aiven project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Aiven aiven service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aiven_service",
+      "title": "Create Aiven aiven service",
+      "description": "Create a new aiven service record in Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project}/service"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Aiven project name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "service_type": {
+            "type": "string",
+            "description": "pg, kafka, opensearch, or valkey"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Sizing plan slug"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "Cloud region slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "name",
+          "service_type",
+          "plan",
+          "cloud"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aiven_service",
+      "title": "Update Aiven aiven service",
+      "description": "Update fields on an existing Aiven aiven service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/project/{project}/service/{service_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Aiven project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Aiven aiven service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "service_type": {
+            "type": "string",
+            "description": "pg, kafka, opensearch, or valkey"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Sizing plan slug"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "Cloud region slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aiven_service",
+      "title": "Delete Aiven aiven service",
+      "description": "Permanently delete a aiven service from Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/project/{project}/service/{service_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Aiven project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Aiven aiven service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aiven_kafka_topics",
+      "title": "List Aiven aiven kafka topics",
+      "description": "Retrieve a paginated list of aiven kafka topics from Aiven.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/service/{service_name}/topic"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Kafka service name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aiven kafka topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aiven_kafka_topic",
+      "title": "Get Aiven aiven kafka topic",
+      "description": "Fetch full details for one Aiven aiven kafka topic by topic_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/service/{service_name}/topic/{topic_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Kafka service name"
+          },
+          "topic_name": {
+            "type": "string",
+            "description": "Aiven aiven kafka topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name",
+          "topic_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aiven_kafka_topic",
+      "title": "Create Aiven aiven kafka topic",
+      "description": "Create a new aiven kafka topic record in Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project}/service/{service_name}/topic"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Kafka service name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Kafka topic name"
+          },
+          "partitions": {
+            "type": "integer",
+            "description": "Partition count"
+          },
+          "replication": {
+            "type": "integer",
+            "description": "Replication factor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name",
+          "name",
+          "partitions",
+          "replication"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aiven_kafka_topic",
+      "title": "Update Aiven aiven kafka topic",
+      "description": "Update fields on an existing Aiven aiven kafka topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/project/{project}/service/{service_name}/topic/{topic_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Kafka service name"
+          },
+          "topic_name": {
+            "type": "string",
+            "description": "Aiven aiven kafka topic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Kafka topic name"
+          },
+          "partitions": {
+            "type": "integer",
+            "description": "Partition count"
+          },
+          "replication": {
+            "type": "integer",
+            "description": "Replication factor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name",
+          "topic_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aiven_kafka_topic",
+      "title": "Delete Aiven aiven kafka topic",
+      "description": "Permanently delete a aiven kafka topic from Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/project/{project}/service/{service_name}/topic/{topic_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Kafka service name"
+          },
+          "topic_name": {
+            "type": "string",
+            "description": "Aiven aiven kafka topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name",
+          "topic_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aiven_pg_dbs",
+      "title": "List Aiven aiven pg dbs",
+      "description": "Retrieve a paginated list of aiven pg dbs from Aiven.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/service/{service_name}/db"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "PostgreSQL service name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aiven pg dbs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aiven_pg_db",
+      "title": "Create Aiven aiven pg db",
+      "description": "Create a new aiven pg db record in Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project}/service/{service_name}/db"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "PostgreSQL service name"
+          },
+          "database": {
+            "type": "string",
+            "description": "Logical database name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aiven_pg_db",
+      "title": "Delete Aiven aiven pg db",
+      "description": "Permanently delete a aiven pg db from Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/project/{project}/service/{service_name}/db/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "PostgreSQL service name"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "Aiven aiven pg db identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aiven_project_vpcs",
+      "title": "List Aiven aiven project vpcs",
+      "description": "Retrieve a paginated list of aiven project vpcs from Aiven.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aiven project vpcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aiven_project_vpc",
+      "title": "Get Aiven aiven project vpc",
+      "description": "Fetch full details for one Aiven aiven project vpc by vpc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/project/{project}/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "vpc_id": {
+            "type": "string",
+            "description": "Aiven aiven project vpc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aiven_project_vpc",
+      "title": "Create Aiven aiven project vpc",
+      "description": "Create a new aiven project vpc record in Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project}/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "cloud": {
+            "type": "string",
+            "description": "Cloud region slug"
+          },
+          "network_cidr": {
+            "type": "string",
+            "description": "Private CIDR block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "cloud",
+          "network_cidr"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aiven_project_vpc",
+      "title": "Delete Aiven aiven project vpc",
+      "description": "Permanently delete a aiven project vpc from Aiven.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/project/{project}/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "vpc_id": {
+            "type": "string",
+            "description": "Aiven aiven project vpc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_aiven_service_logs",
+      "title": "Fetch Aiven service logs",
+      "description": "Retrieve recent structured database engine logs for an Aiven service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/project/{project}/service/{service_name}/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max log entries",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_aiven_maintenance",
+      "title": "Start Aiven maintenance update",
+      "description": "Apply pending OS and database minor upgrades on an Aiven service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/project/{project}/service/{service_name}/maintenance/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Service name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aiven.io",
+        "required": [
+          "project",
+          "service_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,664 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getcircuit.com/",
+    "sha256": "8e6b62788162789c3ad4107be8bcd93eb7a226dca6b11b46080fe47ebbb48e92"
+  },
+  "tools": [
+    {
+      "name": "list_circuit_plans",
+      "title": "List Circuit for Teams circuit plans",
+      "description": "Retrieve a paginated list of circuit plans from Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circuit plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circuit_plan",
+      "title": "Get Circuit for Teams circuit plan",
+      "description": "Fetch full details for one Circuit for Teams circuit plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit for Teams circuit plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circuit_plan",
+      "title": "Create Circuit for Teams circuit plan",
+      "description": "Create a new circuit plan record in Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0.2b/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Daily courier route plan title"
+          },
+          "starts": {
+            "type": "object",
+            "description": "Plan start year, month, day"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "title",
+          "starts"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circuit_plan",
+      "title": "Update Circuit for Teams circuit plan",
+      "description": "Update fields on an existing Circuit for Teams circuit plan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v0.2b/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit for Teams circuit plan identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Daily courier route plan title"
+          },
+          "starts": {
+            "type": "object",
+            "description": "Plan start year, month, day"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_circuit_plan",
+      "title": "Delete Circuit for Teams circuit plan",
+      "description": "Permanently delete a circuit plan from Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/v0.2b/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit for Teams circuit plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_plan_stops",
+      "title": "List Circuit for Teams plan stops",
+      "description": "Retrieve a paginated list of plan stops from Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/plans/{plan_id}/stops"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum plan stops per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plan_stop",
+      "title": "Get Circuit for Teams plan stop",
+      "description": "Fetch full details for one Circuit for Teams plan stop by stop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/plans/{plan_id}/stops/{stop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          },
+          "stop_id": {
+            "type": "string",
+            "description": "Circuit for Teams plan stop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id",
+          "stop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_plan_stop",
+      "title": "Create Circuit for Teams plan stop",
+      "description": "Create a new plan stop record in Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0.2b/plans/{plan_id}/stops"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          },
+          "address": {
+            "type": "object",
+            "description": "Recipient delivery address"
+          },
+          "recipient_name": {
+            "type": "string",
+            "description": "Customer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_plan_stop",
+      "title": "Update Circuit for Teams plan stop",
+      "description": "Update fields on an existing Circuit for Teams plan stop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v0.2b/plans/{plan_id}/stops/{stop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          },
+          "stop_id": {
+            "type": "string",
+            "description": "Circuit for Teams plan stop identifier"
+          },
+          "address": {
+            "type": "object",
+            "description": "Recipient delivery address"
+          },
+          "recipient_name": {
+            "type": "string",
+            "description": "Customer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id",
+          "stop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_plan_stop",
+      "title": "Delete Circuit for Teams plan stop",
+      "description": "Permanently delete a plan stop from Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/v0.2b/plans/{plan_id}/stops/{stop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          },
+          "stop_id": {
+            "type": "string",
+            "description": "Circuit for Teams plan stop identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id",
+          "stop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_circuit_depots",
+      "title": "List Circuit for Teams circuit depots",
+      "description": "Retrieve a paginated list of circuit depots from Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/depots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circuit depots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circuit_depot",
+      "title": "Get Circuit for Teams circuit depot",
+      "description": "Fetch full details for one Circuit for Teams circuit depot by depot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/depots/{depot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "depot_id": {
+            "type": "string",
+            "description": "Circuit for Teams circuit depot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "depot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_circuit_depot",
+      "title": "Create Circuit for Teams circuit depot",
+      "description": "Create a new circuit depot record in Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0.2b/depots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Loading depot name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Depot address line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_circuit_depot",
+      "title": "Update Circuit for Teams circuit depot",
+      "description": "Update fields on an existing Circuit for Teams circuit depot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/v0.2b/depots/{depot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "depot_id": {
+            "type": "string",
+            "description": "Circuit for Teams circuit depot identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Loading depot name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Depot address line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "depot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_circuit_drivers",
+      "title": "List Circuit for Teams circuit drivers",
+      "description": "Retrieve a paginated list of circuit drivers from Circuit for Teams.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/drivers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum circuit drivers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_circuit_driver",
+      "title": "Get Circuit for Teams circuit driver",
+      "description": "Fetch full details for one Circuit for Teams circuit driver by driver_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/v0.2b/drivers/{driver_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "driver_id": {
+            "type": "string",
+            "description": "Circuit for Teams circuit driver identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "driver_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "optimize_circuit_plan",
+      "title": "Optimize Circuit route plan",
+      "description": "Distribute and sequence all stops across available courier drivers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0.2b/plans/{plan_id}:optimize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "distribute_circuit_plan",
+      "title": "Send routes to Circuit driver app",
+      "description": "Push finalized stop manifests to driver mobile apps for live navigation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/v0.2b/plans/{plan_id}:distribute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "description": "Circuit plan ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcircuit.com",
+        "required": [
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

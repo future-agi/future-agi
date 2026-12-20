@@ -16,20 +16,27 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import axios from "src/utils/axios";
+import axios, { endpoints } from "src/utils/axios";
 import { HOSTED_AGENT_DETAIL } from "src/api/agents/_fixtures/agentDetail";
 import AgentVersionsTab from "../AgentVersionsTab";
+import { findSameScenarioComparePair } from "../ConfigCompareCard";
 
-vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn() },
-  endpoints: {
-    agentDefinitions: {
-      detail: (id) => `/simulate/agent-definitions/${id}/`,
-      versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
-      versionDetail: (id, v) =>
-        `/simulate/agent-definitions/${id}/versions/${v}/`,
-    },
-  },
+vi.mock("src/utils/axios", async () => {
+  const actual = await vi.importActual("src/utils/axios");
+  return {
+    ...actual,
+    default: { get: vi.fn(), post: vi.fn() },
+    endpoints: actual.endpoints,
+  };
+});
+
+const auth = { role: "Owner" };
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
+
+const enqueueSnackbar = vi.fn();
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSnackbar: () => ({ enqueueSnackbar }),
 }));
 
 let currentLocation;
@@ -55,6 +62,7 @@ const renderTab = (search = "") =>
             path="/dashboard/agents/connected/:agentId/versions"
             element={<AgentVersionsTab />}
           />
+          <Route path="*" element={null} />
         </Routes>
         <LocationProbe />
       </MemoryRouter>
@@ -65,8 +73,76 @@ const renderTab = (search = "") =>
 const [V2, V1] = [...HOSTED_AGENT_DETAIL.versions].sort(
   (a, b) => b.version_number - a.version_number,
 );
+const DEFAULT_VERSION_DIFF = {
+  base_version: { id: V1.id, version_number: 1, version_name: "v1" },
+  target_version: { id: V2.id, version_number: 2, version_name: "v2" },
+  prompt_diff: {
+    has_changes: true,
+    added_lines: 1,
+    removed_lines: 1,
+    unified_diff: "",
+    chunks: [
+      { type: "removed", line: "Always ask for order ID." },
+      { type: "added", line: "Always verify order ID and email." },
+    ],
+  },
+  parameter_diffs: [
+    {
+      key: "model",
+      change_type: "modified",
+      base_value: "gpt-4o-mini",
+      target_value: "gpt-4o",
+    },
+  ],
+  performance_delta: {
+    score: { base: 0.7, target: 0.85, delta: 0.15 },
+    pass_rate: { base: 70, target: 85, delta: 15 },
+    test_count: { base: 10, target: 10, delta: 0 },
+  },
+  summary: ["Prompt updated (+1/-1 lines)", "model changed"],
+};
+
+const DEFAULT_AGENT_RUNS = {
+  results: [
+    {
+      kind: "run",
+      test_execution_id: "run-v2",
+      run_number: 2,
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      environment_version: { id: "env-v1", version_number: 1, label: "v1" },
+      agent_version: { id: V2.id, version_number: 2, label: "v2" },
+      graded_pass_rate: 85,
+    },
+    {
+      kind: "run",
+      test_execution_id: "run-v1",
+      run_number: 1,
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      environment_version: { id: "env-v1", version_number: 1, label: "v1" },
+      agent_version: { id: V1.id, version_number: 1, label: "v1" },
+      graded_pass_rate: 70,
+    },
+  ],
+};
+
 const servePages = (pages) =>
   axios.get.mockImplementation((url, config) => {
+    if (url.endsWith("/versions/diff/")) {
+      return Promise.resolve({ data: DEFAULT_VERSION_DIFF });
+    }
+    if (url.endsWith("/runs/")) {
+      if ((config?.params?.limit ?? 0) > 20) {
+        return Promise.reject({
+          response: {
+            status: 400,
+            data: { limit: ["Ensure this value is less than or equal to 20."] },
+          },
+        });
+      }
+      return Promise.resolve({ data: DEFAULT_AGENT_RUNS });
+    }
     if (url.endsWith("/versions/")) {
       const page = config.params.page;
       return Promise.resolve({
@@ -80,7 +156,9 @@ const servePages = (pages) =>
         },
       });
     }
-    const one = [V2, V1].find((v) => url.endsWith(`/versions/${v.id}/`));
+    const one = [...pages.flat(), V2, V1].find((v) =>
+      url.endsWith(`/versions/${v.id}/`),
+    );
     if (one) return Promise.resolve({ data: one });
     return Promise.resolve({ data: HOSTED_AGENT_DETAIL });
   });
@@ -114,6 +192,9 @@ afterAll(() => {
 
 beforeEach(() => {
   axios.get.mockReset();
+  axios.post.mockReset();
+  enqueueSnackbar.mockReset();
+  auth.role = "Owner";
   fakeListSize({ scrollHeight: 800, clientHeight: 300 });
   servePages([[V2, V1]]);
 });
@@ -203,11 +284,15 @@ describe("AgentVersionsTab", () => {
     expect(await screen.findAllByTestId("version-entry")).toHaveLength(2);
   });
 
-  it("selects a version from the timeline", async () => {
+  it("selects a version from its label in the timeline", async () => {
     renderTab();
     const [, oldest] = await screen.findAllByTestId("version-entry");
-    fireEvent.click(oldest);
+    fireEvent.click(within(oldest).getByTestId("version-label"));
     await waitFor(() => expect(currentLocation.search).toBe("?v=v1-id"));
+    expect(within(oldest).getByTestId("version-label")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("shows skeleton rows while the first page loads", async () => {
@@ -297,13 +382,22 @@ describe("AgentVersionsTab", () => {
     ).toEqual(["v2", "v1"]);
   });
 
-  it("marks the active and latest version", async () => {
+  it("marks the latest version and the one in production with neutral tags", async () => {
     renderTab();
     const [newest, oldest] = await screen.findAllByTestId("version-entry");
     expect(within(newest).getByText("Latest")).toBeInTheDocument();
-    expect(within(newest).getByText("Active")).toBeInTheDocument();
+    expect(within(newest).getByText("In production")).toBeInTheDocument();
     expect(within(oldest).queryByText("Latest")).toBeNull();
-    expect(within(oldest).queryByText("Active")).toBeNull();
+    expect(within(oldest).queryByText("In production")).toBeNull();
+    expect(screen.queryByText("Draft")).toBeNull();
+  });
+
+  it("marks a draft version", async () => {
+    servePages([[{ ...V2, status: "draft", is_active: false }, V1]]);
+    renderTab();
+    const [newest] = await screen.findAllByTestId("version-entry");
+    expect(within(newest).getByText("Draft")).toBeInTheDocument();
+    expect(within(newest).queryByText("In production")).toBeNull();
   });
 
   it("shows each version's commit message and date", async () => {
@@ -313,23 +407,429 @@ describe("AgentVersionsTab", () => {
     expect(within(newest).getByText(/15-10-2026/)).toBeInTheDocument();
   });
 
-  it("has no version actions, only selection", async () => {
+  it("opens an older version on the Definition tab through ?v=", async () => {
     renderTab();
-    await screen.findByText("2 versions");
-    expect(
-      screen.queryByRole("button", {
-        name: /make active|mark as reference|view files|switch/i,
-      }),
-    ).toBeNull();
+    const [, oldest] = await screen.findAllByTestId("version-entry");
+    fireEvent.click(
+      within(oldest).getByRole("button", { name: "View definition" }),
+    );
+    expect(currentLocation.pathname).toBe(
+      `/dashboard/agents/connected/${HOSTED_AGENT_DETAIL.id}/definition`,
+    );
+    expect(currentLocation.search).toBe("?v=v1-id");
   });
 
-  it("shows Compare as a plain Coming soon card", async () => {
+  it("opens the version in production on the Definition tab with a clean URL", async () => {
+    renderTab("?v=v1-id");
+    const [newest] = await screen.findAllByTestId("version-entry");
+    fireEvent.click(
+      within(newest).getByRole("button", { name: "View definition" }),
+    );
+    expect(currentLocation.pathname).toBe(
+      `/dashboard/agents/connected/${HOSTED_AGENT_DETAIL.id}/definition`,
+    );
+    expect(currentLocation.search).toBe("");
+  });
+
+  it("offers Set as production only off the version in production", async () => {
+    renderTab();
+    const [newest, oldest] = await screen.findAllByTestId("version-entry");
+    expect(
+      within(newest).queryByRole("button", { name: "Set as production" }),
+    ).toBeNull();
+    expect(
+      within(oldest).getByRole("button", { name: "Set as production" }),
+    ).toBeInTheDocument();
+  });
+
+  it("sets a version as production after confirming, and says environments stay pinned", async () => {
+    axios.post.mockResolvedValue({ data: {} });
+    renderTab();
+    const [, oldest] = await screen.findAllByTestId("version-entry");
+    fireEvent.click(
+      within(oldest).getByRole("button", { name: "Set as production" }),
+    );
+    expect(axios.post).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText("Set v1 as production?"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Set as production" }),
+    );
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/v1-id/production/`,
+        {},
+      ),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "v1 is now in production. Environments that didn't move keep their version and are offered it.",
+        { variant: "success" },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(currentLocation.search).toBe("");
+  });
+
+  it("shows the server's reason when a version can't be set as production", async () => {
+    axios.post.mockRejectedValue({
+      response: { data: { detail: "Version is discarded." } },
+    });
+    renderTab();
+    const [, oldest] = await screen.findAllByTestId("version-entry");
+    fireEvent.click(
+      within(oldest).getByRole("button", { name: "Set as production" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Set as production" }),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Version is discarded.", {
+        variant: "error",
+      }),
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["names", { id: "env-1", name: "Refund flow" }],
+    // The page may not show which environment manages it, only that one does.
+    ["does not name", null],
+  ])(
+    "won't offer Set as production on an agent an environment manages, when the page %s it",
+    async (_, managedBy) => {
+      const versions = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url, config) =>
+        url.endsWith(`/agent-definitions/${HOSTED_AGENT_DETAIL.id}/`)
+          ? Promise.resolve({
+              data: {
+                ...HOSTED_AGENT_DETAIL,
+                managed_by: managedBy,
+                managed_by_environment: true,
+              },
+            })
+          : versions(url, config),
+      );
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      await waitFor(() =>
+        expect(
+          within(oldest).getByRole("button", { name: "View definition" }),
+        ).toBeInTheDocument(),
+      );
+      expect(
+        within(oldest).queryByRole("button", { name: "Set as production" }),
+      ).toBeNull();
+    },
+  );
+
+  it("won't offer Set as production to a viewer", async () => {
+    auth.role = "workspace_viewer";
+    renderTab();
+    const [, oldest] = await screen.findAllByTestId("version-entry");
+    expect(
+      within(oldest).queryByRole("button", { name: "Set as production" }),
+    ).toBeNull();
+    expect(
+      within(oldest).getByRole("button", { name: "View definition" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Enter on a version's action with the action, not the row", async () => {
+    renderTab();
+    const [, oldest] = await screen.findAllByTestId("version-entry");
+    const action = within(oldest).getByRole("button", {
+      name: "Set as production",
+    });
+    fireEvent.keyDown(action, { key: "Enter" });
+    expect(currentLocation.search).toBe("");
+  });
+
+  it("shows non-code version diff and links Compare scores to same-scenario run compare", async () => {
+    renderTab();
+    const region = await screen.findByRole("region", { name: "Compare" });
+    expect(within(region).queryByLabelText("Coming soon")).toBeNull();
+    expect(await within(region).findByText("model")).toBeInTheDocument();
+    expect(within(region).getByText("gpt-4o-mini")).toBeInTheDocument();
+    expect(within(region).getByText("gpt-4o")).toBeInTheDocument();
+    expect(
+      within(region).getByText("+ Always verify order ID and email."),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByText("- Always ask for order ID."),
+    ).toBeInTheDocument();
+
+    const compareScoresBtn = within(region).getByRole("button", {
+      name: "Compare scores",
+    });
+    expect(axios.get).toHaveBeenCalledWith(
+      `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/runs/`,
+      { params: { limit: 20 } },
+    );
+    fireEvent.click(compareScoresBtn);
+    await waitFor(() => {
+      expect(currentLocation.pathname).toBe(
+        "/dashboard/simulate/environments/env-1/compare",
+      );
+      expect(currentLocation.search).toBe("?runs=run-v1,run-v2");
+    });
+  });
+
+  it("lets a non-code version row's Compare action select that version against its predecessor", async () => {
+    const V3 = {
+      ...V2,
+      id: "v3-id",
+      version_number: 3,
+      version_name_display: "v3",
+      commit_message: "Latest version",
+      is_active: true,
+      is_latest: true,
+    };
+    const V2Older = { ...V2, is_active: false, is_latest: false };
+    servePages([[V3, V2Older, V1]]);
+    renderTab("?v=v3-id");
+
+    const entries = await screen.findAllByTestId("version-entry");
+    expect(entries).toHaveLength(3);
+    const [, v2Row, v1Row] = entries;
+    expect(within(v1Row).queryByRole("button", { name: "Compare" })).toBeNull();
+
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/diff/`,
+        { params: { base_version_id: V2.id, target_version_id: V3.id } },
+      ),
+    );
+
+    fireEvent.click(within(v2Row).getByRole("button", { name: "Compare" }));
+
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith(
+        `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/diff/`,
+        { params: { base_version_id: V1.id, target_version_id: V2.id } },
+      ),
+    );
+    const region = screen.getByRole("region", { name: "Compare" });
+    const [baseSelect, targetSelect] = within(region).getAllByRole("combobox");
+    expect(baseSelect).toHaveTextContent("v1");
+    expect(targetSelect).toHaveTextContent("v2");
+  });
+
+  it("shows an error state when the versionDiff endpoint is missing", async () => {
+    const originalVersionDiff = endpoints.agentDefinitions.versionDiff;
+    endpoints.agentDefinitions.versionDiff = undefined;
+    try {
+      renderTab();
+      const region = await screen.findByRole("region", { name: "Compare" });
+      expect(
+        await within(region).findByText("Version diff endpoint is unavailable."),
+      ).toBeInTheDocument();
+      expect(
+        within(region).queryByText(/No configuration or prompt changes/),
+      ).toBeNull();
+    } finally {
+      endpoints.agentDefinitions.versionDiff = originalVersionDiff;
+    }
+  });
+
+  it("ignores score-delta summary lines in the no-changes empty state", async () => {
+    const ok = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url, config) =>
+      url.endsWith("/versions/diff/")
+        ? Promise.resolve({
+            data: {
+              ...DEFAULT_VERSION_DIFF,
+              prompt_diff: {
+                has_changes: false,
+                added_lines: 0,
+                removed_lines: 0,
+                unified_diff: "",
+                chunks: [],
+              },
+              parameter_diffs: [],
+              summary: ["Score +15%"],
+            },
+          })
+        : ok(url, config),
+    );
     renderTab();
     const region = await screen.findByRole("region", { name: "Compare" });
     expect(
-      within(region).getByText(/Compare any two versions/),
+      await within(region).findByText(
+        "No configuration or prompt changes between v1 and v2.",
+      ),
     ).toBeInTheDocument();
-    expect(within(region).getByLabelText("Coming soon")).toBeInTheDocument();
-    expect(within(region).queryByText(/prompts\/system\.md/)).toBeNull();
+    expect(within(region).queryByText("Score +15%")).toBeNull();
+  });
+
+  it("pairs only completed runs on the same environment and environment version", () => {
+    const baseRun = (overrides) => ({
+      testExecutionId: "run-1",
+      status: "completed",
+      environment: { id: "env-1", name: "Support env" },
+      environmentVersion: { id: "env-v2", number: 2 },
+      agentVersion: { id: V1.id, number: 1 },
+      ...overrides,
+    });
+
+    // Running / failed runs are ignored.
+    expect(
+      findSameScenarioComparePair(
+        [
+          baseRun({
+            testExecutionId: "run-v2-running",
+            status: "running",
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v1-done",
+            status: "completed",
+            agentVersion: { id: V1.id, number: 1 },
+          }),
+        ],
+        V1.id,
+        V2.id,
+      ),
+    ).toBeNull();
+
+    // Completed runs from different environment versions are not paired.
+    expect(
+      findSameScenarioComparePair(
+        [
+          baseRun({
+            testExecutionId: "run-v2-env3",
+            environmentVersion: { id: "env-v3", number: 3 },
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v1-env2",
+            environmentVersion: { id: "env-v2", number: 2 },
+            agentVersion: { id: V1.id, number: 1 },
+          }),
+        ],
+        V1.id,
+        V2.id,
+      ),
+    ).toBeNull();
+
+    // Matching completed runs on the same environment version pair with base first.
+    expect(
+      findSameScenarioComparePair(
+        [
+          baseRun({
+            testExecutionId: "run-v2-failed",
+            status: "failed",
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v2-ok",
+            status: "completed",
+            agentVersion: { id: V2.id, number: 2 },
+          }),
+          baseRun({
+            testExecutionId: "run-v1-ok",
+            status: "completed",
+            agentVersion: { id: V1.id, number: 1 },
+          }),
+        ],
+        V1.id,
+        V2.id,
+      ),
+    ).toEqual({
+      envId: "env-1",
+      envName: "Support env",
+      baseRunId: "run-v1-ok",
+      headRunId: "run-v2-ok",
+      url: "/dashboard/simulate/environments/env-1/compare?runs=run-v1-ok,run-v2-ok",
+    });
+  });
+
+  describe("a version whose check failed", () => {
+    const failed = { ...V1, preflight_status: "failed" };
+    const base = `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/versions/${V1.id}`;
+
+    beforeEach(() => {
+      servePages([[V2, failed]]);
+    });
+
+    it("checks it again on Retry and says so", async () => {
+      axios.post.mockResolvedValue({ data: {} });
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      fireEvent.click(within(oldest).getByRole("button", { name: "Retry" }));
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(`${base}/retry/`, {}),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "v1 is being checked again",
+          { variant: "info" },
+        ),
+      );
+    });
+
+    it("discards it only after confirming", async () => {
+      axios.post.mockResolvedValue({ data: {} });
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      fireEvent.click(within(oldest).getByRole("button", { name: "Discard" }));
+      expect(axios.post).not.toHaveBeenCalled();
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(`${base}/discard/`, {}),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith("v1 discarded", {
+          variant: "success",
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("keeps the dialog open and says why a discard was refused", async () => {
+      axios.post.mockRejectedValue({
+        response: { data: { detail: "v1 is in production" } },
+      });
+      renderTab();
+      const [, oldest] = await screen.findAllByTestId("version-entry");
+      fireEvent.click(within(oldest).getByRole("button", { name: "Discard" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith("v1 is in production", {
+          variant: "error",
+        }),
+      );
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("offers Retry read for a failed reading that hit agent_reading_call_limit", async () => {
+      const callLimitFailed = {
+        ...V1,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_call_limit",
+          message: "Stopped.",
+          retryable: false,
+          calls: 61,
+          limit: 60,
+        },
+      };
+      servePages([[callLimitFailed]]);
+      axios.post.mockResolvedValue({ data: {} });
+      renderTab();
+      const [entry] = await screen.findAllByTestId("version-entry");
+      expect(entry).toHaveTextContent("(61/60 model calls)");
+      fireEvent.click(
+        within(entry).getByRole("button", { name: "Retry read" }),
+      );
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(`${base}/retry/`, {}),
+      );
+    });
   });
 });

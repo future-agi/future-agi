@@ -41,6 +41,7 @@ PRODUCTION_ENV = {
     "MINIO_ROOT_PASSWORD": "startup-contract-minio-password",
     "PROPERTY_CATALOG_API_PASSWORD": "startup-contract-catalog-reader",
     "PROPERTY_CATALOG_CONSUMER_PASSWORD": "startup-contract-catalog-writer",
+    "BASE_URL": "https://api.example.com",
     "FRONTEND_URL": "https://app.example.com",
     "VITE_HOST_API": "https://api.example.com",
 }
@@ -49,6 +50,27 @@ INDEX_BOOTSTRAP = "property-catalog-clickhouse-bootstrap"
 INSTALLER = "tracer.services.clickhouse.oss_cdc_install"
 PEERDB_SETUP = "tracer.services.clickhouse.oss_cdc_setup"
 TEMPORAL_SETUP = "tracer.services.clickhouse.oss_peerdb_temporal"
+METRICS_BOOTSTRAP = "metrics-schema-bootstrap"
+METRICS_SCHEMA = "tracer.services.derived_metrics.schema_install"
+POST_ROLLOUT = "post-rollout-reconcile"
+# What post-rollout-reconcile waits for: every always-on process that reads
+# OrgApiKey secrets, then the per-queue workers when their profile is active.
+POST_ROLLOUT_WRITERS = (
+    "backend",
+    "worker",
+    "worker-exact-aggregation",
+    "worker-sql-workbench",
+    "fi-collector",
+)
+QUEUE_WORKERS = (
+    "worker-default",
+    "worker-tasks-s",
+    "worker-tasks-l",
+    "worker-tasks-xl",
+    "worker-trace-ingestion",
+    "worker-agent-compass",
+    "worker-simulation-runner",
+)
 RUNTIMES = (
     "backend",
     "worker",
@@ -154,12 +176,18 @@ class StartupComposeContractTests(unittest.TestCase):
                     )
                     for name in PEERDB_CORE:
                         self.assertFalse(services[name].get("profiles"), name)
-                    graph = {
-                        name: set(service.get("depends_on", {}))
-                        for name, service in services.items()
-                    }
-                    for name, dependencies in graph.items():
-                        self.assertTrue(dependencies <= services.keys(), name)
+                    graph = {}
+                    for name, service in services.items():
+                        dependencies = service.get("depends_on", {})
+                        # Only an optional (required: false) gate may name a
+                        # service an inactive profile leaves out; Compose
+                        # versions differ in whether `config` keeps that edge.
+                        for dependency, gate in dependencies.items():
+                            if dependency not in services:
+                                self.assertFalse(
+                                    gate.get("required", True), f"{name} -> {dependency}"
+                                )
+                        graph[name] = {d for d in dependencies if d in services}
                     try:
                         tuple(TopologicalSorter(graph).static_order())
                     except CycleError as error:
@@ -170,6 +198,25 @@ class StartupComposeContractTests(unittest.TestCase):
                         self.assertTrue(services["peerdb-ui"].get("profiles"))
                     else:
                         self.assertNotIn("peerdb-ui", services.keys())
+
+    def test_backend_target_requires_migrated_peerdb_catalog(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(variant)
+                cdc = self.phase_job(services, "cdc")
+                success = "service_completed_successfully"
+                self.assert_gate(services, "backend", cdc, success)
+                self.assert_gate(services, cdc, "peerdb-init", success)
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-server", "service_started"
+                )
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-flow-api", "service_healthy"
+                )
+                self.assertIn(
+                    "http://127.0.0.1:8113/v1/peers/list",
+                    services["peerdb-flow-api"]["healthcheck"]["test"],
+                )
 
     def test_root_and_e2e_postgres_job_owns_startup_mutations(self):
         for variant in ("root", "e2e"):
@@ -188,6 +235,8 @@ class StartupComposeContractTests(unittest.TestCase):
                         "NO_STARTUP_DB_MUTATIONS": "false",
                         "FI_SKIP_CH25_MIGRATION": "1",
                         "REGISTER_TEMPORAL_SCHEDULES": "true",
+                        # Credential encryption waits for post-rollout-reconcile.
+                        "FI_UPGRADE_RECONCILE_PHASE": "expand",
                     }.items():
                         self.assertEqual(bootstrap["environment"].get(key), value, key)
                     self.assert_gate(
@@ -196,6 +245,67 @@ class StartupComposeContractTests(unittest.TestCase):
                     self.assert_gate(
                         services, PG_BOOTSTRAP, "temporal", "service_healthy"
                     )
+
+    def test_root_and_e2e_post_rollout_job_runs_after_the_release_writers(self):
+        for variant in ("root", "e2e"):
+            for full in (False, True):
+                for overrides in ({}, OPERATOR_OVERRIDES):
+                    with self.subTest(
+                        variant=variant, full=full, overrides=bool(overrides)
+                    ):
+                        services = render(variant, full=full, overrides=overrides)
+                        self.assertIn(POST_ROLLOUT, services.keys())
+                        job = services[POST_ROLLOUT]
+                        self.assert_python_job(
+                            job, ["python", "manage.py", "reconcile_oss_upgrade_data"]
+                        )
+                        self.assertEqual(
+                            argv(job),
+                            [
+                                "python",
+                                "manage.py",
+                                "reconcile_oss_upgrade_data",
+                                "--phase",
+                                "post-rollout",
+                            ],
+                        )
+                        self.assertEqual(job["image"], services["backend"]["image"])
+                        self.assertEqual(job.get("restart"), "no")
+                        self.assertFalse(job.get("profiles"))
+                        # The operator pair the startup guard requires for this
+                        # command; literal values, so no shell or .env value
+                        # changes them.
+                        for key, value in {
+                            "SERVICE_TYPE": "bootstrap",
+                            "STARTUP_DB_MUTATION_MODE": "operator",
+                            "NO_STARTUP_DB_MUTATIONS": "false",
+                            "FI_UPGRADE_RECONCILE_PHASE": "post-rollout",
+                        }.items():
+                            self.assertEqual(job["environment"].get(key), value, key)
+                        for dependency in POST_ROLLOUT_WRITERS:
+                            self.assert_gate(
+                                services, POST_ROLLOUT, dependency, "service_started"
+                            )
+                        for worker in QUEUE_WORKERS:
+                            gate = job.get("depends_on", {}).get(worker)
+                            if full:
+                                self.assertIn(worker, services.keys())
+                                self.assertIsNotNone(gate, worker)
+                            if gate is not None:
+                                self.assertEqual(
+                                    gate.get("condition"), "service_started", worker
+                                )
+                                self.assertFalse(gate.get("required", True), worker)
+                        # `up --wait` waits for the job only through a
+                        # completed-successfully dependant; the UI is that one.
+                        gate = services["frontend"]["depends_on"].get(POST_ROLLOUT, {})
+                        self.assertEqual(
+                            gate.get("condition"), "service_completed_successfully"
+                        )
+                        self.assertFalse(gate.get("required", True))
+                        self.assert_gate(
+                            services, "frontend", "backend", "service_started"
+                        )
 
     def test_cli_jobs_bypass_django_and_apply_only_in_root_and_e2e(self):
         for variant in OVERLAYS:
@@ -214,12 +324,40 @@ class StartupComposeContractTests(unittest.TestCase):
                     self.assert_python_job(job, ["python", "-m", module])
                     self.assertEqual(job["image"], services["backend"]["image"])
                     self.assertEqual("--apply" in argv(job), variant in ("root", "e2e"))
+                native_args = ["--phase", "native"]
+                if variant in ("root", "e2e"):
+                    native_args.append("--apply")
+                native_job = services[self.phase_job(services, "native")]
+                self.assertEqual(argv(native_job)[3:], native_args)
                 cdc_command = argv(services[self.phase_job(services, "cdc")])
                 self.assertIn("--wait-for-mirrors", cdc_command)
                 self.assertIn("--timeout", cdc_command)
                 timeout_index = cdc_command.index("--timeout") + 1
                 self.assertLess(timeout_index, len(cdc_command))
                 self.assertGreater(int(cdc_command[timeout_index]), 0)
+
+    def test_metrics_schema_job_applies_after_cdc_only_in_root_and_e2e(self):
+        for variant in OVERLAYS:
+            with self.subTest(variant=variant):
+                services = render(variant)
+                job = services[METRICS_BOOTSTRAP]
+                self.assert_python_job(job, ["python", "-m", METRICS_SCHEMA])
+                self.assertEqual(job["image"], services["backend"]["image"])
+                self.assertEqual(
+                    argv(job)[3:],
+                    ["--apply" if variant in ("root", "e2e") else "--check", "--advisory"],
+                )
+                self.assert_gate(
+                    services,
+                    METRICS_BOOTSTRAP,
+                    self.phase_job(services, "cdc"),
+                    "service_completed_successfully",
+                )
+                # METRICS_ENABLED reaches it from .env like the backend; the E2E
+                # stack sets it on the job instead.
+                if variant == "e2e":
+                    self.assertEqual(job["environment"].get("METRICS_ENABLED"), "1")
+                self.assertEqual(job.get("restart"), "no")
 
     def test_native_peerdb_and_cdc_dependency_conditions(self):
         for variant in OVERLAYS:
@@ -290,7 +428,7 @@ class StartupComposeContractTests(unittest.TestCase):
                                 f"{job}: {key}",
                             )
 
-    def test_peerdb_initializer_has_no_sql_endpoint_or_server_dependency(self):
+    def test_peerdb_initializer_requires_server_without_sql_endpoint(self):
         for variant in OVERLAYS:
             with self.subTest(variant=variant):
                 services = render(
@@ -300,7 +438,9 @@ class StartupComposeContractTests(unittest.TestCase):
                 job = services["peerdb-init"]
                 for key in ("PEERDB_HOST", "PEERDB_PORT"):
                     self.assertTrue(key not in job["environment"], f"obsolete {key}")
-                self.assertNotIn("peerdb-server", job["depends_on"])
+                self.assert_gate(
+                    services, "peerdb-init", "peerdb-server", "service_started"
+                )
                 self.assert_gate(
                     services, "peerdb-init", "peerdb-flow-api", "service_healthy"
                 )
@@ -323,7 +463,7 @@ class StartupComposeContractTests(unittest.TestCase):
                         "off",
                         "-O",
                         "/dev/null",
-                        "http://127.0.0.1:8113/v1/version",
+                        "http://127.0.0.1:8113/v1/peers/list",
                     ],
                 )
                 self.assertFalse(health.get("disable", False))
@@ -344,7 +484,12 @@ class StartupComposeContractTests(unittest.TestCase):
                     },
                 )
                 backend = services["backend"]["environment"]
-                jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init"]
+                jobs = [
+                    PG_BOOTSTRAP,
+                    "peerdb-init",
+                    "peerdb-temporal-init",
+                    METRICS_BOOTSTRAP,
+                ]
                 jobs.extend(
                     self.phase_job(services, phase) for phase in ("native", "cdc")
                 )
@@ -367,7 +512,7 @@ class StartupComposeContractTests(unittest.TestCase):
                 services = render(variant, full=True)
                 cdc = self.phase_job(services, "cdc")
                 for runtime in RUNTIMES:
-                    for dependency in (cdc, INDEX_BOOTSTRAP):
+                    for dependency in (cdc, INDEX_BOOTSTRAP, METRICS_BOOTSTRAP):
                         self.assert_gate(
                             services,
                             runtime,
@@ -424,9 +569,38 @@ class StartupComposeContractTests(unittest.TestCase):
                     argv(postgres),
                     ["python", "manage.py", "migrate", "--check", "--noinput"],
                 )
-                jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init"]
+                jobs = [
+                    PG_BOOTSTRAP,
+                    "peerdb-init",
+                    "peerdb-temporal-init",
+                    METRICS_BOOTSTRAP,
+                    POST_ROLLOUT,
+                ]
                 jobs.extend(
                     self.phase_job(services, phase) for phase in ("native", "cdc")
+                )
+                # Production overlay keeps OrgApiKey seal status report-only;
+                # sealing runs in the operator post-rollout step (deploy/README.md).
+                # Dev distributed overlay fails closed with --status --check.
+                post_rollout = services[POST_ROLLOUT]
+                self.assert_python_job(
+                    post_rollout, ["python", "manage.py", "seal_org_api_keys"]
+                )
+                expected_post_rollout_argv = (
+                    ["python", "manage.py", "seal_org_api_keys", "--status", "--check"]
+                    if variant == "dev"
+                    else ["python", "manage.py", "seal_org_api_keys", "--status"]
+                )
+                self.assertEqual(
+                    argv(post_rollout),
+                    expected_post_rollout_argv,
+                )
+                self.assertEqual(
+                    post_rollout["environment"].get("NO_STARTUP_DB_MUTATIONS"), "true"
+                )
+                self.assertEqual(
+                    post_rollout["environment"].get("STARTUP_DB_MUTATION_MODE"),
+                    "disabled",
                 )
                 peerdb = services["peerdb-init"]
                 self.assert_python_job(peerdb, ["python", "-m", PEERDB_SETUP])
@@ -468,7 +642,13 @@ class StartupComposeContractTests(unittest.TestCase):
             "MINIO_ROOT_PASSWORD",
         )
         services = render("production", full=True, overrides=OPERATOR_OVERRIDES)
-        jobs = [PG_BOOTSTRAP, "peerdb-init", "peerdb-temporal-init"]
+        jobs = [
+            PG_BOOTSTRAP,
+            "peerdb-init",
+            "peerdb-temporal-init",
+            METRICS_BOOTSTRAP,
+            POST_ROLLOUT,
+        ]
         jobs.extend(self.phase_job(services, phase) for phase in ("native", "cdc"))
         for name in (*RUNTIMES, *jobs):
             with self.subTest(service=name):
@@ -689,7 +869,9 @@ function Die { Write-Output ('FAIL:' + ($args -join ' ')); exit 1 }
             ],
             capture_output=True,
             text=True,
-            timeout=10,
+            # pwsh can take tens of seconds to start on a loaded CI runner;
+            # the script itself finishes at once.
+            timeout=60,
             check=False,
         )
 

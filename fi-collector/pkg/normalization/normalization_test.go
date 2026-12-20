@@ -25,6 +25,7 @@ func TestSharedRegistryAndVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var vectors []struct {
+		SpanName             string `json:"span_name"`
 		Name                 string
 		Scope                struct{ Name, Version string }
 		Attributes, Expected map[string]any
@@ -39,11 +40,11 @@ func TestSharedRegistryAndVectors(t *testing.T) {
 			scope.SetVersion(v.Scope.Version)
 			attrs := pcommon.NewMap()
 			_ = attrs.FromRaw(v.Attributes)
-			Normalize(attrs, ProfileFor(scope))
+			Normalize(attrs, ProfileFor(scope), v.SpanName)
 			if !reflect.DeepEqual(attrs.AsRaw(), v.Expected) {
 				t.Fatalf("got %#v; want %#v", attrs.AsRaw(), v.Expected)
 			}
-			Normalize(attrs, ProfileFor(scope))
+			Normalize(attrs, ProfileFor(scope), v.SpanName)
 			if !reflect.DeepEqual(attrs.AsRaw(), v.Expected) {
 				t.Fatal("normalization not idempotent")
 			}
@@ -84,6 +85,39 @@ func TestExplicitSessionAndKindWin(t *testing.T) {
 	if String(attrs, "session.id") != "explicit" || String(attrs, "fi.span.kind") != "" {
 		t.Fatal(attrs.AsRaw())
 	}
+}
+
+func TestGenericConversationIDSessionFallback(t *testing.T) {
+	t.Run("maps conversation id when no profile matches", func(t *testing.T) {
+		attrs := pcommon.NewMap()
+		attrs.PutStr("gen_ai.conversation.id", "conv-123")
+		Normalize(attrs, nil)
+		if String(attrs, "session.id") != "conv-123" {
+			t.Fatalf("expected session.id=conv-123, got %v", attrs.AsRaw())
+		}
+		if String(attrs, "fi.normalization.profile") != "" {
+			t.Fatalf("unexpected profile set: %v", attrs.AsRaw())
+		}
+	})
+
+	t.Run("ignores conversation id exceeding 4096 bytes", func(t *testing.T) {
+		attrs := pcommon.NewMap()
+		attrs.PutStr("gen_ai.conversation.id", strings.Repeat("a", 4097))
+		Normalize(attrs, nil)
+		if String(attrs, "session.id") != "" {
+			t.Fatalf("oversized conversation id must not set session.id, got len=%d", len(String(attrs, "session.id")))
+		}
+	})
+
+	t.Run("explicit session.id wins over conversation id", func(t *testing.T) {
+		attrs := pcommon.NewMap()
+		attrs.PutStr("session.id", "explicit")
+		attrs.PutStr("gen_ai.conversation.id", "conv-123")
+		Normalize(attrs, nil)
+		if String(attrs, "session.id") != "explicit" {
+			t.Fatalf("explicit session.id must win, got %v", attrs.AsRaw())
+		}
+	})
 }
 
 func TestDetailsAreBoundedAndIdempotent(t *testing.T) {

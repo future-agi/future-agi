@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.veevavault.com/api/",
+    "sha256": "58967487ec8db8a1a2d1653e89f59b1df6ea814c55ee31425d1bd09badba9b7c"
+  },
+  "tools": [
+    {
+      "name": "list_etmf_documents",
+      "title": "List Veeva Vault etmf documents",
+      "description": "Retrieve a paginated list of etmf documents from Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/objects/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum etmf documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_etmf_document",
+      "title": "Get Veeva Vault etmf document",
+      "description": "Fetch full details for one Veeva Vault etmf document by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/objects/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Veeva Vault etmf document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_etmf_document",
+      "title": "Create Veeva Vault etmf document",
+      "description": "Create a new etmf document record in Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v24.2/objects/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name__v": {
+            "type": "string",
+            "description": "eTMF controlled document title"
+          },
+          "type__v": {
+            "type": "string",
+            "description": "Vault document type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "name__v",
+          "type__v"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_etmf_document",
+      "title": "Update Veeva Vault etmf document",
+      "description": "Update fields on an existing Veeva Vault etmf document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v24.2/objects/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Veeva Vault etmf document identifier"
+          },
+          "name__v": {
+            "type": "string",
+            "description": "eTMF controlled document title"
+          },
+          "type__v": {
+            "type": "string",
+            "description": "Vault document type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_etmf_document",
+      "title": "Delete Veeva Vault etmf document",
+      "description": "Permanently delete a etmf document from Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v24.2/objects/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Veeva Vault etmf document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clinical_studies",
+      "title": "List Veeva Vault clinical studies",
+      "description": "Retrieve a paginated list of clinical studies from Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/vobjects/study__v"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clinical studies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clinical_study",
+      "title": "Get Veeva Vault clinical study",
+      "description": "Fetch full details for one Veeva Vault clinical study by study_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/vobjects/study__v/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "Veeva Vault clinical study identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clinical_study",
+      "title": "Create Veeva Vault clinical study",
+      "description": "Create a new clinical study record in Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v24.2/vobjects/study__v"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name__v": {
+            "type": "string",
+            "description": "Clinical protocol number"
+          },
+          "phase__v": {
+            "type": "string",
+            "description": "Phase I, II, or III"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "name__v",
+          "phase__v"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clinical_study",
+      "title": "Update Veeva Vault clinical study",
+      "description": "Update fields on an existing Veeva Vault clinical study.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v24.2/vobjects/study__v/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "Veeva Vault clinical study identifier"
+          },
+          "name__v": {
+            "type": "string",
+            "description": "Clinical protocol number"
+          },
+          "phase__v": {
+            "type": "string",
+            "description": "Phase I, II, or III"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rim_submissions",
+      "title": "List Veeva Vault rim submissions",
+      "description": "Retrieve a paginated list of rim submissions from Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/vobjects/submission__rim"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rim submissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rim_submission",
+      "title": "Get Veeva Vault rim submission",
+      "description": "Fetch full details for one Veeva Vault rim submission by submission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/vobjects/submission__rim/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "description": "Veeva Vault rim submission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rim_submission",
+      "title": "Create Veeva Vault rim submission",
+      "description": "Create a new rim submission record in Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v24.2/vobjects/submission__rim"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name__v": {
+            "type": "string",
+            "description": "IND/NDA regulatory submission name"
+          },
+          "country__rim": {
+            "type": "string",
+            "description": "Target health authority country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "name__v",
+          "country__rim"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rim_submission",
+      "title": "Update Veeva Vault rim submission",
+      "description": "Update fields on an existing Veeva Vault rim submission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v24.2/vobjects/submission__rim/{submission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "submission_id": {
+            "type": "string",
+            "description": "Veeva Vault rim submission identifier"
+          },
+          "name__v": {
+            "type": "string",
+            "description": "IND/NDA regulatory submission name"
+          },
+          "country__rim": {
+            "type": "string",
+            "description": "Target health authority country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "submission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_qms_deviations",
+      "title": "List Veeva Vault qms deviations",
+      "description": "Retrieve a paginated list of qms deviations from Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/vobjects/quality_event__qdm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum qms deviations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qms_deviation",
+      "title": "Get Veeva Vault qms deviation",
+      "description": "Fetch full details for one Veeva Vault qms deviation by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v24.2/vobjects/quality_event__qdm/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Veeva Vault qms deviation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_qms_deviation",
+      "title": "Create Veeva Vault qms deviation",
+      "description": "Create a new qms deviation record in Veeva Vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v24.2/vobjects/quality_event__qdm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title__v": {
+            "type": "string",
+            "description": "GMP quality deviation summary"
+          },
+          "severity__qdm": {
+            "type": "string",
+            "description": "Minor, Major, or Critical"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "title__v",
+          "severity__qdm"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_qms_deviation",
+      "title": "Update Veeva Vault qms deviation",
+      "description": "Update fields on an existing Veeva Vault qms deviation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v24.2/vobjects/quality_event__qdm/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Veeva Vault qms deviation identifier"
+          },
+          "title__v": {
+            "type": "string",
+            "description": "GMP quality deviation summary"
+          },
+          "severity__qdm": {
+            "type": "string",
+            "description": "Minor, Major, or Critical"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_vql_query",
+      "title": "Execute Veeva VQL query",
+      "description": "Run a read-only Vault Query Language query across Vault documents and objects.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v24.2/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Valid VQL SELECT statement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "initiate_vault_workflow",
+      "title": "Start Veeva approval workflow",
+      "description": "Route a controlled regulatory document into 21 CFR Part 11 review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v24.2/objects/documents/{doc_id}/actions/start_workflow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Vault document ID"
+          },
+          "workflow_name": {
+            "type": "string",
+            "description": "Configured lifecycle workflow name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://vault.veevavault.com",
+        "required": [
+          "doc_id",
+          "workflow_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

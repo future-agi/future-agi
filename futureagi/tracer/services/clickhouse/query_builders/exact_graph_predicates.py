@@ -21,10 +21,12 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
+    SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
     normalize_filter_op,
@@ -33,6 +35,8 @@ from tracer.services.clickhouse.query_builders.filters import (
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
     compile_span_attribute_row_predicate,
+    internal_boolean_filter_value,
+    is_internal_simulation_marked_filter,
     is_internal_simulator_call_filter,
     is_internal_trace_root_filter,
     simulator_call_root_predicate,
@@ -618,12 +622,39 @@ def _compile_end_user_filter(
     return membership, True, params
 
 
+def _refuse_logical_content_predicate(predicate: str) -> None:
+    """Refuse a text filter over compacted trace content with a typed error.
+
+    While the trajectory store is readable, an Input/Output text filter in a
+    project scope with compacted rows compiles to the logical-content
+    predicate, which rebuilds each compacted side from its own ``spans``
+    read. That read cannot join this single-scan plan, and the request keeps
+    failing the same way until the data or the code changes. The refusal is
+    therefore a non-retryable ``TrajectoryHydrationUnavailable``, which the
+    global handler answers with 503 and no Retry-After, not an invalid
+    filter configuration. ``predicate`` is one that needs a second ``spans``
+    read; of those only the logical-content predicate carries the marker, so
+    any other one returns and keeps the caller's invalid-filter error.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        LOGICAL_CONTENT_UNAVAILABLE,
+    )
+
+    if LOGICAL_CONTENT_UNAVAILABLE in predicate:
+        raise TrajectoryHydrationUnavailable("logical_graph_filter_unsupported")
+
+
 def compile_exact_graph_row_predicates(
     filters: list[dict[str, Any]],
     *,
     project_id: str,
     observe_type: str,
     annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+    skill_window: SkillEvidenceWindow | None = None,
+    skill_window_bounds: tuple[datetime, datetime] | None = None,
 ) -> ExactGraphRowPredicatePlan:
     """Compile graph filters without adding another physical ``spans`` read.
 
@@ -652,7 +683,37 @@ def compile_exact_graph_row_predicates(
     contribution_predicates: list[str] = []
     root_contribution = False
     bound_params: dict[str, Any] = {}
+    from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+
+    # Compile ALL skill leaves together before the ordinary per-leaf path.
+    # Splitting them here would turn same-load correlation into sibling matches.
+    skill_filters = [item for item in filters or [] if is_skill_filter(item)]
+    if skill_filters:
+        # Only SKILL leaves belong to the correlated predicate. Admission still
+        # uses the enclosing graph's frozen endpoints and every time exclusion.
+        if skill_window is None and skill_window_bounds is not None:
+            skill_window = SkillEvidenceWindow.from_bounds(
+                *skill_window_bounds, filters
+            )
+        skill_builder = ClickHouseFilterBuilderV2(
+            project_id=project_id,
+            query_mode=normalized_observe_type,
+            skill_window=skill_window,
+        )
+        skill_predicate, skill_params = skill_builder.translate(skill_filters)
+        skill_predicate, skill_params = _namespace_params(
+            skill_predicate,
+            skill_params,
+            filter_index="skills",
+        )
+        predicates.append(skill_predicate)
+        output_window_only.append(False)
+        required_matches.append(True)
+        match_condition_groups.append(((0, True),))
+        bound_params.update(skill_params)
     for filter_index, original_item in enumerate(filters or []):
+        if is_skill_filter(original_item):
+            continue
         column_id, config_key, config = _filter_parts(original_item)
         filter_type = str(config.get("filter_type") or config.get("filterType") or "")
         if BaseQueryBuilder.is_datetime_filter(original_item) and filter_type in {
@@ -676,10 +737,17 @@ def compile_exact_graph_row_predicates(
                 raise UnsupportedFilterShapeError(
                     "the simulator-call leaf requires a trace graph"
                 )
-            # The Voice list's simulator toggle: no live root of the trace is
-            # a simulator call, a negative any-sibling requirement.
+            # The Voice list's simulation filter: False excludes simulator
+            # roots; True isolates only simulator roots.
+            want_simulated = internal_boolean_filter_value(original_item)
             simulator_root, simulator_params = simulator_call_root_predicate()
-            relation_requirements = [(simulator_root, False, simulator_params)]
+            relation_requirements = [(simulator_root, want_simulated, simulator_params)]
+        elif is_internal_simulation_marked_filter(original_item):
+            from tracer.services.simulation_visibility import marked_row_sql
+
+            want_simulated = internal_boolean_filter_value(original_item)
+            marked_span = marked_row_sql(map_column="attrs_string")
+            relation_requirements = [(marked_span, want_simulated, {})]
         elif not is_raw_attribute and column_id == "has_eval":
             relation_predicate, required, relation_params = _compile_has_eval_filter(
                 config=config,
@@ -793,6 +861,7 @@ def compile_exact_graph_row_predicates(
             predicate, predicate_params = compile_span_attribute_row_predicate(
                 item,
                 index=filter_index,
+                project_ids=project_id,
             )
             predicate = rewrite_v1_sql_to_v2(predicate)
             builder = None
@@ -821,6 +890,7 @@ def compile_exact_graph_row_predicates(
         if _OUTER_SOURCE_SENTINEL in predicate or _SPANS_SOURCE_PATTERN.search(
             predicate
         ):
+            _refuse_logical_content_predicate(predicate)
             raise UnsupportedFilterShapeError(
                 f"graph filter {column_id!r} requires another spans read"
             )

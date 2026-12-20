@@ -1,3 +1,4 @@
+import { formatExactMoney } from "src/sections/common/format/money";
 import React, { useEffect, useState, useRef } from "react";
 import { TreeView, treeItemClasses } from "@mui/x-tree-view";
 import { TreeItem } from "@mui/x-tree-view";
@@ -383,7 +384,7 @@ const TraceTree = ({
         }}
       >
         <Box sx={{ flex: 1 }}>
-          <Typography color="text.secondary" fontSize="13px" fontWeight={600}>
+          <Typography color="text.secondary" fontSize="12px" fontWeight={600}>
             {label}
           </Typography>
         </Box>
@@ -472,7 +473,7 @@ const TraceTree = ({
                     label={
                       <Typography
                         sx={{
-                          fontSize: "13px",
+                          fontSize: "12px",
                           color: "text.primary",
                           fontWeight: 400,
                         }}
@@ -796,9 +797,7 @@ const RightSection = ({
               >
                 {(() => {
                   const cost = node?.cost;
-                  return cost > 0 && cost < 0.0001
-                    ? "<0.0001"
-                    : `< ${cost.toFixed(4)}`;
+                  return formatExactMoney(cost);
                 })()}
               </Typography>
             </Box>

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { getNewTaskFilters, NewTaskValidationSchema } from "../validation";
+import {
+  getNewTaskFilters,
+  NewTaskValidationSchema,
+  samplingRequestFilterFields,
+} from "../validation";
 import { formatTaskFilters } from "../../common";
 
 describe("eval task filter payload contract", () => {
@@ -8,40 +12,51 @@ describe("eval task filter payload contract", () => {
     ["filters", "span_attributes_filters"].flatMap((wireKey) =>
       ["legacy", "raw"].map((source) => [wireKey, source]),
     ),
-  )("round-trips %s %s session_id exclusions without changing source", (wireKey, source) => {
-    const isRaw = source === "raw";
-    const wire = {
-      column_id: "session_id",
-      ...(isRaw ? { property_id: "custom_attribute:session_id" } : {}),
-      filter_config: {
-        filter_type: "text",
-        filter_op: "not_in",
-        filter_value: isRaw ? ["001", 1, false] : ["session-a", "session-b"],
-        ...(isRaw
-          ? {
-              col_type: "SPAN_ATTRIBUTE",
-              attribute_value_types: ["string", "number", "boolean"],
-            }
-          : {}),
-      },
-    };
-    const colType = isRaw ? "SPAN_ATTRIBUTE" : "SYSTEM_METRIC";
-    const rows = formatTaskFilters({ [wireKey]: [wire] });
-    expect(rows).toHaveLength(1);
-    expect(rows[0].apiColType).toBe(colType);
+  )(
+    "round-trips %s %s session_id exclusions without changing source",
+    (wireKey, source) => {
+      const isRaw = source === "raw";
+      const wire = {
+        column_id: "session_id",
+        ...(isRaw ? { property_id: "custom_attribute:session_id" } : {}),
+        filter_config: {
+          filter_type: "text",
+          filter_op: "not_in",
+          filter_value: isRaw ? ["001", 1, false] : ["session-a", "session-b"],
+          ...(isRaw
+            ? {
+                col_type: "SPAN_ATTRIBUTE",
+                attribute_value_types: ["string", "number", "boolean"],
+              }
+            : {}),
+        },
+      };
+      const colType = isRaw ? "SPAN_ATTRIBUTE" : "SYSTEM_METRIC";
+      const rows = formatTaskFilters({ [wireKey]: [wire] });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].apiColType).toBe(colType);
 
-    const saved = getNewTaskFilters({ filters: rows }, "project", true);
-    expect(saved).toEqual({
-      filters: { project_id: "project" },
-      attributeFilters: [{
-        ...wire,
-        filter_config: { ...wire.filter_config, col_type: colType },
-      }],
-    });
-    expect(getNewTaskFilters({
-      filters: formatTaskFilters({ [wireKey]: saved.attributeFilters }),
-    }, "project", true)).toEqual(saved);
-  });
+      const saved = getNewTaskFilters({ filters: rows }, "project", true);
+      expect(saved).toEqual({
+        filters: { project_id: "project" },
+        attributeFilters: [
+          {
+            ...wire,
+            filter_config: { ...wire.filter_config, col_type: colType },
+          },
+        ],
+      });
+      expect(
+        getNewTaskFilters(
+          {
+            filters: formatTaskFilters({ [wireKey]: saved.attributeFilters }),
+          },
+          "project",
+          true,
+        ),
+      ).toEqual(saved);
+    },
+  );
 
   it.each(["filters", "span_attributes_filters"])(
     "keeps source-less legacy annotation controls through %s hydration/save",
@@ -121,15 +136,17 @@ describe("eval task filter payload contract", () => {
       };
       expect(getNewTaskFilters({ filters: [row] }, "project", true)).toEqual({
         filters: { project_id: "project" },
-        attributeFilters: [{
-          column_id: "span_id",
-          filter_config: {
-            col_type: source,
-            filter_type: "text",
-            filter_op: "not_in",
-            filter_value: ["span-a"],
+        attributeFilters: [
+          {
+            column_id: "span_id",
+            filter_config: {
+              col_type: source,
+              filter_type: "text",
+              filter_op: "not_in",
+              filter_value: ["span-a"],
+            },
           },
-        }],
+        ],
       });
     },
   );
@@ -542,5 +559,66 @@ describe("spansLimit coercion", () => {
       spansLimit: 100000,
     });
     expect(parsed.spansLimit).toBe(100000);
+  });
+});
+
+describe("named sampling edit filter fields", () => {
+  const stored = {
+    project_id: "project-1",
+    filters: [
+      {
+        column_id: "my_annotations",
+        filter_config: {
+          col_type: "ANNOTATION",
+          filter_type: "boolean",
+          filter_op: "equals",
+          filter_value: true,
+          user_id: "server-bound",
+        },
+      },
+    ],
+    span_attributes_filters: [
+      {
+        column_id: "tier",
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: "gold",
+        },
+      },
+    ],
+  };
+  const base = {
+    samplingTaskId: "task-1",
+    samplingPolicy: { mode: "closed" },
+    storedFilterEnvelope: stored,
+  };
+
+  it("omits filters when the rows are untouched", () => {
+    const rows = formatTaskFilters(stored, true);
+    expect(
+      samplingRequestFilterFields({ ...base, filters: rows }, "project-1"),
+    ).toEqual({});
+  });
+
+  it("never sends a stored principal when another row is edited", () => {
+    const rows = formatTaskFilters(stored, true).map((row) =>
+      row.propertyId === "tier"
+        ? {
+            ...row,
+            filterConfig: { ...row.filterConfig, filterValue: "silver" },
+          }
+        : row,
+    );
+    const { filters } = samplingRequestFilterFields(
+      { ...base, filters: rows },
+      "project-1",
+    );
+    expect(JSON.stringify(filters)).not.toContain("server-bound");
+    const annotation = filters.filters.find(
+      (row) => row.column_id === "my_annotations",
+    );
+    expect(annotation.filter_config).not.toHaveProperty("user_id");
+    expect(JSON.stringify(filters)).toContain("silver");
   });
 });

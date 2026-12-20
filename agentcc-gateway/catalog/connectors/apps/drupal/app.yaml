@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "drupal"
+version: "1.0.0"
+name: "Drupal"
+description: "Enterprise open-source CMS exposing JSON:API content nodes, taxonomies, and media entities."
+vendor:
+  name: "Drupal Association"
+  domains:
+    - "drupal.org"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "open-source-cms"
+  - "enterprise-cms"
+  - "publishing"
+tags:
+  - "drupal"
+  - "jsonapi"
+  - "nodes"
+  - "editorial"
+docsUrl: "https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

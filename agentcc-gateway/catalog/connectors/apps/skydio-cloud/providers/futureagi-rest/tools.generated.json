@@ -1,0 +1,621 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.skydio.com/",
+    "sha256": "19a65f98681d6509f795c0b5b7b88df0c7c9c66b66c32fa3d41f92d839768f9b"
+  },
+  "tools": [
+    {
+      "name": "list_uav_vehicles",
+      "title": "List Skydio Cloud uav vehicles",
+      "description": "Retrieve a paginated list of uav vehicles from Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uav vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uav_vehicle",
+      "title": "Get Skydio Cloud uav vehicle",
+      "description": "Fetch full details for one Skydio Cloud uav vehicle by vehicle_serial.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/vehicles/{vehicle_serial}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_serial": {
+            "type": "string",
+            "description": "Skydio Cloud uav vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "vehicle_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_uav_vehicles",
+      "title": "Search Skydio Cloud uav vehicles",
+      "description": "Search and filter Skydio Cloud uav vehicles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/vehicles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for uav vehicles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uav_vehicle",
+      "title": "Update Skydio Cloud uav vehicle",
+      "description": "Update fields on an existing Skydio Cloud uav vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v0/vehicles/{vehicle_serial}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_serial": {
+            "type": "string",
+            "description": "Skydio Cloud uav vehicle identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Drone airframe callsign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "vehicle_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drone_flights",
+      "title": "List Skydio Cloud drone flights",
+      "description": "Retrieve a paginated list of drone flights from Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/flights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drone flights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drone_flight",
+      "title": "Get Skydio Cloud drone flight",
+      "description": "Fetch full details for one Skydio Cloud drone flight by flight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/flights/{flight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_id": {
+            "type": "string",
+            "description": "Skydio Cloud drone flight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_drone_flights",
+      "title": "Search Skydio Cloud drone flights",
+      "description": "Search and filter Skydio Cloud drone flights by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/flights/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for drone flights"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dock_missions",
+      "title": "List Skydio Cloud dock missions",
+      "description": "Retrieve a paginated list of dock missions from Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/missions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dock missions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dock_mission",
+      "title": "Get Skydio Cloud dock mission",
+      "description": "Fetch full details for one Skydio Cloud dock mission by mission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/missions/{mission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "Skydio Cloud dock mission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "mission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dock_mission",
+      "title": "Create Skydio Cloud dock mission",
+      "description": "Create a new dock mission record in Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/missions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Autonomous Skydio Dock patrol title"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Dock site UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "name",
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dock_mission",
+      "title": "Update Skydio Cloud dock mission",
+      "description": "Update fields on an existing Skydio Cloud dock mission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v0/missions/{mission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "Skydio Cloud dock mission identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Autonomous Skydio Dock patrol title"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Dock site UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "mission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dock_mission",
+      "title": "Delete Skydio Cloud dock mission",
+      "description": "Permanently delete a dock mission from Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/missions/{mission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "Skydio Cloud dock mission identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "mission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_capture_files",
+      "title": "List Skydio Cloud capture files",
+      "description": "Retrieve a paginated list of capture files from Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/media_files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum capture files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_capture_file",
+      "title": "Get Skydio Cloud capture file",
+      "description": "Fetch full details for one Skydio Cloud capture file by media_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/media_files/{media_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_uuid": {
+            "type": "string",
+            "description": "Skydio Cloud capture file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "media_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_capture_files",
+      "title": "Search Skydio Cloud capture files",
+      "description": "Search and filter Skydio Cloud capture files by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/media_files/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for capture files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_capture_file",
+      "title": "Delete Skydio Cloud capture file",
+      "description": "Permanently delete a capture file from Skydio Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v0/media_files/{media_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_uuid": {
+            "type": "string",
+            "description": "Skydio Cloud capture file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "media_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "launch_dock_mission",
+      "title": "Launch Skydio Dock patrol",
+      "description": "Dispatch an autonomous Drone-in-a-Box inspection mission from a Skydio Dock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v0/missions/{mission_id}/launch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mission_id": {
+            "type": "string",
+            "description": "Dock mission UUID"
+          },
+          "dock_serial": {
+            "type": "string",
+            "description": "Skydio Dock serial"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "mission_id",
+          "dock_serial"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_flight_telemetry",
+      "title": "Download Skydio flight telemetry",
+      "description": "Export 10Hz GPS, gimbal attitude, and battery CSV telemetry for a flight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v0/flights/{flight_id}/telemetry"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flight_id": {
+            "type": "string",
+            "description": "Skydio flight UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.skydio.com",
+        "required": [
+          "flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

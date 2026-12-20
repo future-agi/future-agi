@@ -1,0 +1,46 @@
+# IPinfo's hosted MCP server. The docs offer OAuth sign-in and, for clients without OAuth, an access token sent as a Bearer header; this provider uses the token. Pages cited (saved under /tmp/b19pages/ipinfo/):
+#   https://ipinfo.io/developers/mcp-server
+#     sha256 14fc25a6e4e3cd9eef93e489cec41d160be195c4f12c0947cffabfa33ff3b2ff  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: ipinfo
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.ipinfo.io/
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: IPinfo access token
+      help: "Copy your access token from your IPinfo account page and supply it without the Bearer prefix. Lookups count against your plan quota."
+      helpUrl: https://ipinfo.io/developers/mcp-server
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://ipinfo.io/developers/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://ipinfo.io/developers/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://ipinfo.io/developers/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://ipinfo.io/developers/mcp-server
+    fetchedAt: 2026-11-21

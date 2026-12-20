@@ -8,6 +8,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from simulate.models import (
+    AgentDefinition,
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
@@ -176,9 +177,9 @@ class TestRunPayload:
         a1 = _a1(environment)
         payload = json.loads(json.dumps(environment.payload))
         payload["agent"]["connector"] = "livekit"
-        payload["agent"].setdefault("config", {})[
-            "target_system_prompt"
-        ] = "This environment's prompt"
+        payload["agent"].setdefault("config", {})["target_system_prompt"] = (
+            "This environment's prompt"
+        )
         HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
             payload=payload
         )
@@ -204,9 +205,9 @@ class TestRunPayload:
         a1 = _a1(environment)
         payload = json.loads(json.dumps(environment.payload))
         payload["agent"]["connector"] = "livekit"
-        payload["agent"].setdefault("config", {})[
-            "target_system_prompt"
-        ] = "This environment's prompt"
+        payload["agent"].setdefault("config", {})["target_system_prompt"] = (
+            "This environment's prompt"
+        )
         HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
             payload=payload
         )
@@ -362,8 +363,9 @@ class TestSharedLegacyRuns:
         # A value-only change keys the same: it finds what this environment's build
         # sealed under its own facts.
         assert run.payload["metadata"]["assembly"]["cached"] is True
-        assert run.payload["metadata"]["assembly"]["key"] == (
-            before.payload["metadata"]["assembly"]["key"]
+        assert (
+            run.payload["metadata"]["assembly"]["key"]
+            == (before.payload["metadata"]["assembly"]["key"])
         )
         _no_values(json.dumps(run.payload))
 
@@ -417,6 +419,168 @@ class TestAgentPicks:
             "version_not_runnable",
             422,
         )
+
+    @pytest.mark.parametrize("moved", [True, False])
+    def test_a_version_that_changed_while_the_run_was_submitted_is_not_run(
+        self, user, workspace, storage, scheduled, moved
+    ):
+        from simulate.services import hosted_harness
+
+        environment, a2, a3 = self._two(user, workspace, storage, "ar-moved")
+        for version in (a2, a3):
+            _ready(environment, version.id, *_pair(environment))
+        read = []
+
+        def move(*_args, **_kwargs):
+            if moved:
+                HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+                    agent_version=a2
+                )
+            return set()
+
+        def names(version_id):
+            read.append(version_id)
+            return set()
+
+        with (
+            patch.object(hosted_harness, "_validate_unproved_pair", side_effect=move),
+            patch(
+                "simulate.services.harness_agent_versions.generated_value_names",
+                side_effect=names,
+            ),
+        ):
+            if moved:
+                with pytest.raises(HostedHarnessError) as refused:
+                    _run(environment)
+                assert refused.value.code == "environment_not_ready"
+                assert refused.value.status_code == 409
+            else:
+                assert _run(environment).agent_version_id == a3.id
+
+        # Read once, before the environment was locked; never under the lock.
+        assert read == [a3.id]
+
+    def test_names_are_not_read_under_the_lock_for_versions_that_just_appeared(
+        self, user, workspace, storage, scheduled
+    ):
+        from django.db import connection
+
+        from simulate.services import hosted_harness
+
+        environment, _, a3 = self._two(user, workspace, storage, "ar-appeared")
+        _ready(environment, a3.id, *_pair(environment))
+        real = hosted_harness.resolve_run_pins
+        outside = len(connection.savepoint_ids)
+        under_lock = []
+
+        def only_under_the_lock(*args, **kwargs):
+            if len(connection.savepoint_ids) == outside:
+                return None
+            under_lock.append(True)
+            return real(*args, **kwargs)
+
+        with (
+            patch.object(
+                hosted_harness, "resolve_run_pins", side_effect=only_under_the_lock
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.generated_value_names",
+                return_value=set(),
+            ) as names,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            _run(environment)
+
+        assert under_lock
+        assert refused.value.code == "environment_not_ready"
+        names.assert_not_called()
+
+    def test_calls_are_not_run_again_with_a_value_the_environment_makes(
+        self, user, workspace, storage, scheduled
+    ):
+        from simulate.services.hosted_harness import rerun_calls_in_run
+
+        environment, a2, _ = self._two(user, workspace, storage, "ar-calls")
+        _ready(environment, a2.id, *_pair(environment))
+        run = _run(environment, VersionPicks(agent_version_id=a2.id))
+        call = CallExecution.no_workspace_objects.filter(
+            test_execution_id=run.test_execution_id
+        ).first()
+
+        with (
+            patch(
+                "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.generated_value_names",
+                return_value={"OPENAI_API_KEY"},
+            ) as names,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            rerun_calls_in_run(run.test_execution, [call.id])
+
+        assert refused.value.code == "value_made_by_environment"
+        # Of the version the run used, not today's default.
+        names.assert_called_once_with(a2.id)
+
+    def _refused_unread(self, environment, version):
+        from simulate.services import agent_contracts
+
+        real = agent_contracts.stored_version_contract
+        read = []
+
+        def reading(version_id, *args, **kwargs):
+            read.append(str(version_id))
+            return real(version_id, *args, **kwargs)
+
+        with patch(
+            "simulate.services.agent_contracts.stored_version_contract",
+            side_effect=reading,
+        ):
+            with pytest.raises(HostedHarnessError) as refused:
+                _run(environment, VersionPicks(agent_version_id=version.id))
+        return refused.value, read
+
+    def test_a_pick_from_another_workspace_is_refused_and_not_read(
+        self, user, workspace, storage, scheduled
+    ):
+        from accounts.models.workspace import Workspace
+
+        environment, a2, _ = self._two(user, workspace, storage, "ar-pick-ws")
+        _ready(environment, a2.id, *_pair(environment))
+        elsewhere = Workspace.objects.create(
+            name="pick-elsewhere",
+            organization=environment.organization,
+            created_by=user,
+        )
+        AgentVersion.no_workspace_objects.filter(id=a2.id).update(workspace=elsewhere)
+
+        refused, read = self._refused_unread(environment, a2)
+
+        assert refused.code == "version_not_pickable"
+        assert str(a2.id) not in read
+
+    def test_another_agents_version_is_refused_and_not_read(
+        self, user, workspace, storage, scheduled
+    ):
+        environment, a2, _ = self._two(user, workspace, storage, "ar-pick-agent")
+        _ready(environment, a2.id, *_pair(environment))
+        other = AgentDefinition.objects.create(
+            agent_name="other",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            organization=environment.organization,
+            workspace=workspace,
+        )
+        AgentVersion.no_workspace_objects.filter(id=a2.id).update(
+            agent_definition=other
+        )
+
+        refused, read = self._refused_unread(environment, a2)
+
+        assert refused.code == "version_not_pickable"
+        assert str(a2.id) not in read
 
     def test_the_run_endpoint_takes_the_pick(
         self, auth_client, user, workspace, storage, scheduled
@@ -495,6 +659,28 @@ class TestWarnings:
             "message": "This agent version has no value for API_BASE, DB_URL",
             "piece": "agent",
         }
+
+    def test_a_run_missing_a_required_value_is_created_and_the_preview_warns(
+        self, user, workspace, storage, scheduled
+    ):
+        # A missing required value warns on a run, as on a build.
+        environment = _cached(user, workspace, "ar-w-var-run", storage)
+        a2 = _a2(environment)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=a2).update(
+            required_variable_names=["OPENAI_API_KEY", "DB_URL", "API_BASE"]
+        )
+        [warning] = [
+            one
+            for one in self._picked(environment, a2)
+            if one["code"] == "variable_missing"
+        ]
+        assert warning["message"] == (
+            "This agent version has no value for API_BASE, DB_URL"
+        )
+
+        run = _run(environment, VersionPicks(agent_version_id=a2.id), key="w-var")
+
+        assert run.agent_version_id == a2.id
 
     def test_a_missing_provider_key(self, user, workspace, storage, scheduled):
         environment = _cached(user, workspace, "ar-w-provider", storage)
@@ -744,8 +930,9 @@ class TestSecretValues:
         assert [one["outcome"] for one in logs if "outcome" in one] == ["miss_fallback"]
         assert "source_fingerprint" not in _command(gateway)
         assert run.payload["metadata"]["authoring_object_key"] == key
-        assert gateway.client.sandbox.fs.uploads["/work/authoring.tar.gz"] == (
-            storage.objects[key]
+        assert (
+            gateway.client.sandbox.fs.uploads["/work/authoring.tar.gz"]
+            == (storage.objects[key])
         )
 
     def test_refusals(self, auth_client, user, workspace, storage, settings):
@@ -988,8 +1175,9 @@ class TestRerunWithCredentials:
             "val-openai-new"
         )
         assert assembly.prepare_launch(run) is None
-        assert run.payload["metadata"]["authoring_object_key"] == (
-            environment.payload["metadata"]["authoring_object_key"]
+        assert (
+            run.payload["metadata"]["authoring_object_key"]
+            == (environment.payload["metadata"]["authoring_object_key"])
         )
         environment.refresh_from_db()
         assert environment.agent_version_id == a1.id

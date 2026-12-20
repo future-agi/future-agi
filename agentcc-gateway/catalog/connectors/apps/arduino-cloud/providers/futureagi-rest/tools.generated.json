@@ -1,0 +1,746 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.arduino.cc/reference/en/iot/api/",
+    "sha256": "33bf55b6ddfb143cb9a545366cc7b8dd1cc4c41f88b9b477c433a0fab5e6cb5f"
+  },
+  "tools": [
+    {
+      "name": "list_iot_things",
+      "title": "List Arduino Cloud iot things",
+      "description": "Retrieve a paginated list of iot things from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/things"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum iot things per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_iot_thing",
+      "title": "Get Arduino Cloud iot thing",
+      "description": "Fetch full details for one Arduino Cloud iot thing by thing_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/things/{thing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Cloud iot thing identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_iot_thing",
+      "title": "Create Arduino Cloud iot thing",
+      "description": "Create a new iot thing record in Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/iot/v2/things"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Arduino Cloud Thing name"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_iot_thing",
+      "title": "Delete Arduino Cloud iot thing",
+      "description": "Permanently delete a iot thing from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/iot/v2/things/{thing_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Cloud iot thing identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_thing_properties",
+      "title": "List Arduino Cloud thing properties",
+      "description": "Retrieve a paginated list of thing properties from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/things/{thing_id}/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Thing UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum thing properties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_thing_property",
+      "title": "Get Arduino Cloud thing property",
+      "description": "Fetch full details for one Arduino Cloud thing property by property_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/things/{thing_id}/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Thing UUID"
+          },
+          "property_id": {
+            "type": "string",
+            "description": "Arduino Cloud thing property identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id",
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_thing_property",
+      "title": "Create Arduino Cloud thing property",
+      "description": "Create a new thing property record in Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/iot/v2/things/{thing_id}/properties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Thing UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Synced C++ variable name"
+          },
+          "type": {
+            "type": "string",
+            "description": "FLOAT, INT, BOOL, or STATUS"
+          },
+          "permission": {
+            "type": "string",
+            "description": "READ_ONLY or READ_WRITE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id",
+          "name",
+          "type",
+          "permission"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_thing_property",
+      "title": "Update Arduino Cloud thing property",
+      "description": "Update fields on an existing Arduino Cloud thing property.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/iot/v2/things/{thing_id}/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Thing UUID"
+          },
+          "property_id": {
+            "type": "string",
+            "description": "Arduino Cloud thing property identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Synced C++ variable name"
+          },
+          "type": {
+            "type": "string",
+            "description": "FLOAT, INT, BOOL, or STATUS"
+          },
+          "permission": {
+            "type": "string",
+            "description": "READ_ONLY or READ_WRITE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id",
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_thing_property",
+      "title": "Delete Arduino Cloud thing property",
+      "description": "Permanently delete a thing property from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/iot/v2/things/{thing_id}/properties/{property_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Arduino Thing UUID"
+          },
+          "property_id": {
+            "type": "string",
+            "description": "Arduino Cloud thing property identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id",
+          "property_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_arduino_boards",
+      "title": "List Arduino Cloud arduino boards",
+      "description": "Retrieve a paginated list of arduino boards from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum arduino boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_arduino_board",
+      "title": "Get Arduino Cloud arduino board",
+      "description": "Fetch full details for one Arduino Cloud arduino board by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Arduino Cloud arduino board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_arduino_board",
+      "title": "Create Arduino Cloud arduino board",
+      "description": "Create a new arduino board record in Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/iot/v2/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Board hostname e.g. opta-plc-01"
+          },
+          "type": {
+            "type": "string",
+            "description": "Arduino board fqbn type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_arduino_board",
+      "title": "Update Arduino Cloud arduino board",
+      "description": "Update fields on an existing Arduino Cloud arduino board.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/iot/v2/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Arduino Cloud arduino board identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Board hostname e.g. opta-plc-01"
+          },
+          "type": {
+            "type": "string",
+            "description": "Arduino board fqbn type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_arduino_board",
+      "title": "Delete Arduino Cloud arduino board",
+      "description": "Permanently delete a arduino board from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/iot/v2/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Arduino Cloud arduino board identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloud_dashboards",
+      "title": "List Arduino Cloud cloud dashboards",
+      "description": "Retrieve a paginated list of cloud dashboards from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloud dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloud_dashboard",
+      "title": "Get Arduino Cloud cloud dashboard",
+      "description": "Fetch full details for one Arduino Cloud cloud dashboard by dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/iot/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Arduino Cloud cloud dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloud_dashboard",
+      "title": "Create Arduino Cloud cloud dashboard",
+      "description": "Create a new cloud dashboard record in Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/iot/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Control dashboard title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloud_dashboard",
+      "title": "Delete Arduino Cloud cloud dashboard",
+      "description": "Permanently delete a cloud dashboard from Arduino Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/iot/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Arduino Cloud cloud dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_property_val",
+      "title": "Write Arduino Thing property",
+      "description": "Push a new actuator setpoint to a READ_WRITE Arduino Cloud variable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/iot/v2/things/{thing_id}/properties/{property_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thing_id": {
+            "type": "string",
+            "description": "Thing UUID"
+          },
+          "property_id": {
+            "type": "string",
+            "description": "Property UUID"
+          },
+          "value": {
+            "type": "string",
+            "description": "Serialized new value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "thing_id",
+          "property_id",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sketch_ota",
+      "title": "Upload Arduino OTA sketch",
+      "description": "Deploy a compiled firmware binary over the air to an Arduino Opta or Nano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/iot/v2/devices/{device_id}/ota"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Board UUID"
+          },
+          "binary_url": {
+            "type": "string",
+            "description": "Compiled sketch binary URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api2.arduino.cc",
+        "required": [
+          "device_id",
+          "binary_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

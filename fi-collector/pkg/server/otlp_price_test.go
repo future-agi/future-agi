@@ -238,6 +238,97 @@ func calShapes() []calShape {
 				sp.Attributes().PutStr("input.value", big)
 			})
 		}},
+		// The converter copies the first non-empty of these keys into the
+		// input and output columns (and the curated traces row of a root
+		// span) and keeps the attribute too, so each is written twice.
+		{"one large gen_ai.prompt on a root span", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.prompt", big)
+			})
+		}},
+		{"one large gen_ai.output.messages on a root span", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.output.messages", big)
+			})
+		}},
+		// Alternate content keys holding a map or an array, and spans that set
+		// more than one content key: the converter takes the first non-empty
+		// one, so the scan bounds the alternates by the largest.
+		{"span.input kvlist of 2 x calN strings", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				raw := make(map[string]any, 2*calN)
+				for k := 0; k < 2*calN; k++ {
+					raw[fmt.Sprintf("%d", k)] = "<&>"
+				}
+				_ = sp.Attributes().PutEmptyMap("span.input").FromRaw(raw)
+			})
+		}},
+		{"gen_ai.completion array of 2 x calN strings", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				a := sp.Attributes().PutEmptySlice("gen_ai.completion")
+				for k := 0; k < 2*calN; k++ {
+					a.AppendEmpty().SetStr("<&>")
+				}
+			})
+		}},
+		// input.value wins the column here, so the scan over-counts under any
+		// fold: this shape does not prove the fold.
+		{"small input.value and one large span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("input.value", "hi")
+				sp.Attributes().PutStr("span.input", big)
+			})
+		}},
+		// An empty input.value is skipped, so the column holds span.input while
+		// the hot input is non-zero: fails with no fold, or a fold that uses the
+		// alternate only when the hot input is zero.
+		{"empty input.value and one large span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("input.value", "")
+				sp.Attributes().PutStr("span.input", big)
+			})
+		}},
+		// The output side of the shape above: the column holds gen_ai.completion.
+		{"empty output.value and one large gen_ai.completion", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("output.value", "")
+				sp.Attributes().PutStr("gen_ai.completion", big)
+			})
+		}},
+		// The column holds span.input, the smaller and last alternate: fails
+		// with no fold, but not for a last-wins, first-wins or min fold.
+		{"large gen_ai.prompt and a smaller span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.prompt", big)
+				sp.Attributes().PutStr("span.input", big[:len(big)/4])
+			})
+		}},
+		// The column holds span.input, the larger and first alternate: fails
+		// for a last-wins or min fold, which keeps the quarter-size gen_ai.prompt.
+		{"large span.input and a smaller gen_ai.prompt", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("span.input", big)
+				sp.Attributes().PutStr("gen_ai.prompt", big[:len(big)/4])
+			})
+		}},
+		// The column holds span.input, the larger and last alternate: fails
+		// for a first-wins or min fold, which keeps the quarter-size gen_ai.prompt.
+		{"smaller gen_ai.prompt and a large span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.prompt", big[:len(big)/4])
+				sp.Attributes().PutStr("span.input", big)
+			})
+		}},
 		{"one large bytes value", func() ptrace.Traces {
 			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
 				sp.Attributes().PutEmptyBytes("b").FromRaw([]byte(big))
@@ -247,6 +338,34 @@ func calShapes() []calShape {
 			return calTraces(1, 1, calN/32+1, func(rs ptrace.ResourceSpans, _ ptrace.Span, i int) {
 				if i == 0 {
 					rs.Resource().Attributes().PutStr("big", strings.Repeat("\x01", maxResourceAttrBytes-200))
+				}
+			})
+		}},
+		// Conversion derives up to derivedMetadataMaxKeys typed entries from a
+		// span's "metadata" string, which the request does not carry: short
+		// keys, and keys of the longest eligible length, each with a value of
+		// the longest JSON a derived number writes. TestScanCoversDerivedMetadata
+		// checks that these strings derive every entry.
+		{"spans x metadata with 32 numeric keys", func() ptrace.Traces {
+			meta := derivedMetadataJSON(3, worstDerivedFloat())
+			return calTraces(1, 1, 1025, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.Attributes().PutStr("metadata", meta)
+			})
+		}},
+		{"spans x metadata with 32 numeric 128-byte keys", func() ptrace.Traces {
+			meta := derivedMetadataJSON(derivedMetadataMaxKeyLen, worstDerivedFloat())
+			return calTraces(1, 1, 1025, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.Attributes().PutStr("metadata", meta)
+			})
+		}},
+		// Explicit doubles of the longest JSON a float64 writes (numberJSON):
+		// with a bound one byte short, the row undercounts by calN bytes, more
+		// than rowFixedJSON's slack.
+		{"a span x calN worst-case double attributes", func() ptrace.Traces {
+			f := worstJSONFloat()
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				for k := 0; k < calN; k++ {
+					sp.Attributes().PutDouble(fmt.Sprintf("d%d", k), f)
 				}
 			})
 		}},
@@ -474,6 +593,62 @@ func TestPriceCoversRowJSON(t *testing.T) {
 					t.Errorf("curated rows wrote %d JSON bytes, over the scan's %d", curated, shape.curatedJSONBytes)
 				}
 			})
+		}
+	}
+}
+
+// TestClassifyKeyCoversConverterContentKeys pins classifyKey to the converter's
+// inputContentKeys and outputContentKeys (exporter converter.go), copied here.
+func TestClassifyKeyCoversConverterContentKeys(t *testing.T) {
+	cases := []struct {
+		key  string
+		want keyClass
+	}{
+		{"input.value", keyHotInput},
+		{"span.input", keyAltInput},
+		{"gen_ai.prompt", keyAltInput},
+		{"gen_ai.input.messages", keyAltInput},
+		{"output.value", keyHotOutput},
+		{"span.output", keyAltOutput},
+		{"gen_ai.completion", keyAltOutput},
+		{"gen_ai.output.messages", keyAltOutput},
+	}
+	for _, c := range cases {
+		t.Run(c.key, func(t *testing.T) {
+			if got := classifyKey([]byte(c.key)); got != c.want {
+				t.Errorf("classifyKey(%q) = %d, want %d", c.key, got, c.want)
+			}
+		})
+	}
+}
+
+// TestScanContentKeysMatchConverter holds the scan's content keys equal to the
+// keys the converter can write into the input and output columns, both ways:
+// a key added to the converter but not the scan would be written unbudgeted.
+func TestScanContentKeysMatchConverter(t *testing.T) {
+	for _, dir := range []struct {
+		name      string
+		scan      []string
+		converter []string
+	}{
+		{"input", append([]string{scanHotInputKey}, scanAltInputKeys[:]...), chexp.InputContentKeys()},
+		{"output", append([]string{scanHotOutputKey}, scanAltOutputKeys[:]...), chexp.OutputContentKeys()},
+	} {
+		scan := make(map[string]bool, len(dir.scan))
+		for _, k := range dir.scan {
+			scan[k] = true
+		}
+		converter := make(map[string]bool, len(dir.converter))
+		for _, k := range dir.converter {
+			converter[k] = true
+			if !scan[k] {
+				t.Errorf("%s: converter key %q is not budgeted by the scan", dir.name, k)
+			}
+		}
+		for _, k := range dir.scan {
+			if !converter[k] {
+				t.Errorf("%s: scan budgets %q, which the converter never writes", dir.name, k)
+			}
 		}
 	}
 }

@@ -1,9 +1,10 @@
 import json
+from collections.abc import Iterable
 
-from django.db.models import Q
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
+from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -20,27 +21,45 @@ from tracer.serializers.filters import (
     StrictInputSerializer,
     bounded_filter_list_query_param_field,
     filter_list_query_param_field,
+    parse_filter_list_payload,
 )
+from tracer.serializers.project import validate_project_move
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_CHOICES,
+    SIMULATION_FILTER_EXCLUDE,
+)
+from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.request_authority import project_queryset_for_request
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+)
+
+
+def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
+    """Skill file-read evidence is never served under a requested column."""
+    if reserved_keys(keys):
+        raise serializers.ValidationError({"attribute_keys": RESERVED_KEY_MESSAGE})
 
 
 class TraceSerializer(serializers.ModelSerializer):
-    project = serializers.PrimaryKeyRelatedField(
-        queryset=Project.objects.all(), many=False
-    )
+    project = serializers.PrimaryKeyRelatedField(queryset=Project.objects.none())
     project_version = serializers.PrimaryKeyRelatedField(
-        queryset=ProjectVersion.objects.all(),
+        queryset=ProjectVersion.objects.none(),
         many=False,
         required=False,
         allow_null=True,
     )
     session = serializers.PrimaryKeyRelatedField(
-        queryset=TraceSession.objects.all(),
+        queryset=TraceSession.objects.none(),
         many=False,
         required=False,
         allow_null=True,
@@ -64,62 +83,19 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        request = self.context.get("request")
-        if not request:
-            return
-
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
-        if not organization:
-            return
-
-        project_scope = Q(organization=organization)
-        related_project_scope = Q(project__organization=organization)
-        workspace = getattr(request, "workspace", None)
-        if workspace:
-            if getattr(workspace, "is_default", False):
-                project_scope &= (
-                    Q(workspace=workspace)
-                    | Q(
-                        workspace__is_default=True, workspace__organization=organization
-                    )
-                    | Q(workspace__isnull=True)
-                )
-                related_project_scope &= (
-                    Q(project__workspace=workspace)
-                    | Q(
-                        project__workspace__is_default=True,
-                        project__workspace__organization=organization,
-                    )
-                    | Q(project__workspace__isnull=True)
-                )
-            else:
-                project_scope &= Q(workspace=workspace)
-                related_project_scope &= Q(project__workspace=workspace)
-
-        project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-        self.fields["project"].queryset = project_manager.filter(
-            project_scope, deleted=False
-        )
-
-        project_version_manager = getattr(
-            ProjectVersion, "no_workspace_objects", ProjectVersion.objects
-        )
-        self.fields["project_version"].queryset = project_version_manager.filter(
-            related_project_scope,
-            project__deleted=False,
-            deleted=False,
-        )
-
-        trace_session_manager = getattr(
-            TraceSession, "no_workspace_objects", TraceSession.objects
-        )
-        self.fields["session"].queryset = trace_session_manager.filter(
-            related_project_scope,
-            project__deleted=False,
-            deleted=False,
-        )
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
+        # References resolve only within the projects the request can read now;
+        # without a request they resolve to nothing.
+        projects = project_queryset_for_request(self.context.get("request"))
+        self.fields["project"].queryset = projects.using("default")
+        versions = ProjectVersion.no_workspace_objects.using("default")
+        sessions = TraceSession.no_workspace_objects.using("default")
+        self.fields["project_version"].queryset = versions.filter(project__in=projects)
+        self.fields["session"].queryset = sessions.filter(project__in=projects)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -144,10 +120,13 @@ class TraceSerializer(serializers.ModelSerializer):
                 {"session": "Session must belong to the selected project."}
             )
 
+        validate_project_move(instance, attrs.get("project"))
         return attrs
 
 
 class CommaSeparatedStringListField(serializers.Field):
+    swagger_empty_input_default = ""
+
     def to_internal_value(self, data):
         if data in (None, ""):
             return []
@@ -213,10 +192,20 @@ class TraceListQuerySerializer(StrictInputSerializer):
 
 
 class TraceObserveListQuerySerializer(StrictInputSerializer):
+    include_skill_links = serializers.BooleanField(required=False)
     sort_params = SortParamListQueryParamField(required=False, default=list)
     project_id = serializers.UUIDField(required=False)
     project_version_id = serializers.UUIDField(required=False)
     session_id = serializers.UUIDField(required=False)
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
     filters = bounded_filter_list_query_param_field(required=False, default=list)
     page_number = serializers.IntegerField(
         required=False,
@@ -251,6 +240,16 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
         ),
     )
     interval = serializers.CharField(required=False, allow_blank=True)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        default=SIMULATION_FILTER_EXCLUDE,
+        help_text=(
+            "Controls visibility of marked simulated traces: 'exclude' (default) "
+            "hides simulated traces from Tracing, 'only' shows only simulated "
+            "traces (Simulation view), and 'include' returns both."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -269,16 +268,47 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         if attrs.get("sort_params"):
             from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
             from tracer.services.clickhouse.query_builders.trace_usage import (
                 USAGE_COLUMNS,
             )
+            from tracer.services.clickhouse.runtime_cohorts import (
+                LATENCY_DESC,
+                latency_cohort_token,
+            )
             from tracer.services.clickhouse.v2.query_builders.observe_usage import (
                 usage_column,
             )
 
+            if attrs["sort_params"] == LATENCY_DESC:
+                if (
+                    not attrs.get("project_id")
+                    or any(
+                        attrs.get(k)
+                        for k in (
+                            "project_version_id",
+                            "session_id",
+                            "cursor",
+                            "cursor_mode",
+                        )
+                    )
+                    or parse_filter_list_payload(self.initial_data["sort_params"])
+                    != LATENCY_DESC
+                    or not latency_cohort_token(attrs["sort_params"], attrs["filters"])
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            "sort_params": (
+                                "Slowest-first ordering requires a dated Runtime cohort in one project and numbered pages."
+                            )
+                        }
+                    )
+                return validate_cursor_exclusivity(
+                    self, attrs, page_field="page_number"
+                )
             if (
                 not attrs.get("project_id")
                 or attrs.get("project_version_id")
@@ -305,9 +335,13 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
 
 
 class TraceObserveListMetadataSerializer(serializers.Serializer):
+    skill_links_exist = serializers.BooleanField(required=False)
     total_rows = serializers.IntegerField()
     total_rows_exact = serializers.IntegerField(required=False, allow_null=True)
     total_rows_is_lower_bound = serializers.BooleanField(required=False)
+    # Set only with a ``bookmarked`` filter: True when the bookmarked-id set
+    # was capped, so the list is limited to the most recent bookmarks.
+    bookmark_filter_truncated = serializers.BooleanField(required=False)
     has_more = serializers.BooleanField(required=False)
     next_cursor = serializers.CharField(required=False, allow_null=True)
     next_cursor_fingerprint = serializers.RegexField(
@@ -373,6 +407,25 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_source = serializers.CharField(required=False, allow_null=True)
 
 
+class TraceBookmarkUpdateSerializer(serializers.Serializer):
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+
+
+class TraceBookmarkResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    project_id = serializers.UUIDField()
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceBookmarkResultSerializer()
+
+
 class TraceObserveListResultSerializer(serializers.Serializer):
     # The dynamic table must retain arbitrary eval/attribute columns. A typed,
     # page-bounded sidecar gives generators a stable coverage contract without
@@ -392,7 +445,9 @@ class TraceObserveListResultSerializer(serializers.Serializer):
         child=serializers.DictField(child=JsonValueField(allow_null=True)),
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
-            "a detail eval_rollup separately selects the latest completed row per span."
+            "a detail eval_rollup separately selects the latest completed row per span. "
+            "Rows also include an `issues` list of linked Error Feed issue summaries "
+            "(cluster_id, title, severity, status, origin_span_id, symptom_span_id)."
         ),
     )
     config = TraceObserveColumnConfigSerializer(many=True)
@@ -416,6 +471,26 @@ class TraceNavigationResponseSerializer(serializers.Serializer):
 class TracePropertiesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = serializers.ListField(child=serializers.CharField())
+
+
+class TraceEvalNamesQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    eval_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
+
+
+class TraceEvalOptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    output_type = serializers.ChoiceField(choices=EvalOutputType.choices)
+    choices = serializers.ListField(child=JsonValueField(), allow_null=True)
+
+
+class TraceEvalNamesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceEvalOptionSerializer(many=True)
 
 
 class _ExtraSessionCellsMixin:
@@ -540,6 +615,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         return attrs
 
@@ -560,6 +636,14 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
         required=False, default=30, min_value=1, max_value=500
     )
     remove_simulation_calls = serializers.BooleanField(required=False, default=False)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated calls ('exclude', 'include', or "
+            "'only'). When set, takes precedence over remove_simulation_calls."
+        ),
+    )
     cursor = serializers.CharField(
         required=False, allow_blank=False, max_length=4096, help_text=CURSOR_HELP_TEXT
     )
@@ -668,6 +752,16 @@ class TraceDetailQuerySerializer(RunScopeQueryMixin):
     project_id = serializers.UUIDField(
         required=False, help_text=_DETAIL_PROJECT_ID_HELP
     )
+    cluster_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=128,
+        help_text=(
+            "Optional Error Feed issue cluster ID to focus causal key-path "
+            "annotations when a trace has multiple linked issues."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -690,9 +784,35 @@ class TraceVoiceCallDetailQuerySerializer(RunScopeQueryMixin, StrictInputSeriali
         required=False, help_text=_DETAIL_PROJECT_ID_HELP
     )
 
+    expected_span_id = serializers.CharField(
+        required=False,
+        max_length=255,
+        trim_whitespace=False,
+        help_text=(
+            "Optional evaluated span. Requires project_id; the response is "
+            "409 unless this read proves the span belongs to the call's "
+            "single conversation root."
+        ),
+    )
+
+    def validate_expected_span_id(self, value):
+        if not is_span_id(value):
+            raise serializers.ValidationError("Invalid span identifier.")
+        return value
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         self.reject_both(attrs)
+        if "expected_span_id" in attrs and (
+            "project_id" not in attrs
+            or "test_execution_id" in attrs
+            or "call_execution_id" in attrs
+        ):
+            raise serializers.ValidationError(
+                {
+                    "expected_span_id": "Requires an Observe project_id without run scope."
+                }
+            )
         trace_id = attrs.get("trace_id")
         legacy_trace_id = attrs.get("traceId")
         if trace_id is None and legacy_trace_id is None:
@@ -860,6 +980,7 @@ class TraceObserveIndexQuerySerializer(StrictInputSerializer):
 
 
 class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
+    split_by = serializers.ChoiceField(choices=("skill_version",), required=False)
     observe_type = serializers.ChoiceField(
         choices=["trace", "voice"],
         required=False,
@@ -878,9 +999,46 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             "exactly as list_voice_calls' remove_simulation_calls does."
         ),
     )
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated traces/calls in graph counts "
+            "('exclude', 'include', or 'only'). Defaults to 'exclude' for "
+            "trace/span graphs and 'include' for voice graphs (preserving "
+            "remove_simulation_calls). Takes precedence over "
+            "remove_simulation_calls when set."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        if attrs.get("split_by"):
+            from datetime import timedelta
+
+            from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+            from tracer.services.clickhouse.query_builders.filters import (
+                is_skill_filter,
+            )
+            from tracer.services.clickhouse.skill_graph import METRICS
+
+            window = BaseQueryBuilder.analyze_bounded_datetime_filters(attrs["filters"])
+            if window.end - window.start > timedelta(days=90, microseconds=1):
+                raise serializers.ValidationError(
+                    {"split_by": "Choose a window of at most 90 days."}
+                )
+            config = attrs["req_data_config"]
+            if (
+                attrs.get("observe_type") != "trace"
+                or config.get("type") != "SYSTEM_METRIC"
+                or str(config.get("id", "")).lower() not in METRICS
+                or not any(is_skill_filter(item) for item in attrs["filters"])
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "split_by": "Requires a supported trace system metric and SKILL filter."
+                    }
+                )
         is_voice = attrs.get("observe_type") == "voice"
         if attrs.get("remove_simulation_calls") and not is_voice:
             raise serializers.ValidationError(
@@ -930,10 +1088,29 @@ class TraceAgentGraphEdgeSerializer(serializers.Serializer):
     is_aggregate = serializers.BooleanField(required=False)
 
 
+class TraceAgentGraphPathEdgeSerializer(serializers.Serializer):
+    """Observed sibling-order transition; usage metrics stay on ``edges``."""
+
+    source = serializers.CharField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    target = serializers.CharField()
+    transition_count = serializers.IntegerField(min_value=0)
+    trace_count = serializers.IntegerField(min_value=0, allow_null=True)
+    trace_count_exact = serializers.BooleanField(required=False)
+    is_self_loop = serializers.BooleanField()
+    is_aggregate = serializers.BooleanField(required=False)
+    ordering_basis = serializers.ChoiceField(choices=("observed_start_order",))
+
+
 class TraceAgentGraphResultSerializer(serializers.Serializer):
     nodes = TraceAgentGraphNodeSerializer(many=True)
     edges = TraceAgentGraphEdgeSerializer(many=True)
-    path_edges = TraceAgentGraphEdgeSerializer(many=True)
+    path_edges = TraceAgentGraphPathEdgeSerializer(many=True)
+    # Absent on the pending envelope, which is never a computed snapshot.
+    path_ordering_basis = serializers.ChoiceField(
+        choices=("observed_start_order",),
+        required=False,
+        help_text="How path_edges were ordered; set on every computed graph.",
+    )
     graph_collapsed = serializers.BooleanField(required=False)
     graph_node_limit = serializers.IntegerField(required=False, min_value=1)
     omitted_node_count = serializers.IntegerField(required=False, min_value=0)
@@ -968,9 +1145,9 @@ class UsersQuerySerializer(StrictInputSerializer):
         required=False, allow_blank=False, max_length=4096, help_text=CURSOR_HELP_TEXT
     )
     cursor_mode = serializers.BooleanField(required=False, default=False)
+    # Omission retains legacy enrichment; an explicit empty value opts out.
     requested_columns = JSONOrCommaSeparatedStringListField(
         required=False,
-        default=list,
         help_text=(
             "JSON-encoded list of visible Users-table fields. Raw-derived "
             "metrics are hydrated only when explicitly requested."
@@ -1018,6 +1195,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
             raise serializers.ValidationError(
@@ -1041,6 +1219,13 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        # A filter on a key reads it back into the rows like a requested one,
+        # and a filter on a container key matches the evidence stored inside it.
+        if any(
+            reserved_value_key(item.get("column_id") or item.get("columnId"))
+            for item in attrs.get("filters", [])
+        ):
+            raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})
         attrs["requested_columns"] = list(requested_columns)
         attrs["attribute_keys"] = list(attribute_keys)
         return validate_cursor_exclusivity(
@@ -1142,6 +1327,17 @@ class TraceDetailSpanSerializer(serializers.Serializer):
     annotations = serializers.ListField(child=serializers.JSONField(), required=False)
 
 
+class TraceErrorFeedIssueSerializer(serializers.Serializer):
+    """Compact Error Feed issue linked to a trace."""
+
+    cluster_id = serializers.CharField()
+    title = serializers.CharField()
+    severity = serializers.CharField()
+    status = serializers.CharField()
+    origin_span_id = serializers.CharField(required=False, allow_null=True)
+    symptom_span_id = serializers.CharField(required=False, allow_null=True)
+
+
 class TraceDetailResultSerializer(serializers.Serializer):
     """Envelope payload for the trace-detail endpoint (CH-assembled)."""
 
@@ -1151,6 +1347,8 @@ class TraceDetailResultSerializer(serializers.Serializer):
     cost_coverage = CostCoverageSerializer(required=False)
     capture_coverage = CaptureCoverageSerializer(required=False)
     graph = serializers.JSONField()
+    issues = TraceErrorFeedIssueSerializer(many=True, required=False)
+    active_cluster_id = serializers.CharField(required=False)
 
 
 class TraceDetailResponseSerializer(serializers.Serializer):

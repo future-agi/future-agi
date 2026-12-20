@@ -1,4 +1,4 @@
-import { create } from "zustand";
+import { create } from "src/utils/zustand";
 
 export const useEditSyntheticDataStore = create((set) => ({
   openEditDrawer: false,
@@ -13,6 +13,11 @@ export const useEditSyntheticDataStore = create((set) => ({
   failedToGenerateData: false,
   setFailedToGenerateData: (failedToGenerateData) =>
     set({ failedToGenerateData }),
+  syntheticGenerationError: null,
+  setSyntheticGenerationError: (syntheticGenerationError) =>
+    set({ syntheticGenerationError }),
+  failureReason: null,
+  setFailureReason: (failureReason) => set({ failureReason }),
 }));
 
 export const resetEditSyntheticStates = () => {
@@ -22,5 +27,7 @@ export const resetEditSyntheticStates = () => {
     openConfirmEdit: false,
     openDatasetCreateOptions: false,
     failedToGenerateData: false,
+    syntheticGenerationError: null,
+    failureReason: null,
   });
 };

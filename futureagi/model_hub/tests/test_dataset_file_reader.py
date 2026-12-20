@@ -221,11 +221,7 @@ class TestReadCsvCurlyQuotesAsContent:
             '"{""role"": ""system"", ""content"": ""Say \u201chi\u201d to the\n'
             'customer, then stop.""}"'
         )
-        csv = (
-            "id,assistant,score\n"
-            f"a1,{json_cell},0.9\n"
-            f"a2,{json_cell},0.7\n"
-        )
+        csv = f"id,assistant,score\na1,{json_cell},0.9\na2,{json_cell},0.7\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert err is None
         assert list(df.columns) == ["id", "assistant", "score"]
@@ -236,11 +232,7 @@ class TestReadCsvCurlyQuotesAsContent:
     def test_widest_consistent_parse_wins_over_single_column(self):
         """A delimiter absent from the file always yields a 'consistent'
         1-column parse; the true delimiter's wider parse must win."""
-        csv = (
-            "a;b;c\n"
-            "1;2;3\n"
-            "4;5;6\n"
-        )
+        csv = "a;b;c\n1;2;3\n4;5;6\n"
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert err is None
         assert list(df.columns) == ["a", "b", "c"]
@@ -317,3 +309,34 @@ class TestReadCsvDelimiterSelection:
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert df is None
         assert "inconsistent column counts" in err
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "header,expected",
+    [
+        ("id,name,id", ["id", "name", "id_1"]),
+        ("a,a,a_1", ["a", "a_2", "a_1"]),
+        ("a,a_1,a", ["a", "a_1", "a_2"]),
+        ("a, a", ["a", " a_1"]),
+        ("a,a,a", ["a", "a_1", "a_2"]),
+        ("a_1,a,a", ["a_1", "a", "a_2"]),
+    ],
+    ids=[
+        "simple_repeat",
+        "generated_name_collides_with_later_header",
+        "generated_name_collides_with_earlier_header",
+        "whitespace_variant",
+        "triple_repeat",
+        "reserved_name_before_repeat",
+    ],
+)
+def test_duplicate_csv_headers_get_unique_names(header, expected):
+    """Repeated CSV headers get names that stay unique after stripping."""
+    width = len(expected)
+    row = ",".join(f"v{i}" for i in range(width))
+    df, err = FileProcessor.process_file(_make_csv_file(f"{header}\n{row}\n"))
+    assert err is None
+    assert list(df.columns) == expected
+    assert df.columns.str.strip().is_unique
+    assert list(df.iloc[0]) == [f"v{i}" for i in range(width)]

@@ -5,6 +5,17 @@ import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
+// The hover text: the tab's own `tooltip` (shown on the open tab too), with
+// the lock before it and the shortcut after, which only the other tabs carry.
+const hoverText = ({ tooltip, shortcut, isActive, locked }) =>
+  [
+    !isActive && locked && "Enterprise feature",
+    tooltip,
+    !isActive && shortcut && `Press ${shortcut}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
 // `locked`: the tab's feature isn't in this deployment's license or plan. It
 // still opens, onto the upgrade gate; a lock says so.
 const FixedTab = ({
@@ -12,15 +23,16 @@ const FixedTab = ({
   label,
   icon,
   shortcut,
+  tooltip,
   isActive,
   locked = false,
   onClick,
 }) => (
   <CustomTooltip
-    show={!isActive}
-    title={
-      locked ? `Enterprise feature · Press ${shortcut}` : `Press ${shortcut}`
-    }
+    show={Boolean(hoverText({ tooltip, shortcut, isActive, locked }))}
+    title={hoverText({ tooltip, shortcut, isActive, locked }) || label}
+    // A `tooltip` describes the tab, so screen readers hear it too.
+    describeChild={Boolean(tooltip)}
     placement="bottom"
     arrow
     size="small"
@@ -52,7 +64,7 @@ const FixedTab = ({
       )}
       <Typography
         sx={{
-          fontSize: 13,
+          fontSize: 12,
           fontWeight: 500,
           fontFamily: "'IBM Plex Sans', sans-serif",
           color: "text.primary",
@@ -71,7 +83,8 @@ FixedTab.propTypes = {
   tabKey: PropTypes.string.isRequired,
   label: PropTypes.string.isRequired,
   icon: PropTypes.string,
-  shortcut: PropTypes.string.isRequired,
+  shortcut: PropTypes.string,
+  tooltip: PropTypes.string,
   isActive: PropTypes.bool.isRequired,
   locked: PropTypes.bool,
   onClick: PropTypes.func.isRequired,

@@ -10,6 +10,7 @@ from rest_framework import serializers
 from model_hub.models.choices import AnnotationTypeChoices, DataTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -106,6 +107,7 @@ def get_default_trace_config():
         FieldConfig(id="output", name="Output", is_visible=True, group_by=None),
         FieldConfig(id="start_time", name="Timestamp", is_visible=True, group_by=None),
         FieldConfig(id="status", name="Status", is_visible=True, group_by=None),
+        FieldConfig(id="issues", name="Issues", is_visible=True, group_by=None),
         FieldConfig(id="latency", name="Latency", is_visible=True, group_by=None),
         FieldConfig(id="total_tokens", name="Tokens", is_visible=True, group_by=None),
         FieldConfig(id="cost", name="Total Cost", is_visible=True, group_by=None),
@@ -253,6 +255,86 @@ def ensure_project_session_property_identities(config: list[dict]) -> list[dict]
         definition_source="sessions",
         property_source="sessions",
     )
+
+
+def update_column_config_based_on_metric_fields(
+    column_config: list[dict], metric_fields: list[dict], *, context: str
+) -> list[dict]:
+    """Merge scoped B08 catalog descriptors without reading any metric values.
+
+    Callers supply the complete descriptors for this authorized list/context
+    from the property catalog, not one partial catalog page. Cell hydration is
+    a separate, deferred page request. Saved visibility/order survive active-version
+    edits; stale metric metadata does not.
+    Existing non-metric columns and the caller's objects are left unchanged.
+    """
+    levels = {
+        "sessions": {"conversation"},
+        "spans": {"span"},
+        "traces": set(),  # M12 remains closed.
+        "users": {"user"},
+    }
+    if context not in levels:
+        raise ValueError("Unknown metric column list context.")
+    from tracer.services.derived_metrics.predicates import decode_metric_field_id
+
+    descriptors = {}
+    for item in metric_fields:
+        if (
+            item.get("property_kind") != "metric_field"
+            or item.get("source") != context
+            or item.get("level") not in levels[context]
+        ):
+            continue
+        identity = item["property_id"]
+        decode_metric_field_id(identity)
+        if context == "users" and item.get("projection") not in {
+            "per_user",
+            "user_metric",
+        }:
+            continue
+        value_type = item["type"]
+        if item.get("projection") == "per_user" and value_type != "number":
+            raise ValueError("Users projections must be numeric.")
+        present = asdict(
+            FieldConfig(
+                id=identity,
+                name=item["display_name"],
+                is_visible=False,
+                group_by="Metrics",
+                output_type=value_type,
+            )
+        )
+        present.update(
+            property_id=identity,
+            property_kind="metric_field",
+            property_source=context,
+            value_type=value_type,
+            value_labels=dict(item.get("value_labels", {}))
+            if value_type == "boolean"
+            else {},
+            unit=item["unit"],
+            format=item["value_format"],
+            projection=item["projection"],
+            level=item["level"],
+            source_level=item["source_level"],
+            version=item["version"],
+            version_id=item["version_id"],
+            filterable=item["filterable"],
+            hydration="deferred",
+        )
+        descriptors[identity] = present
+    merged = []
+    for saved in column_config or ():
+        identity = saved.get("property_id") or saved.get("id", "")
+        if identity.startswith("metric_field:"):
+            current = descriptors.pop(identity, None)
+            if current is not None:
+                current["is_visible"] = saved.get("is_visible", False)
+                merged.append(current)
+        else:
+            merged.append(dict(saved))
+    return [*merged, *descriptors.values()]
 
 
 def get_default_eval_task_config(is_project_name_visible=True):
@@ -539,13 +621,19 @@ def get_project_eval_configs(
     project_id,
 ) -> tuple[list[CustomEvalConfig], list[str]]:
     """Non-deleted eval configs for a project, read from PG (no ClickHouse).
+    A Why re-score's own pinned copies (configs holding the re-score key) are
+    left out.
 
     Replaces the CH ``dictGet('trace_dict',...)`` discovery scan on the voice
     endpoints. Uses the ``(project, created_at)`` index. Returns
     ``(eval_configs, eval_config_ids)``.
     """
+    from django.db.models import Q
+
     qs = CustomEvalConfig.objects.filter(
-        project_id=project_id, deleted=False
+        Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY),
+        project_id=project_id,
+        deleted=False,
     ).select_related("eval_template")
     configs = list(qs)
     return configs, [str(c.id) for c in configs]
@@ -771,7 +859,7 @@ def get_annotation_labels_by_project(
     result: dict[str, list[AnnotationsLabels]] = {
         project_id: [] for project_id in normalized
     }
-    if not normalized:
+    if not normalized or organization is None:
         return result
 
     score_label_ids = AnnotationLabelScoresProjectPG().label_ids_by_project(
@@ -784,8 +872,7 @@ def get_annotation_labels_by_project(
         Q(project_id__in=normalized) | Q(id__in=referenced_ids),
         deleted=False,
     )
-    if organization is not None:
-        label_query = label_query.filter(organization=organization)
+    label_query = label_query.filter(organization=organization)
     labels = list(label_query.distinct())
     labels_by_id = {str(label.id): label for label in labels}
 

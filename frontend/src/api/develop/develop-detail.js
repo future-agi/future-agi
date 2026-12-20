@@ -45,8 +45,12 @@ export const useDevelopDatasetList = (
   return useQuery({
     ...options,
     queryKey,
-    queryFn: () =>
-      axios.get(endpoints.develop.getDatasetList(), { params: payload }),
+    // The signal lets React Query cancel a superseded lookup.
+    queryFn: ({ signal }) =>
+      axios.get(endpoints.develop.getDatasetList(), {
+        params: payload,
+        signal,
+      }),
     select: (d) =>
       (d.data?.result?.datasets ?? []).map(normalizeDatasetListItem),
     staleTime: 30 * 1000, // 30 seconds stale time (reduced from 1 min)

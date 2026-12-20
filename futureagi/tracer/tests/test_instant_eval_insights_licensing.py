@@ -181,11 +181,13 @@ def assert_refused(response, feature, code):
 def test_the_routes_cover_every_view_and_method():
     instant = endpoints("instant-eval/")
     insights = endpoints("insights/")
-    # Estimate, start, summary, rows (GET/POST), export (GET/POST), control, runs.
-    assert len(instant) == 9
+    # Estimate, start, summary, rows (GET/POST), export (GET/POST), control,
+    # runs, recent.
+    assert len(instant) == 10
     # Config list, config get/patch/delete, draft, preview, estimate, run
-    # create, run detail, run stop, run units, a unit's cited image, ask.
-    assert len(insights) == 13
+    # create, run detail, run stop, run units, run slice, run evals, a unit's
+    # cited image, ask.
+    assert len(insights) == 15
     for _, _, view in instant:
         assert issubclass(view, InstantEvalLicenseRequired), view.__name__
     for _, _, view in insights:
@@ -660,9 +662,13 @@ def test_an_insights_stage_without_ee_fails_for_good_not_on_import(monkeypatch):
 
     def no_ee(name, *args, **kwargs):
         if name.startswith("ee.agenthub.insights"):
-            raise ImportError(name)
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
         return real_import(name, *args, **kwargs)
 
+    oss()
+    monkeypatch.delenv("EE_LICENSE_KEY", raising=False)
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
+    monkeypatch.setattr("tfc.ee_loader.has_ee", lambda module: False)
     monkeypatch.setattr(builtins, "__import__", no_ee)
     with pytest.raises(ApplicationError) as refused:
         activities._pipeline("prepare")

@@ -18,7 +18,12 @@ from tracer.selectors.filter_seed_width import (
 )
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_service import QueryResult
-from tracer.services.clickhouse.read_budget import is_read_budget_error
+from tracer.services.clickhouse.read_budget import (
+    clickhouse_error_code,
+    clickhouse_read_error_cause,
+    clickhouse_read_failure_reason,
+    is_read_budget_error,
+)
 
 _INITIAL_SLICE = timedelta(minutes=5)
 _MAX_SLICE = timedelta(days=2)
@@ -204,6 +209,14 @@ class FilterReadAttempt:
     # work - that is ``read_rows``, which for an index-only probe is roughly
     # nothing whatever this field says.
     probe_rows: int | None = None
+    # Safe diagnostics for a caller refusing the page. Do not retain the
+    # exception itself: its message and frames can contain the statement.
+    ch_code: int | None = None
+    exc_class: str | None = None
+    # For a read-budget failure only: ``clickhouse_read_failure_reason`` of
+    # the exception, decided while its cause is still attached. ``None`` on
+    # every other attempt.
+    failure_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -244,6 +257,12 @@ class BoundedFilterPage:
     # page and on any page with no committed checkpoint. The second element is
     # the order token, or ``None`` for "below every token at that time".
     continuation_published_order_floor: tuple[datetime, Any] | None = None
+    # The failed statement that decided this page's outcome, or ``None`` when
+    # no statement failure did (a complete page, a spent scan budget, a
+    # classification drift). ``attempts`` also holds optional probes that
+    # failed and were recovered from; a caller reporting why the page was
+    # refused reads this, not the first failure in that history.
+    terminal_failure: FilterReadAttempt | None = None
 
 
 @dataclass(frozen=True)
@@ -485,6 +504,7 @@ def read_bounded_filter_page(
     bounded_continuation: bool = False,
     exact_population_time_discovery: bool = False,
     carry_continuation_slice_width: bool = False,
+    carried_slice_width_cap: timedelta | None = None,
     root_time_discovery: bool = False,
     read_settings: dict[str, Any] | None = None,
     classify_read_settings: dict[str, Any] | None = None,
@@ -524,6 +544,10 @@ def read_bounded_filter_page(
     across empty cursor responses. Without it, each HTTP continuation starts
     again at the builder's initial slice width, so a sparse year-long filter
     can require thousands of otherwise successful transport pages.
+    ``carried_slice_width_cap`` bounds that carried width for a builder that
+    declares no seed width policy. A policy already clamps the carried hint;
+    without one, a carried slice could otherwise replay up to the maximum
+    slice as the first, unmeasured statement of the next response.
     ``root_time_discovery`` opts exact trace cursors into up to three optional
     raw-root max-time probes, each over at most 24 remaining hours, sharing the
     original one-second optional wall budget. Completed absence skips only
@@ -615,6 +639,8 @@ def read_bounded_filter_page(
         )
     if carry_continuation_slice_width and not bounded_continuation:
         raise ValueError("continuation slice width carry requires bounded continuation")
+    if carried_slice_width_cap is not None and carried_slice_width_cap <= timedelta(0):
+        raise ValueError("carried slice width cap must be positive")
     if root_time_discovery and (
         not bounded_continuation or anchor_probe_only or defer_classification
     ):
@@ -947,7 +973,15 @@ def read_bounded_filter_page(
         callable(anchor_builder) and callable(anchor_support) and bool(anchor_support())
     ):
         raise ValueError("graph key witness probe is unavailable")
-    ordered_seed_builder = getattr(builder, "build_filter_ordered_seed_page", None)
+    cohort_capability = getattr(builder, "has_runtime_cohort", None)
+    runtime_cohort = bool(callable(cohort_capability) and cohort_capability())
+    # Runtime datetime bounds describe load evidence, not root timestamps. An
+    # unordered load witness scan must exhaust before publishing root order.
+    ordered_seed_builder = (
+        None
+        if runtime_cohort
+        else getattr(builder, "build_filter_ordered_seed_page", None)
+    )
     candidate_seed_builder = getattr(builder, "build_filter_candidate_seed_page", None)
     candidate_seed_support = getattr(
         builder, "supports_filter_candidate_seed_page", None
@@ -1141,6 +1175,7 @@ def read_bounded_filter_page(
         cursor_key is not None
         and not cursor_seed_keyset_is_safe
         and not callable(ordered_seed_builder)
+        and not runtime_cohort
     ):
         raise ValueError("unsafe cursor seeds require an ordered seed builder")
     if request_start >= request_end:
@@ -1436,7 +1471,7 @@ def read_bounded_filter_page(
         max(1, max_query_count // 4),
     )
     candidate_witness_probe_started: float | None = None
-    if cursor_key is not None and cursor_key[0] < request_start:
+    if cursor_key is not None and cursor_key[0] < request_start and not runtime_cohort:
         return BoundedFilterPage(
             rows=[],
             has_more=False,
@@ -1639,6 +1674,18 @@ def read_bounded_filter_page(
         active_slice_start = max(
             active_slice_start,
             slice_end - seed_width_policy.carried_width(slice_end - active_slice_start),
+        )
+    elif (
+        carried_slice_width_cap is not None
+        and carried_slice_width_is_hint
+        and active_slice_start is not None
+    ):
+        # No policy measures this lane, so the carried width is an unmeasured
+        # hint too. Shrink it to the caller's cap; the uncovered older part of
+        # the carried slice is the next contiguous slice's work, so the scan
+        # stays exact.
+        active_slice_start = max(
+            active_slice_start, slice_end - carried_slice_width_cap
         )
 
     slice_width = _INITIAL_SLICE
@@ -2255,6 +2302,7 @@ def read_bounded_filter_page(
                 error_code = "prefilter_unavailable"
             else:
                 raise
+            cause = clickhouse_read_error_cause(exc)
             attempts.append(
                 FilterReadAttempt(
                     kind=kind,
@@ -2264,6 +2312,13 @@ def read_bounded_filter_page(
                     rows_returned=0,
                     result_payload_bytes=0,
                     error_code=error_code,
+                    ch_code=clickhouse_error_code(cause),
+                    exc_class=type(cause).__name__,
+                    failure_reason=(
+                        clickhouse_read_failure_reason(exc)
+                        if error_code == "read_budget_exceeded"
+                        else None
+                    ),
                 )
             )
             raise _BudgetExceeded(error_code) from None
@@ -3920,7 +3975,14 @@ def read_bounded_filter_page(
             seed_rows = sorted(seed_result.data, key=seed_row_key, reverse=True)
             if (
                 population_discovery
-                or (deferred_root_discovery and initial_identity_flush_pending)
+                # A partial Boolean prefix can remain buffered across slices.
+                # A later gap is not an empty initial seed, even if the first
+                # classifier flush has not run yet.
+                or (
+                    deferred_root_discovery
+                    and initial_identity_flush_pending
+                    and not seen_seed_ids
+                )
                 or empty_seed_root_discovery
             ) and not seed_rows:
                 discovery_ready = True
@@ -4264,9 +4326,11 @@ def read_bounded_filter_page(
         ),
         None,
     )
+    terminal_failure = None
     if failed_attempt is not None:
         page_complete = False
         degraded_error_code = failed_attempt.error_code
+        terminal_failure = failed_attempt
 
     if adaptive_identity_start and not page_complete and matched_by_id:
         # A corrected first chunk can match without proving global order.
@@ -4333,6 +4397,7 @@ def read_bounded_filter_page(
     # Otherwise a bounded continuation can return genuine identities with
     # blank/incorrect presentation fields.
     if identity_only_classification and page_rows:
+        attempts_before_hydration = len(attempts)
         try:
             hydration_query, hydration_params = page_hydration_builder(page_rows)
             hydration_result = execute(
@@ -4364,6 +4429,7 @@ def read_bounded_filter_page(
             if not hydration_is_stable:
                 page_complete = False
                 degraded_error_code = "classification_drift"
+                terminal_failure = None
                 page_rows = []
                 has_more = False
                 # The committed scan checkpoint is after these identities.
@@ -4377,6 +4443,13 @@ def read_bounded_filter_page(
         except _BudgetExceeded as exc:
             page_complete = False
             degraded_error_code = exc.error_code
+            # A statement refused before it was sent records no attempt.
+            terminal_failure = (
+                attempts[-1]
+                if len(attempts) > attempts_before_hydration
+                and attempts[-1].error_code is not None
+                else None
+            )
             page_rows = []
             has_more = False
             rollback_unhydrated_page()
@@ -4425,6 +4498,7 @@ def read_bounded_filter_page(
         ),
         continuation_before_id=(safe_before_id if publishes_a_checkpoint else None),
         continuation_published_order_floor=published_floor,
+        terminal_failure=None if page_complete else terminal_failure,
     )
 
 

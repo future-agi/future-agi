@@ -114,13 +114,87 @@ def validate_required_key_mapping(mapping: dict, required_keys: list[str]) -> li
     return [k for k in required_keys if k not in mapping or not mapping[k]]
 
 
+def _required_only(config: dict) -> list[str]:
+    """required_keys minus optional_keys: optional inputs may stay unmapped."""
+    required = config.get("required_keys") or config.get("requiredKeys") or []
+    optional = set(config.get("optional_keys") or config.get("optionalKeys") or [])
+    return [key for key in required if key not in optional]
+
+
+def format_missing_mapping_keys_error(missing_keys: list[str]) -> str:
+    """Format a clear, user-actionable error naming the missing required mapping key(s)."""
+    if len(missing_keys) == 1:
+        return f"Mapping is missing required key: '{missing_keys[0]}'"
+    quoted = ", ".join(f"'{k}'" for k in missing_keys)
+    return f"Mapping is missing required keys: {quoted}"
+
+
+def validate_metric_required_mapping(
+    eval_metric, *, effective_config: dict | None = None
+) -> None:
+    """Validate that ``eval_metric``'s mapping includes every required key.
+
+    Raises ValueError naming the missing key(s) if any non-optional required key
+    is unmapped. Skips full-row data injection and custom user-built evals.
+    """
+    template = getattr(eval_metric, "template", None)
+    if template is None:
+        return
+
+    template_cfg = getattr(template, "config", None) or {}
+    if not isinstance(template_cfg, dict):
+        template_cfg = {}
+
+    is_composite = getattr(template, "template_type", "single") == "composite"
+    is_user_custom_eval = bool(template_cfg.get("custom_eval", False))
+    if not is_composite and is_user_custom_eval:
+        return
+
+    metric_cfg = (
+        effective_config
+        if effective_config is not None
+        else (getattr(eval_metric, "config", None) or {})
+    )
+    if not isinstance(metric_cfg, dict):
+        metric_cfg = {}
+
+    run_cfg = metric_cfg.get("run_config") or {}
+    di = (
+        (run_cfg.get("data_injection") if isinstance(run_cfg, dict) else None)
+        or metric_cfg.get("data_injection")
+        or template_cfg.get("data_injection")
+        or {}
+    )
+    if isinstance(di, dict) and (di.get("full_row") or di.get("dataset_row")):
+        return
+
+    inner_cfg = metric_cfg.get("config") or {}
+    if isinstance(inner_cfg, dict) and inner_cfg.get("required_keys"):
+        optional = set(
+            template_cfg.get("optional_keys") or template_cfg.get("optionalKeys") or []
+        )
+        required_keys = [k for k in inner_cfg["required_keys"] if k not in optional]
+    else:
+        required_keys = get_required_mapping_keys_for_template(template)
+
+    if not required_keys:
+        return
+
+    mapping = metric_cfg.get("mapping") or {}
+    if not isinstance(mapping, dict):
+        mapping = {}
+    missing_keys = validate_required_key_mapping(mapping, required_keys)
+    if missing_keys:
+        raise ValueError(format_missing_mapping_keys_error(missing_keys))
+
+
 def get_required_mapping_keys_for_template(template) -> list[str]:
     """Return required input keys for single and composite eval bindings."""
     if getattr(template, "template_type", "single") != "composite":
         config = getattr(template, "config", None) or {}
         if not isinstance(config, dict):
             return []
-        return list(config.get("required_keys") or config.get("requiredKeys") or [])
+        return _required_only(config)
 
     from model_hub.models.evals_metric import CompositeEvalChild
 
@@ -135,7 +209,7 @@ def get_required_mapping_keys_for_template(template) -> list[str]:
         config = getattr(link.child, "config", None) or {}
         if not isinstance(config, dict):
             continue
-        for key in config.get("required_keys") or config.get("requiredKeys") or []:
+        for key in _required_only(config):
             if key not in seen:
                 seen.add(key)
                 keys.append(key)

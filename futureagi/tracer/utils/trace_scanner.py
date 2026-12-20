@@ -38,6 +38,7 @@ from tracer.queries.scan_clustering import (
 )
 from tracer.queries.trace_scanner import (
     apply_sampling,
+    content_refusal_is_terminal,
     fetch_trace_data,
     filter_already_scanned,
     get_scan_config,
@@ -51,6 +52,18 @@ logger = structlog.get_logger(__name__)
 # Scan + write in sub-chunks of this many traces so partial progress survives an
 # activity timeout (the scanner makes one LLM call per trace, serially).
 _SCAN_WRITE_CHUNK = 5
+
+# The terminal reason for a trace whose span content could not be read.
+CONTENT_UNAVAILABLE_REASON = "scan: content_unavailable"
+
+
+def _content_refusal_is_terminal() -> bool:
+    """Whether a trace refused for unreadable content may get a terminal row.
+
+    Same rule the sweep's max-lag abandon uses in ``mark_traces_failed``: not
+    while the trajectory store is KILLED, nor when the read state is unknown.
+    """
+    return content_refusal_is_terminal()
 
 
 def scan_and_write(
@@ -88,13 +101,26 @@ def scan_and_write(
         return []
 
     # Fetch
-    traces_data = fetch_trace_data(trace_ids, project_id)
+    refused: list[str] = []
+    traces_data = fetch_trace_data(trace_ids, project_id, refused=refused)
 
     if mark_unresolved:
         resolved = {td.trace_id for td in traces_data}
-        unresolved = [t for t in map(str, trace_ids) if t not in resolved]
+        held = set(refused)
+        unresolved = [
+            t for t in map(str, trace_ids) if t not in resolved and t not in held
+        ]
         if unresolved:
             mark_traces_failed(unresolved, project_id, "scan: no span data resolved")
+        # A trace refused because a span's full content could not be read gets
+        # a terminal row with that reason, unless the refusal is temporary: under
+        # the kill switch every compacted side reads as unavailable, and a FAILED
+        # row written then would retire the trace for good once the switch is
+        # released. Those traces are left for a later sweep.
+        if refused and _content_refusal_is_terminal():
+            mark_traces_failed(
+                list(dict.fromkeys(refused)), project_id, CONTENT_UNAVAILABLE_REASON
+            )
 
     if not traces_data:
         logger.warning("no_trace_data_found", trace_ids=trace_ids)
@@ -147,6 +173,7 @@ def _emit_scanner_billing(
             return
 
         from tracer.models.project import Project
+
         try:
             from ee.usage.schemas.event_types import BillingEventType
         except ImportError:
@@ -168,9 +195,9 @@ def _emit_scanner_billing(
         except ImportError:
             token_usage_properties = lambda token_usage: {}
 
-        project = Project.objects.select_related("organization").filter(
-            id=project_id
-        ).first()
+        project = (
+            Project.objects.select_related("organization").filter(id=project_id).first()
+        )
         if not project or not project.organization:
             return
 
@@ -322,9 +349,7 @@ def embed_trace_inputs(trace_ids: List[str], project_id: str) -> int:
     usable = [(inp, text) for inp, text in pairs if text and text.strip()]
     skipped = len(pairs) - len(usable)
     if not usable:
-        logger.info(
-            "no_embeddable_root_inputs", project_id=project_id, skipped=skipped
-        )
+        logger.info("no_embeddable_root_inputs", project_id=project_id, skipped=skipped)
         return 0
 
     embeddable = [inp for inp, _ in usable]

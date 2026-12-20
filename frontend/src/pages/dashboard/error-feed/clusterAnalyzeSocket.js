@@ -14,7 +14,7 @@
 // the client. A page reload starts fresh (the synthesis is cached server-side on
 // the cluster, so the headline still shows the last result).
 
-import { HOST_API } from "src/config-global";
+import { requestWebSocketUrl } from "src/components/websocket/use-socket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
 import {
@@ -82,15 +82,6 @@ if (import.meta.hot) {
   });
 }
 
-function buildWsUrl(token, workspaceId) {
-  const isSecure = HOST_API.includes("https");
-  const wsHost = HOST_API.replace(/^https?:\/\//, "").replace(/\/+$/, "");
-  const protocol = isSecure ? "wss" : "ws";
-  const params = new URLSearchParams({ token });
-  if (workspaceId) params.set("workspace_id", workspaceId);
-  return `${protocol}://${wsHost}/ws/falcon-ai/?${params.toString()}`;
-}
-
 function ensureSocket(token, workspaceId) {
   if (
     socket &&
@@ -102,54 +93,63 @@ function ensureSocket(token, workspaceId) {
   }
 
   socketReady = new Promise((resolve, reject) => {
-    const ws = new WebSocket(buildWsUrl(token, workspaceId));
-    socket = ws;
+    const query = workspaceId ? { workspace_id: workspaceId } : {};
+    requestWebSocketUrl(token, "/ws/falcon-ai/", query)
+      .then((url) => {
+        const ws = new WebSocket(url);
+        socket = ws;
 
-    ws.onopen = () => {
-      // Keep connection alive — proxies/granian drop idle WebSockets after
-      // ~100s, leaving the FE with a half-open socket whose send() succeeds
-      // silently into the void (run hangs forever in "streaming"). Mirrors
-      // the heartbeat in useFalconSocket.js.
-      clearInterval(pingTimer);
-      pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping" }));
-        }
-      }, 30000);
-      resolve(ws);
-    };
-    ws.onerror = () => reject(new Error("Falcon socket error"));
-    ws.onclose = () => {
-      clearInterval(pingTimer);
-      if (socket === ws) {
+        ws.onopen = () => {
+          // Keep connection alive — proxies/granian drop idle WebSockets after
+          // ~100s, leaving the FE with a half-open socket whose send() succeeds
+          // silently into the void (run hangs forever in "streaming"). Mirrors
+          // the heartbeat in useFalconSocket.js.
+          clearInterval(pingTimer);
+          pingTimer = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "ping" }));
+            }
+          }, 30000);
+          resolve(ws);
+        };
+        ws.onerror = () => reject(new Error("Connection error"));
+        ws.onclose = () => {
+          clearInterval(pingTimer);
+          if (socket === ws) {
+            socket = null;
+            socketReady = null;
+          }
+          // Nothing else links socket death to in-flight runs, and the delivery
+          // watchdog retires once the first frame has arrived — so a socket that
+          // dies mid-run left the thread STREAMING forever with Re-run disabled,
+          // the only escape being a reload. The backend survives the disconnect
+          // and finishes the run, but its frames go to a closed connection.
+          if (!ws._deliberateClose) failAllRuns();
+        };
+        ws.onmessage = (event) => {
+          let parsed;
+          try {
+            parsed = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          const convId = parsed?.data?.conversation_id;
+          if (convId && handlers.has(convId)) {
+            handlers.get(convId).handle(parsed);
+            return;
+          }
+          // An error we cannot route is exactly the one we must not drop: the
+          // server sends some terminal errors (usage limit, conversation missing)
+          // without a conversation_id, and silently discarding them leaves the run
+          // spinning forever with no explanation. Fail the runs instead.
+          if (!convId && parsed?.type === "error") failAllRuns();
+        };
+      })
+      .catch((err) => {
         socket = null;
         socketReady = null;
-      }
-      // Nothing else links socket death to in-flight runs, and the delivery
-      // watchdog retires once the first frame has arrived — so a socket that
-      // dies mid-run left the thread STREAMING forever with Re-run disabled,
-      // the only escape being a reload. The backend survives the disconnect
-      // and finishes the run, but its frames go to a closed connection.
-      if (!ws._deliberateClose) failAllRuns();
-    };
-    ws.onmessage = (event) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      const convId = parsed?.data?.conversation_id;
-      if (convId && handlers.has(convId)) {
-        handlers.get(convId).handle(parsed);
-        return;
-      }
-      // An error we cannot route is exactly the one we must not drop: the
-      // server sends some terminal errors (usage limit, conversation missing)
-      // without a conversation_id, and silently discarding them leaves the run
-      // spinning forever with no explanation. Fail the runs instead.
-      if (!convId && parsed?.type === "error") failAllRuns();
-    };
+        reject(err);
+      });
   });
   return socketReady;
 }
@@ -166,8 +166,8 @@ async function send(payload, token, workspaceId) {
   ws.send(JSON.stringify(payload));
 }
 
-// Open + heartbeat-warm the socket ahead of time (called when the Fix tab
-// mounts) so the first run's chat frame lands on a live connection instead of
+// Open + heartbeat-warm the socket ahead of time (called when the Root cause
+// tab mounts) so the first run's chat frame lands on a live connection instead of
 // a cold/stale one — that cold-socket round-trip was the 20-30s-to-first-paint.
 // Idempotent: reuses an already-open socket.
 export function prewarmSocket({ token, workspaceId }) {
@@ -629,6 +629,30 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
       return;
     }
 
+    if (type === RCA_FRAME.CANCELLED) {
+      // The server ended the run before it finished and sends nothing more.
+      // Close the thread out so Re-run is available again.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        runState: RUN_STATE.DONE,
+        status: null,
+        messages: [
+          ...t.messages,
+          {
+            id: `cancelled-${Date.now()}`,
+            type: MESSAGE_TYPE.SYNTHESIS,
+            headline:
+              "The analysis was cancelled before it finished. Hit Re-run to try again.",
+            fix: "",
+            confidence: CONFIDENCE.LOW,
+            category: "error",
+          },
+        ],
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
     if (type === RCA_FRAME.ERROR) {
       patchThread(clusterId, (t) => ({
         ...t,
@@ -781,7 +805,7 @@ export async function runFollowUp({
       {
         id: subagentMsgId,
         type: MESSAGE_TYPE.SUBAGENT,
-        title: "Falcon",
+        title: "AI",
         status: STREAM_STATUS.STREAMING,
         steps: [],
         answer: null,
@@ -863,6 +887,27 @@ export async function runFollowUp({
         followUpRunState: RUN_STATE.DONE,
         messages: t.messages.map((m) =>
           m.id === subagentMsgId ? { ...m, status: STREAM_STATUS.DONE } : m,
+        ),
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
+    if (type === CHAT_FRAME.CANCELLED) {
+      // The server ended the answer before it finished; keep what arrived.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer:
+                  answer ||
+                  "The answer was cancelled before it finished. Ask again.",
+              }
+            : m,
         ),
       }));
       handlers.delete(conversationId);

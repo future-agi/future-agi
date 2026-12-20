@@ -1,3 +1,4 @@
+import ChangeTemplate from "src/sections/insights-hub/ChangeTemplate";
 import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -12,14 +13,18 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { alpha, keyframes, useTheme } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import { Link as RouterLink } from "react-router-dom";
+import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import { unitWord } from "src/sections/projects/observePopulation";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { formatAgo } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
+import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup } from "./askFormat";
 import { sourceViewTitle } from "./askLinks";
 import { displayQuestions, isNotFound } from "./useAskRun";
@@ -27,11 +32,8 @@ import { answeredSplit, savedAnswerCount } from "./askFilter";
 
 const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
-
-const pulse = keyframes`
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
-`;
+// What the rail shows with nothing asked yet, as the `empty` preview.
+const NO_HISTORY = { runs: [], isLoading: false, isError: false };
 
 // The first question's answers as a thin bar, with the rows Jev couldn't
 // answer hatched in red at its end.
@@ -71,7 +73,7 @@ function SplitBar({ item, counts }) {
           data-testid="rail-failed"
           sx={{
             width: `${(failed / total) * 100}%`,
-            backgroundImage: `repeating-linear-gradient(135deg, ${theme.palette.error.main} 0 2px, transparent 2px 4px)`,
+            backgroundImage: `repeating-linear-gradient(135deg, ${theme.palette.status.danger.solid} 0 2px, transparent 2px 4px)`,
           }}
         />
       )}
@@ -118,10 +120,23 @@ function cardState(listed, progress, now) {
     : "live";
 }
 
+// Each card state through the one status map: a live run pulses, one the
+// system interrupted (it can resume) is a warning, a quiet one is neutral.
+// "Interrupted", not "Stopped": Stop is the user's own action.
 const STATE_MARKS = {
-  live: { title: "Still being answered", color: "info.main", pulse: true },
-  stalled: { title: "Stopped before finishing", color: "warning.main" },
-  quiet: { title: "No progress lately", color: "text.disabled" },
+  live: { status: "running", label: "Running", title: "Still being answered" },
+  stalled: {
+    status: "stalled",
+    role: "warning",
+    label: "Interrupted",
+    title: "Interrupted before finishing",
+  },
+  quiet: {
+    status: "idle",
+    role: "neutral",
+    label: "No progress lately",
+    title: "No progress lately",
+  },
 };
 
 // Now, moved on while a run is live: a run that stops moving turns quiet on
@@ -148,6 +163,7 @@ function RunCard({
 }) {
   // The open run counts from the summary its page reads, so the card and
   // the page never show two counts while answers land.
+  const { inHub } = useInsightsHub();
   const runItem = progress
     ? {
         ...listed,
@@ -188,21 +204,15 @@ function RunCard({
               ? "done with both"
               : "answered"
         }`;
+  // The state itself is the badge in front; the line says how far it got.
   const size =
     rows == null
       ? ""
-      : state === "live"
+      : state
         ? progressWords
-        : state === "stalled"
-          ? `Stopped · ${progressWords}`
-          : state === "quiet"
-            ? `No progress lately · ${progressWords}`
-            : [
-                `${rows.toLocaleString()} ${unitWord(runItem.unit, rows)}`,
-                sessions,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+        : [`${rows.toLocaleString()} ${unitWord(runItem.unit, rows)}`, sessions]
+            .filter(Boolean)
+            .join(" · ");
   const meta = [
     sourceViewTitle(runItem.unit),
     size,
@@ -224,82 +234,89 @@ function RunCard({
       }}
       sx={{
         p: 1.5,
-        borderRadius: 1,
+        borderRadius: "8px",
         border: "1px solid",
-        borderColor: selected ? "primary.main" : "divider",
-        boxShadow: (theme) =>
-          selected ? `0 0 0 1px ${theme.palette.primary.main}` : "none",
-        bgcolor: "background.paper",
+        borderColor: selected ? "border.selected" : "divider",
+        bgcolor: selected ? "action.selected" : "background.paper",
+        ...(inHub && {
+          borderColor: selected ? "border.selected" : "transparent",
+          borderBottomColor: selected ? "border.selected" : "divider",
+          bgcolor: selected ? "background.paper" : "transparent",
+          outline: selected ? "1px solid" : undefined,
+          outlineOffset: -2,
+          outlineColor: "border.selected",
+          display: "flex",
+          flexDirection: "column",
+          gap: 0.5,
+        }),
         cursor: "pointer",
         transition: "border-color 120ms",
-        "&:hover": selected ? undefined : { borderColor: "text.disabled" },
+        "&:hover": selected ? undefined : { borderColor: "border.hover" },
         "&:focus-visible": {
           outline: "2px solid",
-          outlineColor: "primary.main",
+          outlineColor: "border.focus",
           outlineOffset: 2,
         },
       }}
     >
-      <Stack direction="row" spacing={0.75} alignItems="flex-start">
-        {mark && (
-          <Box
-            title={mark.title}
-            aria-label={mark.title}
-            role="img"
-            sx={{
-              width: 7,
-              height: 7,
-              mt: 0.75,
-              borderRadius: "50%",
-              flexShrink: 0,
-              bgcolor: mark.color,
-              ...(mark.pulse && {
-                animation: `${pulse} 1.6s ease-in-out infinite`,
-                "@media (prefers-reduced-motion: reduce)": {
-                  animation: "none",
-                },
-              }),
-            }}
-          />
-        )}
-        <Typography
-          variant="subtitle2"
-          title={runItem.items.map((entry) => entry.question).join("\n")}
-          sx={{
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-            lineHeight: 1.4,
-            minWidth: 0,
-          }}
-        >
-          {question}
-        </Typography>
-      </Stack>
+      <Typography
+        variant="subtitle2"
+        title={runItem.items.map((entry) => entry.question).join("\n")}
+        sx={{
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+          minWidth: 0,
+        }}
+      >
+        {question}
+      </Typography>
       {runItem.items.length > 1 && (
         <Typography variant="caption" color="text.secondary" component="p">
           +{runItem.items.length - 1} more question
           {runItem.items.length > 2 ? "s" : ""}
         </Typography>
       )}
-      <Typography
-        variant="caption"
-        color="text.secondary"
-        noWrap
-        component="p"
-        title={meta}
-        sx={{ mt: 0.25, fontVariantNumeric: "tabular-nums" }}
+      <Stack
+        direction="row"
+        spacing={0.75}
+        alignItems="center"
+        sx={{ mt: 0.25, minWidth: 0, order: inHub ? -1 : undefined }}
       >
-        {meta}
-      </Typography>
+        {mark && (
+          <StatusBadge
+            status={mark.status}
+            role={mark.role}
+            label={mark.label}
+            variant="dot"
+            title={mark.title}
+            sx={{ flexShrink: 0 }}
+          />
+        )}
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          noWrap
+          component="p"
+          title={meta}
+          sx={{ minWidth: 0, fontVariantNumeric: "tabular-nums" }}
+        >
+          {meta}
+        </Typography>
+      </Stack>
       {failed && (
         <Stack spacing={0.5} sx={{ mt: 1 }}>
-          <Typography variant="caption" color="error.main" fontWeight={600}>
-            {failedBeforeAnswering
-              ? "Failed before answering"
-              : `Failed · ${answersSaved.toLocaleString()} ${answersSaved === 1 ? "answer" : "answers"} saved`}
-          </Typography>
+          <StatusBadge
+            status="failed"
+            label={
+              failedBeforeAnswering
+                ? "Failed before answering"
+                : `Failed · ${answersSaved.toLocaleString()} ${answersSaved === 1 ? "answer" : "answers"} saved`
+            }
+            size="sm"
+            sx={{ alignSelf: "flex-start" }}
+          />
           <Typography variant="caption" color="text.secondary">
             {failedBeforeAnswering
               ? "No answers were saved. Check the evaluator or recreate the question."
@@ -309,6 +326,7 @@ function RunCard({
             <Button
               key={entry.configId}
               size="small"
+              variant="outlined"
               component={RouterLink}
               to={`/dashboard/evaluations/${entry.templateId}`}
               onClick={(event) => event.stopPropagation()}
@@ -320,6 +338,7 @@ function RunCard({
           {editable.length < runItem.items.length && onRecreate && (
             <Button
               size="small"
+              variant="outlined"
               onClick={(event) => {
                 event.stopPropagation();
                 onRecreate(runItem);
@@ -373,17 +392,20 @@ export default function AskRail({
   onOpen,
   onRecreate,
   openProgress,
+  empty = false,
 }) {
+  const { inHub } = useInsightsHub();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search]);
-  const history = useInstantEvalHistory(projectId, configsById, {
-    enabled: !collapsed,
+  const fetched = useInstantEvalHistory(projectId, configsById, {
+    enabled: !collapsed && !empty,
     search: query,
   });
+  const history = empty ? NO_HISTORY : fetched;
   const now = useNow(history.runs.some(isLiveRun));
   const groups = useMemo(() => {
     const out = [];
@@ -418,12 +440,12 @@ export default function AskRail({
             aria-label="Show past questions"
             onClick={onToggle}
           >
-            <Iconify icon="mdi:chevron-double-right" width={18} />
+            <Iconify icon="solar:double-alt-arrow-right-linear" width={18} />
           </IconButton>
         </Tooltip>
         <Tooltip title="New question" placement="right" arrow>
           <IconButton size="small" aria-label="New question" onClick={onNew}>
-            <Iconify icon="mdi:plus" width={18} />
+            <Iconify icon="solar:add-linear" width={18} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -448,16 +470,21 @@ export default function AskRail({
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Typography
             variant="m3"
-            component="h1"
+            component={inHub ? "h2" : "h1"}
+            title={inHub ? "Saved as Instant evals" : undefined}
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            Instant eval
+            {inHub ? "Questions" : "Instant eval"}
           </Typography>
+          {/* Secondary, in the hub too: each view beside the rail has its
+              own primary action (the composer's Ask, the first-run Ask,
+              the run's way forward). */}
           <Button
             size="small"
-            variant="contained"
-            startIcon={<Iconify icon="mdi:plus" width={16} />}
+            variant="outlined"
+            color={inHub ? "inherit" : "primary"}
+            startIcon={<Iconify icon="solar:add-linear" width={16} />}
             onClick={onNew}
           >
             New question
@@ -469,7 +496,7 @@ export default function AskRail({
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="mdi:chevron-double-left" width={18} />
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={18} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -484,7 +511,7 @@ export default function AskRail({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="mdi:magnify"
+                  icon="solar:magnifer-linear"
                   width={18}
                   sx={{ color: "text.disabled" }}
                 />
@@ -496,6 +523,8 @@ export default function AskRail({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
+        {/* Live questions, above the day groups: in the Insights hub only. */}
+        {inHub && <AskLiveGroup projectId={projectId} query={query} />}
         {history.isLoading ? (
           <Stack spacing={1}>
             {[0, 1, 2, 3].map((key) => (
@@ -508,7 +537,7 @@ export default function AskRail({
             No past questions to show.
           </Typography>
         ) : history.isError ? (
-          <Typography variant="body2" color="error.main">
+          <Typography variant="body2" color="status.danger.fg">
             Past questions couldn&apos;t be loaded.{" "}
             <Link
               component="button"
@@ -523,10 +552,15 @@ export default function AskRail({
             {groups.map((group) => (
               <Box key={group.name}>
                 <Typography
-                  variant="overline"
+                  variant="s3"
                   color="text.secondary"
                   component="h2"
-                  sx={{ display: "block", mb: 0.75 }}
+                  fontWeight="fontWeightMedium"
+                  sx={{
+                    display: "block",
+                    mb: 0.75,
+                    ...(inHub && { letterSpacing: "0.02em" }),
+                  }}
                 >
                   {group.name}
                 </Typography>
@@ -553,6 +587,7 @@ export default function AskRail({
             {history.hasMore && (
               <Button
                 size="small"
+                variant="outlined"
                 onClick={() => history.loadMore()}
                 disabled={history.isFetchingMore}
                 sx={{ alignSelf: "flex-start" }}
@@ -562,11 +597,25 @@ export default function AskRail({
             )}
           </Stack>
         ) : (
-          <Typography variant="body2" color="text.secondary">
-            {query
-              ? `No past question matches “${query}”.`
-              : "Questions you ask are kept here with their answers."}
-          </Typography>
+          <EmptyState
+            variant="no-results"
+            icon={query ? "solar:magnifer-linear" : "solar:history-linear"}
+            title={
+              query ? `No past question matches “${query}”` : "No questions yet"
+            }
+            description={
+              query
+                ? undefined
+                : "Questions you ask are kept here with their answers."
+            }
+            onClearFilters={query ? () => setSearch("") : undefined}
+            sx={{ px: 0 }}
+          />
+        )}
+        {inHub && !query && (
+          <Box sx={{ mt: 2 }}>
+            <ChangeTemplate heading="Start from a template" />
+          </Box>
         )}
       </Box>
     </Box>
@@ -585,4 +634,6 @@ AskRail.propTypes = {
   // The open run's counts and state from its page: {taskId, settled, total,
   // counts, status}.
   openProgress: PropTypes.object,
+  // Shows the rail with nothing asked yet (the ?state=empty preview).
+  empty: PropTypes.bool,
 };

@@ -9,9 +9,12 @@ Provider raw shape:
   LiveKit  | both      | tested agent    | simulator
   Bland    | outbound  | tested agent    | simulator
   Retell   | outbound  | tested agent    | simulator
+  Twilio   | both      | tested agent    | simulator
 
 Direction is tested-agent-perspective: inbound = tested agent receives, outbound
 = tested agent dials out. LiveKit rows are pre-normalised at the agent worker.
+Twilio rows come from calls that already happened and arrive in the same
+convention.
 """
 
 from __future__ import annotations
@@ -103,9 +106,41 @@ class SpeakerRoleResolver:
         "customer": "simulator",
     }
 
+    # Twilio results come from calls that already happened and arrive in the
+    # same shape as LiveKit's. Its own maps, so a Twilio payload change is edited
+    # here directly, not through a shared alias.
+    _TWILIO_INBOUND: dict[str, str] = {
+        "bot": "tested_agent",
+        "assistant": "tested_agent",
+        "agent": "tested_agent",
+        "user": "simulator",
+        "customer": "simulator",
+    }
+    _TWILIO_OUTBOUND: dict[str, str] = _TWILIO_INBOUND
+
+    _NON_LIVEKIT_BUCKETS: tuple[str, ...] = (
+        ProviderChoices.VAPI.value,
+        ProviderChoices.BLAND.value,
+        ProviderChoices.RETELL.value,
+        ProviderChoices.TWILIO.value,
+    )
+
     @staticmethod
+    def _is_livekit_call_metadata(call_metadata: Any) -> bool:
+        if not isinstance(call_metadata, dict):
+            return False
+        return (
+            str(call_metadata.get("call_channel") or "").strip().lower()
+            == ProviderChoices.LIVEKIT.value
+            or str(call_metadata.get("external_runner") or "").strip().lower() == "alk"
+            or "hosted_harness_receipt" in call_metadata
+        )
+
+    @classmethod
     def detect_provider(
+        cls,
         provider_call_data: dict[str, Any] | None,
+        call_metadata: dict[str, Any] | None = None,
     ) -> ProviderChoices:
         """Detect provider from CallExecution.provider_call_data; default VAPI."""
         if not isinstance(provider_call_data, dict):
@@ -114,6 +149,8 @@ class SpeakerRoleResolver:
                     "speaker_role_resolver_invalid_provider_call_data",
                     provider_call_data_type=type(provider_call_data).__name__,
                 )
+            elif cls._is_livekit_call_metadata(call_metadata):
+                return ProviderChoices.LIVEKIT
             return ProviderChoices.VAPI
         if provider_call_data.get(ProviderChoices.LIVEKIT.value):
             return ProviderChoices.LIVEKIT
@@ -123,6 +160,20 @@ class SpeakerRoleResolver:
             return ProviderChoices.BLAND
         if provider_call_data.get(ProviderChoices.RETELL.value):
             return ProviderChoices.RETELL
+        if provider_call_data.get(ProviderChoices.TWILIO.value):
+            return ProviderChoices.TWILIO
+        # Ingest files a Twilio result under "twilio" even when its bucket is
+        # empty; that is still a Twilio call, not an unknown provider.
+        if ProviderChoices.TWILIO.value in provider_call_data:
+            return ProviderChoices.TWILIO
+        has_non_livekit_bucket = any(
+            bucket in provider_call_data for bucket in cls._NON_LIVEKIT_BUCKETS
+        )
+        if not has_non_livekit_bucket and (
+            ProviderChoices.LIVEKIT.value in provider_call_data
+            or cls._is_livekit_call_metadata(call_metadata)
+        ):
+            return ProviderChoices.LIVEKIT
         logger.error(
             "speaker_role_resolver_unknown_provider",
             provider_call_data_keys=list(provider_call_data.keys()),
@@ -169,6 +220,8 @@ class SpeakerRoleResolver:
             return cls._BLAND_OUTBOUND if is_outbound else cls._BLAND_INBOUND
         if provider == ProviderChoices.RETELL:
             return cls._RETELL_OUTBOUND if is_outbound else cls._RETELL_INBOUND
+        if provider == ProviderChoices.TWILIO:
+            return cls._TWILIO_OUTBOUND if is_outbound else cls._TWILIO_INBOUND
         logger.error(
             "speaker_role_resolver_unsupported_provider",
             provider=str(provider),

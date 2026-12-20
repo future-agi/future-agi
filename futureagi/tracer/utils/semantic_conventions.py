@@ -13,6 +13,8 @@ Reference: https://opentelemetry.io/docs/specs/semconv/gen-ai/
 from enum import Enum
 from typing import Any, Optional
 
+from tracer.utils.attribute_text import text_attribute
+
 
 class SemanticConvention(str, Enum):
     """Supported semantic convention sources."""
@@ -927,6 +929,10 @@ class AttributeRegistry:
         "llm.vendor": SemanticConvention.OPENLLMETRY,
     }
 
+    # Canonical names whose value must be non-empty text; non-text or empty
+    # values are skipped so a valid lower-priority alias still matches.
+    _TEXT_ONLY_ATTRIBUTES: frozenset[str] = frozenset({"span_kind"})
+
     @classmethod
     def get_value(
         cls, attributes: dict[str, Any], canonical_name: str, default: Any = None
@@ -943,10 +949,13 @@ class AttributeRegistry:
             The first non-None value found, or the default
         """
         aliases = cls._CANONICAL_TO_ALIASES.get(canonical_name, [])
+        require_text = canonical_name in cls._TEXT_ONLY_ATTRIBUTES
 
         for alias in aliases:
             value = cls._get_nested_value(attributes, alias)
             if value is not None:
+                if require_text and not text_attribute(value):
+                    continue
                 return value
 
         return default
@@ -962,10 +971,13 @@ class AttributeRegistry:
             Tuple of (value, matched_alias) or (default, None)
         """
         aliases = cls._CANONICAL_TO_ALIASES.get(canonical_name, [])
+        require_text = canonical_name in cls._TEXT_ONLY_ATTRIBUTES
 
         for alias in aliases:
             value = cls._get_nested_value(attributes, alias)
             if value is not None:
+                if require_text and not text_attribute(value):
+                    continue
                 return value, alias
 
         return default, None
@@ -994,17 +1006,19 @@ class AttributeRegistry:
         return SemanticConvention.UNKNOWN
 
     @classmethod
-    def normalize_span_kind(cls, raw_value: str) -> str:
+    def normalize_span_kind(cls, raw_value: Any) -> str:
         """
         Normalize span kind/operation to the internal format.
 
         Maps various convention values to our internal span kinds:
         - llm, chain, tool, retriever, embedding, agent, reranker, guardrail, evaluator, conversation
+
+        A value that is not text (``text_attribute``) is "unknown".
         """
         if not raw_value:
             return "unknown"
 
-        value = raw_value.lower().strip()
+        value = text_attribute(raw_value).lower().strip()
 
         # Direct mappings
         direct_map = {
@@ -1015,6 +1029,7 @@ class AttributeRegistry:
             "embeddings": "embedding",
             "execute_tool": "tool",
             "invoke": "chain",
+            "invoke_agent": "agent",
             # Standard span kinds
             "llm": "llm",
             "chain": "chain",
@@ -1026,6 +1041,7 @@ class AttributeRegistry:
             "guardrail": "guardrail",
             "evaluator": "evaluator",
             "conversation": "conversation",
+            "internal": "internal",
         }
 
         return direct_map.get(value, "unknown")

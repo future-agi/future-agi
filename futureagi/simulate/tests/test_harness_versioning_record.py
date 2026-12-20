@@ -34,6 +34,7 @@ from simulate.services.hosted_harness_gateway import (
     authoring_content_digest,
     rewrite_authoring_scenarios,
 )
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _run_environment
 from simulate.tests.test_harness_provider import _v1_payload
 from simulate.tests.test_hosted_harness_conversation import (
@@ -65,7 +66,12 @@ SESSION = timezone.now() - timedelta(minutes=1)
 
 def _proof(holds, *, at=None):
     when = at or timezone.now()
-    return {"holds": holds, "proved_at": when.isoformat().replace("+00:00", "Z")}
+    return {
+        "format": 2,
+        "proved": holds,
+        "holds": holds,
+        "proved_at": when.isoformat().replace("+00:00", "Z"),
+    }
 
 
 def _scenario(name, **fields):
@@ -477,7 +483,7 @@ class TestValidation:
         proofs = {
             _key(NAMES[0]): _proof(True),
             _key(NAMES[1]): _proof(True, at=SESSION - timedelta(days=1)),
-            "untimed": {"holds": True},
+            "untimed": {"format": 2, "proved": True, "holds": True},
         }
 
         recorded = record_authoring(
@@ -516,7 +522,10 @@ class TestValidation:
     def test_a_proof_time_without_a_zone_is_read_as_utc(self, user, workspace, storage):
         environment = _environment(user, workspace, "proofs-naive")
         naive = timezone.now().replace(tzinfo=None).isoformat()
-        proofs = {_key(name): {"holds": True, "proved_at": naive} for name in NAMES[:2]}
+        proofs = {
+            _key(name): {"format": 2, "proved": True, "holds": True, "proved_at": naive}
+            for name in NAMES[:2]
+        }
 
         recorded = record_authoring(
             environment,
@@ -911,13 +920,11 @@ class TestFreezeHook:
         def download(path, timeout=None):
             if path not in files:
                 raise FileNotFoundError(path)
-            return files[path]
+            yield files[path]
 
         return SimpleNamespace(
-            fs=SimpleNamespace(download_file=download),
-            process=SimpleNamespace(
-                exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-            ),
+            fs=SimpleNamespace(download_file_stream=download),
+            process=SimpleNamespace(exec=reading_exec(files)),
         )
 
     def _freeze(self, environment, body, monkeypatch, sandbox=None, **attempt_fields):
@@ -1198,9 +1205,12 @@ class TestEditsCarryNoProof:
             environment, _authoring(NAMES, proofs=proofs), origin="chat"
         )
 
-        assert not HarnessSuiteValidation.no_workspace_objects.filter(
+        # A chat's own proofs file is never read; the cases it left unchanged carry their
+        # proofs (section 4.10), and the case it added has none.
+        validation = HarnessSuiteValidation.no_workspace_objects.get(
             suite_version=second.suite
-        ).exists()
+        )
+        assert set(validation.proofs) == {_key(name) for name in NAMES[:2]}
 
     def test_a_contract_change_reuses_s1_without_proving_it_again(
         self, user, workspace, storage

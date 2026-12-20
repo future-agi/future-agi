@@ -17,8 +17,9 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   agentDefinitions: {
+    // AGENT_TYPES.CHAT is "text".
     agentDefinitions: [
-      { id: "agent-1", agent_name: "Support Agent", agent_type: "chat" },
+      { id: "agent-1", agent_name: "Support Agent", agent_type: "text" },
     ],
     fetchNextPage: () => {},
     isLoading: false,
@@ -145,10 +146,12 @@ describe("Choose Scenarios step — paging", () => {
     // The in-flight fetch empties the list; the step must not read that as
     // "this workspace has no scenarios".
     await waitFor(() =>
-      expect(screen.getByRole("progressbar")).toBeInTheDocument(),
+      expect(
+        screen.getByRole("status", { name: "Loading" }),
+      ).toBeInTheDocument(),
     );
     expect(
-      screen.queryByText("Add your first scenario"),
+      screen.queryByText("No scenarios for chat agents yet"),
     ).not.toBeInTheDocument();
 
     releaseScenarios({ data: scenarioPage(2) });
@@ -173,9 +176,60 @@ describe("Choose Scenarios step — paging", () => {
     expect(screen.getByText(/rows per page/i)).toBeInTheDocument();
   });
 
+  // #1485: a term typed on page 2+ must be searched from page 1. The old page
+  // can be past the end of the filtered set, and the backend answers that
+  // request with "Invalid page." — which the app toasts even once the list
+  // recovers, so the stale request must never go out at all.
+  it("searches from page 1 when the term changes on a later page", async () => {
+    mocks.get.mockImplementation((url, { params } = {}) => {
+      if (url !== "/scenarios/") return Promise.resolve({ data: {} });
+      if (params.search !== "morg")
+        return Promise.resolve({ data: scenarioPage(params.page) });
+      if (params.page > 1)
+        return Promise.reject({ statusCode: 404, result: "Invalid page." });
+      return Promise.resolve({
+        data: {
+          count: 1,
+          results: [
+            {
+              id: "morgan",
+              name: "Morgan refund",
+              description: "desc",
+              dataset_rows: 5,
+            },
+          ],
+        },
+      });
+    });
+
+    renderPage();
+    await goToScenarioStep();
+    expect(await screen.findByText("Scenario 1-0")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /next page/i }));
+    expect(await screen.findByText("Scenario 2-0")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("Search scenarios..."), {
+      target: { value: "morg" },
+    });
+
+    // The search is debounced by 500ms before it reaches the request.
+    expect(
+      await screen.findByText("Morgan refund", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    const searchedPages = mocks.get.mock.calls
+      .filter(
+        ([url, config]) =>
+          url === "/scenarios/" && config.params.search === "morg",
+      )
+      .map(([, config]) => config.params.page);
+    expect(searchedPages).toEqual([1]);
+  });
+
   // Guards the fix from over-correcting: the empty state must still appear
   // once the fetch settles with nothing. Driven inline rather than through
   // `goToScenarioStep`, which waits on a heading this case never renders.
+  // The list is filtered by the agent's type, so the empty state names it
+  // (it is true whether the workspace has no scenarios or only other types).
   it("still shows the empty state when the workspace really has no scenarios", async () => {
     mocks.get.mockImplementation((url) => {
       if (url === "/scenarios/")
@@ -197,7 +251,7 @@ describe("Choose Scenarios step — paging", () => {
     fireEvent.click(next);
 
     expect(
-      await screen.findByText("Add your first scenario"),
+      await screen.findByText("No scenarios for chat agents yet"),
     ).toBeInTheDocument();
   });
 });

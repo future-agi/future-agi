@@ -6,6 +6,11 @@ from ..base.base_generator import BaseGenerator
 
 import structlog
 
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
+from simulate.utils.llm import litellm_credential_kwargs
+from tfc.utils.named_field_template import render_named_fields
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
+
 logger = structlog.get_logger(__name__)
 
 
@@ -34,14 +39,18 @@ class LiteLLMGenerator(BaseGenerator):
         Args:
             prompt_vars: A dictionary of variables to fill the prompt template.
             litellm_kwargs: Any litellm supported kwargs, including:
-                - api_key: Optional API key to use for the request.
+                - api_key: Optional saved credentials (a key, or a saved JSON
+                           or custom model credential) to use for the request.
                            If provided, detailed errors are shown to user.
                            If not provided (using env keys), generic errors are shown.
+                - api_key_provider: The provider the credentials were saved
+                           for. They are mapped and pinned to it, and refused
+                           before any call when they can't be sent.
 
         Returns:
             The string content of the model's response.
         """
-        prompt = self.prompt_template.format(**prompt_vars)
+        prompt = render_named_fields(self.prompt_template, prompt_vars)
 
         response_format = litellm_kwargs.get("response_format")
         if (
@@ -54,36 +63,41 @@ class LiteLLMGenerator(BaseGenerator):
         messages = [LLMMessage(role="user", content=prompt)]
         messages_for_litellm = [msg.model_dump(exclude_none=True) for msg in messages]
 
-        # Check if user provided their own api_key
-        user_provided_api_key = litellm_kwargs.get("api_key") is not None
+        # Extract the credentials separately so they are never dropped:
+        # drop_params=True drops unsupported model params, not authentication.
+        api_key = litellm_kwargs.pop("api_key", None)
+        api_key_provider = litellm_kwargs.pop("api_key_provider", None)
+        user_provided_api_key = api_key is not None
+        if user_provided_api_key:
+            # Saved credentials are mapped by the provider they were saved for
+            # and pinned to it; ones that can't be sent are refused here,
+            # before any call.
+            request = {
+                **litellm_kwargs,
+                **litellm_credential_kwargs(self.model, api_key, api_key_provider),
+            }
+        else:
+            request = {**litellm_kwargs, "model": self.model, "api_key": None}
 
         try:
-            # Extract api_key separately to ensure it's never dropped
-            # drop_params=True will drop unsupported model params but not authentication params
-            api_key = litellm_kwargs.pop("api_key", None)
-
-            response = litellm.completion(
-                model=self.model,
-                messages=messages_for_litellm,
-                api_key=api_key,
-                drop_params=True,
-                **litellm_kwargs
-            )
+            with guarded_litellm_client(
+                request, provider=api_key_provider
+            ) as client_kwargs:
+                response = litellm.completion(
+                    messages=messages_for_litellm,
+                    drop_params=True,
+                    **request,
+                    **client_kwargs,
+                )
             return response.choices[0].message.content
         except Exception as e:
+            logger.error("LLM generation failed", **error_log_fields(e))
             if user_provided_api_key:
-                # User provided their own API key - show them the actual error
-                error_msg = f"LLM generation failed: {str(e)}"
-                logger.error(error_msg)
-                raise RuntimeError(error_msg) from e
-            else:
-                # Using internal/env keys - show generic error message
-                logger.error(
-                    f"[FixYourAgent] LLM generation failed (litellmgenerator): {e}"
-                )
-                raise RuntimeError(
-                    "Content generation failed. Please try again later."
-                ) from e
+                reason = neutral_provider_error_reason(e, default="generation failed")
+                raise RuntimeError(f"LLM generation failed: {reason}") from e
+            raise RuntimeError(
+                "Content generation failed. Please try again later."
+            ) from e
 
     @property
     def model_name(self) -> str:

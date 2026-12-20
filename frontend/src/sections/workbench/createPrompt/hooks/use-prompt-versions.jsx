@@ -17,7 +17,7 @@ export const usePromptVersions = (id) => {
       return nextPage;
     },
     initialPageParam: 1,
-    enabled: !!id,
+    enabled: Boolean(id) && id !== "new",
   });
 
   const versions = useMemo(

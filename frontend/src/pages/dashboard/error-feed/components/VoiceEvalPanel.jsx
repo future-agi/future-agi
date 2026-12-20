@@ -430,7 +430,7 @@ function JudgeReasonCard({ reason, score }) {
           />
         )}
       </Stack>
-      <Typography fontSize="13px" color="text.primary" sx={{ lineHeight: 1.6 }}>
+      <Typography fontSize="12px" color="text.primary" sx={{ lineHeight: 1.6 }}>
         {reason}
       </Typography>
     </Box>
@@ -599,6 +599,8 @@ export default function VoiceEvalPanel({
     markers: [],
     seed: traceSeed,
     dense: false,
+    // Hidden in split view: stop it so it never plays under the comparison.
+    active: !splitView,
   });
 
   if (failCall.isLoading) {

@@ -22,6 +22,8 @@ import {
 } from "src/sections/develop-detail/AccordianElements";
 import TaskFilterBar from "src/sections/tasks/components/TaskFilterBar";
 import ScheduledRuns from "../NewTaskDrawer/ScheduledRuns";
+import TaskExecutionFields, { executionPayload } from "../TaskExecutionFields";
+import TaskWebhookFields, { webhookPayload } from "../TaskWebhookFields";
 import PropTypes from "prop-types";
 import { useGetProjectById } from "src/api/project/evals-task";
 import {
@@ -33,6 +35,11 @@ import {
 } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import {
+  inDrawer,
+  notifyApplyError,
+  notifyRefused,
+} from "src/sections/common/EvalHandoffs/applyGroupModel";
 import {
   getNewTaskFilters,
   NewTaskValidationSchema,
@@ -163,6 +170,7 @@ const DetailsEdit = ({
       rowType,
       spansLimit,
       samplingRate,
+      samplingPolicy,
       evalsDetails,
       startDate,
       endDate,
@@ -176,6 +184,7 @@ const DetailsEdit = ({
         ? { spans_limit: spansLimit }
         : {}),
       sampling_rate: samplingRate,
+      ...(samplingPolicy ? { sampling_policy: samplingPolicy } : {}),
       evals_details: evalsDetails,
       start_date: startDate,
       end_date: endDate,
@@ -285,6 +294,8 @@ const DetailsEdit = ({
       run_type: data.runType,
       // row_type intentionally omitted from update payload — immutable
       // after task creation; the BE serializer rejects it on PATCH.
+      ...executionPayload(data),
+      ...webhookPayload(data),
       sampling_rate: data.samplingRate,
       spans_limit: String(data.spansLimit),
       edit_type: editType,
@@ -336,7 +347,13 @@ const DetailsEdit = ({
         });
       }
       resetEvalStore();
+      // The members the apply left out, each with why.
+      notifyRefused(data, enqueueSnackbar);
     },
+    // Each apply call shows the refusal in full (below, with the drawer's
+    // action while the member's chip shows its remove); the app's error
+    // handler adds none.
+    meta: { errorHandled: true },
   });
 
   const mappedConfiguredEvals = configuredEvals.map((item) => ({
@@ -379,9 +396,16 @@ const DetailsEdit = ({
       showTest={false}
       runLabel="Save"
       type="temporary"
-      handleSaveAndRun={(values, _, { isGrouped = false } = {}) => {
+      handleSaveAndRun={(
+        values,
+        _,
+        { isGrouped = false, memberRemovable = false } = {},
+      ) => {
         if (isGrouped) {
-          handleApplyGroup(values);
+          handleApplyGroup(values, {
+            onError: (e) =>
+              notifyApplyError(e, enqueueSnackbar, inDrawer(memberRemovable)),
+          });
         } else {
           createEvalTaskConfig({
             project: project,
@@ -471,7 +495,8 @@ const DetailsEdit = ({
                     justifyContent: "space-between",
                   }}
                 >
-                  <Tabs sx={{ boxShadow: "none" }}
+                  <Tabs
+                    sx={{ boxShadow: "none" }}
                     textColor="primary"
                     value={selectedTab}
                     onChange={(e, value) => {
@@ -571,7 +596,7 @@ const DetailsEdit = ({
                           <AccordionSummary>
                             <Typography
                               sx={{
-                                fontSize: "13px",
+                                fontSize: "12px",
                                 color: "text.primary",
                                 fontWeight: 500,
                               }}
@@ -602,7 +627,7 @@ const DetailsEdit = ({
                         <AccordionSummary>
                           <Typography
                             sx={{
-                              fontSize: "13px",
+                              fontSize: "12px",
                               color: "text.primary",
                               fontWeight: 500,
                             }}
@@ -616,13 +641,15 @@ const DetailsEdit = ({
                             dayLimit={"Custom"}
                             isEdit={true}
                           />
+                          <TaskExecutionFields control={control} />
+                          <TaskWebhookFields control={control} />
                         </AccordionDetails>
                       </Accordion>
                       <Accordion defaultExpanded>
                         <AccordionSummary>
                           <Typography
                             sx={{
-                              fontSize: "13px",
+                              fontSize: "12px",
                               color: "text.primary",
                               fontWeight: 500,
                             }}
@@ -680,6 +707,7 @@ const DetailsEdit = ({
 
               <TaskConfirmDialog
                 content="Select one of the options"
+                confirmText="Update and run task"
                 onConfirm={handleConfirmWithEditType}
                 open={isAlert}
                 isLoading={isPending}

@@ -28,6 +28,7 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import PropTypes from "prop-types";
 
 import { getSyntheticDefaultValues } from "./CreateSyntheticData/common";
+import { syntheticDataEventFields } from "./syntheticDataEventFields";
 import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSyntheticDatasetOptionModal";
 import { useEditSyntheticDataStore } from "./EditSyntheticData/state";
 import { useDatasetOriginStore } from "../../develop-detail/states";
@@ -165,7 +166,9 @@ const CreateSyntheticDataView = ({
       : navigate("/dashboard/develop");
   };
 
-  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
+  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null, {
+    status: true,
+  });
 
   const knowledgeBaseOptions = useMemo(
     () =>
@@ -308,10 +311,10 @@ const CreateSyntheticDataView = ({
     }
 
     trackEvent(Events.createSyntheticDatasetClicked, {
-      [PropertyName.formFields]: {
-        ...payload,
-        ...(kb_id && { knowledgeBaseName: selectedKB }),
-      },
+      [PropertyName.formFields]: syntheticDataEventFields(payload, {
+        editMode,
+        datasetId: editMode ? dataset : undefined,
+      }),
     });
     setProcessingComplete(false);
 
@@ -329,6 +332,9 @@ const CreateSyntheticDataView = ({
                 : {}),
           },
           ...(option === "replace_dataset" && { regenerate: true }),
+          ...(option === "add_to_existing_dataset" && {
+            generation_mode: "append_synthetic",
+          }),
         };
 
         if (
@@ -352,10 +358,15 @@ const CreateSyntheticDataView = ({
   };
 
   useEffect(() => {
-    if (state?.knowledgeId) {
-      setValue("kb_id", state?.knowledgeId);
+    if (!state?.knowledgeId) return;
+    if (!Array.isArray(knowledgeBaseList)) return;
+    const isReady = knowledgeBaseList.some(
+      (kb) => String(kb?.id) === String(state.knowledgeId),
+    );
+    if (isReady) {
+      setValue("kb_id", state.knowledgeId);
     }
-  }, [setValue, state?.knowledgeId]);
+  }, [knowledgeBaseList, setValue, state?.knowledgeId]);
 
   useBeforeUnload(isDirty);
 

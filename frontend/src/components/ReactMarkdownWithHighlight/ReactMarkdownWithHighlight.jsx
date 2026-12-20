@@ -1,11 +1,15 @@
 import PropTypes from "prop-types";
 import React from "react";
-import ReactMarkdown from "react-markdown";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeRaw from "rehype-raw";
 import { useTheme } from "@mui/material";
 import remarkGfm from "remark-gfm";
+import SafeMarkdown from "src/utils/safe-markdown";
 import "./reactMarkdownWithHighlight.css";
+
+// rehype-raw stays for the {{variable}} highlight spans built below; the
+// sanitizer runs after it, and SafeMarkdown limits span styles, images and
+// links in what is left.
 
 // Add 'style' to allowed properties for <span>
 const customSanitizeSchema = {
@@ -39,19 +43,15 @@ const MarkdownWithVariableHighlight = ({ content, variables = [] }) => {
       }}
     >
       <div className="md-root">
-        <ReactMarkdown
+        <SafeMarkdown
           remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
           rehypePlugins={[rehypeRaw, [rehypeSanitize, customSanitizeSchema]]}
           components={{
-            span: ({ node, ...props }) => <span {...props} />,
-            a: ({ node, ...props }) => (
-              <a {...props} target="_blank" rel="noopener noreferrer" />
-            ),
             p: ({ node, ...props }) => <p {...props} style={{ margin: 0 }} />,
           }}
         >
           {processedContent}
-        </ReactMarkdown>
+        </SafeMarkdown>
       </div>
     </div>
   );

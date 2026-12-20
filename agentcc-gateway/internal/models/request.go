@@ -4,11 +4,58 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 )
 
+const maxJSONNestingDepth = 256
+
+// ErrJSONTooDeep is returned when a JSON payload exceeds maxJSONNestingDepth.
+var ErrJSONTooDeep = errors.New("json nesting depth exceeds limit")
+
+// checkJSONDepth performs a single linear O(n) pass over raw JSON bytes to
+// reject deeply nested objects/arrays before json.Unmarshal allocates deep stacks.
+func checkJSONDepth(data []byte, maxDepth int) error {
+	depth := 0
+	inString := false
+	escaped := false
+	for _, b := range data {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if b == '\\' {
+				escaped = true
+			} else if b == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return ErrJSONTooDeep
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return nil
+}
+
 // ChatCompletionRequest represents an OpenAI-compatible chat completion request.
 type ChatCompletionRequest struct {
+	// TranslatedFrom names the dialect a gateway route translated this
+	// request from ("anthropic" for /v1/messages, "google" for the GenAI
+	// routes); empty for a caller's own chat request. It is never sent.
+	TranslatedFrom string `json:"-"`
+
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
 	Temperature         *float64        `json:"temperature,omitempty"`
@@ -28,6 +75,7 @@ type ChatCompletionRequest struct {
 	Seed                *int            `json:"seed,omitempty"`
 	Tools               []Tool          `json:"tools,omitempty"`
 	ToolChoice          json.RawMessage `json:"tool_choice,omitempty"`
+	ParallelToolCalls   *bool           `json:"parallel_tool_calls,omitempty"`
 	ResponseFormat      *ResponseFormat `json:"response_format,omitempty"`
 	ServiceTier         string          `json:"service_tier,omitempty"`
 	Modalities          []string        `json:"modalities,omitempty"`
@@ -44,42 +92,94 @@ type AudioConfig struct {
 	Format string `json:"format,omitempty"` // "pcm16"|"mp3"|"opus"|"flac"|"wav"
 }
 
-// UnmarshalJSON implements custom unmarshaling to capture unknown fields.
+// UnmarshalJSON implements single-pass unmarshaling to capture unknown fields
+// without parsing large payloads twice (eliminating 2x CPU/memory amplification).
 func (r *ChatCompletionRequest) UnmarshalJSON(data []byte) error {
-	// Unmarshal known fields using a type alias to avoid recursion.
-	type Alias ChatCompletionRequest
-	aux := &struct {
-		*Alias
-	}{
-		Alias: (*Alias)(r),
-	}
-	if err := json.Unmarshal(data, aux); err != nil {
+	if err := checkJSONDepth(data, maxJSONNestingDepth); err != nil {
 		return err
 	}
 
-	// Unmarshal all fields into a map to find extras.
+	// Validate typed routing/framing fields across every occurrence in the
+	// object before map unmarshaling overwrites earlier duplicate keys.
+	var strict struct {
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
+	}
+	if err := json.Unmarshal(data, &strict); err != nil {
+		return err
+	}
+
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-
-	known := map[string]bool{
-		"model": true, "messages": true, "temperature": true, "top_p": true,
-		"n": true, "stream": true, "stream_options": true, "stop": true,
-		"max_tokens": true, "max_completion_tokens": true,
-		"presence_penalty": true, "frequency_penalty": true,
-		"logit_bias": true, "logprobs": true, "top_logprobs": true,
-		"user": true, "seed": true, "tools": true, "tool_choice": true,
-		"response_format": true, "service_tier": true,
-		"modalities": true, "audio": true,
+	if raw == nil {
+		return nil
 	}
 
 	for k, v := range raw {
-		if !known[k] {
+		var err error
+		switch k {
+		case "model":
+			err = json.Unmarshal(v, &r.Model)
+		case "messages":
+			err = json.Unmarshal(v, &r.Messages)
+		case "temperature":
+			err = json.Unmarshal(v, &r.Temperature)
+		case "top_p":
+			err = json.Unmarshal(v, &r.TopP)
+		case "n":
+			err = json.Unmarshal(v, &r.N)
+		case "stream":
+			err = json.Unmarshal(v, &r.Stream)
+		case "stream_options":
+			err = json.Unmarshal(v, &r.StreamOptions)
+		case "stop":
+			err = json.Unmarshal(v, &r.Stop)
+		case "max_tokens":
+			err = json.Unmarshal(v, &r.MaxTokens)
+		case "max_completion_tokens":
+			err = json.Unmarshal(v, &r.MaxCompletionTokens)
+		case "presence_penalty":
+			err = json.Unmarshal(v, &r.PresencePenalty)
+		case "frequency_penalty":
+			err = json.Unmarshal(v, &r.FrequencyPenalty)
+		case "logit_bias":
+			err = json.Unmarshal(v, &r.LogitBias)
+		case "logprobs":
+			err = json.Unmarshal(v, &r.Logprobs)
+		case "top_logprobs":
+			err = json.Unmarshal(v, &r.TopLogprobs)
+		case "user":
+			err = json.Unmarshal(v, &r.User)
+		case "seed":
+			err = json.Unmarshal(v, &r.Seed)
+		case "tools":
+			err = json.Unmarshal(v, &r.Tools)
+		case "tool_choice":
+			err = json.Unmarshal(v, &r.ToolChoice)
+		case "parallel_tool_calls":
+			err = json.Unmarshal(v, &r.ParallelToolCalls)
+		case "response_format":
+			err = json.Unmarshal(v, &r.ResponseFormat)
+		case "service_tier":
+			err = json.Unmarshal(v, &r.ServiceTier)
+		case "modalities":
+			err = json.Unmarshal(v, &r.Modalities)
+		case "audio":
+			err = json.Unmarshal(v, &r.Audio)
+		default:
 			if r.Extra == nil {
 				r.Extra = make(map[string]json.RawMessage)
 			}
 			r.Extra[k] = v
+		}
+		if err != nil {
+			var ue *json.UnmarshalTypeError
+			if errors.As(err, &ue) && ue.Field == "" {
+				ue.Field = k
+			}
+			return err
 		}
 	}
 
@@ -102,6 +202,9 @@ func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	for k, v := range r.Extra {
+		if k == "parallel_tool_calls" && r.ParallelToolCalls != nil {
+			continue
+		}
 		obj[k] = v
 	}
 	return json.Marshal(obj)
@@ -113,6 +216,9 @@ type Message struct {
 	Name       string          `json:"name,omitempty"`
 	ToolCalls  []ToolCall      `json:"tool_calls,omitempty"`
 	ToolCallID string          `json:"tool_call_id,omitempty"`
+	// Audio is also used on follow-up requests with only its reusable ID.
+	Audio   *MessageAudio `json:"audio,omitempty"`
+	Refusal *string       `json:"refusal,omitempty"`
 	// ThinkingBlocks carries Anthropic extended-thinking content blocks on the
 	// canonical OpenAI Message.  Non-standard field (LiteLLM convention); present
 	// only when the upstream provider returned thinking blocks.  JSON key is
@@ -123,17 +229,37 @@ type Message struct {
 	// thought summaries, DeepSeek/LiteLLM convention). Non-standard OpenAI
 	// field, omitempty so it's silent for providers that don't emit it.
 	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// OpenRouter continuation state is opaque: retain provider extensions so
+	// the exact assistant reply can be replayed on the next tool turn.
+	Reasoning        string          `json:"reasoning,omitempty"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 	// Annotations carries source citations in OpenAI's own url_citation shape,
 	// which is what its web-search responses use.  Populated from Anthropic's
 	// web_search_result_location citations; omitempty so it is silent for
 	// providers and requests that produce none.
 	Annotations json.RawMessage `json:"annotations,omitempty"`
+	// Images preserves generated image payloads (including provider metadata)
+	// on OpenAI-compatible responses. Managed requests refuse this response-only
+	// field: priced input images must use the bounded content-part shape.
+	Images json.RawMessage `json:"images,omitempty"`
+}
+
+// MessageAudio is generated chat audio (or an ID-only reference to prior audio).
+// Keep text explicit so privacy handling can redact the transcript separately
+// from the opaque encoded audio, which cannot be screened as text.
+type MessageAudio struct {
+	ID         string `json:"id,omitempty"`
+	Data       string `json:"data,omitempty"`
+	ExpiresAt  int64  `json:"expires_at,omitempty"`
+	Transcript string `json:"transcript,omitempty"`
 }
 
 type ToolCall struct {
 	ID       string       `json:"id"`
 	Type     string       `json:"type"`
 	Function FunctionCall `json:"function"`
+	// Native Gemini uses the ID marker; OpenRouter keeps signatures here.
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 // NewToolCallID returns a random tool call id in the format call_{hex16}, for
@@ -150,8 +276,9 @@ type FunctionCall struct {
 }
 
 type Tool struct {
-	Type     string       `json:"type"`
-	Function ToolFunction `json:"function"`
+	Type           string       `json:"type"`
+	Function       ToolFunction `json:"function"`
+	AllowedCallers []string     `json:"allowed_callers,omitzero"`
 
 	// Raw holds the caller's original bytes for a tool that is not a plain
 	// "function" — Anthropic's server tools (web_search_20250305 and the

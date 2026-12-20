@@ -250,14 +250,14 @@ class TestUnversionedEnvironments:
         assert environment.environment_version_id is None
         _mark_extend(environment)
         sandbox = freeze._sandbox(record_tests._authoring(NAMES))
-        download = sandbox.fs.download_file
+        download = sandbox.fs.download_file_stream
 
         def download_then_backfill(path, timeout=None):
             if path == "/tmp/authoring-rerun.tar.gz":
                 backfill_environment(environment.id)
             return download(path, timeout)
 
-        sandbox.fs.download_file = download_then_backfill
+        sandbox.fs.download_file_stream = download_then_backfill
         monkeypatch.setattr(
             "simulate.services.harness_usage.record_sandbox_runtime",
             lambda *args, **kwargs: None,
@@ -354,8 +354,9 @@ class TestRaces:
         assert [suite.origin for suite in suites] == ["backfill", "extend"]
         metadata = _metadata(environment)
         assert metadata["authoring_object_key"] != _raw_key(environment, body)
-        assert metadata["authoring_revision"] in (
-            environment.suite_version.documents["authoring_revisions"]
+        assert (
+            metadata["authoring_revision"]
+            in (environment.suite_version.documents["authoring_revisions"])
         )
 
     def test_two_overlapping_polls_record_one_extend(

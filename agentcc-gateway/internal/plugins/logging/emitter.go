@@ -159,6 +159,9 @@ func emitToLog(rec TraceRecord) {
 	if rec.FinishReason != "" {
 		attrs = append(attrs, slog.String("finish_reason", rec.FinishReason))
 	}
+	if rec.NativeFinishReason != "" {
+		attrs = append(attrs, slog.String("native_finish_reason", rec.NativeFinishReason))
+	}
 
 	// Pipeline flags (only log when true).
 	if rec.CacheHit {
@@ -188,6 +191,9 @@ func emitToLog(rec TraceRecord) {
 	}
 	if rec.ErrorCode != "" {
 		attrs = append(attrs, slog.String("error_code", rec.ErrorCode))
+	}
+	if rec.ErrorCategory != "" {
+		attrs = append(attrs, slog.String("error_category", rec.ErrorCategory))
 	}
 
 	slog.LogAttrs(nil, slog.LevelInfo, "request.trace", attrs...)

@@ -38,8 +38,9 @@ installs the open-source and the Enterprise edition.
 | OTLP collector (traces into ClickHouse) | `<release>-fi-collector` Deployment | `futureagi/fi-collector` |
 | LLM gateway | `<release>-agentcc-gateway` Deployment | `futureagi/agentcc-gateway` |
 | Embedding model server (optional) | `<release>-serving` Deployment | `futureagi/serving` |
-| Code eval sandbox (optional, privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
-| Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm hook) | `futureagi/future-agi` |
+| Code eval sandbox (optional, non-privileged) | `<release>-code-executor` Deployment | `futureagi/code-executor` |
+| Schema, seeds, ClickHouse schema, CDC, Temporal schedules | `<release>-bootstrap` Job (Helm `pre-install`/`pre-upgrade` hook) | `futureagi/future-agi` |
+| Post-rollout data reconciliation (encrypts legacy monitor webhook URLs) | `<release>-post-upgrade` Job (Helm `post-upgrade` / Argo `PostSync` hook) | `futureagi/future-agi` |
 
 Every Future AGI image takes one tag, `image.tag`, which defaults to the
 chart's `appVersion`. A published chart also pins each of them to the digest
@@ -115,6 +116,8 @@ Kept on purpose, delete them when you mean it:
 - Secrets created by `externalSecrets` (their ExternalSecrets are hooks with
   `creationPolicy: Orphan`).
 - The bundled datastores' PersistentVolumeClaims (`data-futureagi-postgres-0`, ...).
+- With `fiCollector.persistence`, the collector's dead-letter claim
+  (`futureagi-fi-collector-data`).
 
 ```sh
 kubectl -n futureagi delete secret futureagi-secrets
@@ -196,8 +199,8 @@ helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$VER
 
 ```sh
 kubectl -n futureagi port-forward svc/futureagi-frontend 3000:80 &
-kubectl -n futureagi port-forward svc/futureagi-backend 8000:8000 &
-kubectl -n futureagi port-forward svc/futureagi-fi-collector 4318:4318 &   # traces: FI_BASE_URL=http://localhost:4318
+kubectl -n futureagi port-forward svc/futureagi-backend 8000:8000 &   # API: FI_BASE_URL=http://localhost:8000
+kubectl -n futureagi port-forward svc/futureagi-fi-collector 4318:4318 &   # traces: FI_TRACES_URL=http://localhost:4318
 kubectl -n futureagi port-forward svc/futureagi-minio 9005:9000 &   # file downloads
 kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user
 open http://localhost:3000
@@ -315,8 +318,8 @@ instead, set `FI_OBSERVED_CATALOG_KAFKA_BROKERS` in `fiCollector.extraEnv`;
 
 | | Supported: tested in CI, fixed in patch releases | Community: expected to work, not tested in CI | Not supported today |
 | --- | --- | --- | --- |
-| Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (it is privileged) |
-| Helm and GitOps | Helm 3.22, Helm 4.3 | older Helm 3 from 3.10; Argo CD; Flux | |
+| Cluster | Kubernetes 1.27 to 1.37; kind | GKE, EKS, AKS ([`examples/cloud/`](examples/cloud)); OpenShift (`global.compatibility.openshift`); k3s, Docker Desktop, OrbStack | the code sandbox in a `baseline` or `restricted` Pod Security namespace (`NET_ADMIN` cap on init and `allowPrivilegeEscalation` for init file capabilities) |
+| Helm and GitOps | Helm 3.22, Helm 4.3; Argo CD 3.6.1 and Flux 2.10.0 controller acceptance (scope below) | older Helm 3 from 3.10; other Argo CD / Flux versions | |
 | PostgreSQL | 16 (11 or newer works), direct connection, password auth | PgBouncer in transaction mode (`postgres.pooler`); a read replica | IAM database authentication |
 | ClickHouse | 25.3 or newer, single node, with the `tiered` storage policy | an operator-managed single-node server (Altinity) | TLS-only endpoints (ClickHouse Cloud); replicated clusters |
 | Redis | 6 or newer, databases 0 to 4, plain or TLS for the app | managed Redis (ElastiCache, Memorystore, Azure Cache) | TLS for the LLM gateway (it has no Redis TLS) and for fi-collector |
@@ -347,7 +350,7 @@ contract an external datastore has to meet:
   `server_reset_query_always=1`,
   `ignore_startup_parameters=extra_float_digits,search_path`); the bootstrap
   job always connects directly. `postgres.readReplica` routes opted-in reads
-  to a replica.
+  to a replica (see [Read replica](#read-replica)).
 - Connections: every backend thread and every worker activity slot may hold
   one. Keep `max_connections` above
   `backend pods × backend.granian.workers × backend.granian.threads` plus,
@@ -382,6 +385,61 @@ fiCollector:
   extraVolumes: *pgCaVolume
   extraVolumeMounts: *pgCaMount
 ```
+
+#### Read replica
+
+`postgres.readReplica` adds a streaming replica, or a pooler in front of one,
+as a second database for the backend and workers. Nothing reads from it until
+`optIn` (`READ_REPLICA_OPT_IN`) names something:
+
+- A `feature:` key moves one listing (projects, dashboards, datasets, saved
+  views and the like; each app's `db_routing.py` declares its keys) to the
+  replica.
+- A model class name moves every read the app does not pin for that model,
+  including a re-read of a row written a moment ago. A `transaction.atomic()`
+  block does not keep reads on the primary, and an `on_commit` callback can run
+  before the replica has the commit, so code that reads its own write of an
+  opted-in model has to read the primary (`.using("default")`). Only list
+  models whose code has been checked for that.
+
+The models checked and tested this way (TH-3119), with the feature keys, are
+the rollout candidate below. Try it in staging before production. Watch the
+error tracker, and also check that a new eval task and an Instant eval run
+produce results: a read that misses a fresh write can finish work with
+nothing to do and raise no error. List and detail pages can show data a few
+seconds old while the replica catches up. Reads that must see a fresh write
+stay on the primary, so they shed no load. This is not a complete list; the
+main eval paths are: the eval-task logs, the eval-task engine, the span
+evaluation scan and the experiment eval runner it starts, an eval config
+opened, edited, deleted or re-run (and the evaluation that re-run starts), the
+SDK's eval config check, a task's eval list on its detail page, the Ask page's
+list of a project's eval configs, an Instant eval task's questions when the
+run is started or read, feedback on an eval result and its recalculate, and
+the config check in front of an eval result's details, and the error
+localizer's write-back onto an eval result. Span and trace ingestion, tag and
+annotation writes (including the SDK's bulk annotation update), monitors,
+project versions, demo trace publication and the dataset copy of eval results
+also read their fresh rows from the primary.
+
+```yaml
+postgres:
+  readReplica:
+    enabled: true
+    host: pgbouncer-read
+    optIn: [ObservationSpan, Trace, EvalLogger, EndUser, CustomEvalConfig,
+      ErrorMemory, TraceAnnotation, EvalTaskLogger, TraceErrorAnalysisTask,
+      "feature:project_list", "feature:org_config_bulk",
+      "feature:eval_group_list", "feature:dashboard_list",
+      "feature:saved_view_list", "feature:dataset_list",
+      "feature:replay_session_list", "feature:custom_eval_config_list",
+      "feature:project_version_ids"]
+```
+
+Pods read the value when they start, so a change takes effect as the backend
+and worker pods restart. To roll back, set `optIn` to the previous list (the
+feature keys only), or to `[]` (or `enabled: false`) to read everything from
+the primary again. Other model names, and the user, organization and
+membership models in particular, need the same review first.
 
 ### ClickHouse
 
@@ -420,11 +478,85 @@ fiCollector:
 
   The bundled ClickHouse ships the same policy
   ([`files/clickhouse/config.d/storage-policy.xml`](files/clickhouse/config.d/storage-policy.xml)).
-- The configured user needs CREATE on the database and, for the
-  observed-attribute index, CREATE DATABASE, CREATE USER and GRANT (or set
+- The configured user (`clickhouse.user`) is the application's ClickHouse
+  user and the bootstrap job's. It keeps read and write access to the
+  database: the application uses it, and with `config.cdcMode=outbox` (the
+  default) the bootstrap job also creates, reads and writes the
+  change-data-capture landing tables with it. The job's native schema step
+  also needs the privileges below. It reads the storage policy, the
+  database's table and column metadata and `spans`, and on an existing
+  install it adds the new tables and the trajectory store's columns to
+  `spans` (`native:040_trajectory_store`, see
+  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)).
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With a password set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant; the
+  `SHOW COLUMNS` grant (which includes `SHOW TABLES`) decides which tables
+  and columns they list.
+
+  With a password set, each dictionary keeps the user and password it was
+  created with. When `clickhouse.user` or the password differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  A fresh install creates every table, materialized view and dictionary and
+  reads back what it created, so for the first install the user needs full
+  rights on the database, for example `GRANT ALL ON <database>.* TO <user>`,
+  together with `SELECT` on `system.storage_policies`, which a grant on the
+  database does not include. For the observed-attribute index it also needs
+  CREATE DATABASE, CREATE USER and GRANT (or set
   `bootstrap.propertyCatalog=false` and create them yourself). The bundled
   ClickHouse has only the `default` user, so `clickhouse.user` stays
   `default` with it.
+- The bundled stacks run the app and the collector as the `default` user
+  defined in the server's XML configuration. An external ClickHouse with a
+  narrower SQL user (`clickhouse.user`) must give it read access to the
+  system tables the app reads, for example:
+
+  ```sql
+  GRANT SELECT ON system.parts TO <user>;
+  GRANT SELECT ON system.query_log TO <user>;
+  GRANT SELECT ON system.processes TO <user>;
+  GRANT SELECT ON system.merges TO <user>;
+  GRANT SELECT ON system.mutations TO <user>;
+  GRANT SELECT ON system.clusters TO <user>;
+  GRANT SELECT ON system.grants TO <user>;
+  GRANT SELECT ON system.role_grants TO <user>;
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SELECT ON system.data_skipping_indices TO <user>;
+  ```
+
+  A span writer on a replicated cluster with the trajectory store on also
+  needs:
+
+  ```sql
+  GRANT SELECT(database, table, total_replicas, active_replicas) ON system.replicas TO <user>;
+  ```
+- Keep `access_control_improvements.select_from_system_db_requires_grant`
+  at its default, `true`. With it, system tables other than the few
+  ClickHouse always allows (such as `system.one` and `system.settings`),
+  including `system.query_log` and `system.processes`, need an explicit
+  grant; the SQL workbench's ClickHouse users must not read them. The bundled
+  ClickHouse sets this explicitly
+  ([`files/clickhouse/config.d/zz-access-control.xml`](files/clickhouse/config.d/zz-access-control.xml)).
 
 ### Redis
 
@@ -450,12 +582,88 @@ supported yet.
 
 AWS S3, Google Cloud Storage (HMAC keys) or any S3-compatible service, with
 an access key and secret key: IAM roles for service accounts, Workload
-Identity and Entra ID are not supported. On GCS, create the bucket
-(`objectStorage.bucket`) in advance and let anyone read objects by URL;
-elsewhere the app creates it on the first upload with that policy (anonymous
-reads of an object by its URL; no listing, no writes). Browsers download
-stored files by plain object URLs, so the bucket's endpoint must be
-reachable from your users' browsers.
+Identity and Entra ID are not supported. Browsers download stored files by
+plain object URLs, so the bucket's endpoint must be reachable from your users'
+browsers.
+
+On S3 and S3-compatible services, the app creates the bucket on the first
+upload with a policy that lets anyone read an object by its URL, except what
+the app reads only with its own keys or serves through short-lived signed
+links: agent code under `agent-fix/`, `harness-sources/`, `code-archives/`,
+`harness-conversations/` and `agent-contracts/`; Falcon attachments under
+`falcon-ai/`; the harness archives and records under `harness-environments/`,
+`harness-suites/`, `harness-authoring/`, `harness-sealed/`,
+`harness-assembled/`, `harness-bundles/`, `harness-bundle-uploads/`,
+`harness-releases/` and `harness-diagnostics/`; environment source files and
+design documents under `environment-source-imports/`,
+`environment-source-snapshots/` and `harness-design-documents/`; trial
+screenshots and replay videos under `harness-trial-media/`; knowledge base
+files under `knowledge-base/`; RL training logs and environment contracts under
+`rl-logs/` and `environment-contracts/`; and dataset comparison snapshots under
+`compare/`. Those stay private to the app's own
+credentials: models read knowledge base files through short-lived signed
+links, and users download them through the app. Nobody can list or write
+without the app's keys.
+
+With `objectStorage.mode=bundled`, the app also keeps the policy of an
+existing bucket current. Each backend and worker process checks it once, on
+its first upload that checks the bucket (a dataset file, agent source and
+most other uploads), and again after a failed attempt. To apply it right
+after an upgrade, upload a file to a dataset, then check the policy as below.
+
+The app does not add to the policy of an existing bucket you run yourself
+(`objectStorage.mode=external`). Add this statement to its `Statement` list,
+with your bucket's name in place of `futureagi`. If it already has a
+`PrivateObjectsNotAnonymous` statement, replace it with this one:
+
+```json
+{
+  "Sid": "PrivateObjectsNotAnonymous",
+  "Effect": "Deny",
+  "Principal": {"AWS": ["*"]},
+  "Action": ["s3:GetObject"],
+  "Resource": [
+    "arn:aws:s3:::futureagi/agent-fix/*",
+    "arn:aws:s3:::futureagi/harness-sources/*",
+    "arn:aws:s3:::futureagi/code-archives/*",
+    "arn:aws:s3:::futureagi/harness-conversations/*",
+    "arn:aws:s3:::futureagi/falcon-ai/*",
+    "arn:aws:s3:::futureagi/agent-contracts/*",
+    "arn:aws:s3:::futureagi/harness-environments/*",
+    "arn:aws:s3:::futureagi/harness-suites/*",
+    "arn:aws:s3:::futureagi/harness-authoring/*",
+    "arn:aws:s3:::futureagi/harness-sealed/*",
+    "arn:aws:s3:::futureagi/harness-assembled/*",
+    "arn:aws:s3:::futureagi/harness-bundles/*",
+    "arn:aws:s3:::futureagi/harness-bundle-uploads/*",
+    "arn:aws:s3:::futureagi/harness-releases/*",
+    "arn:aws:s3:::futureagi/harness-diagnostics/*",
+    "arn:aws:s3:::futureagi/environment-source-imports/*",
+    "arn:aws:s3:::futureagi/environment-source-snapshots/*",
+    "arn:aws:s3:::futureagi/harness-design-documents/*",
+    "arn:aws:s3:::futureagi/harness-trial-media/*",
+    "arn:aws:s3:::futureagi/knowledge-base/*",
+    "arn:aws:s3:::futureagi/rl-logs/*",
+    "arn:aws:s3:::futureagi/environment-contracts/*",
+    "arn:aws:s3:::futureagi/compare/*"
+  ],
+  "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
+}
+```
+
+Keep the condition key in lowercase: MinIO refuses `aws:PrincipalType`.
+
+To check a bucket, read its policy and look for the
+`PrivateObjectsNotAnonymous` statement: `mc anonymous get-json <alias>/<bucket>`
+on MinIO, `aws s3api get-bucket-policy --bucket <bucket>` on S3.
+
+A GCS bucket (`objectStorage.bucket`) must be created in advance.
+
+On GCS, bucket policies can't restrict anonymous reads by prefix: a bucket
+with public read serves every object in it, including agent source archives.
+The app serves stored files by plain object URLs, so a private bucket breaks
+those downloads; until source archives move to a bucket of their own, choose
+between them.
 
 ### Bundled datastores
 
@@ -476,9 +684,18 @@ means migrating the data yourself (`pg_dump`, `clickhouse-backup`,
 `mc mirror`).
 
 When any datastore is bundled, the bootstrap job runs after the release's
-resources (`post-install`) because it has to reach them; the API answers
-`/health/` meanwhile, the Temporal workers wait until the job's migrations
-are applied, and Helm returns only once the job has finished.
+resources (`post-install`) because it has to reach them. Pod Ready and
+`/health/` mean process health, not installation completion. The Helm API's
+`STARTUP_SCHEMA_GUARD_ENABLED=true` makes Django application requests return a
+retryable HTTP 503 with `Retry-After` until this image's migrations are applied
+on the default database; health probes and OPTIONS preflight remain available.
+The check is read-only and does not cover replica lag or non-Django routes
+(MCP and WebSockets). Database connection errors pass through to existing
+diagnostics, including setup-checks. The guard defaults off outside Helm and,
+with a ready schema, stays ready even when newer-image migrations are present.
+Temporal workers also wait for migrations.
+Installation is complete only when bootstrap finishes, including ClickHouse,
+seeding and first-admin creation; Helm waits for that job to finish.
 
 ### Install-time settings
 
@@ -548,13 +765,18 @@ The URLs follow from the hosts (https for TLS hosts) and set `BASE_URL`,
 `FRONTEND_URL`, `APP_URL` (the UI's URL: invite and password-reset links
 point there), the CSRF origins, the UI's API URL and
 `FI_COLLECTOR_PUBLIC_URL`. Without them they are `http://localhost:8000`,
-`http://localhost:3000` and `http://localhost:4318`, the port-forwards. Once
-the URLs are public, `ALLOWED_HOSTS` becomes the API host (plus localhost,
-the in-cluster names and the pod's own IP, which load balancers that
-health-check pods directly send as the Host: an AWS ALB with
-`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; set
-`config.allowedHosts` or `config.corsAllowedOrigins` to `"*"` for the old
-allow-all behaviour.
+`http://localhost:3000` and `http://localhost:4318`, the port-forwards.
+`ALLOWED_HOSTS` is the API host plus localhost, the in-cluster names and the
+pod's own IP (which load balancers that health-check pods directly send as
+the Host: an AWS ALB with `target-type: ip`, GKE), and `CORS_ALLOWED_ORIGINS`
+the UI's origin (`http://localhost:3000` while it is port-forwarded, and
+`https://localhost:3000` with `frontend.tls.enabled`): never
+`*` by default. List any additional hostnames in `config.allowedHosts` or
+browser origins in `config.corsAllowedOrigins` explicitly. Only an install
+without public URLs may set either to `"*"` for the old allow-all behaviour;
+with a public URL, an Ingress or a Gateway API route the chart refuses it.
+A production install on an external PostgreSQL needs public URLs (or
+explicit `config.allowedHosts` and `config.corsAllowedOrigins`).
 
 ### Gateway API (recommended)
 
@@ -583,7 +805,7 @@ probing what its readiness probe probes:
 | Service | Load balancer health check |
 | --- | --- |
 | backend | `GET /health/` with Host `localhost`, on the serving port |
-| fi-collector | `GET /healthz` on the admin port, 9464 |
+| fi-collector | `GET /healthz` on the Pod's admin port (default 9464) |
 | agentcc-gateway (with `gatewayApi.llmGateway`) | `GET /readyz` on the serving port |
 | frontend | `GET /` on the serving port |
 
@@ -616,6 +838,175 @@ on the backend and collector Services.
 laptop cluster. `fiCollector.service.type=LoadBalancer` is the simplest way
 to take OTLP/gRPC from outside without a Gateway.
 
+### Native HTTPS (no proxy)
+
+The gateway and dashboard can serve HTTPS directly on separate ports. Supply
+**two** `kubernetes.io/tls` Secrets (full chain in `tls.crt`, matching private
+key in `tls.key`), for example from cert-manager. The gateway certificate
+must cover its in-cluster Service names because the API and workers call it:
+
+```yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: futureagi-gateway
+  namespace: futureagi
+spec:
+  secretName: gateway-tls
+  issuerRef:
+    name: your-ca-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - futureagi-agentcc-gateway
+    - futureagi-agentcc-gateway.futureagi
+    - futureagi-agentcc-gateway.futureagi.svc
+    - futureagi-agentcc-gateway.futureagi.svc.cluster.local
+    - gateway.example.com
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: futureagi-dashboard
+  namespace: futureagi
+spec:
+  secretName: frontend-tls
+  issuerRef:
+    name: your-ca-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - futureagi-frontend
+    - futureagi-frontend.futureagi
+    - futureagi-frontend.futureagi.svc
+    - futureagi-frontend.futureagi.svc.cluster.local
+    - app.example.com
+```
+
+These names are for release `futureagi` in namespace `futureagi`. The
+Services are `<prefix>-agentcc-gateway` and `<prefix>-frontend` in the
+release namespace, where `<prefix>` is:
+
+- `fullnameOverride`, when set;
+- otherwise the release name, when it already contains the chart name
+  (`futureagi`, or `nameOverride` when set);
+- otherwise `<release>-futureagi` (`<release>-<nameOverride>` with
+  `nameOverride`);
+
+cut to 40 characters, then one trailing `-` removed. So the prefix is not
+simply the release name:
+
+| Release | Namespace | Values | Gateway Service | Dashboard Service |
+|---|---|---|---|---|
+| `futureagi` | `futureagi` | | `futureagi-agentcc-gateway` | `futureagi-frontend` |
+| `futureagi-prod` | `prod` | | `futureagi-prod-agentcc-gateway` | `futureagi-prod-frontend` |
+| `demo` | `team-a` | | `demo-futureagi-agentcc-gateway` | `demo-futureagi-frontend` |
+| `demo` | `team-b` | | `demo-futureagi-agentcc-gateway` | `demo-futureagi-frontend` |
+| `demo` | `demo` | `nameOverride: fagi` | `demo-fagi-agentcc-gateway` | `demo-fagi-frontend` |
+| `futureagi` | `futureagi` | `nameOverride: fagi` | `futureagi-fagi-agentcc-gateway` | `futureagi-fagi-frontend` |
+| `demo` | `demo` | `fullnameOverride: fagi` | `fagi-agentcc-gateway` | `fagi-frontend` |
+| `customer-analytics-platform-production-eu1` | `analytics` | | `customer-analytics-platform-production-e-agentcc-gateway` | `customer-analytics-platform-production-e-frontend` |
+| `observability-platform-staging-eu-west1` | `observability` | | `observability-platform-staging-eu-west1-agentcc-gateway` | `observability-platform-staging-eu-west1-frontend` |
+
+The certificate's names are then `<service>`, `<service>.<namespace>`,
+`<service>.<namespace>.svc` and `<service>.<namespace>.svc.cluster.local`;
+the same release in two namespaces gets the same Service names and different
+namespace-qualified ones. Read the exact names from your own values before
+issuing the certificates:
+
+```bash
+helm template <release> oci://ghcr.io/future-agi/charts/futureagi --version "$VERSION" \
+  -n <namespace> -f values.yaml --set secrets.apiSecretPepper=render-only-never-applied-000000 \
+  --show-only templates/agentcc-gateway/service.yaml \
+  --show-only templates/frontend/service.yaml | grep -E '^  (name|namespace):'
+```
+
+or, once installed, `kubectl get svc -n <namespace> -l app.kubernetes.io/instance=<release>`.
+Use a trusted issuer or distribute the gateway CA through `global.caBundle`.
+Configure the Service addresses in your DNS (or set the Service types to
+`LoadBalancer`):
+
+```yaml
+agentccGateway:
+  tls:
+    enabled: true
+    existingSecret: gateway-tls
+    # port: 8443, servicePort: 8443, certKey: tls.crt, keyKey: tls.key
+    # minVersion: "1.2", reloadInterval: 30s
+    httpEnabled: true
+frontend:
+  tls:
+    enabled: true
+    existingSecret: frontend-tls
+    # port: 8443, servicePort: 443, certKey: tls.crt, keyKey: tls.key
+    # reloadInterval: 30 (seconds)
+    httpEnabled: true
+urls:
+  app: https://app.example.com
+  api: https://api.example.com
+  gateway: https://gateway.example.com
+config:
+  # Only while frontend.tls.httpEnabled is true, for users still on HTTP.
+  extraCsrfOrigins: http://app.example.com
+```
+
+Start with **both** listeners enabled; move clients to HTTPS and verify the
+SPA's `/config.js` points to `urls.api` over HTTPS. Set `urls.app` to the
+HTTPS dashboard URL: the API allows browser calls (CORS and CSRF) from that
+one origin, and the chart refuses frontend TLS with a non-local `http://`
+`urls.app`. While users still open the HTTP listener, add its origin to
+`config.extraCsrfOrigins` (for example `extraCsrfOrigins: http://app.example.com`),
+and remove it when HTTP goes off.
+
+Then set `agentccGateway.tls.httpEnabled: false` and
+`frontend.tls.httpEnabled: false`, and provide `global.caBundle.secret` (or
+`.configMap`) for the backend and worker pods. The bundle **replaces** their
+trust store (it becomes `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE`), so it must
+hold the public roots as well as the gateway CA; a bundle with only the
+gateway CA breaks every public HTTPS call from those pods (LLM providers,
+webhooks, object storage, the license check). Build it from the system
+bundle, for example
+`cat /etc/ssl/certs/ca-certificates.crt gateway-ca.pem > ca.crt`, and see
+**Custom CA** under [Enterprise](#enterprise). With gateway HTTP disabled their internal
+`AGENTCC_INTERNAL_URL` / `AGENTCC_GATEWAY_INTERNAL_URL` switch to the HTTPS
+Service port. The chart refuses HTTP-only Ingress or Gateway API routes after
+you disable the listener they target; remove those routes or keep HTTP on.
+`helm test` probes the active listeners (its TLS smoke checks skip identity
+verification; application clients must trust the CA).
+
+Mounted Secret contents update without restarting the pods. The gateway
+polls every 30s by default, and the frontend polls every 30 seconds; new
+connections get the rotated chain while in-flight requests stay connected,
+and a bad renewal preserves the last good certificate. Both services refuse
+an expired certificate: at startup they exit with the file named, and on
+rotation they log it and keep serving the previous one. Kubernetes kubelet Secret
+propagation may add about 60-90 seconds on top of the poll interval; measure
+from the time files change *inside the pod*, not merely when cert-manager
+updates the Secret. Do not configure stakater Reloader to watch these TLS
+Secrets: it restarts pods on changes, defeating zero-restart hot reload.
+Keep `reloader.enabled: false` (its default auto-watch annotation includes
+mounted TLS Secrets), or explicitly exclude those Secrets in your Reloader
+configuration. The chart does not checksum the TLS Secret (the frontend
+ConfigMap checksum is unrelated to certificate rotation). The frontend nginx key needs to be
+readable by uid/fsGroup 101.
+
+When the pod has an `fsGroup`, as it does by default (65532 for the gateway,
+101 for the frontend), the chart mounts the gateway's and the frontend's
+private keys with mode 0440: owned by root and readable by that group, not by
+other users. Both images log a warning with the key's path and mode, never its
+contents, when the key is accessible to other users or writable by its group,
+and keep serving; neither refuses a key for its mode. When no `fsGroup` is
+rendered, because OpenShift security-context adaptation leaves the pod's
+groups to the SCC or `agentccGateway.podSecurityContext` /
+`frontend.podSecurityContext` removes it, the chart keeps the Secret default
+0644 so the key stays readable, and that image's warning is expected.
+
+`urls.gateway` sets `AGENTCC_GATEWAY_PUBLIC_URL` on the API and workers so
+the dashboard shows a reachable HTTPS gateway rather than localhost. The
+browser also calls the API directly: `urls.api` must resolve to HTTPS for any
+non-local HTTPS dashboard or requests become mixed content (the chart rejects
+such a setup). **The API itself must be served over HTTPS by the operator**,
+for example through a separate existing proxy. Native backend TLS and an API
+reverse proxy in nginx are out of scope pending an owner decision.
+
 ### OTLP
 
 | From | OTLP/gRPC | OTLP/HTTP |
@@ -626,11 +1017,15 @@ to take OTLP/gRPC from outside without a Gateway.
 | Outside, without either | `fiCollector.service.type=LoadBalancer` | the same load balancer, port 4318 |
 | Through a port-forward | `kubectl -n futureagi port-forward svc/futureagi-fi-collector 4317:4317` | `kubectl -n futureagi port-forward svc/futureagi-fi-collector 4318:4318`, then `http://localhost:4318/v1/traces` |
 
-Future AGI SDKs take the OTLP/HTTP base URL as `FI_BASE_URL`. The app shows
-the same URL in its SDK snippet and setup screen (`FI_COLLECTOR_PUBLIC_URL`):
-`urls.otlp`, else the Gateway API or Ingress OTLP host, else
-`http://localhost:4318`. Set `urls.otlp` when you expose the collector
-another way.
+Future AGI SDKs take the OTLP/HTTP base URL as `FI_TRACES_URL` and the API
+URL as `FI_BASE_URL`. The app shows both in its SDK snippet: `FI_BASE_URL` is
+`BASE_URL` (`urls.api`, else `http://localhost:8000`), and `FI_TRACES_URL`,
+also on the setup screen, is `FI_COLLECTOR_PUBLIC_URL`: `urls.otlp`, else the
+Gateway API or Ingress OTLP host, else `http://localhost:4318`. Set
+`urls.otlp` when you expose the collector another way. `FI_TRACES_URL` needs
+fi-instrumentation-otel 1.5.0+ (`pip install -U "fi-instrumentation-otel>=1.5.0"`)
+or @traceai/fi-core 1.4.0+ (`npm install "@traceai/fi-core@^1.4.0"`); with an
+older SDK, set `FI_BASE_URL` to the collector URL instead.
 
 ### Timeouts and WebSockets
 
@@ -694,9 +1089,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   so it must include the public roots:
   `cat /etc/ssl/certs/ca-certificates.crt corp.pem > bundle.pem`.
 - **Air-gap.** `global.airgap` turns off telemetry, the license heartbeat
-  and model downloads. One minimal registration attempt remains (instance
-  id, version and deployment type); offline it fails harmlessly and is
-  retried. Mirror the chart and its images with the release's
+  and model downloads. Telemetry sends nothing, not even a registration.
+  Mirror the chart and its images with the release's
   `futureagi-images-X.Y.Z.txt` or Hauler manifest, or with
   `hack/list-images.sh` for your own values (add
   `--set global.imageRegistry=` if they already name the mirror, so that it
@@ -713,7 +1107,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   drops the fixed user, group and seccomp settings on OpenShift so the
   restricted SCC assigns them; `<datastore>.bundled.podSecurityContext` and
   `containerSecurityContext` override the bundled datastores. The code
-  sandbox needs a privileged SCC, or `codeExecutor.localFallback`.
+  sandbox needs an SCC allowing init-time `NET_ADMIN` and
+  `allowPrivilegeEscalation` (non-privileged; `codeExecutor.localFallback` has no effect).
 - **Secrets from a store** and rollouts on rotation: see [Secrets](#secrets).
 
 ## Secrets
@@ -730,17 +1125,28 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
+| `CODE_EXECUTOR_API_TOKEN` | bearer token code-executor requires on every run; the backend and workers send it | code evals are refused until code-executor and the pods that call it restart |
+| `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
+| `FI_API_SECRET_PEPPER` | HMAC-SHA256 pepper (>= 32 chars) shared by Django and fi-collector for `OrgApiKey` secret verification | newly created/sealed `OrgApiKey` secret hashes fail verification until the previous pepper is kept in `FI_API_SECRET_PEPPERS_RETIRED` |
+| `FI_API_SECRET_PEPPERS_RETIRED` | comma-separated retired `FI_API_SECRET_PEPPER` values accepted during pepper rotation (empty by default) | hashes written under a retired pepper stop verifying before rehash/backfill |
+
+For an admin token rotation, set `AGENTCC_ADMIN_TOKEN_PREVIOUS` only in the
+Secret named by `secrets.existingSecret`, or in `secrets.extra` when Helm
+manages the app Secret. Keep it out of all `extraEnvFrom` sources. Remove or
+empty the key and roll the backend and gateway Deployments to end the overlap.
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
 `postgres.password` before the first install if you want a specific one.
 
 To manage the application keys yourself (required with Argo CD),
-create a Secret with all seven keys and set `secrets.existingSecret`
-(`secrets.agentccWebhookSecret`, when set, takes the place of
-`AGENTCC_WEBHOOK_SECRET`). Moving an existing install over? Copy the seven
-values out of `<release>-secrets` first: new keys sign everyone out and cannot
-decrypt stored credentials.
+create a Secret with all eight keys and set `secrets.existingSecret`
+(`secrets.agentccWebhookSecret` and `secrets.gatewayPoolMasterKey`, when set,
+take the place of `AGENTCC_WEBHOOK_SECRET` and `GATEWAY_POOL_MASTER_KEY`).
+Add `CODE_EXECUTOR_API_TOKEN` to it too: the pods start without it, but
+code-executor then refuses every code eval. Moving an existing install over?
+Copy the values out of `<release>-secrets` first: new keys sign everyone out
+and cannot decrypt stored credentials.
 
 ```sh
 kubectl -n futureagi create secret generic futureagi-app \
@@ -750,7 +1156,10 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=AGENTCC_ADMIN_TOKEN="$(openssl rand -hex 32)" \
   --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
-  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)"
+  --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
+  --from-literal=GATEWAY_POOL_MASTER_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
+  --from-literal=FI_API_SECRET_PEPPER="$(openssl rand -hex 32)" \
+  --from-literal=CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
 ```
 
 Every other credential also takes an existing Secret: `postgres`,
@@ -774,15 +1183,60 @@ uninstalls. Seed the seven application keys in the store once.
 Deployment for Stakater Reloader, which restarts them when a Secret they use
 changes.
 
+### API key pepper (`FI_API_SECRET_PEPPER`)
+
+`FI_API_SECRET_PEPPER` keys the stored hash of every API key, so it must stay
+the same for the life of the install: a new pepper makes every existing API key
+return 401. Where it comes from, in order:
+
+1. `secrets.apiSecretPepper` (or `secrets.extra.FI_API_SECRET_PEPPER`), stored
+   in `<release>-secrets`;
+2. the Secret named by `secrets.existingSecret` (key `FI_API_SECRET_PEPPER`);
+3. otherwise the chart generates one on the first install, or on the first
+   upgrade to a chart that has it, and reads it back from `<release>-secrets`
+   with `lookup` on every later upgrade.
+
+The third way only works when Helm can read the cluster. `helm template`, which
+Argo CD runs on every sync, and `helm install --dry-run=client` cannot, so
+the chart refuses to render with neither of the first two set instead of
+generating a new pepper on every render:
+
+```text
+secrets.apiSecretPepper or secrets.existingSecret is required when the chart is rendered without cluster access ...
+```
+
+For Argo CD and other `helm template` pipelines, put `FI_API_SECRET_PEPPER`
+in the Secret named by `secrets.existingSecret` with the other application keys.
+An inline `secrets.apiSecretPepper` alone keeps the pepper stable, but the
+chart's other generated keys would still change on every render.
+If the install already runs, copy the value out of `<release>-secrets` first
+(never generate a new one):
+
+```sh
+kubectl -n futureagi get secret futureagi-secrets -o jsonpath='{.data.FI_API_SECRET_PEPPER}' | base64 -d
+```
+
+To only look at the rendered output, render against the cluster with
+`--dry-run=server`, or pass a throwaway `--set secrets.apiSecretPepper=...`
+that you never apply. To rotate the pepper, move the old value into
+`FI_API_SECRET_PEPPERS_RETIRED` in the same change.
+
 ## Upgrading
 
 Chart and platform versions move together: chart `X.Y.Z` runs images
 `vX.Y.Z`.
 
-- **Supported paths:** any patch within a minor, and from the previous minor
-  (N-1 to N). Going further, upgrade one minor at a time.
-- **Migrations** are expand then contract across one release, so the old
-  pods keep serving while the bootstrap job migrates.
+Start with the [verified Kubernetes upgrade runbook](UPGRADING.md): authenticate
+and pin the chart, review the exact migration path, and establish recovery before
+changing the release. The chart does not inherit Compose's automatic-update
+qualification.
+
+- **Supported paths:** follow the release-specific migration and chart upgrade
+  notes. A patch or adjacent minor version is not itself proof of compatibility.
+- **Migrations:** existing pods can keep serving while the bootstrap job runs.
+  Establish that old writers tolerate the target schema; otherwise use a planned
+  maintenance outage. The chart cannot infer expand/contract safety for arbitrary
+  Django or ClickHouse migrations.
 - **Renamed values** keep working for two minors with a `DEPRECATED` line in
   the install notes; a removed one fails the render and names its
   replacement. A change that alters a StatefulSet or a PersistentVolumeClaim
@@ -793,8 +1247,9 @@ Chart and platform versions move together: chart `X.Y.Z` runs images
 
 ```sh
 NEW=X.Y.Z
-helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$NEW" \
-  -n futureagi -f my-values.yaml --timeout 20m --rollback-on-failure   # Helm 3: --atomic
+# First prepare and verify this exact release as described in UPGRADING.md.
+helm upgrade futureagi "$HOME/futureagi-release-$NEW/futureagi-$NEW.tgz" \
+  --kube-context CONTEXT -n futureagi -f my-values.yaml --wait --timeout 20m
 ```
 
 **Always pass your values file; never `--reuse-values` across versions.**
@@ -803,31 +1258,84 @@ and changed defaults in the new chart are silently dropped. Within one
 version, or when you do not have the file, `--reset-then-reuse-values`
 (Helm 3.14 or newer, Helm 4) takes the new chart's defaults and applies your
 previous overrides over them. Helm 4 renamed `--atomic` to
-`--rollback-on-failure`.
+`--rollback-on-failure`; neither is a database restore. Enable automatic
+image/configuration rollback only after establishing that the exact migration
+path permits it. The documented default leaves a failed rollout for diagnosis.
 
-The bootstrap job runs first (`pre-upgrade`) with the new image:
+The bootstrap job (`<release>-bootstrap`) runs first (`pre-upgrade`) with the new image:
 migrations, seeds, ClickHouse schema, CDC and schedules, all idempotent.
 Only then are the Deployments rolled. Generated secrets are read back and
 never regenerated.
 
-A failed bootstrap stops the upgrade before any Deployment is rolled:
-`kubectl -n futureagi logs job/futureagi-bootstrap` says why. The chart's
+After the Deployments roll, the post-upgrade job (`<release>-post-upgrade`,
+for example `futureagi-post-upgrade`) runs as a Helm `post-upgrade` / Argo CD
+`PostSync` hook (sync wave `1`) executing `python manage.py reconcile_oss_upgrade_data --phase post-rollout`
+to encrypt legacy plaintext monitor delivery webhook URLs at rest (`enc:v1:`).
+`--wait` (and Argo CD / Flux health gating before `PostSync`) starts the Job
+after the updated pods are ready; old pods may still be finishing in-flight
+work for up to their termination grace period (backend 90 s, workers 105 s by
+default). When upgrading from `v1.67.0` or earlier (supported upgrade floor
+`v1.51.0`; `v1.68.0`+ reads `enc:v1:`), use `--wait`, and if that termination
+window matters, scale the old workers down before upgrading or upgrade in a
+maintenance window.
+
+A failed bootstrap (`<release>-bootstrap`) stops the upgrade before any Deployment is rolled:
+`kubectl -n futureagi logs job/futureagi-bootstrap` says why.
+By contrast, a failed `<release>-post-upgrade` Job (for example, from a database
+error or malformed `INTEGRATION_ENCRYPTION_KEY`) fails **after** updated
+Deployments become ready (when run with `--wait`): `helm upgrade` exits with
+`post-upgrade hooks failed` and marks the release `failed`. Under `--atomic`
+(Helm 3) or `--rollback-on-failure` (Helm 4), images and manifests roll back,
+**but rows from already-completed encryption batches stay encrypted**. To
+recover safely, check `kubectl -n futureagi logs job/futureagi-post-upgrade`,
+fix the key or database issue, and re-run `helm upgrade` (`before-hook-creation`
+replaces the failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is
+idempotent). The chart's
 Secret is written before the job (the job reads it), so a changed password or
 key is already in place, and a pod that restarts meanwhile starts with it.
-Fix the cause and run the upgrade again, or go back with
-`helm rollback futureagi -n futureagi`, which puts back the previous
-revision's Deployments and Secret. A job still running after Helm's
-`--timeout` must finish before you retry: a new run replaces it mid-way.
+Inspect the failure before retrying or choosing recovery. Where the schema is
+known to remain compatible, `helm rollback futureagi -n futureagi` puts back the
+previous revision's Deployments and chart-managed Secret; it does not restore
+external Secrets or database state. For GitOps, pause the owning controller and
+follow [the recovery procedure](UPGRADING.md#failed-rollout-and-recovery) first.
+A job still running after Helm's `--timeout` must finish before you retry: a new
+run replaces it mid-way.
 `bootstrap.activeDeadlineSeconds` (18 minutes) stops it before the
 documented `--timeout 20m`.
 
 **Rollback is image-only.** `helm rollback` never reverts the database
-schema. A rollback across a migration that the old version cannot run on
-means restoring the pre-upgrade backup, so take one before every minor
-upgrade.
+schema or encrypted data. Once `<release>-post-upgrade` encrypts legacy
+monitor webhook URLs (`enc:v1:`), rolling back to `v1.67.0` or earlier leaves
+those webhooks unreadable to the older release and monitor alerts fail silently
+(rolling back to `v1.68.0` or later keeps reading `enc:v1:`). A rollback across
+an incompatible migration or data encryption means restoring the pre-upgrade
+backup, so take one before every minor upgrade.
 
 Some bundled datastore settings cannot change after install: see
 [Install-time settings](#install-time-settings).
+
+### Secure network defaults
+
+Releases from this one on change three defaults. Check them before upgrading:
+
+- **`networkPolicy.enabled` is `true`.** The datastores, the LLM gateway (on
+  a ClusterIP Service), serving and the code sandbox accept traffic only from
+  this release's pods. A client in another namespace that called them
+  directly (a bundled PostgreSQL or Redis used by another app, say) is
+  refused: move it into the release or set `networkPolicy.enabled: false`.
+  Clusters whose network plugin does not enforce NetworkPolicies are
+  unaffected.
+- **`ALLOWED_HOSTS` is never `*` by default.** Without a public API URL it is
+  localhost, the in-cluster names and the pod's IP. A request with any other
+  Host (a LoadBalancer IP with no `urls.api`, say) gets `400 Bad Request`:
+  set `urls.api` or list the names in `config.allowedHosts`.
+- **`CORS_ALLOWED_ORIGINS` is never every origin by default.** Without a
+  public UI URL it is `http://localhost:3000` (and `https://localhost:3000`
+  with `frontend.tls.enabled`) plus `config.extraCsrfOrigins`.
+
+A production install on an external PostgreSQL without public URLs, or one
+with public URLs and `*` in `config.allowedHosts` or
+`config.corsAllowedOrigins`, now fails the render and says what to set.
 
 ### Moving to the first published chart
 
@@ -839,13 +1347,13 @@ From an install made with a git checkout of this chart:
   in-cluster names of the backend and the pod's IP (`$(POD_IP)`, from a new
   `POD_IP` variable, for load balancers that health-check pods by IP). A
   request with any other Host gets `400 Bad Request`: add the other names
-  your clients or proxies use to `config.allowedHosts`, or set it to `"*"`
-  for the old behaviour.
+  your clients or proxies use to `config.allowedHosts` (wildcard `"*"` is
+  refused when a public URL is configured).
 - **`CORS_ALLOWED_ORIGINS` is derived.** With `config.corsAllowedOrigins`
   empty and a public UI URL, only the UI's origin (plus
   `config.extraCsrfOrigins`) may call the API with credentials, not every
-  origin: list other browser origins in `config.corsAllowedOrigins`, or set
-  it to `"*"`.
+  origin: list other browser origins explicitly in `config.corsAllowedOrigins`
+  (wildcard `"*"` is refused when a public URL is configured).
 - The bundled PostgreSQL and Redis restart once, onto images pinned by
   digest (`postgres:16.15-trixie`, `redis:7.4.11-alpine`); their data stays.
   MinIO keeps the same pinned image, but an `objectStorage.bundled.image.tag`
@@ -866,6 +1374,18 @@ From an install made with a git checkout of this chart:
   `AGENTCC_REDIS_PASSWORD` if it has one), or set
   `agentccGateway.redis.enabled=false` with `agentccGateway.replicas: 1` and
   autoscaling off.
+- **Code executor confinement and node prerequisites (`codeExecutor.enabled=true`).**
+  `<release>-code-executor` no longer runs with `privileged: true` (`uid/gid 65534`,
+  read-only root, init-only `CAP_NET_ADMIN`, unprivileged user namespaces). By default
+  (`codeExecutor.confinement: profiles`), the pod requests seccomp
+  `localhostProfile: futureagi/fa-code-executor.json` and AppArmor
+  `localhost/fa-code-executor`. Install `files/seccomp/fa-code-executor.json` under the
+  kubelet seccomp directory (`/var/lib/kubelet/seccomp/futureagi/fa-code-executor.json`)
+  and load `deploy/apparmor/fa-code-executor` (or `-abi3` on AppArmor 3.x) on every node
+  before running `helm upgrade`, or set `codeExecutor.confinement=relaxed`
+  (`Unconfined` seccomp and `unconfined` AppArmor while staying non-privileged). Ensure
+  nodes permit unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`
+  is handled by the loaded `fa-code-executor` / `-relaxed` profile).
 - `secrets.eeLicenseKey` is deprecated in favour of `license.*`.
 
 ## Backup and restore
@@ -888,73 +1408,97 @@ restored database cannot be decrypted. Export it once:
 kubectl -n futureagi get secret futureagi-secrets -o yaml > futureagi-secrets.backup.yaml
 ```
 
-To restore:
+Restore using the tested procedure for your actual datastore operators,
+snapshots and storage layout; see [failed rollout and recovery](UPGRADING.md#failed-rollout-and-recovery):
 
-1. Scale the application down, so nothing writes meanwhile:
-   `kubectl -n futureagi scale deploy -l app.kubernetes.io/instance=futureagi --replicas=0`.
-2. Restore PostgreSQL, then ClickHouse from a backup taken at or after the
-   same point, then the bucket.
-3. Put back the application Secret (or your `secrets.existingSecret`).
-4. Run `helm upgrade` with the same chart version and values: the bootstrap
-   job re-applies the schema, CDC and Temporal schedules, and the
-   Deployments come back. Autoscaled Deployments stay at 0 (an autoscaler
-   does not scale up from 0): scale them to 1 yourself.
-5. Verify: `helm test futureagi -n futureagi`, sign in, open a recent trace
-   and download a file.
+1. Pause the deployment owner in its source of truth and wait for active
+   operations and bootstrap Jobs to finish. Stop all application writers and
+   prevent reconciliation or autoscaling from recreating them during recovery.
+2. Restore PostgreSQL, ClickHouse, object storage, Temporal persistence and
+   application keys to a coordinated recovery point. A later ClickHouse backup
+   is not automatically consistent with an earlier PostgreSQL backup.
+3. Choose the application/chart revision compatible with the restored data.
+   Preserve the original encryption key and externally managed Secrets. Set
+   that revision and the complete values files in the deployment owner's
+   desired state before resuming it; do not bypass GitOps with direct Helm.
+4. Verify bootstrap and rollouts, sign in, open a retained trace/evaluation and
+   download a retained file. With direct Helm or Flux, check Helm test results
+   too; Argo does not run those Helm test hooks.
 
-For bundled datastores, Velero (or your volume snapshots) covers the
-PersistentVolumeClaims; stop the application first for a consistent copy.
+For bundled datastores, use a tested PersistentVolumeClaim backup/restore
+process such as Velero or storage snapshots. Snapshot creation alone does not
+prove application-consistent recovery.
+
+With `fiCollector.persistence`, each collector pod keeps its dead-letter file at
+`<pod name>/dead_letter.jsonl` on the claim, and every rollout leaves the
+previous pod's directory behind. The collector image has no shell: mount the
+claim in a short-lived pod (with a ReadWriteOnce claim, while the collector is
+scaled to 0), replay each file as the
+[collector README](../../../fi-collector/README.md#replaying-the-dead-letter-file)
+describes, then delete that pod's directory. A full volume makes new dead-letter
+writes fail, which `/metrics` counts.
 
 ## Observability
 
 - **Logs.** `config.envType: production` (the default) writes JSON logs;
   `config.logLevel` sets the level. Every component logs to stdout.
 - **Health.** The API answers `/health/`, fi-collector `/healthz` on its
-  admin port 9464 (with its insert counters), the gateway `/healthz`.
+  Service port 9464 (minimal `{"status":...}` unauthenticated; insert counters,
+  limits and diagnostics require `Authorization: Bearer
+  <FI_COLLECTOR_ADMIN_TOKEN>`), the gateway `/healthz`.
   `helm test` checks them all. The app's first-run setup screen
   (`/api/setup-checks/`) checks every datastore.
-- **Metrics.** The chart has no ServiceMonitor yet. The LLM gateway serves
-  Prometheus metrics at `/-/metrics` (with the admin token) when
-  `agentccGateway.config.prometheus.enabled` is true. Watch the datastores
-  and Temporal with their own exporters.
+- **Metrics.** The chart has no ServiceMonitor yet. fi-collector serves
+  Prometheus metrics at `/metrics` on port 9464 when authenticated with
+  `Authorization: Bearer <FI_COLLECTOR_ADMIN_TOKEN>` (`401` when unset or
+  mismatched). The LLM gateway serves Prometheus metrics at `/-/metrics`
+  (with the admin token) when `agentccGateway.config.prometheus.enabled` is
+  true. Watch the datastores and Temporal with their own exporters.
 - **The platform's own traces.** `config.otel` exports them over
   OpenTelemetry; set the `OTEL_*` variables in `config.extraEnv`.
 - **Errors.** Set `SENTRY_DSN` in `secrets.extra`.
 
 ## GitOps: Argo CD and Flux
 
-[`examples/gitops/`](examples/gitops) has an Argo CD Application and a Flux
-OCIRepository with a HelmRelease for the published chart.
+Follow the [verified GitOps upgrade runbook](UPGRADING.md), including the
+release review, backup and failed-rollout procedures. [`examples/gitops/`](examples/gitops)
+contains a digest-pinned Argo CD OCI Application with an AppProject boundary,
+and a Flux OCIRepository/HelmRelease with namespace-scoped reconciler RBAC.
+These controller resources are applied by the platform operator, not by the chart.
 
-- **Argo CD** renders the chart with `helm template`, so Helm's `lookup`
-  returns nothing and generated secrets would change on every sync. Set
-  `secrets.existingSecret` to a Secret with all seven application keys
-  ([Secrets](#secrets)), `AGENTCC_WEBHOOK_SECRET` included, and give bundled
-  datastores explicit passwords (`postgres.password`, ...) or existing
-  Secrets. Register `ghcr.io/future-agi/charts` as a Helm repository with
-  `enableOCI: "true"` if your version asks for it. Argo CD cannot tell an
-  install from an upgrade, so it runs every Helm install and upgrade hook on
-  every sync: the Secret and the bootstrap ServiceAccount in PreSync. The
-  bootstrap job carries Argo CD's own hook, which takes precedence: PreSync
-  when it is a pre-install hook (every datastore external); otherwise a Sync
-  hook in wave -1, which runs once the bundled datastores (wave -2) are ready
-  and before the rest of the release (wave 0), on the first sync and every
-  later one. Helm and Flux ignore these annotations.
-- **Flux**'s helm-controller runs Helm against the live cluster, so `lookup`
-  works and generated secrets stay put; `existingSecret` values are still
-  the cleaner choice for GitOps. The OCIRepository verifies the chart's
-  cosign signature before every install and upgrade:
+- **Argo CD** uses a native OCI source with `path: .` and a verified digest in
+  `targetRevision`. Verify the exact release-tag cosign identity before approving
+  the digest in Git: Argo does not perform that signature check itself. Use
+  existing Secrets, because `helm template` cannot preserve generated keys via
+  `lookup`: without `secrets.existingSecret` (or `secrets.apiSecretPepper`) the
+  chart refuses to render (see [API key pepper](#api-key-pepper-fi_api_secret_pepper)). Bootstrap is PreSync for external stores, or Sync wave -1 after
+  bundled datastores in wave -2. Existing old pods are not quiesced by this ordering.
+  Automatic pruning, self-heal and failed-sync retries are off in the example;
+  never use selective sync to bypass bootstrap hooks.
+- **Flux** pins `OCIRepository.spec.ref.digest` and verifies cosign against the
+  exact release-tag identity before exposing the chart artifact. Its HelmRelease
+  runs under the dedicated namespace-scoped reconciler and enables Helm tests.
+  Install/upgrade remediation has zero retries and no last-failure remediation:
+  a failed migration is not an instruction to uninstall or blindly roll back.
 
-  ```yaml
-  verify:
-    provider: cosign
-    matchOIDCIdentity:
-      - issuer: ^https://token\.actions\.githubusercontent\.com$
-        subject: ^https://github\.com/future-agi/future-agi/\.github/workflows/helm-release\.yml@refs/tags/v.*$
-  ```
+`hack/prepare-release.py` authenticates the chart and produces both controllers'
+source fields. Replace digest and identity together in a reviewed change. Never
+use a floating semver range, skip verification, or treat image rollback as data
+restoration. Status must describe the current desired/observed digest and
+operation, not a stale Ready condition.
 
-Pin `targetRevision` (Argo CD) or `ref.semver` (Flux) to an exact version,
-and upgrade by changing it, following [Upgrading](#upgrading).
+**Controller acceptance scope.** CI installs pinned Argo CD 3.6.1 and Flux 2.10.0
+controllers on separate disposable kind clusters, using four source-built product
+images and bundled datastores. It checks digest immutability, missing-artifact and
+wrong-key refusals (external verification for Argo, native verification for Flux),
+failed bootstrap, explicit forward repair and reviewed image/configuration rollback.
+Synthetic PostgreSQL/ClickHouse rows, an S3 object, migration inventory, application
+keys and PVC identities must survive. A real Chromium login/profile check runs
+after install, repair and rollback. The fixture uses test signing keys and the
+same application source across synthetic chart versions: it does **not** qualify
+arbitrary cross-version migrations, production-volume restore, optional serving or
+code-executor, external-store operators, or the full trace/evaluation browser flows.
+See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduce it.
 
 ## Security
 
@@ -965,29 +1509,35 @@ and upgrade by changing it, following [Upgrading](#upgrading).
   pods have read-only root filesystems (writable emptyDirs for /tmp, logs and
   static files). Override per component with `podSecurityContext` and
   `containerSecurityContext`.
-- The code sandbox (`codeExecutor.enabled`) is the exception: nsjail needs a
-  **privileged** container. Pod Security Admission `baseline` and
-  `restricted` namespaces and some managed clusters refuse it. With the
-  sandbox off, custom code evals are refused; set `codeExecutor.localFallback`
-  to `true` only when everyone who can create evals is trusted: the code then
-  runs inside the worker pods.
-- `networkPolicy.enabled` limits the datastores, gateway, serving and the
-  sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
-  reach the UI, API and collector, and blocks the sandbox from every private,
+- The code sandbox (`codeExecutor.enabled`) runs with `privileged: false`,
+  UID/GID `65534`, read-only root filesystem, init-only `NET_ADMIN`, and the
+  seccomp/AppArmor profiles configured by `codeExecutor.confinement`. Pod Security
+  Admission `baseline` and `restricted` namespaces still refuse it (`NET_ADMIN`
+  and `allowPrivilegeEscalation: true` for init file capabilities). With the sandbox
+  off, code evals are refused, including built-in code-backed evals (`is_json`,
+  `equals`, `regex`, `bleu_score`, etc.); `codeExecutor.localFallback` is ignored
+  and eval code never runs inside worker pods.
+- `networkPolicy.enabled` (on by default) limits the datastores, gateway,
+  serving and the sandbox to this release's pods, lets
+  `networkPolicy.ingressFrom` (or anyone) reach the UI, API and collector,
+  and blocks the sandbox from every private,
   link-local and metadata address. A component whose Service is a
   `LoadBalancer` or `NodePort` accepts any source on its Service ports, since
   its clients arrive from outside the cluster.
-- With public URLs, `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited
-  to your hosts (see [Exposing it](#exposing-it)).
+- `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited to your hosts, or
+  to localhost while the install is port-forwarded, never `*` by default (see
+  [Exposing it](#exposing-it)).
 - Stored files are downloaded by plain object URLs, so the bucket lets
   anyone who can reach its endpoint read an object whose URL they know
   (never list or write). Keep that endpoint inside the network your users
   reach it from, and never publish the bundled bucket beyond an evaluation.
 - reCAPTCHA (`config.recaptcha`) is off by default. On, it guards sign-up,
   login and token refresh for every host but localhost, and needs
-  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend image built with
-  `VITE_GOOGLE_SITE_KEY` (a build-time setting the published image lacks):
-  without both, every login is refused.
+  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend site key,
+  `VITE_GOOGLE_SITE_KEY`, either built into the image or set in the frontend
+  container's environment, which writes it to the runtime config at start
+  (the published image has none built in): without both, every login is
+  refused.
 - No pod mounts a service account token, unless
   `serviceAccount.automountServiceAccountToken` is on (for a sidecar that
   needs one): then the backend, worker, UI, collector, gateway and serving
@@ -997,12 +1547,19 @@ and upgrade by changing it, following [Upgrading](#upgrading).
   Redis and MinIO images by digest (the datastores on their default tags
   only).
 - Deployment telemetry (`config.telemetry`) sends an instance id, the
-  version, admin emails and usage counts every 6 hours; never traces, prompts
-  or other content. HubSpot, Slack, PostHog and Sentry stay off unless you
-  set their keys. `global.airgap` turns off the calls the platform makes on
-  its own (telemetry, the license heartbeat, price-list and model downloads);
-  one minimal registration attempt remains, and offline it fails harmlessly
-  and is retried.
+  version, usage counts every 6 hours and content-free journey events, such
+  as sign-ins, API key creation and one per request made with a sign-in, an
+  API key, or an agent or MCP client header (including the route template,
+  method, status, duration, auth method, a pseudonymous actor id, and
+  organization and workspace ids). Recording an event starts a best-effort
+  send; events not yet sent are retried every 60 seconds by default. Admin
+  emails are not sent by default unless `config.telemetryShareAdminEmails:
+  true` (`FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`). It never sends
+  traces, prompts or other content. HubSpot, Slack,
+  PostHog and Sentry stay off unless you set their keys. `global.airgap`
+  turns off the calls the platform makes on its own (telemetry, the license
+  heartbeat, price-list and model downloads); with telemetry off, nothing is
+  sent, not even a registration.
 
 ## Troubleshooting and support bundle
 
@@ -1020,7 +1577,7 @@ and upgrade by changing it, following [Upgrading](#upgrading).
 | API answers 400 Bad Request | `config.allowedHosts`: the Host header is not an allowed host |
 | The load balancer marks the API or collector unhealthy (`no healthy upstream`, 502, 503) | its own health checks, which skip the readiness probes: GKE `gatewayApi.gke.healthChecks`, EKS the `alb.ingress.kubernetes.io/healthcheck-*` Service annotations ([Gateway API](#gateway-api-recommended)) |
 | WebSockets drop, or long uploads fail after 15 to 60 s | [Timeouts and WebSockets](#timeouts-and-websockets) |
-| Custom code evals fail with "sandbox unavailable" | `codeExecutor` (see [Security](#security)) |
+| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach `code-executor`. With `codeExecutor.enabled=false` (the default) there is none and every code eval fails closed (`codeExecutor.localFallback` is ignored and never falls back to worker pods). Set `codeExecutor.enabled=true` (non-privileged; prepare node seccomp/AppArmor profiles or set `codeExecutor.confinement=relaxed`, see [Security](#security) and [Upgrading](#upgrading)), then check `kubectl get pods` and the `code-executor` pod's logs |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
 | Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 
@@ -1083,7 +1640,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.imageRegistry` | `""` | Registry that replaces every image's own, Future AGI and third-party alike (docker.io, and ghcr.io for the bundled MinIO): a mirror holding every image `hack/list-images.sh` lists, e.g. `registry.example.com/futureagi-mirror`. Not a pull-through cache of one upstream: for Docker Hub alone set `image.registry` and each Docker Hub `<datastore>.bundled.image.registry` to it instead, and leave `objectStorage.bundled.image.registry` on ghcr.io (or a ghcr.io cache). Empty keeps each image's own registry. |
 | `global.imagePullSecrets` | `[]` | Pull secrets added to every pod, e.g. `[{name: regcred}]`. |
 | `global.storageClass` | `""` | StorageClass of every PersistentVolumeClaim the chart creates. Empty uses the cluster default. Install-time only for the bundled datastores (see "Install-time settings" in README.md). |
-| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (one minimal registration attempt remains; offline it fails harmlessly and is retried), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
+| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
@@ -1098,18 +1655,24 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `image.digests` | `{}` | Digests (`sha256:...`) of the release's images, by component: backend (also the workers and the bootstrap job), frontend, fiCollector, agentccGateway, serving, codeExecutor. Empty in git; the published chart carries the digests of its own release. A component's own `image.digest` wins. |
 | `urls.app` | `""` | Public URL of the UI, e.g. `https://futureagi.example.com` [FRONTEND_URL, APP_URL, EXTRA_CSRF_ORIGINS]. Invite and password-reset links and app emails point here, with its scheme. Empty: derived from `ingress.app.host` with `ingress.enabled`, else from `gatewayApi.app.host` with `gatewayApi.enabled` (https unless `gatewayApi.tls` is false), else `http://localhost:3000`. |
 | `urls.api` | `""` | Public URL of the API, e.g. `https://api.futureagi.example.com` [BASE_URL, and the UI's VITE_HOST_API]. Empty: derived from `ingress.api.host` with `ingress.enabled`, else from `gatewayApi.api.host` with `gatewayApi.enabled`, else `http://localhost:8000`. |
-| `urls.otlp` | `""` | [FI_COLLECTOR_PUBLIC_URL] Public OTLP/HTTP base URL of fi-collector, e.g. `https://otlp.example.com`: what SDKs outside the cluster set as FI_BASE_URL, shown in the install notes, the in-app SDK snippet and the setup screen. Set it when the collector is exposed another way (e.g. `fiCollector.service.type=LoadBalancer`). Empty: derived from `ingress.otlp` with `ingress.enabled`, else from `gatewayApi.otlp` with `gatewayApi.enabled`, else `http://localhost:4318` (the port-forward in the install notes). |
+| `urls.gateway` | `""` | [AGENTCC_GATEWAY_PUBLIC_URL] Public HTTPS base URL shown in the dashboard's gateway configuration, e.g. `https://gateway.example.com`. Empty: the backend's default URL (http://localhost:8090). |
+| `urls.otlp` | `""` | [FI_COLLECTOR_PUBLIC_URL] Public OTLP/HTTP base URL of fi-collector, e.g. `https://otlp.example.com`: what SDKs outside the cluster set as FI_TRACES_URL (their FI_BASE_URL is `urls.api`), shown in the install notes, the in-app SDK snippet and the setup screen. Set it when the collector is exposed another way (e.g. `fiCollector.service.type=LoadBalancer`). Empty: derived from `ingress.otlp` with `ingress.enabled`, else from `gatewayApi.otlp` with `gatewayApi.enabled`, else `http://localhost:4318` (the port-forward in the install notes). |
 | `urls.objects` | `""` | Public URL browsers download stored files from [MINIO_URL]; used when `objectStorage.backend` is `minio`. Empty: derived from `ingress.objects.host` with `ingress.enabled`, else the external endpoint, else `http://localhost:<objectStorage.bundled.service.downloadPort>` (9005). |
 | `config.envType` | `"production"` | [ENV_TYPE] `production`: JSON logs, DEBUG off, refuses published default secrets. `local`: colored console logs. |
 | `config.logLevel` | `"INFO"` | [LOG_LEVEL] of the backend, workers and bootstrap job. |
-| `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: the API host once the API has a public URL (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`), else `*`. |
-| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
+| `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: those names plus the API host (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`, else localhost), never `*`. |
+| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`, and `https://localhost:3000` too with `frontend.tls.enabled`) plus `extraCsrfOrigins`, never every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
-| `config.telemetry` | `true` | Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains). |
-| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail). |
+| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send an instance id, the version, usage counts every 6 hours and content-free journey events, such as sign-ins, API key creation and one per request made with a sign-in, an API key, or an agent or MCP client header (including the route template, method, status, duration, auth method, and pseudonymous actor, organization and workspace ids); recording an event starts a best-effort send, and events not yet sent are retried every 60 seconds by default. Admin emails are not sent by default unless `config.telemetryShareAdminEmails: true` (`FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`). Never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true: no telemetry registration, heartbeats or journey events are sent. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `license.heartbeat: false` or `global.airgap` turns it off. |
+| `config.telemetryShareAdminEmails` | `false` | [FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS] opt-in: `true` adds owner/admin/staff emails and domains (`users[]`) to deployment telemetry registration (off by default). |
+| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
+| `config.hostedSandboxMaxConcurrent` | `80` | [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap. |
+| `config.adminEnabled` | `false` | [ADMIN_ENABLED] Django `/admin/` support portal. Off by default (`false`) so admin paths answer 404 until enabled; keep `false` while preparing `adminRequire2fa`. |
+| `config.adminRequire2fa` | `true` | [ADMIN_REQUIRE_2FA] require a confirmed authenticator-app code after password sign-in on Django `/admin/`. |
+| `config.omegaEeInternalUrl` | `""` | [OMEGA_EE_INTERNAL_URL] internal HTTP(S) base URL of Omega EE for workspace deployment ownership verification. Empty leaves ownership checks unconfigured (503 fail-closed unless `omega.gateway.ee.url`, `OMEGA_REMOTE_BASE_URL`, or `config.extraEnv` sets one). |
 | `config.email.mailgunSenderDomain` | `""` | [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself. |
 | `config.email.fromEmail` | `""` | [DEFAULT_FROM_EMAIL] sender of every app email (invites, password resets). Empty: `Future AGI <noreply@<mailgunSenderDomain>>`. |
 | `config.email.replyTo` | `""` | [DEFAULT_REPLY_TO_EMAIL] Reply-To of app emails. Empty: no Reply-To header, so replies go to the sender. |
@@ -1118,7 +1681,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.email.existingSecretKey` | `"MAILGUN_API_KEY"` | Key of the Mailgun API key in `existingSecret`. |
 | `config.extraEnv` | `{}` | Extra environment variables for the backend, workers and bootstrap job, as `NAME: value`. Every supported key: https://docs.futureagi.com/docs/self-hosting/configuration/reference (rows marked H). |
 | `config.extraEnvFrom` | `[]` | Extra `envFrom` sources for the backend, workers and bootstrap job, e.g. `[{secretRef: {name: my-env}}]`. |
-| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD and AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
+| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
 | `secrets.llm.existingSecret` | `""` | Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below. |
 | `secrets.llm.openaiApiKey` | `""` | [OPENAI_API_KEY] server-wide key for built-in evals and the gateway. Workspaces can also add their own in the UI. |
 | `secrets.llm.anthropicApiKey` | `""` | [ANTHROPIC_API_KEY] |
@@ -1129,6 +1692,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `secrets.eeLicenseKey` | `""` | Deprecated: use `license.key` or `license.existingSecret`. [EE_LICENSE_KEY] Enterprise Edition license, still honoured when `license.*` is empty. |
 | `secrets.mailgunApiKey` | `""` | [MAILGUN_API_KEY] turns email on, with `config.email`. `config.email.existingSecret` wins. |
 | `secrets.agentccWebhookSecret` | `""` | [AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated. |
+| `secrets.gatewayPoolMasterKey` | `""` | [GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated. |
+| `secrets.apiSecretPepper` | `""` | [FI_API_SECRET_PEPPER] server-side HMAC-SHA256 pepper (at least 32 characters) shared by Django and `fi-collector` to hash and verify `OrgApiKey` secrets; once API keys exist it must never change. Empty: read from `existingSecret` (optional on upgrade) when that is set, else generated once and read back with `lookup` on every upgrade. A render without cluster access (`helm template`, Argo CD, `--dry-run=client`) cannot read it back, so it refuses to render with neither this nor `existingSecret` set instead of generating a new pepper every time. |
+| `secrets.apiSecretPeppersRetired` | `""` | [FI_API_SECRET_PEPPERS_RETIRED] comma-separated retired `FI_API_SECRET_PEPPER` values still accepted while rotating peppers. Empty: read from `existingSecret` (optional) when that is set, else empty. |
+| `secrets.omegaEeInternalToken` | `""` | [OMEGA_EE_INTERNAL_TOKEN] shared service token authenticating internal ownership verification requests with Omega EE. Empty leaves service authentication unconfigured. |
 | `secrets.extra` | `{}` | Any other secret environment variables for the backend, workers and bootstrap job, as `NAME: value` (e.g. SENTRY_DSN, DAYTONA_API_KEY). Stored in <fullname>-secrets. |
 | `edition` | `"oss"` | `oss` or `ee`. `ee` requires a license (`license.key` or `license.existingSecret`) and shows the license and SSO settings in the install notes. It never changes the image. |
 | `license.key` | `""` | [EE_LICENSE_KEY] Enterprise license key, stored in <fullname>-secrets. Prefer `existingSecret`. Setting a license also turns on the Enterprise apps, whose migrations the bootstrap job runs. |
@@ -1176,7 +1743,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.readReplica.host` | `""` | [PGBOUNCER_READ_HOST] host of the replica, or of its pooler. Same user and password as the primary. |
 | `postgres.readReplica.port` | `5432` | [PGBOUNCER_READ_PORT] |
 | `postgres.readReplica.database` | `""` | [PG_READ_DB] database on the replica. Empty: `postgres.database`. |
-| `postgres.readReplica.optIn` | `[]` | [READ_REPLICA_OPT_IN] model class names (e.g. `Dashboard`) and `feature:` keys routed to the replica. Empty: nothing reads from it. |
+| `postgres.readReplica.optIn` | `[]` | [READ_REPLICA_OPT_IN] `feature:` keys and model class names routed to the replica. Empty: nothing reads from it. A model name sends every ordinary read of that model there, so list only models whose read-after-write paths read the primary; the chart README's "Read replica" section has the tested list. |
 | `postgres.bundled.image.registry` | `"docker.io"` | Registry of the bundled PostgreSQL image. |
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
@@ -1192,7 +1759,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
 | `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
 | `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] needs CREATE on the database; the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
+| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
 | `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
 | `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
 | `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |
@@ -1225,7 +1792,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `redis.bundled.image.tag` | `"7.4.11-alpine"` | Tag of the bundled Redis image: an exact 7.x release. |
 | `redis.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
 | `redis.bundled.maxmemory` | `"384mb"` | Redis `maxmemory`; keep it below the memory limit. |
-| `redis.bundled.maxmemoryPolicy` | `"volatile-lru"` | Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state. |
+| `redis.bundled.maxmemoryPolicy` | `"noeviction"` | Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure. |
 | `redis.bundled.persistence.enabled` | `true` | Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only. |
 | `redis.bundled.persistence.size` | `"2Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `redis.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
@@ -1289,6 +1856,9 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.granian.threads` | `2` | Runtime threads per Granian worker. |
 | `backend.granian.accessLog` | `false` | Log every request. |
 | `backend.collectStatic` | `true` | Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs). |
+| `backend.trajectoryStore.readMode` | `""` | [FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty). |
+| `backend.trajectoryStore.probeCluster` | `""` | [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only. |
+| `backend.trajectoryStore.canaryReportProjects` | `""` | [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`. |
 | `backend.service.type` | `"ClusterIP"` | Service type of the API. |
 | `backend.service.port` | `8000` | Service port of the API. |
 | `backend.service.annotations` | `{}` | Service annotations. |
@@ -1320,9 +1890,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `worker.gracefulShutdownSeconds` | `60` | [TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT] seconds a stopping worker lets running activities finish. The pod's grace period is this plus `preStopSleepSeconds` plus 30 s. A `queues` entry can set its own. |
 | `worker.preStopSleepSeconds` | `15` | Seconds each worker pod sleeps before it stops (preStop). 0: none. A `queues` entry can set its own. |
 | `worker.priorityClassName` | `""` | PriorityClass of every worker pod. Empty: the top-level `priorityClassName`. A `queues` entry can set its own. |
+| `worker.metricsPort` | `0` | Optional port (for example `9091`) exposing Temporal SDK Prometheus `/metrics` [TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS]. `0`: disabled. |
 | `worker.allQueues.enabled` | `true` | One Deployment polling every generic queue (default, tasks_s, tasks_l, tasks_xl, trace_ingestion, agent_compass). This worker also drains the outbox CDC. |
 | `worker.allQueues.replicas` | `1` | Replicas when autoscaling is off. |
-| `worker.allQueues.excludedQueues` | `["simulation_runner"]` | [TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner needs the separate simulation-runner image (a `queues` entry with its own image). |
+| `worker.allQueues.excludedQueues` | see values.yaml | [TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner, simulation_runner_launch and simulation_runner_poll need the separate simulation-runner image (`queues` entries with their own image). |
 | `worker.allQueues.excludeDedicatedQueues` | `true` | Also exclude every `queues` entry [TEMPORAL_EXCLUDED_QUEUES], so heavy queues run only on their own Deployments. `false`: the all-queues worker polls them too. |
 | `worker.allQueues.maxConcurrentActivities` | `50` | [TEMPORAL_MAX_CONCURRENT_ACTIVITIES] activity slots per queue. |
 | `worker.allQueues.maxConcurrentWorkflowTasks` | `50` | [TEMPORAL_MAX_CONCURRENT_WORKFLOW_TASKS] workflow-task slots per queue. |
@@ -1356,6 +1927,14 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `frontend.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `frontend.replicas` | `1` | Replicas when autoscaling is off. |
 | `frontend.helpLink` | `""` | [VITE_HELP_LINK] where the sidebar Help entry points. Empty: the community Discord. |
+| `frontend.tls.enabled` | `false` | Serve native HTTPS on the dashboard [FRONTEND_TLS_ENABLED]. Requires existingSecret and an HTTPS API URL (except localhost). |
+| `frontend.tls.existingSecret` | `""` | Existing kubernetes.io/tls Secret with the full certificate chain and private key; updated in place for hot reload. |
+| `frontend.tls.certKey` | `"tls.crt"` | Certificate-chain key in the Secret [FRONTEND_TLS_CERT_FILE]. |
+| `frontend.tls.keyKey` | `"tls.key"` | Private-key key in the Secret [FRONTEND_TLS_KEY_FILE]. |
+| `frontend.tls.port` | `8443` | Dashboard HTTPS container port [FRONTEND_TLS_PORT]. |
+| `frontend.tls.servicePort` | `443` | Dashboard HTTPS Service port. |
+| `frontend.tls.httpEnabled` | `true` | Keep HTTP on port 8080 during migration [FRONTEND_HTTP_ENABLED]; requires enabled=true when false. |
+| `frontend.tls.reloadInterval` | `30` | Certificate polling interval in seconds [FRONTEND_TLS_RELOAD_INTERVAL]; keep at most 60 for timely rotation. |
 | `frontend.service.type` | `"ClusterIP"` | Service type of the UI. |
 | `frontend.service.port` | `80` | Service port of the UI. |
 | `frontend.service.annotations` | `{}` | Service annotations. |
@@ -1394,6 +1973,11 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.maxBodyMiB` | `0` | [FI_OTLP_MAX_BODY_MIB] largest OTLP/HTTP body, in MiB, as sent and after gzip decompression (413 above it). 0: 16, lowered when the ingest budget cannot hold a body that size. |
 | `fiCollector.grpcMaxRecvMiB` | `0` | [FI_GRPC_MAX_RECV_MIB] largest OTLP/gRPC message, in MiB (INVALID_ARGUMENT above it). 0: the OTLP/HTTP body cap, lowered like it. |
 | `fiCollector.maxConnections` | `0` | [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap. |
+| `fiCollector.trajectory.dedupMode` | `"off"` | [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`. |
+| `fiCollector.trajectory.canaryProjects` | `""` | [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used). |
+| `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
+| `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
+| `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -1403,13 +1987,18 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `fiCollector.pdb.enabled` | `true` | PodDisruptionBudget for the collector. |
 | `fiCollector.pdb.maxUnavailable` | `1` | At most this many collector pods down during voluntary disruptions. |
-| `fiCollector.extraEnv` | `{}` | Extra environment variables (FI_* overrides, see fi-collector/README.md), as `NAME: value`. |
+| `fiCollector.extraEnv` | `{}` | Extra environment variables as `NAME: value`. `FI_ADMIN_ADDR: ":9500"` moves the Pod listener, readiness and GKE check; the Service still accepts 9464. See UPGRADING.md for supported binds. |
 | `fiCollector.podAnnotations` | `{}` | Pod annotations. |
 | `fiCollector.podLabels` | `{}` | Extra pod labels. |
 | `fiCollector.podSecurityContext` | `{}` | Merged over the chart's pod security context (non-root uid 65532, distroless). |
 | `fiCollector.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
 | `fiCollector.extraVolumes` | `[]` | Extra volumes, e.g. the CA of `postgres.external.sslMode=verify-full`. |
 | `fiCollector.extraVolumeMounts` | `[]` | Extra volume mounts. |
+| `fiCollector.persistence.enabled` | `false` | Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod. |
+| `fiCollector.persistence.accessMode` | `"ReadWriteOnce"` | `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume. |
+| `fiCollector.persistence.size` | `"1Gi"` | Size of the volume. |
+| `fiCollector.persistence.storageClass` | `""` | StorageClass of the volume. Empty: `global.storageClass`, else the cluster default. |
+| `fiCollector.persistence.existingClaim` | `""` | An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it. |
 | `fiCollector.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
@@ -1423,17 +2012,32 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.preStopSleepSeconds` | `10` | Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer, skipped on older clusters), so Services stop sending it requests first. 0: none. |
 | `agentccGateway.terminationGracePeriodSeconds` | `45` | Seconds a stopping gateway gets. Keep it at least the preStop sleep + `config.server.shutdown_timeout` (30 s, for in-flight streams) + 5 s (the gateway then sends its buffered request logs): 10 + 30 + 5 = 45. With `config.otel.exporter: otlp`, add up to 15 s for the exporter's last flush. |
 | `agentccGateway.existingConfigMap` | `""` | Existing ConfigMap with the gateway configuration under the key `config.yaml`. Empty: rendered from `config`. |
+| `agentccGateway.tls.enabled` | `false` | Serve native HTTPS on the gateway [AGENTCC_TLS_ENABLED]. Requires existingSecret. |
+| `agentccGateway.tls.existingSecret` | `""` | Existing kubernetes.io/tls Secret with the full certificate chain and private key; updated in place for hot reload. |
+| `agentccGateway.tls.certKey` | `"tls.crt"` | Certificate-chain key in the Secret [AGENTCC_TLS_CERT_FILE]. |
+| `agentccGateway.tls.keyKey` | `"tls.key"` | Private-key key in the Secret [AGENTCC_TLS_KEY_FILE]. |
+| `agentccGateway.tls.port` | `8443` | Gateway HTTPS container port [AGENTCC_TLS_PORT]. |
+| `agentccGateway.tls.servicePort` | `8443` | Gateway HTTPS Service port. |
+| `agentccGateway.tls.httpEnabled` | `true` | Keep HTTP on the configured server port during migration [AGENTCC_HTTP_ENABLED]; requires enabled=true when false. |
+| `agentccGateway.tls.minVersion` | `"1.2"` | Minimum TLS version [AGENTCC_TLS_MIN_VERSION]: 1.2 or 1.3. |
+| `agentccGateway.tls.reloadInterval` | `"30s"` | Certificate polling interval, a Go duration [AGENTCC_TLS_RELOAD_INTERVAL]. Must be greater than zero and at most 1m, as the gateway requires. |
 | `agentccGateway.config` | see values.yaml | Gateway configuration (agentcc-gateway/config.example.yaml documents every field). `${VAR}` expands from the environment: provider keys come from `secrets.llm`. `server.port` is also the container port: the chart pins it with the AGENTCC_PORT variable, which wins over an `existingConfigMap` too. |
 | `agentccGateway.controlPlaneSync` | `true` | Pull keys and org settings from the backend on start [AGENTCC_CONTROL_PLANE_URL, AGENTCC_SYNC_ON_STARTUP], so every replica and a restarted pod serve the same keys. |
 | `agentccGateway.allowPrivateProviderURLs` | `false` | Let org providers use base URLs on private networks, such as a local Ollama or vLLM [AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS], for the gateway and the backend. Loopback, link-local and cloud metadata addresses stay refused. Only when everyone who can add a provider is trusted: it puts every in-cluster service in reach of a provider URL. Gateway and backend images from before this setting ignore it and refuse every private URL. |
-| `agentccGateway.redis.enabled` | `"auto"` | Keep rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on when the gateway runs more than one replica (`replicas` above 1 or autoscaling), off with `redis.external.tls` (the gateway has no Redis TLS): give it a Redis without TLS with AGENTCC_REDIS_ADDRESS in `extraEnv` instead (examples/cloud/aks.yaml). The chart refuses more than one replica without either. |
+| `agentccGateway.hostedMcpQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed. |
+| `agentccGateway.hostedToolsQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed. |
+| `agentccGateway.deploymentEnvironment` | `""` | Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset. |
+| `agentccGateway.mcpFeatures.upstreamOAuth` | `true` | [AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED] Enable upstream OAuth sign-in for catalog connectors. Self-hosted default: `true`; hosted default: `false` until platform OAuth apps are registered and installed. |
+| `agentccGateway.mcpFeatures.clientOAuth` | `true` | [AGENTCC_MCP_CLIENT_OAUTH_ENABLED] Enable MCP OAuth authorization server for MCP clients. Self-hosted default: `true`; hosted default: `false` until hosted OAuth issuer and consent rollout is enabled. |
+| `agentccGateway.mcpFeatures.k2Apps` | `true` | [AGENTCC_MCP_K2_APPS_ENABLED] Enable K2 pilot REST OAuth connectors (Gmail, Google Calendar, Docs, Drive, Sheets, Slides). Self-hosted default: `true`; hosted default: `false` until Google vendor review completes. |
+| `agentccGateway.redis.enabled` | `"auto"` | Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability. |
 | `agentccGateway.redis.db` | `4` | [AGENTCC_REDIS_DB] Redis database of the gateway, apart from the app's 0-3. |
 | `agentccGateway.gcpCredentials.existingSecret` | `""` | Existing Secret with a GCP service-account JSON for Vertex AI, mounted read-only [GOOGLE_APPLICATION_CREDENTIALS]. |
 | `agentccGateway.gcpCredentials.key` | `"credentials.json"` | Key of the JSON in `existingSecret`. |
 | `agentccGateway.service.type` | `"ClusterIP"` | Service type of the gateway. Keep it internal unless your apps call the gateway directly. |
 | `agentccGateway.service.port` | `8080` | Service port of the gateway. |
 | `agentccGateway.service.annotations` | `{}` | Service annotations. |
-| `agentccGateway.goMemLimit` | `"450MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. |
+| `agentccGateway.goMemLimit` | `"768MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. Sized for the embedded connector catalog working set. |
 | `agentccGateway.resources` | see values.yaml | Resources of each gateway pod. |
 | `agentccGateway.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the gateway. |
 | `agentccGateway.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -1443,6 +2047,13 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `agentccGateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
 | `agentccGateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
+| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts file store when Redis is not used. When `poolStore.persistence.enabled` is true (or `existingClaim` is set) and this value is left at `/tmp/account-pools.json`, the chart points it at `<poolStore.persistence.mountPath>/account-pools.json`. |
+| `agentccGateway.poolStore.persistence.enabled` | `false` | Mount a PersistentVolumeClaim for the gateway Connected Accounts file store (durable across pod restarts when Redis is unavailable). |
+| `agentccGateway.poolStore.persistence.existingClaim` | `""` | Existing PersistentVolumeClaim name to mount for the Connected Accounts file store instead of creating one. |
+| `agentccGateway.poolStore.persistence.storageClass` | `""` | StorageClass for the Connected Accounts file store PVC. Empty: cluster default. |
+| `agentccGateway.poolStore.persistence.accessMode` | `"ReadWriteOnce"` | Access mode of the Connected Accounts file store PVC (`ReadWriteOnce` for one replica, `ReadWriteMany` for multiple replicas). |
+| `agentccGateway.poolStore.persistence.size` | `"1Gi"` | Size of the Connected Accounts file store PVC. |
+| `agentccGateway.poolStore.persistence.mountPath` | `"/var/lib/agentcc-gateway"` | Mount path of the durable Connected Accounts store inside the gateway container. |
 | `agentccGateway.extraEnv` | `{}` | Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`. |
 | `agentccGateway.extraEnvFrom` | `[]` | Extra `envFrom` sources, e.g. a Secret with more provider keys. |
 | `agentccGateway.podAnnotations` | `{}` | Pod annotations. |
@@ -1472,8 +2083,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `serving.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `serving.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `serving.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
-| `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. It needs `privileged: true` (Linux namespaces): Pod Security Admission `restricted`/`baseline` namespaces and some managed clusters (GKE Autopilot, Fargate) refuse it. |
-| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] with the sandbox off (or unreachable), run custom code evals inside the worker pods, next to the platform's secrets (RestrictedPython in a subprocess). `false` (default) refuses them with "Code executor unavailable". Enable only when everyone who can create evals is trusted. |
+| `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. Uses `privileged: false`, non-root UID/GID 65534 and a read-only root filesystem. Drops ALL capabilities, then adds NET_ADMIN; `allowPrivilegeEscalation: true` permits the fixed init launcher's file capabilities, dropped before the server starts. nsjail uses an unprivileged user namespace. Baseline and Restricted Pod Security are not supported (NET_ADMIN, seccomp/AppArmor). Use a privileged-level namespace label or equivalent exemption; the cluster must allow unprivileged user namespaces. |
+| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] Has no effect: eval code never runs inside the worker pods. With the sandbox off (or unreachable), code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them. |
 | `codeExecutor.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `codeExecutor.image.repository` | `"futureagi/code-executor"` | Repository of the code sandbox image. |
 | `codeExecutor.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |
@@ -1481,7 +2092,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `codeExecutor.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
 | `codeExecutor.replicas` | `1` | Replicas. |
 | `codeExecutor.resources` | see values.yaml | Resources of each sandbox pod. |
-| `codeExecutor.allowInternetEgress` | `true` | With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS. |
+| `codeExecutor.allowInternetEgress` | `false` | Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress. |
+| `codeExecutor.confinement` | `"profiles"` | Container confinement profiles (`profiles`: named `futureagi/fa-code-executor.json` seccomp + `localhost/fa-code-executor` AppArmor; `relaxed`: `Unconfined`/`unconfined` opt-out). |
 | `codeExecutor.extraEnv` | `{}` | Extra environment variables, as `NAME: value`. |
 | `codeExecutor.podAnnotations` | `{}` | Pod annotations. |
 | `codeExecutor.podLabels` | `{}` | Extra pod labels. |
@@ -1532,8 +2144,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `gatewayApi.llmGateway.timeout` | `"310s"` | Route timeout (Gateway API duration) of LLM calls; keep it above the gateway's `config.server.write_timeout`. Empty: the Gateway's default. |
 | `gatewayApi.timeouts.request` | `"300s"` | Route timeout of API requests (Gateway API duration, e.g. `300s`). Empty: the Gateway's default, often 15 s, which cuts long requests. |
 | `gatewayApi.timeouts.websocket` | `"24h"` | Route timeout of the WebSocket paths (`/ws/`). `0s` disables it where the Gateway supports that; some also need a backend or client traffic policy for idle connections (README). |
-| `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its admin port 9464, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
-| `networkPolicy.enabled` | `false` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
+| `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
+| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. On by default; `false` only where the cluster enforces isolation another way. |
 | `networkPolicy.ingressFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the application pods. |
 | `serviceAccount.name` | `""` | Name. Empty: <fullname> when created, else the namespace default. |
@@ -1546,4 +2158,100 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `topologySpread.preset` | `"soft"` | Spread of the backend, UI, collector, gateway and worker pods that can run more than one replica and set no `topologySpreadConstraints`: `soft` prefers other zones and nodes, `hard` never puts two replicas on one node while another is free (needs at least two nodes), `none` leaves placement to the scheduler. Bundled datastores are never spread. |
 | `priorityClassName` | `""` | PriorityClass of every pod. |
 | `commonLabels` | `{}` | Extra labels on every resource. |
+| `omega.enabled` | `false` | Run the Omega gateway, route `/omega/api` on the UI host to it, and give the API the session exchange's signing key, and the API and workers the revocation channel to Omega EE. Needs `omega.issuer`, `omega.hostEvents`, `omega.gateway.image`, `omega.gateway.ee.url`, `omega.gateway.jwks` and `omega.gateway.rateLimitRedis`; the chart says which is missing. |
+| `omega.issuer.url` | `""` | [OMEGA_SQUAD_DELEGATION_ISSUER, OMEGA_ASSERTION_ISSUER] Issuer URL the session exchange signs as (https). Omega EE trusts it through the matching public JWKS (omega-os `hostAssertions.issuer`). |
+| `omega.issuer.keyId` | `""` | [OMEGA_SQUAD_DELEGATION_KEY_ID] `kid` of the signing key; the public JWKS needs a key with this id. |
+| `omega.issuer.privateKey.existingSecret` | `""` | Existing Secret with the RSA private key (2048 bits or more, PEM), mounted read-only at /var/run/secrets/futureagi/omega-issuer with mode 0440: owned by root and readable through the pod's fsGroup, never by other users [OMEGA_SQUAD_DELEGATION_PRIVATE_KEY_FILE]. Only the API pods mount it. |
+| `omega.issuer.privateKey.key` | `"private.pem"` | Key of the PEM in `existingSecret`. |
+| `omega.hostEvents.url` | `""` | [OMEGA_HOST_EVENTS_URL] Omega EE's revocation receiver as the API and worker pods reach it inside the cluster, `https://<ee>/host/events` (a DNS name or IPv4 address, an optional port 1-65535, no user, query or fragment), e.g. `https://omega-os.omega.svc:8443/host/events`. Set it here only: an extraEnv or secrets.extra entry naming any OMEGA_HOST_EVENTS_* variable is refused. Required with `omega.enabled`: without it a member removed or downgraded here keeps their open Omega Console streams for up to 15 minutes. |
+| `omega.hostEvents.keyId` | `""` | [OMEGA_HOST_EVENTS_KEY_ID] Id of the shared secret: the `keyId` Omega EE lists it under in its OMEGA_HOST_EVENTS_SECRETS_FILE (letters, digits, `.` `_` `-`, starting with a letter or digit; at most 64). Required with `omega.enabled`. |
+| `omega.hostEvents.existingSecret` | `""` | Existing Secret with the raw shared secret (32 bytes or more), e.g. `omega-host-events`, mounted read-only at /var/run/secrets/futureagi/omega-host-events with mode 0440: owned by root and readable through the pod's fsGroup, never by other users [OMEGA_HOST_EVENTS_SECRET_FILE]. The API and every worker pod mount it. Required with `omega.enabled`. EE holds the same secret in its own format (README "Omega host events secret"). |
+| `omega.hostEvents.secretKey` | `"secret"` | Key of the shared secret in `existingSecret`. |
+| `omega.hostEvents.allowHttp` | `false` | [OMEGA_HOST_EVENTS_ALLOW_HTTP] Accept a plain `http` `url`, on a private network only: the events are signed, not encrypted. Off: the chart, and the pods, refuse it. |
+| `omega.hostEvents.ca.existingSecret` | `""` | Existing Secret with the PEM CA that signed Omega EE's certificate at `url` (e.g. omega-internal-ca), mounted read-only at /etc/futureagi/omega-host-events-ca on the API and worker pods [OMEGA_HOST_EVENTS_CA_FILE]. The sender checks EE's certificate against it alone, and no other outbound call of those pods changes its trust. Empty, with `existingConfigMap` empty too: `omega.gateway.upstreamCa`, the CA the gateway trusts EE with; with neither, the pods' default trust (`global.caBundle` when set, else public roots). Use this or `existingConfigMap`. |
+| `omega.hostEvents.ca.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
+| `omega.hostEvents.ca.key` | `"ca.crt"` | Key of the PEM CA. |
+| `omega.internalToken.existingSecret` | `""` | [OMEGA_EE_INTERNAL_TOKEN] Existing Secret with the shared service token authenticating internal ownership verification requests with Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaEeInternalToken` when set. |
+| `omega.internalToken.secretKey` | `"token"` | Key of the shared service token in `existingSecret`. |
+| `omega.internalTls.enabled` | `true` | A TLS listener on the API pods for the gateway and Omega EE (the session exchange and the observe-target lookup): a ghostunnel sidecar in front of the API's own port, added to the API Service as `https-internal`. Off: set `omega.gateway.sessionExchangeUrl` to another HTTPS URL of the API. |
+| `omega.internalTls.port` | `8443` | Container and Service port of the internal TLS listener. |
+| `omega.internalTls.existingSecret` | `""` | Existing `kubernetes.io/tls` Secret with the listener's certificate and key. Its SANs must cover the API Service's names: `<backend>`, `<backend>.<namespace>`, `<backend>.<namespace>.svc` and `<backend>.<namespace>.svc.cluster.local`. Empty: a cert-manager Certificate from `certManager.issuerRef`. |
+| `omega.internalTls.certManager.issuerRef` | `{}` | cert-manager issuer of the listener's certificate when `existingSecret` is empty, e.g. `{kind: Issuer, name: omega-internal-ca}`: a CA issuer whose CA the gateway (`omega.gateway.upstreamCa`) and EE trust. |
+| `omega.internalTls.certManager.duration` | `"2160h"` | Lifetime of the certificate. |
+| `omega.internalTls.certManager.renewBefore` | `"360h"` | Renew it this long before it expires. The sidecar re-reads the files every `reloadInterval`. |
+| `omega.internalTls.reloadInterval` | `"300s"` | How often the sidecar re-reads its certificate and key (ghostunnel `--timed-reload`). |
+| `omega.internalTls.image.registry` | `"docker.io"` | Registry of the TLS sidecar image. |
+| `omega.internalTls.image.repository` | `"ghostunnel/ghostunnel"` | Repository of the TLS sidecar image (ghostunnel: a TCP-level TLS proxy, so event streams and uploads pass unbuffered). |
+| `omega.internalTls.image.tag` | `"v1.11.3"` | Tag. |
+| `omega.internalTls.image.digest` | see values.yaml | Digest of that tag's multi-arch index; keep it pinned. |
+| `omega.internalTls.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
+| `omega.internalTls.resources` | see values.yaml | Resources of the TLS sidecar. |
+| `omega.internalTls.allowFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the listener besides this release's pods, with `networkPolicy.enabled`: Omega EE's pods, e.g. `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: omega}}, podSelector: {matchLabels: {app.kubernetes.io/name: omega-os}}}]`. Empty: this release's pods only. |
+| `omega.gateway.image.registry` | `""` | Registry. Empty: `image.registry`. |
+| `omega.gateway.image.repository` | `"futureagi/omega-gateway"` | Repository of the gateway image (built from services/omega-gateway; not published with the platform yet). |
+| `omega.gateway.image.tag` | `""` | Tag. Required with `omega.enabled` (or a digest): no gateway image is published under the chart's appVersion. |
+| `omega.gateway.image.digest` | `""` | Optional digest (`sha256:...`) pinned after the tag. |
+| `omega.gateway.image.pullPolicy` | `""` | Pull policy. Empty: `image.pullPolicy`. |
+| `omega.gateway.replicas` | `2` | Replicas when autoscaling is off. Rate limits hold across replicas (they live in Redis). |
+| `omega.gateway.preStopSleepSeconds` | `5` | Seconds each gateway pod waits before it stops (preStop, the kubelet's sleep action: Kubernetes 1.30 or newer), so Services stop sending it requests first. 0: none. |
+| `omega.gateway.drainMs` | `10000` | [OMEGA_GATEWAY_DRAIN_MS] On SIGTERM the gateway ends open event streams at once (browsers reconnect to another replica) and gives other in-flight requests this long (0-30000). |
+| `omega.gateway.terminationGracePeriodSeconds` | `25` | Seconds a stopping gateway gets: at least the preStop sleep + `drainMs` + 5 s (its last span flush). The chart refuses less. |
+| `omega.gateway.serviceAccount.create` | `true` | Run the gateway, the internet-facing pod, as its own ServiceAccount instead of the API's, so a workload-identity grant made to the API's account (the issuer key's secret, a cloud role) never reaches it. The gateway calls no Kubernetes API, so its token is never mounted, whatever `serviceAccount.automountServiceAccountToken` says. |
+| `omega.gateway.serviceAccount.name` | `""` | Name of the gateway's ServiceAccount. Empty: <fullname>-omega-gateway when created, else the API's (`serviceAccount.name`). Set it with `create: false` to use one made outside the chart, e.g. bound to a cloud identity before the install. |
+| `omega.gateway.serviceAccount.annotations` | `{}` | Annotations of the gateway's ServiceAccount, e.g. a cloud identity binding. |
+| `omega.gateway.ee.url` | `""` | [OMEGA_REMOTE_BASE_URL] HTTPS URL of Omega EE as the gateway reaches it inside the cluster, e.g. `https://omega-os.omega.svc:8443` (omega-os with `tls.enabled`). Required. Never route browsers to EE directly. |
+| `omega.gateway.ee.readyPath` | `"/readyz"` | [OMEGA_GATEWAY_EE_READY_PATH] EE path probed by gateway `/readyz`; probes require HTTP 200, `application/json`, and a JSON object containing `status: "ready"` and `ready: true` in at most 64 KiB; redirects and other responses fail; results are cached. |
+| `omega.gateway.sessionExchangeUrl` | `""` | [OMEGA_SESSION_EXCHANGE_URL] HTTPS URL of the session exchange. Empty: the API's internal TLS listener, `https://<backend>.<namespace>.svc:<omega.internalTls.port>/accounts/omega/session-exchange/`. |
+| `omega.gateway.jwks.existingConfigMap` | `""` | Existing ConfigMap with the issuer's public JWKS (`{"keys": [...]}`, public keys only), mounted at /etc/omega-gateway/jwks [OMEGA_ASSERTION_JWKS_FILE]. The gateway checks every assertion's signature with it. Use this or `existingSecret`. |
+| `omega.gateway.jwks.existingSecret` | `""` | Existing Secret with the JWKS instead of a ConfigMap. |
+| `omega.gateway.jwks.key` | `"jwks.json"` | Key of the JWKS in the ConfigMap or Secret. |
+| `omega.gateway.rateLimitRedis.existingSecret` | `""` | Existing Secret with the rate-limit store's URL, `redis://` or `rediss://` with a database 0-15 [OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL]. Required: limits must hold across replicas. If Redis fails, reads fall back to per-replica limits and writes and model starts are refused (owner decision OD-07). |
+| `omega.gateway.rateLimitRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
+| `omega.gateway.authRevocationRedis.existingSecret` | `""` | Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when `omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on`) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`) so API-key assertion pooling is on by default (also setting `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` when stack Redis is non-TLS unless explicitly set to `off`). Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ""` to disable assertion pooling explicitly. |
+| `omega.gateway.authRevocationRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
+| `omega.gateway.allowedOrigins` | `[]` | [OMEGA_ALLOWED_ORIGINS] HTTPS browser origins allowed to call the gateway. Empty: the UI's URL (`urls.app`, else the ingress or Gateway API host). |
+| `omega.gateway.trustedProxyHops` | `1` | [OMEGA_GATEWAY_TRUSTED_PROXY_HOPS] Proxies in front of the gateway whose X-Forwarded-For entries are believed, 0-5 (an ingress controller in front is 1; add one per load balancer that appends to it). |
+| `omega.gateway.maxBodyBytes` | `1048576` | [OMEGA_MAX_BODY_BYTES] Largest JSON request body, in bytes. |
+| `omega.gateway.maxBundleBytes` | `67108864` | [OMEGA_MAX_BUNDLE_BYTES] Largest deployment bundle or sandbox file upload, in bytes. Keep the ingress's body limit at least this (`omega.ingress.annotations`). |
+| `omega.gateway.upstreamCa.existingSecret` | `""` | Existing Secret with the PEM CA that signed EE's and the internal TLS listener's certificates, added to Node's trust store [NODE_EXTRA_CA_CERTS]. Empty: `global.caBundle` when set, else public roots only. Use this or `existingConfigMap`. The API and worker pods check EE's certificate for `omega.hostEvents` against it too, unless `omega.hostEvents.ca` names another. |
+| `omega.gateway.upstreamCa.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
+| `omega.gateway.upstreamCa.key` | `"ca.crt"` | Key of the PEM CA. |
+| `omega.gateway.console.enabled` | `false` | Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either a gateway image that holds the Console build (`staticDir`) or an opt-in `bundleImage.repository` (initContainer unpacking an `omega-console-static` bundle into a read-only emptyDir once published). |
+| `omega.gateway.console.host` | `""` | Host of the Console origin, routed by the Omega Ingress or Gateway API route. It must differ from the UI and API hosts, and `ingress.tls` (or the Gateway listener) must cover it. |
+| `omega.gateway.console.staticDir` | `""` | [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage.repository` serves the Console origin API only. |
+| `omega.gateway.console.trustedTypes` | `"report"` | [OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`. |
+| `omega.gateway.console.bundleImage.registry` | `"us-central1-docker.pkg.dev"` | Registry of the opt-in Omega Console static bundle image (once published by omega-ee's `publish-ee-registry` workflow). Empty: `image.registry`. |
+| `omega.gateway.console.bundleImage.repository` | `""` | Opt-in repository of the prebuilt Omega Console static bundle image (empty by default so `omega.gateway.console.enabled=true` never pulls an unpublished image or shadows `staticDir`). Once published, set e.g. `futureagiprimary/omega-ee/omega-console-static` (and pin `digest`) to enable an initContainer that copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`). |
+| `omega.gateway.console.bundleImage.tag` | `"1.0.0"` | Tag of the Console bundle image when `repository` is set (required with `repository` unless `digest` is set). |
+| `omega.gateway.console.bundleImage.digest` | `""` | Digest of the Console bundle image (`sha256:...`; recommended once published). |
+| `omega.gateway.console.bundleImage.pullPolicy` | `""` | Pull policy of the Console bundle image. Empty: `image.pullPolicy`. |
+| `omega.gateway.console.bundleImage.sourceDir` | `"/srv/omega-console"` | Absolute path of the built Console files inside `bundleImage`. |
+| `omega.gateway.otlp.tracesUrl` | `""` | [OMEGA_GATEWAY_OTLP_TRACES_URL] HTTPS OTLP/HTTP traces endpoint of a Future AGI Observe project for the gateway's request spans. Empty: no spans (the JSON access log on stdout stays). |
+| `omega.gateway.otlp.project` | `"omega-console-ops"` | [OMEGA_GATEWAY_OTLP_PROJECT] Observe project of the spans. |
+| `omega.gateway.otlp.credentials.existingSecret` | `""` | Existing Secret with `{"apiKey": ..., "secretKey": ...}` for that project, mounted read-only [OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE]. |
+| `omega.gateway.otlp.credentials.key` | `"credentials.json"` | Key of the JSON in `existingSecret`. |
+| `omega.gateway.service.type` | `"ClusterIP"` | Service type of the gateway. Keep it ClusterIP: browsers reach it through the ingress. |
+| `omega.gateway.service.port` | `8080` | Service port of the gateway's API listener. |
+| `omega.gateway.service.consolePort` | `8081` | Service port of the Console-origin listener (`console.enabled`). |
+| `omega.gateway.service.annotations` | `{}` | Service annotations. |
+| `omega.gateway.resources` | see values.yaml | Resources of each gateway pod. Responses are piped, never buffered, so memory stays flat during large downloads. |
+| `omega.gateway.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the gateway. |
+| `omega.gateway.autoscaling.minReplicas` | `2` | Minimum replicas. |
+| `omega.gateway.autoscaling.maxReplicas` | `6` | Maximum replicas. |
+| `omega.gateway.autoscaling.targetCPUUtilizationPercentage` | `70` | Target average CPU utilization (percent of requests). |
+| `omega.gateway.autoscaling.targetMemoryUtilizationPercentage` | `""` | Target average memory utilization (percent of requests). Empty: not used. |
+| `omega.gateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2). Empty: the Kubernetes defaults. |
+| `omega.gateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
+| `omega.gateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
+| `omega.gateway.extraEnv` | `{}` | Extra environment variables of the gateway, as `NAME: value` (they win over the chart's). |
+| `omega.gateway.podAnnotations` | `{}` | Pod annotations. |
+| `omega.gateway.podLabels` | `{}` | Extra pod labels. |
+| `omega.gateway.podSecurityContext` | `{}` | Merged over the chart's pod security context (non-root uid 1000, the image's `node` user). |
+| `omega.gateway.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
+| `omega.gateway.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
+| `omega.gateway.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
+| `omega.gateway.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
+| `omega.gateway.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `omega.ingress.annotations` | `{}` | Annotations of the Omega Ingress (`/omega/api` on the UI host, and the Console host), over `ingress.annotations`. Event streams need unbuffered responses and long read timeouts, uploads a body limit of at least `omega.gateway.maxBundleBytes`; ingress-nginx: `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-request-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, `proxy-body-size: 64m`. |
+| `omega.ingress.timeout` | `"1h"` | Gateway API only: timeout of the `/omega/api` route (event streams stay open for minutes). Empty: the Gateway's default. |
 <!-- values-table:end -->
