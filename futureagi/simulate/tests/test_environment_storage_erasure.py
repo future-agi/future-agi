@@ -205,6 +205,7 @@ def test_purge_organization_environment_storage_removes_only_target_org_objects(
     assert fake_client.keys == set(org_b_keys + unrelated_keys)
 
 
+@pytest.mark.django_db
 def test_purge_task_paginates_and_requeues_with_prefix_cursor_until_drained():
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
@@ -522,6 +523,7 @@ def test_purge_with_nonzero_prefix_cursor_skips_earlier_prefixes():
     assert fake_client.keys == {first_key}
 
 
+@pytest.mark.django_db
 def test_purge_task_requeues_with_later_prefix_cursor():
     from simulate.services.erasure import ENVIRONMENT_STORAGE_PREFIXES
     from simulate.tasks.environment_erasure import (
