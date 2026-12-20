@@ -116,12 +116,12 @@ test('DATA-E2E-017: experiment Traces and Paths routes load the canonical run ca
       'sign in through the sign-in page',
       'open /dashboard/develop/experiment/<experimentId>/traces and verify GET /model-hub/experiments/v2/<experimentId>/, GET /model-hub/datasets/<datasetId>/runs/, and GET /model-hub/experiment-runs/<runId>/traces/ answer 200',
       'verify the run selector (traces-run-select) is populated with the seeded run and the honest unrecorded-trace empty state (run-traces-empty) is visible',
-      'open /dashboard/develop/experiment/<experimentId>/paths and verify the Paths route loads without Canonical experiment run catalog is unavailable or error-state failures',
+      'open /dashboard/develop/experiment/<experimentId>/paths and verify GET /model-hub/r4/runs/<runId>/paths/ answers 200 and the Paths route loads without the not-in-release notice, Canonical experiment run catalog is unavailable or error-state failures',
       'delete the seeded dataset and confirm cleanup in Postgres',
     ],
     backendChecks: [
       'model_hub_experiments_table, model_hub_experimentrun, and model_hub_native_run_binding rows exist in Postgres for the seeded dataset before opening the routes',
-      'GET /model-hub/experiments/v2/<experimentId>/, GET /model-hub/datasets/<datasetId>/runs/, and GET /model-hub/experiment-runs/<runId>/traces/ return HTTP 200',
+      'GET /model-hub/experiments/v2/<experimentId>/, GET /model-hub/datasets/<datasetId>/runs/, GET /model-hub/experiment-runs/<runId>/traces/, and GET /model-hub/r4/runs/<runId>/paths/ return HTTP 200',
       'delete_dataset marks the seeded model_hub_dataset row deleted=true after the route checks',
     ],
   }),
@@ -195,9 +195,16 @@ test('DATA-E2E-017: experiment Traces and Paths routes load the canonical run ca
     await expect(page.getByText(/Canonical experiment run catalog is unavailable/i)).toHaveCount(0);
 
     // journey: direct navigation to the mounted V2 Paths child route for the same experiment.
+    const pathsPath = `/model-hub/r4/runs/${runId}/paths/`;
+    const pathsRead = page.waitForResponse(
+      r => new URL(r.url()).pathname === pathsPath && r.request().method() === 'GET',
+      { timeout: UI_READY },
+    );
     await page.goto(`/dashboard/develop/experiment/${experimentId}/paths`, { waitUntil: 'domcontentloaded' });
+    expect((await pathsRead).status()).toBe(200);
     await expect(page.getByText(/Canonical experiment run catalog is unavailable/i)).toHaveCount(0);
     await expect(page.getByTestId('error-state')).toHaveCount(0);
+    await expect(page.getByTestId('paths-not-in-release')).toHaveCount(0);
   } finally {
     await actor.api.request('delete', DELETE_DATASET, { data: { dataset_ids: [datasetId] } });
     runDocker(`Clean up seeded prompt template in ${container}`, [
