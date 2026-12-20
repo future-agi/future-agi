@@ -1,0 +1,643 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.raindrop.io",
+    "sha256": "31995cbc76a4062da22f97cbc8e7feee90a5daa09ad2d4d7a3dc9f98cf1abb84"
+  },
+  "tools": [
+    {
+      "name": "list_raindrops",
+      "title": "List Raindrop.io raindrops",
+      "description": "Retrieve a paginated list of raindrops from Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/raindrops/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "integer",
+            "description": "Collection ID (0 for all)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raindrops per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raindrop",
+      "title": "Get Raindrop.io raindrop",
+      "description": "Fetch full details for one Raindrop.io raindrop by raindrop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/raindrops/{collection_id}/{raindrop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "integer",
+            "description": "Collection ID (0 for all)"
+          },
+          "raindrop_id": {
+            "type": "string",
+            "description": "Raindrop.io raindrop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "collection_id",
+          "raindrop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_raindrop",
+      "title": "Create Raindrop.io raindrop",
+      "description": "Create a new raindrop record in Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/raindrops/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "integer",
+            "description": "Collection ID (0 for all)"
+          },
+          "link": {
+            "type": "string",
+            "description": "Bookmarked URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Bookmark title"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Bookmark tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "collection_id",
+          "link"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_raindrop",
+      "title": "Update Raindrop.io raindrop",
+      "description": "Update fields on an existing Raindrop.io raindrop.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1/raindrops/{collection_id}/{raindrop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "integer",
+            "description": "Collection ID (0 for all)"
+          },
+          "raindrop_id": {
+            "type": "string",
+            "description": "Raindrop.io raindrop identifier"
+          },
+          "link": {
+            "type": "string",
+            "description": "Bookmarked URL"
+          },
+          "title": {
+            "type": "string",
+            "description": "Bookmark title"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Bookmark tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "collection_id",
+          "raindrop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_raindrop",
+      "title": "Delete Raindrop.io raindrop",
+      "description": "Permanently delete a raindrop from Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1/raindrops/{collection_id}/{raindrop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "integer",
+            "description": "Collection ID (0 for all)"
+          },
+          "raindrop_id": {
+            "type": "string",
+            "description": "Raindrop.io raindrop identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "collection_id",
+          "raindrop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rd_collections",
+      "title": "List Raindrop.io rd collections",
+      "description": "Retrieve a paginated list of rd collections from Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rd collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rd_collection",
+      "title": "Get Raindrop.io rd collection",
+      "description": "Fetch full details for one Raindrop.io rd collection by rd_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/collections/{rd_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rd_collection_id": {
+            "type": "string",
+            "description": "Raindrop.io rd collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "rd_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rd_collection",
+      "title": "Create Raindrop.io rd collection",
+      "description": "Create a new rd collection record in Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public collection flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rd_collection",
+      "title": "Update Raindrop.io rd collection",
+      "description": "Update fields on an existing Raindrop.io rd collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1/collections/{rd_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rd_collection_id": {
+            "type": "string",
+            "description": "Raindrop.io rd collection identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Collection name"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Public collection flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "rd_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rd_highlights",
+      "title": "List Raindrop.io rd highlights",
+      "description": "Retrieve a paginated list of rd highlights from Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/highlights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rd highlights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rd_highlight",
+      "title": "Get Raindrop.io rd highlight",
+      "description": "Fetch full details for one Raindrop.io rd highlight by rd_highlight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/highlights/{rd_highlight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "rd_highlight_id": {
+            "type": "string",
+            "description": "Raindrop.io rd highlight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "rd_highlight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rd_highlights",
+      "title": "Search Raindrop.io rd highlights",
+      "description": "Search and filter Raindrop.io rd highlights by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/highlights/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Page index"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for rd highlights"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rd_tags",
+      "title": "List Raindrop.io rd tags",
+      "description": "Retrieve a paginated list of rd tags from Raindrop.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rd tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rd_tag",
+      "title": "Get Raindrop.io rd tag",
+      "description": "Fetch full details for one Raindrop.io rd tag by rd_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/tags/{rd_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rd_tag_id": {
+            "type": "string",
+            "description": "Raindrop.io rd tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "rd_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rd_tags",
+      "title": "Search Raindrop.io rd tags",
+      "description": "Search and filter Raindrop.io rd tags by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/tags/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rd tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suggest_bookmark_tags",
+      "title": "Suggest Raindrop tags",
+      "description": "Auto-suggest collections and tags for a URL using Raindrop metadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/raindrop/suggest"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "link": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "link"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_broken_bookmarks",
+      "title": "Parse bookmark metadata",
+      "description": "Fetch OpenGraph title, excerpt, and link health status for a URL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/import/url/parse"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "URL to inspect"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raindrop.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

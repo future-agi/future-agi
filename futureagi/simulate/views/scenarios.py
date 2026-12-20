@@ -3,18 +3,17 @@ import re
 import traceback
 import uuid
 
-from django.utils import timezone
+from accounts.models.user import User
 from django.db import close_old_connections, models, transaction
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
-from accounts.models.user import User
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -45,7 +44,6 @@ try:
 except ImportError:
     get_personas_by_language = None
 from drf_yasg.utils import swagger_auto_schema
-
 from simulate.models import AgentDefinition, AgentVersion, Persona, Scenarios
 from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.simulator_agent import SimulatorAgent
@@ -81,6 +79,7 @@ from tfc.temporal.simulate import (
     start_create_script_scenario_workflow_sync,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -180,9 +179,32 @@ def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
 
+ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
+    "This scenario belongs to an RL environment and cannot be changed from Simulate."
+)
+
+
+def _environment_owned(scenario) -> bool:
+    """True when a live RL environment registration points at the scenario."""
+    return bool(
+        scenario.hosted_registrations.filter(deleted=False, job__deleted=False).exists()
+    )
+
+
 def _request_workspace(request):
     return getattr(request, "workspace", None) or getattr(
         request.user, "workspace", None
+    )
+
+
+def _readable_scenarios(request, organization):
+    return limit_to_readable_workspace(
+        Scenarios.objects.filter(
+            organization=organization,
+            deleted=False,
+        ),
+        request,
+        organization=organization,
     )
 
 
@@ -260,10 +282,7 @@ class ScenariosListView(APIView):
             agent_type = validated_query.get("agent_type", None)
 
             # Build base queryset with optimized joins
-            base_queryset = Scenarios.objects.filter(
-                organization=user_organization,
-                deleted=False,
-            )
+            base_queryset = _readable_scenarios(request, user_organization)
 
             if agent_definition_id:
                 base_queryset = base_queryset.filter(
@@ -339,7 +358,12 @@ class ScenariosListView(APIView):
 
         try:
             # Get all unique dataset IDs from the filtered scenarios
-            scenarios = Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            # Same scope as the list branch: caller's organization, with the
+            # workspace scope applied by the default manager.
+            user_organization = getattr(request, "organization", None)
+            scenarios = _readable_scenarios(request, user_organization).filter(
+                id__in=scenario_ids,
+            )
 
             return Response(
                 ScenarioMultiDatasetResponseSerializer(
@@ -387,6 +411,22 @@ class CreateScenarioView(APIView):
         try:
             validated_data = request.validated_data
             scenario_kind = validated_data.get("kind", Scenarios.ScenarioTypes.DATASET)
+
+            scenario_name = (validated_data.get("name") or "").strip()
+            request_workspace = _request_workspace(request)
+            dup_qs = Scenarios.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                name__iexact=scenario_name,
+            )
+            if request_workspace is not None:
+                dup_qs = dup_qs.filter(workspace=request_workspace)
+            else:
+                dup_qs = dup_qs.filter(workspace__isnull=True)
+            if dup_qs.exists():
+                return self.gm.bad_request(
+                    "A scenario with this name already exists in your workspace."
+                )
 
             # Create a temporary scenario record with PROCESSING status
             temp_scenario = self._create_temp_scenario(request, validated_data)
@@ -580,24 +620,24 @@ class CreateScenarioView(APIView):
             raise Exception(f"Failed to create simulator agent: {str(e)}")  # noqa: B904
 
 
-
 import logging
 
 logger = logging.getLogger(__name__)
 
+
 def get_dataset_column_config(dataset) -> dict[str, dict[str, str]] | None:
     if dataset is None:
         return None
-    column_order = dataset.column_order or []
+    column_order = [str(cid) for cid in (dataset.column_order or [])]
     columns_by_id = {
-        col.id: col
+        str(col.id): col
         for col in Column.objects.filter(
             deleted=False,
             id__in=column_order,
             dataset=dataset,
         )
     }
-    
+
     config = {}
     for cid in column_order:
         if cid not in columns_by_id:
@@ -605,16 +645,17 @@ def get_dataset_column_config(dataset) -> dict[str, dict[str, str]] | None:
                 "scenario_column_order_references_missing_column",
                 extra={
                     "dataset_id": str(dataset.id),
-                    "column_id": str(cid),
-                }
+                    "column_id": cid,
+                },
             )
             continue
-            
-        config[str(cid)] = {
+
+        config[cid] = {
             "name": columns_by_id[cid].name,
             "type": columns_by_id[cid].data_type,
         }
     return config
+
 
 class ScenarioDetailView(APIView):
     """
@@ -641,10 +682,8 @@ class ScenarioDetailView(APIView):
         try:
             # Get the scenario
             scenario = get_object_or_404(
-                Scenarios,
+                _readable_scenarios(request, getattr(request, "organization", None)),
                 id=scenario_id,
-                organization=_request_organization(request),
-                deleted=False,
             )
 
             # Handle prompt-based scenarios (no agent_definition)
@@ -697,7 +736,9 @@ class ScenarioDetailView(APIView):
                 response_data["dataset_rows"] = 0
 
             # Add dataset column config so frontend can show actual column names in eval mapping
-            response_data["dataset_column_config"] = get_dataset_column_config(scenario.dataset)
+            response_data["dataset_column_config"] = get_dataset_column_config(
+                scenario.dataset
+            )
 
             # Return the response — pass through serializer to whitelist permitted fields
             return Response(
@@ -757,6 +798,7 @@ class DeleteScenarioView(APIView):
         operation_description="Soft-deletes a scenario by setting deleted=True.",
         responses={
             200: ScenarioDeleteResponseSerializer,
+            400: ScenarioErrorResponseSerializer,
             404: ScenarioErrorResponseSerializer,
             500: ScenarioErrorResponseSerializer,
         },
@@ -773,6 +815,9 @@ class DeleteScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self._gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             with transaction.atomic():
                 scenario.delete()
@@ -832,6 +877,9 @@ class EditScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self.gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             validated_data = request.validated_data
 

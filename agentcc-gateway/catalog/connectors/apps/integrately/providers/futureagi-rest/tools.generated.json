@@ -1,0 +1,646 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://integrately.com/docs",
+    "sha256": "878f36eeb204f02cef213ed10ba901561e83ac5e657f5723b4ce1d1b4b5aba30"
+  },
+  "tools": [
+    {
+      "name": "list_ig_automations",
+      "title": "List Integrately ig automations",
+      "description": "Retrieve a paginated list of ig automations from Integrately.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig automations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_automation",
+      "title": "Get Integrately ig automation",
+      "description": "Fetch full details for one Integrately ig automation by ig_automation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/automations/{ig_automation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_automation_id": {
+            "type": "string",
+            "description": "Integrately ig automation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_automation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ig_automation",
+      "title": "Create Integrately ig automation",
+      "description": "Create a new ig automation record in Integrately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/automations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Automation title"
+          },
+          "status": {
+            "type": "string",
+            "description": "live or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ig_automation",
+      "title": "Update Integrately ig automation",
+      "description": "Update fields on an existing Integrately ig automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/automations/{ig_automation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_automation_id": {
+            "type": "string",
+            "description": "Integrately ig automation identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation title"
+          },
+          "status": {
+            "type": "string",
+            "description": "live or paused"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_automation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ig_automation",
+      "title": "Delete Integrately ig automation",
+      "description": "Permanently delete a ig automation from Integrately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/automations/{ig_automation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_automation_id": {
+            "type": "string",
+            "description": "Integrately ig automation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_automation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ig_connections",
+      "title": "List Integrately ig connections",
+      "description": "Retrieve a paginated list of ig connections from Integrately.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_connection",
+      "title": "Get Integrately ig connection",
+      "description": "Fetch full details for one Integrately ig connection by ig_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/connections/{ig_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_connection_id": {
+            "type": "string",
+            "description": "Integrately ig connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ig_connection",
+      "title": "Create Integrately ig connection",
+      "description": "Create a new ig connection record in Integrately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_slug": {
+            "type": "string",
+            "description": "Connected app slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Connection display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "app_slug",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ig_connection",
+      "title": "Update Integrately ig connection",
+      "description": "Update fields on an existing Integrately ig connection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/connections/{ig_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_connection_id": {
+            "type": "string",
+            "description": "Integrately ig connection identifier"
+          },
+          "app_slug": {
+            "type": "string",
+            "description": "Connected app slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Connection display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ig_webhooks",
+      "title": "List Integrately ig webhooks",
+      "description": "Retrieve a paginated list of ig webhooks from Integrately.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_webhook",
+      "title": "Get Integrately ig webhook",
+      "description": "Fetch full details for one Integrately ig webhook by ig_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{ig_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_webhook_id": {
+            "type": "string",
+            "description": "Integrately ig webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ig_webhook",
+      "title": "Create Integrately ig webhook",
+      "description": "Create a new ig webhook record in Integrately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "automation_id": {
+            "type": "string",
+            "description": "Automation ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Hook label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "automation_id",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ig_webhook",
+      "title": "Delete Integrately ig webhook",
+      "description": "Permanently delete a ig webhook from Integrately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{ig_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ig_webhook_id": {
+            "type": "string",
+            "description": "Integrately ig webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ig_run_logs",
+      "title": "List Integrately ig run logs",
+      "description": "Retrieve a paginated list of ig run logs from Integrately.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "automation_id": {
+            "type": "string",
+            "description": "Automation ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ig run logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ig_run_log",
+      "title": "Get Integrately ig run log",
+      "description": "Fetch full details for one Integrately ig run log by ig_run_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/{ig_run_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "automation_id": {
+            "type": "string",
+            "description": "Automation ID"
+          },
+          "ig_run_log_id": {
+            "type": "string",
+            "description": "Integrately ig run log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "ig_run_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ig_run_logs",
+      "title": "Search Integrately ig run logs",
+      "description": "Search and filter Integrately ig run logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "automation_id": {
+            "type": "string",
+            "description": "Automation ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ig run logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_integrately_hook",
+      "title": "Trigger Integrately webhook",
+      "description": "Send structured JSON payload into an Integrately automation hook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks/{hook_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hook_id": {
+            "type": "string",
+            "description": "Webhook ID"
+          },
+          "data": {
+            "type": "object",
+            "description": "Payload fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "hook_id",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "replay_integrately_run",
+      "title": "Replay Integrately run",
+      "description": "Retry a failed Integrately automation run with its original event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/runs/{run_id}/replay"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.integrately.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

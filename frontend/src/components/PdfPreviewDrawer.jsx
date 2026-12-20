@@ -1,22 +1,20 @@
-import {
-  Box,
-  Drawer,
-  Typography,
-  CircularProgress,
-  IconButton,
-  Paper,
-  Stack,
-} from "@mui/material";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
+import { Box, Drawer, Typography, IconButton, Stack } from "@mui/material";
+import Section from "src/components/section";
+import { LoadingScreen } from "src/components/loading-screen";
 import React, { useState, useEffect, useRef } from "react";
-import { Viewer, Worker } from "@react-pdf-viewer/core";
-import { defaultLayoutPlugin } from "@react-pdf-viewer/default-layout";
+import PdfDocumentPreview from "./PdfDocumentPreview";
 import { usePdfPreviewStoreShallow } from "src/utils/CommonStores/pdfPreviewStore";
 import Iconify from "./iconify";
 import SvgColor from "./svg-color";
 
-import "@react-pdf-viewer/core/lib/styles/index.css";
-import "@react-pdf-viewer/default-layout/lib/styles/index.css";
 import logger from "src/utils/logger";
+import { replayBlockProps } from "src/utils/replay-block";
+import { notePreviewedDocument } from "src/utils/replay-link-events";
+import {
+  COVERED_DRAWER_SX,
+  useDrawerCovered,
+} from "src/hooks/use-drawer-stack";
 import { getFileIcon } from "src/sections/knowledge-base/sheet-view/icons";
 import { errorMessages } from "./common";
 
@@ -31,12 +29,19 @@ const PdfPreviewDrawer = () => {
     }),
   );
 
+  const isOpen = Boolean(openPdfPreviewDrawer);
+  const covered = useDrawerCovered(isOpen);
   const fileUrl = openPdfPreviewDrawer?.url;
   const name = openPdfPreviewDrawer?.name;
   const type = openPdfPreviewDrawer?.type;
   const isPublic = openPdfPreviewDrawer?.isPublic;
 
   const fetchedUrlsRef = useRef();
+
+  // The preview loads the document from its address, so Sentry replaces the
+  // address in what it sends while the preview is open and, for the most
+  // recent previews, after it closes (replay-link-events.js).
+  useEffect(() => notePreviewedDocument(fileUrl), [fileUrl]);
 
   const handleCustomDownload = async () => {
     try {
@@ -56,13 +61,12 @@ const PdfPreviewDrawer = () => {
     }
   };
 
-  const defaultLayoutPluginInstance = defaultLayoutPlugin({
-    renderToolbar: () => null,
-    sidebarTabs: () => [],
-  });
-
   useEffect(() => {
-    if (!fileUrl) return;
+    if (!fileUrl) {
+      setLoading(false);
+      if (isOpen) setError(errorMessages.notAccessible);
+      return;
+    }
 
     if (fetchedUrlsRef.current === fileUrl) {
       setLoading(false);
@@ -78,7 +82,7 @@ const PdfPreviewDrawer = () => {
     } else {
       setLoading(false);
     }
-  }, [fileUrl, type]);
+  }, [fileUrl, type, isOpen]);
 
   useEffect(() => {
     return () => {
@@ -114,17 +118,15 @@ const PdfPreviewDrawer = () => {
       case "pdf":
         return (
           <Box sx={{ height: "100%", backgroundColor: "background.paper" }}>
-            <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
-              <Viewer
-                fileUrl={fileUrl}
-                plugins={[defaultLayoutPluginInstance]}
-                theme="light"
-                onDocumentLoad={() => setLoading(false)}
-                renderError={() => {
-                  setError("Failed to load Resource");
-                }}
-              />
-            </Worker>
+            <PdfDocumentPreview
+              key={fileUrl}
+              fileUrl={fileUrl}
+              onLoad={() => setLoading(false)}
+              onError={() => {
+                setLoading(false);
+                setError("Failed to load Resource");
+              }}
+            />
           </Box>
         );
 
@@ -139,16 +141,17 @@ const PdfPreviewDrawer = () => {
               p: 3,
             }}
           >
-            <Paper
-              elevation={2}
+            <Section
+              {...replayBlockProps()}
+              variant="panel"
               sx={{
                 width: "100%",
                 maxWidth: 900,
                 margin: "0 auto",
                 p: 4,
-                backgroundColor: "background.paper",
+                bgcolor: "background.paper",
                 fontFamily: "monospace",
-                fontSize: "14px",
+                fontSize: "12px",
                 lineHeight: 1.8,
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
@@ -156,7 +159,7 @@ const PdfPreviewDrawer = () => {
               }}
             >
               {textContent || "No content to display"}
-            </Paper>
+            </Section>
           </Box>
         );
 
@@ -169,7 +172,11 @@ const PdfPreviewDrawer = () => {
 
         return (
           <div style={{ position: "relative", height: "100%" }}>
-            <iframe
+            {/* The viewer address holds the document URL, so replay records
+                the frame as a blocked box. */}
+            <ExternalContentFrame
+              title="Office document preview"
+              {...replayBlockProps()}
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`}
               style={{ width: "100%", height: "100%", border: "none" }}
             />
@@ -201,9 +208,10 @@ const PdfPreviewDrawer = () => {
       anchor="right"
       sx={{
         "& .MuiDrawer-paper": {
-          width: { xs: "100%", sm: 900, md: 1000 },
+          width: { xs: "100%", sm: 960, md: 960 },
           backgroundColor: "background.paper",
         },
+        ...(covered && COVERED_DRAWER_SX),
       }}
       ModalProps={{
         BackdropProps: {
@@ -243,7 +251,12 @@ const PdfPreviewDrawer = () => {
               alt="document icon"
               src={getFileIcon(type, "pdf")}
             />
-            <Typography fontWeight={600} noWrap sx={{ flex: 1, mr: 2 }}>
+            <Typography
+              variant="m3"
+              fontWeight={600}
+              noWrap
+              sx={{ flex: 1, mr: 2 }}
+            >
               {`${name || "File Preview"}${
                 name && !name.endsWith(type) ? `.${type}` : ""
               }`}
@@ -267,7 +280,7 @@ const PdfPreviewDrawer = () => {
             </IconButton>
 
             <IconButton size="small" onClick={closePreview} title="Close">
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </IconButton>
           </Box>
         </Box>
@@ -286,12 +299,7 @@ const PdfPreviewDrawer = () => {
               bgcolor="background.paper"
               zIndex={1}
             >
-              <Box textAlign="center">
-                <CircularProgress />
-                <Typography variant="body2" color="text.secondary" mt={2}>
-                  Loading preview...
-                </Typography>
-              </Box>
+              <LoadingScreen variant="orbit" message="Loading preview..." />
             </Box>
           )}
 

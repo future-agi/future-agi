@@ -51,22 +51,48 @@ func NewQdrantBackend(baseURL, collection, apiKey string, threshold float64, dim
 	return q, nil
 }
 
-func (q *QdrantBackend) Search(vector []float32, model string) *SearchResult {
+var _ TextAwareSemanticBackend = (*QdrantBackend)(nil)
+
+func (q *QdrantBackend) Search(scope string, vector []float32, model string) *SearchResult {
+	return q.search(scope, "", false, vector, model)
+}
+
+// SearchWithText queries Qdrant while requiring an exact match on the prompt's
+// distinctive-token guard. Legacy points lacking cache_entity_sig fail closed.
+func (q *QdrantBackend) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
+	return q.search(scope, EntityGuardToken(promptText), true, vector, model)
+}
+
+func (q *QdrantBackend) search(scope, entitySig string, checkEntity bool, vector []float32, model string) *SearchResult {
 	nowUnix := time.Now().Unix()
+
+	must := []map[string]interface{}{
+		{
+			// Tenant partition: a point written under another scope
+			// (or before scoping existed) never matches.
+			"key":   scopePayloadKey,
+			"match": map[string]interface{}{"value": scope},
+		},
+		{
+			"key":   "model",
+			"match": map[string]interface{}{"value": model},
+		},
+		{
+			"key":   "expires_at",
+			"range": map[string]interface{}{"gt": nowUnix},
+		},
+	}
+	if checkEntity {
+		must = append(must, map[string]interface{}{
+			"key":   entitySigPayloadKey,
+			"match": map[string]interface{}{"value": entitySig},
+		})
+	}
 
 	body := map[string]interface{}{
 		"vector": vector,
 		"filter": map[string]interface{}{
-			"must": []map[string]interface{}{
-				{
-					"key":   "model",
-					"match": map[string]interface{}{"value": model},
-				},
-				{
-					"key":   "expires_at",
-					"range": map[string]interface{}{"gt": nowUnix},
-				},
-			},
+			"must": must,
 		},
 		"limit":           1,
 		"score_threshold": q.threshold,
@@ -111,6 +137,12 @@ func (q *QdrantBackend) Search(vector []float32, model string) *SearchResult {
 	}
 
 	hit := result.Result[0]
+	if checkEntity {
+		gotSig, ok := hit.Payload[entitySigPayloadKey].(string)
+		if !ok || gotSig == "" || gotSig != entitySig {
+			return nil
+		}
+	}
 	responseJSON, ok := hit.Payload["response"].(string)
 	if !ok {
 		return nil
@@ -127,7 +159,16 @@ func (q *QdrantBackend) Search(vector []float32, model string) *SearchResult {
 	}
 }
 
-func (q *QdrantBackend) Set(key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+func (q *QdrantBackend) Set(scope, key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	q.set(scope, key, "", vector, model, resp, ttl)
+}
+
+// SetWithText stores a point together with the prompt's distinctive-token guard.
+func (q *QdrantBackend) SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	q.set(scope, key, EntityGuardToken(promptText), vector, model, resp, ttl)
+}
+
+func (q *QdrantBackend) set(scope, key, entitySig string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 || resp == nil {
 		return
 	}
@@ -139,17 +180,23 @@ func (q *QdrantBackend) Set(key string, vector []float32, model string, resp *mo
 
 	expiresAt := time.Now().Add(ttl).Unix()
 
+	payload := map[string]interface{}{
+		scopePayloadKey: scope,
+		"model":         model,
+		"cache_key":     key,
+		"response":      string(responseJSON),
+		"expires_at":    expiresAt,
+	}
+	if entitySig != "" {
+		payload[entitySigPayloadKey] = entitySig
+	}
+
 	body := map[string]interface{}{
 		"points": []map[string]interface{}{
 			{
-				"id":     key,
-				"vector": vector,
-				"payload": map[string]interface{}{
-					"model":      model,
-					"cache_key":  key,
-					"response":   string(responseJSON),
-					"expires_at": expiresAt,
-				},
+				"id":      key,
+				"vector":  vector,
+				"payload": payload,
 			},
 		},
 	}
@@ -217,6 +264,7 @@ func (q *QdrantBackend) ensureCollection() error {
 	resp.Body.Close()
 
 	if resp.StatusCode == http.StatusOK {
+		q.ensureScopeIndex()
 		return nil // collection exists
 	}
 
@@ -251,7 +299,40 @@ func (q *QdrantBackend) ensureCollection() error {
 	}
 
 	slog.Info("qdrant collection created", "collection", q.collection, "dims", q.dims)
+	q.ensureScopeIndex()
 	return nil
+}
+
+// ensureScopeIndex creates a keyword payload index on the scope field so the
+// tenant filter on every search stays cheap (and works on clusters that refuse
+// filters on unindexed fields). Best effort: creating an index that already
+// exists is a no-op, and if this fails searches still filter, only slower or,
+// under strict mode, not at all (a miss, never a cross-tenant hit).
+func (q *QdrantBackend) ensureScopeIndex() {
+	q.ensureKeywordIndex(scopePayloadKey)
+	q.ensureKeywordIndex(entitySigPayloadKey)
+}
+
+func (q *QdrantBackend) ensureKeywordIndex(fieldName string) {
+	data, err := json.Marshal(map[string]interface{}{
+		"field_name":   fieldName,
+		"field_schema": "keyword",
+	})
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequest("PUT", q.baseURL+"/collections/"+q.collection+"/index", bytes.NewReader(data))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	q.setAuth(req)
+	resp, err := q.client.Do(req)
+	if err != nil {
+		slog.Warn("qdrant: failed to create payload index", "field", fieldName, "error", err)
+		return
+	}
+	resp.Body.Close()
 }
 
 func (q *QdrantBackend) setAuth(req *http.Request) {

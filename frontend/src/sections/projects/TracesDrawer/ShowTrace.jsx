@@ -1,7 +1,9 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Grid, Box } from "@mui/material";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import Conversation from "../SessionsView/Conversation";
+import { resolveSessionTurnFields } from "../SessionsView/sessionTurnFields";
 import TraceCardRightSection from "../SessionsView/TraceCardRightSection";
 
 const ShowTrace = ({
@@ -10,9 +12,15 @@ const ShowTrace = ({
   ai,
   systemMetrics,
   evaluationMetrics,
+  contentUnavailable,
   activeSessionId,
   onTraceClick,
+  turnFields,
 }) => {
+  // `human` / `ai` are only the stored preview for the listed sides.
+  const showUnavailable =
+    Array.isArray(contentUnavailable) && contentUnavailable.length > 0;
+
   return (
     <Grid
       container
@@ -21,8 +29,8 @@ const ShowTrace = ({
       sx={{
         marginTop: "2px",
         border: "1px solid",
-        borderRadius: "10px",
-        borderColor: "divider",
+        borderRadius: "8px",
+        borderColor: "border.default",
         cursor: onTraceClick ? "pointer" : "default",
         minHeight: "440px",
         height: "440px",
@@ -30,8 +38,8 @@ const ShowTrace = ({
         minWidth: 0,
         overflow: "hidden",
         ...(onTraceClick && {
-          transition: "box-shadow 0.2s",
-          "&:hover": { boxShadow: 3 },
+          transition: "border-color 0.2s",
+          "&:hover": { borderColor: "border.hover" },
         }),
       }}
     >
@@ -47,8 +55,8 @@ const ShowTrace = ({
           justifyContent: "center",
           minWidth: 0,
           overflow: "hidden",
-          borderTopLeftRadius: "10px",
-          borderBottomLeftRadius: "10px",
+          borderTopLeftRadius: "8px",
+          borderBottomLeftRadius: "8px",
           position: "relative",
           backgroundColor: "background.paper",
           // paddingY: 4,
@@ -56,7 +64,46 @@ const ShowTrace = ({
           borderColor: "divider",
         }}
       >
-        <Conversation activeSessionId={activeSessionId} human={human} ai={ai} />
+        {showUnavailable && (
+          <Box
+            sx={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              p: 1,
+              zIndex: 1,
+            }}
+          >
+            {/* Solid backing: the warning chip tint is translucent in dark
+                mode, so scrolled conversation text would show through. */}
+            <Box
+              sx={{
+                display: "inline-flex",
+                bgcolor: "background.paper",
+                borderRadius: "4px",
+              }}
+            >
+              <ContentUnavailableChip
+                sides={contentUnavailable}
+                subject="trace"
+              />
+            </Box>
+          </Box>
+        )}
+        <Conversation
+          activeSessionId={activeSessionId}
+          human={human}
+          ai={ai}
+          contentUnavailable={contentUnavailable}
+          fields={
+            turnFields === undefined
+              ? undefined
+              : resolveSessionTurnFields(
+                  { input: human, output: ai },
+                  turnFields,
+                )
+          }
+        />
       </Grid>
 
       {/* Right Section */}
@@ -73,6 +120,7 @@ const ShowTrace = ({
           <TraceCardRightSection
             traceId={traceId}
             systemMetrics={systemMetrics}
+            turnFields={turnFields}
             evaluationMetrics={evaluationMetrics}
           />
         </Box>
@@ -83,10 +131,12 @@ const ShowTrace = ({
 
 ShowTrace.propTypes = {
   traceId: PropTypes.string.isRequired,
-  human: PropTypes.string.isRequired,
-  ai: PropTypes.string.isRequired,
+  human: PropTypes.any,
+  ai: PropTypes.any,
+  turnFields: PropTypes.array,
   systemMetrics: PropTypes.object,
   evaluationMetrics: PropTypes.object,
+  contentUnavailable: PropTypes.arrayOf(PropTypes.string),
   activeSessionId: PropTypes.string,
   onTraceClick: PropTypes.func,
 };

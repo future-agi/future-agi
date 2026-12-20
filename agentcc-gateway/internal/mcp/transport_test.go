@@ -15,8 +15,8 @@ func TestHTTPTransportSend(t *testing.T) {
 		if r.Method != "POST" {
 			t.Fatalf("expected POST, got %s", r.Method)
 		}
-		if r.URL.Path != "/mcp" {
-			t.Fatalf("expected /mcp, got %s", r.URL.Path)
+		if r.URL.Path != "/rpc/v1" {
+			t.Errorf("posted to %s, want the configured /rpc/v1 exactly", r.URL.Path)
 		}
 		if r.Header.Get("Content-Type") != "application/json" {
 			t.Fatalf("expected application/json content type")
@@ -34,7 +34,7 @@ func TestHTTPTransportSend(t *testing.T) {
 	}))
 	defer server.Close()
 
-	transport := NewHTTPTransport(server.URL, AuthConfig{})
+	transport := NewHTTPTransport(server.URL+"/rpc/v1", AuthConfig{})
 	defer transport.Close()
 
 	ctx := context.Background()

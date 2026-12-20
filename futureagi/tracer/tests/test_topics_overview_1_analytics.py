@@ -1,0 +1,535 @@
+"""The Topics overview's numbers (tracer/services/topics/analytics.py).
+
+Compare windows, TopicRows (outcomes, share, the measure's change, its q and
+significance, chips), merged topics folding into their target, Other, the
+no-problem share, feelings, unit words and the why lookup's absence. Facts
+and assignments are written through topics-2's store.
+"""
+
+from __future__ import annotations
+
+import sys
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.project import Project
+from tracer.models.topics import TopicConfig, TopicStatus
+from tracer.models.why import SOURCE_UI, ChangeMarker
+from tracer.services.topics import analytics, store
+from tracer.tests._topics import live, topic
+
+pytestmark = pytest.mark.django_db
+
+NOW = timezone.now().replace(microsecond=0)
+WINDOW = (NOW - timedelta(days=7), NOW)
+THIS_WEEK = NOW - timedelta(hours=2)
+LAST_WEEK = NOW - timedelta(days=8)
+
+
+def fact(project, owner, *, lens="want", started_at=THIS_WEEK, **fields):
+    row = {
+        "user_id": fields.pop("user_id", ""),
+        "started_at": started_at,
+        "last_seen_at": started_at,
+        "summary": "A session",
+        "lens_readings": {},
+        "outcome": "resolved",
+        "sentiment": None,
+        "feeling": "",
+        "failure_present": False,
+        "failure_mode": "",
+        "signals": {},
+        "no_tool": False,
+        "silent_failure": False,
+        "language": "",
+        "quotes": [],
+        "broke_turn": None,
+        "metrics": {},
+        "attrs": {},
+        "evals": {},
+        "embeddings": {},
+        "embed_model": "hash-v1",
+        "reading_mode": "model",
+        "read_at": started_at,
+    }
+    row.update(fields)
+    made = store.upsert_fact(project, "sessions", str(uuid.uuid4()), **row)
+    store.assign(
+        project,
+        lens,
+        made,
+        str(owner.id) if owner is not None else None,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    return made
+
+
+def many(project, owner, n, resolved, *, started_at=THIS_WEEK, **fields):
+    """``n`` facts, the first ``resolved`` resolved, the rest unresolved."""
+    return [
+        fact(
+            project,
+            owner,
+            started_at=started_at,
+            outcome="resolved" if i < resolved else "unresolved",
+            **fields,
+        )
+        for i in range(n)
+    ]
+
+
+def rows_by_id(project, lens="want", **kwargs):
+    kwargs.setdefault("window", WINDOW)
+    kwargs.setdefault("compare", "prev7")
+    kwargs.setdefault("measure_id", "resolution_rate")
+    kwargs.setdefault("unit_ids", None)
+    return {row["id"]: row for row in analytics.topic_rows(project, lens, **kwargs)}
+
+
+def marker(project, name="v2.4", at=None):
+    return ChangeMarker.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        name=name,
+        at=at or NOW - timedelta(days=2),
+        source=SOURCE_UI,
+    )
+
+
+# ── compare_window ──────────────────────────────────────────────────────────
+def test_compare_none(observe_project):
+    assert analytics.compare_window(observe_project, WINDOW, "none") == {
+        "mode": "none",
+        "label": "None",
+        "start": None,
+        "end": None,
+        "marker": None,
+    }
+
+
+def test_compare_previous_7_days_on_a_week(observe_project):
+    result = analytics.compare_window(observe_project, WINDOW, "prev7")
+    assert result["mode"] == "prev7"
+    assert result["label"] == "Previous 7 days"
+    assert result["start"] == WINDOW[0] - timedelta(days=7)
+    assert result["end"] == WINDOW[0]
+
+
+def test_compare_previous_30_days_on_30_days(observe_project):
+    month = (NOW - timedelta(days=30), NOW)
+    result = analytics.compare_window(observe_project, month, "prev30")
+    assert result["label"] == "Previous 30 days"
+    assert result["start"] == month[0] - timedelta(days=30)
+    assert result["end"] == month[0]
+
+
+# The compare is always as long as the window, so a count is never set
+# against a span of another length (one day against seven read as -84%).
+@pytest.mark.parametrize(
+    "compare,days,label",
+    [("prev7", 7, "Same day last week"), ("prev30", 30, "Same day, 30 days before")],
+)
+def test_compare_on_a_day_is_the_same_day_earlier(
+    observe_project, compare, days, label
+):
+    day = (NOW - timedelta(hours=24), NOW)
+    result = analytics.compare_window(observe_project, day, compare)
+    assert result["mode"] == compare
+    assert result["label"] == label
+    assert result["start"] == day[0] - timedelta(days=days)
+    assert result["end"] == day[1] - timedelta(days=days)
+    assert result["end"] - result["start"] == day[1] - day[0]
+
+
+def test_compare_previous_30_days_on_a_week_is_a_week(observe_project):
+    result = analytics.compare_window(observe_project, WINDOW, "prev30")
+    assert result["label"] == "Same week, 30 days before"
+    assert result["start"] == WINDOW[0] - timedelta(days=30)
+    assert result["end"] == WINDOW[1] - timedelta(days=30)
+
+
+def test_compare_previous_7_days_on_30_days_never_overlaps(observe_project):
+    month = (NOW - timedelta(days=30), NOW)
+    result = analytics.compare_window(observe_project, month, "prev7")
+    assert result["label"] == "Previous 30 days"
+    assert result["start"] == month[0] - timedelta(days=30)
+    assert result["end"] == month[0]
+
+
+def test_compare_before_a_release(observe_project):
+    release = marker(observe_project)
+    result = analytics.compare_window(observe_project, WINDOW, f"release:{release.id}")
+    assert result["mode"] == "release"
+    assert result["label"] == "Before v2.4"
+    assert result["end"] == release.at
+    assert result["start"] == release.at - timedelta(days=7)
+    assert result["marker"] == {"id": str(release.id), "name": "v2.4", "at": release.at}
+
+
+def test_compare_an_unknown_release(observe_project):
+    with pytest.raises(analytics.CompareError) as raised:
+        analytics.compare_window(observe_project, WINDOW, f"release:{uuid.uuid4()}")
+    assert raised.value.code == "unknown_release"
+
+
+def test_compare_a_release_of_another_project(observe_project, organization, workspace):
+    other = Project.objects.create(
+        name="Other",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+        model_type=observe_project.model_type,
+    )
+    release = marker(other)
+    with pytest.raises(analytics.CompareError):
+        analytics.compare_window(observe_project, WINDOW, f"release:{release.id}")
+
+
+def test_compare_a_release_older_than_30_days(observe_project):
+    release = marker(observe_project, at=NOW - timedelta(days=5))
+    old_window = (NOW + timedelta(days=30), NOW + timedelta(days=37))
+    with pytest.raises(analytics.CompareError) as raised:
+        analytics.compare_window(observe_project, old_window, f"release:{release.id}")
+    assert raised.value.code == "release_out_of_range"
+
+
+# ── TopicRows ───────────────────────────────────────────────────────────────
+def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    login = topic(observe_project, "Login")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    many(observe_project, login, 50, 45)
+    many(observe_project, login, 50, 46, started_at=LAST_WEEK)
+    fact(observe_project, None, outcome="escalated")
+
+    rows = rows_by_id(observe_project)
+    row = rows[str(refunds.id)]
+    assert row["sessions"] == 100
+    assert row["share"] == pytest.approx(100 / 151)
+    assert row["outcomes"] == {
+        "resolved": 61,
+        "partial": 0,
+        "escalated": 0,
+        "unresolved": 39,
+        "unclear": 0,
+    }
+    assert row["measure"]["value"] == pytest.approx(0.61)
+    assert row["measure"]["previous"] == pytest.approx(0.92)
+    assert row["measure"]["delta"] == pytest.approx(-0.31)
+    assert row["measure"]["q"] is not None and row["measure"]["q"] < 0.1
+    assert row["measure"]["significant"] is True
+    assert "got_worse" in row["chips"]
+    assert len(row["sparkline"]) == analytics.DAILY_DAYS
+    steady = rows[str(login.id)]
+    assert steady["measure"]["significant"] is False
+    assert "got_worse" not in steady["chips"]
+    # BH q-values are at least the Fisher p.
+    assert steady["measure"]["q"] >= row["measure"]["q"]
+
+
+def test_merged_topics_fold_into_their_target(observe_project):
+    live(observe_project)
+    target = topic(observe_project, "Refund status")
+    merged = topic(
+        observe_project, "Refund delay", status=TopicStatus.MERGED, merged_into=target
+    )
+    many(observe_project, target, 30, 30)
+    many(observe_project, merged, 10, 0)
+    rows = rows_by_id(observe_project, compare="none")
+    assert str(merged.id) not in rows
+    row = rows[str(target.id)]
+    assert row["sessions"] == 40
+    assert row["outcomes"]["unresolved"] == 10
+    assert row["measure"]["value"] == pytest.approx(30 / 40)
+
+
+def test_at_most_two_chips_in_priority_order(observe_project):
+    live(observe_project)
+    fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=1))
+    many(observe_project, fresh, 60, 20, no_tool=True)
+    many(observe_project, fresh, 60, 58, started_at=LAST_WEEK, no_tool=True)
+    row = rows_by_id(observe_project)[str(fresh.id)]
+    # new, got_worse and no_tool all hold; only the first two show.
+    assert row["chips"] == ["new", "got_worse"]
+
+
+def test_a_sorting_topic_shows_sorting_first(observe_project):
+    live(observe_project)
+    sorting = topic(
+        observe_project,
+        "Address change",
+        first_seen_at=NOW - timedelta(days=1),
+        sort_progress={"done": 10, "total": 40, "started_at": NOW.isoformat()},
+    )
+    many(observe_project, sorting, 5, 5)
+    row = rows_by_id(observe_project, compare="none")[str(sorting.id)]
+    assert row["chips"][0] == "sorting"
+    assert row["sorting"] == {"done": 10, "total": 40, "pct": 0.25}
+
+
+def test_a_silent_failure_chip(observe_project):
+    live(observe_project)
+    quiet = topic(observe_project, "Order status")
+    loud = topic(observe_project, "Login")
+    many(
+        observe_project,
+        quiet,
+        40,
+        30,
+        signals={"reasked": 1},
+        metrics={"error_count": 0},
+    )
+    many(
+        observe_project,
+        loud,
+        200,
+        180,
+        signals={"reasked": 0},
+        metrics={"error_count": 1},
+    )
+    rows = rows_by_id(observe_project, compare="none")
+    assert "silent_failure" in rows[str(quiet.id)]["chips"]
+    assert "silent_failure" not in rows[str(loud.id)]["chips"]
+
+
+def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    day = (NOW - timedelta(hours=24), NOW)
+    many(observe_project, refunds, 40, 30)
+    # The same day last week, then the rest of the week before today.
+    many(observe_project, refunds, 40, 30, started_at=THIS_WEEK - timedelta(days=7))
+    many(observe_project, refunds, 200, 150, started_at=NOW - timedelta(days=3))
+    row = rows_by_id(observe_project, window=day)[str(refunds.id)]
+    assert row["sessions"] == 40
+    assert "fewer" not in row["chips"]
+    assert row["measure"]["previous"] == pytest.approx(0.75)
+
+
+def test_with_why_and_no_lookup_module_gives_no_why(observe_project, monkeypatch):
+    monkeypatch.setitem(sys.modules, "tracer.services.why.lookup", None)
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    row = rows_by_id(observe_project, with_why=True)[str(refunds.id)]
+    assert row["measure"]["significant"] is True
+    assert row["why"] is None
+
+
+def test_with_why_reads_the_lookup_for_significant_rows(observe_project, monkeypatch):
+    import types
+
+    module = types.ModuleType("tracer.services.why.lookup")
+    seen = []
+
+    def lookup(project, queries):
+        seen.extend(queries)
+        return {q["key"]: {"explanation_id": "e1", "clickable": True} for q in queries}
+
+    module.lookup = lookup
+    monkeypatch.setitem(sys.modules, "tracer.services.why.lookup", module)
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 100, 61)
+    many(observe_project, refunds, 100, 92, started_at=LAST_WEEK)
+    row = rows_by_id(observe_project, with_why=True)[str(refunds.id)]
+    assert row["why"] == {"explanation_id": "e1", "clickable": True}
+    assert seen[0]["metric"] == {"type": "topic_measure", "id": "resolution_rate"}
+
+
+# ── overview ────────────────────────────────────────────────────────────────
+def overview(project, lens="want", **kwargs):
+    kwargs.setdefault("window", WINDOW)
+    kwargs.setdefault("compare", "prev7")
+    kwargs.setdefault("measure_id", "resolution_rate")
+    kwargs.setdefault("unit_ids", None)
+    kwargs.setdefault("sort", None)
+    kwargs.setdefault("with_why", False)
+    return analytics.overview(project, lens, **kwargs)
+
+
+def test_overview_counts_other_and_totals(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    many(observe_project, refunds, 4, 2)
+    fact(observe_project, None)
+    fact(observe_project, None, outcome="unresolved")
+    result = overview(observe_project)
+    assert result["other"] == {"sessions": 2, "label": "Other"}
+    assert result["totals"]["sessions"] == 6
+    assert result["totals"]["matched_sessions"] == 6
+    assert result["totals"]["measure"]["value"] == pytest.approx(3 / 6)
+    assert result["source"] == "live" and result["sample"] is None
+    assert result["measure"]["id"] == "resolution_rate"
+    assert result["compare"]["label"] == "Previous 7 days"
+    assert result["no_problem"] is None and result["feelings"] is None
+    assert result["outcome_labels"]["escalated"] == "Escalated"
+
+
+def test_overview_narrows_to_the_filtered_units(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    kept = many(observe_project, refunds, 3, 3)
+    many(observe_project, refunds, 5, 0)
+    result = overview(observe_project, unit_ids={f.unit_id for f in kept})
+    assert result["totals"]["sessions"] == 8
+    assert result["totals"]["matched_sessions"] == 3
+    assert result["topics"][0]["measure"]["value"] == pytest.approx(1.0)
+
+
+def test_no_problem_share_on_short(observe_project):
+    live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    for answer in ("tool failed", "", "", ""):
+        fact(
+            observe_project,
+            broke if answer else None,
+            lens="short",
+            lens_readings={"short": {"answer": answer, "label": answer}},
+        )
+    result = overview(observe_project, lens="short", measure_id="ended_badly")
+    assert result["no_problem"] == {"sessions": 3, "share": pytest.approx(0.75)}
+    assert result["measure"]["higher_is_better"] is False
+
+
+def test_feelings_on_feel(observe_project):
+    live(observe_project)
+    calm = topic(observe_project, "Calm", lens="feel")
+    for feeling in ("satisfied", "satisfied", "frustrated", ""):
+        fact(observe_project, calm, lens="feel", feeling=feeling)
+    result = overview(observe_project, lens="feel")
+    assert result["feelings"] == {
+        "satisfied": 2,
+        "neutral": 0,
+        "confused": 0,
+        "frustrated": 1,
+    }
+    assert result["topics"][0]["feelings"]["satisfied"] == 2
+
+
+def test_overview_sorts_by_position_when_topics_have_one(observe_project):
+    live(observe_project)
+    big = topic(observe_project, "Big", position=2)
+    small = topic(observe_project, "Small", position=1)
+    many(observe_project, big, 5, 5)
+    many(observe_project, small, 1, 1)
+    result = overview(observe_project, compare="none")
+    assert [t["name"] for t in result["topics"]] == ["Small", "Big"]
+    by_sessions = overview(observe_project, compare="none", sort="sessions")
+    assert [t["name"] for t in by_sessions["topics"]] == ["Big", "Small"]
+
+
+def sort_row(name, sessions, value, delta=None, position=None):
+    return {
+        "name": name,
+        "sessions": sessions,
+        "position": position,
+        "measure": {"value": value, "delta": delta},
+    }
+
+
+@pytest.mark.parametrize(
+    "sort,order",
+    [
+        (None, ["Billing", "Account access"]),
+        ("sessions", ["Billing", "Account access"]),
+        ("measure", ["Account access", "Billing"]),
+        ("change", ["Account access", "Billing"]),
+        ("name", ["Account access", "Billing"]),
+        ("position", ["Billing", "Account access"]),
+    ],
+)
+def test_the_catch_all_topic_sorts_last_in_every_order(sort, order):
+    # Most sessions, lowest rate, biggest drop, first by name and position:
+    # first in every order but for being the catch-all.
+    rows = [
+        sort_row(" other ", 99, 0.1, -0.5, position=0),
+        sort_row("Billing", 10, 0.8, 0.1, position=1),
+        sort_row("Account access", 6, 0.3, -0.2, position=2),
+    ]
+    ordered = analytics.sort_rows(rows, sort, hib=True)
+    assert [r["name"] for r in ordered] == [*order, " other "]
+
+
+def test_only_the_catch_all_topic_is_pinned():
+    rows = [sort_row("Billing", 10, 0.8), sort_row("Other payments", 20, 0.5)]
+    ordered = analytics.sort_rows(rows, "sessions", hib=True)
+    assert [r["name"] for r in ordered] == ["Other payments", "Billing"]
+
+
+# ── Units ───────────────────────────────────────────────────────────────────
+def test_unit_label_for_sessions_voice_and_traces(observe_project):
+    assert analytics.unit_label(observe_project) == {
+        "one": "session",
+        "many": "sessions",
+    }
+    config = TopicConfig.objects.create(project=observe_project, unit="traces")
+    assert analytics.unit_label(observe_project, config) == {
+        "one": "run",
+        "many": "runs",
+    }
+    observe_project.source = "simulator"
+    assert analytics.unit_label(observe_project, config) == {
+        "one": "call",
+        "many": "calls",
+    }
+
+
+# ── The bridge ──────────────────────────────────────────────────────────────
+def test_bridge_overview_groups_the_report_units(observe_project, monkeypatch):
+    from tracer.models.insights import InsightConfig, InsightRun
+
+    config = InsightConfig.objects.create(
+        project=observe_project,
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        name="Usage",
+        question="What do users want?",
+        lens="usage",
+        unit="sessions",
+    )
+    run = InsightRun.objects.create(
+        config=config,
+        project=observe_project,
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        unit="sessions",
+        status="completed",
+        result={
+            "categories": [
+                {"id": "c1", "name": "Refunds", "level": 1},
+                {"id": "c2", "name": "Other", "level": 1},
+            ]
+        },
+    )
+    facts = [
+        {"unit_id": "u1", "outcome": "resolved", "topic_id": "c1"},
+        {"unit_id": "u2", "outcome": "unresolved", "topic_id": "c1"},
+        {"unit_id": "u3", "outcome": "resolved", "topic_id": "c2"},
+    ]
+    monkeypatch.setattr(
+        store, "report_facts", lambda run, lens: [dict(f) for f in facts]
+    )
+    result = analytics.bridge_overview(
+        observe_project, run, "want", WINDOW, "resolution_rate", None, None
+    )
+    assert result["source"] == "insights_report"
+    assert result["sample"]["run_id"] == str(run.id)
+    assert [t["name"] for t in result["topics"]] == ["Refunds"]
+    assert result["topics"][0]["outcomes"]["unresolved"] == 1
+    assert result["topics"][0]["measure"]["value"] == pytest.approx(0.5)
+    assert result["other"]["sessions"] == 1
+    assert result["compare"]["mode"] == "none"
+    narrowed = analytics.bridge_overview(
+        observe_project, run, "want", WINDOW, "resolution_rate", {"u1"}, None
+    )
+    assert narrowed["totals"]["matched_sessions"] == 1
+    assert narrowed["topics"][0]["measure"]["value"] == pytest.approx(1.0)

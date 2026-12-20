@@ -1,0 +1,278 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
+
+import DeployIcon from "../components/DeployIcon";
+import { StatusChip } from "../components/StatusChip";
+import {
+  absoluteTime,
+  actionLabel,
+  isBusy,
+  relativeTime,
+  shortDigest,
+} from "../lib/format";
+import { computeRevisionDiff } from "../lib/revisionDiff";
+import { RevisionDiffPanel, RollbackDialog } from "./actions";
+
+const mono = { fontFamily: "monospace", fontSize: 12 };
+
+/** A revision can be served again only if it served before and is not serving now. */
+// eslint-disable-next-line react-refresh/only-export-components
+export const canRollBackTo = (deployment, revision) =>
+  Boolean(revision.liveAt) &&
+  revision.revision !== deployment.liveRevision &&
+  deployment.liveRevision !== null &&
+  !isBusy(deployment.status);
+
+function RevisionRow({
+  deployment,
+  revision,
+  liveRevisionRecord,
+  diffOpen,
+  onToggleDiff,
+  onRollback,
+}) {
+  const env = Object.keys(revision.env || {});
+  const canDiff =
+    Boolean(liveRevisionRecord) &&
+    revision.revision !== liveRevisionRecord.revision;
+  const diff =
+    canDiff && diffOpen
+      ? computeRevisionDiff(liveRevisionRecord, revision)
+      : null;
+
+  return (
+    <Box
+      data-testid="revision-row"
+      data-revision={revision.revision}
+      sx={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+        px: 2,
+        py: 1.5,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        "&:last-of-type": { borderBottom: 0 },
+      }}
+    >
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: {
+            xs: "1fr",
+            md: "minmax(0, 1.2fr) minmax(0, 2fr) auto",
+          },
+          alignItems: "center",
+          gap: { xs: 1, md: 2 },
+        }}
+      >
+        <Box
+          sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}
+        >
+          <Typography typography="s1" fontWeight="fontWeightMedium">
+            Revision {revision.revision}
+          </Typography>
+          <StatusChip status={revision.status} testId="revision-status" />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            noWrap
+            title={revision.createdAt}
+          >
+            Deployed {relativeTime(revision.createdAt)} ·{" "}
+            <Box component="span" sx={mono}>
+              {shortDigest(revision.bundle.sha256)}
+            </Box>{" "}
+            · {revision.bundle.files} files
+          </Typography>
+          <Typography typography="s2" color="text.secondary" noWrap>
+            {env.length
+              ? `${env.length} ${env.length === 1 ? "variable" : "variables"}`
+              : "No variables"}{" "}
+            ·{" "}
+            {revision.secretRefs.length
+              ? `secrets ${revision.secretRefs.join(", ")}`
+              : "no secrets"}
+          </Typography>
+          {revision.message && revision.status === "failed" && (
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              {revision.message}
+            </Typography>
+          )}
+        </Box>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            justifySelf: { xs: "start", md: "end" },
+          }}
+        >
+          {canDiff && (
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              onClick={() => onToggleDiff(revision.revision)}
+              aria-expanded={diffOpen}
+              data-testid="revision-diff-toggle"
+            >
+              {diffOpen ? "Hide diff" : "Diff vs live"}
+            </Button>
+          )}
+          {canRollBackTo(deployment, revision) && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => onRollback(revision)}
+              startIcon={<DeployIcon name="rollback" size={15} />}
+              data-testid="rollback"
+            >
+              Roll back
+            </Button>
+          )}
+        </Box>
+      </Box>
+      {diff && <RevisionDiffPanel diff={diff} />}
+    </Box>
+  );
+}
+
+RevisionRow.propTypes = {
+  deployment: PropTypes.object.isRequired,
+  revision: PropTypes.object.isRequired,
+  liveRevisionRecord: PropTypes.object,
+  diffOpen: PropTypes.bool.isRequired,
+  onToggleDiff: PropTypes.func.isRequired,
+  onRollback: PropTypes.func.isRequired,
+};
+
+function History({ history }) {
+  if (!history.length) return null;
+  return (
+    <Box>
+      <Typography typography="s1" fontWeight="fontWeightMedium" sx={{ mb: 1 }}>
+        History
+      </Typography>
+      <Box
+        component="ol"
+        data-testid="deployment-history"
+        sx={{
+          listStyle: "none",
+          m: 0,
+          p: 0,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+        }}
+      >
+        {[...history].reverse().map((entry) => (
+          <Box
+            component="li"
+            key={entry.seq}
+            data-testid="history-entry"
+            data-action={entry.action}
+            data-revision={entry.revision}
+            sx={{
+              display: "flex",
+              justifyContent: "space-between",
+              gap: 2,
+              px: 2,
+              py: 1,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              "&:last-of-type": { borderBottom: 0 },
+            }}
+          >
+            <Typography
+              typography="s2"
+              color="text.primary"
+              sx={{ minWidth: 0 }}
+            >
+              {actionLabel(entry.action)}: revision {entry.revision}
+              {entry.previousRevision
+                ? ` (from ${entry.previousRevision})`
+                : ""}{" "}
+              <Box
+                component="span"
+                sx={{
+                  color:
+                    entry.outcome === "failed" ? "error.main" : "success.main",
+                }}
+              >
+                {entry.outcome === "failed" ? "failed" : "live"}
+              </Box>
+            </Typography>
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ flexShrink: 0 }}
+              title={entry.at}
+            >
+              {absoluteTime(entry.at)}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+History.propTypes = { history: PropTypes.array.isRequired };
+
+export default function RevisionsTab({ deployment }) {
+  const [target, setTarget] = useState(null);
+  const [expandedDiff, setExpandedDiff] = useState(null);
+  const liveRevisionRecord =
+    deployment.revisions.find((r) => r.revision === deployment.liveRevision) ||
+    null;
+
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+      <Box
+        data-testid="revisions-list"
+        sx={{
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+          bgcolor: "background.paper",
+        }}
+      >
+        {deployment.revisions.map((revision) => (
+          <RevisionRow
+            key={revision.revision}
+            deployment={deployment}
+            revision={revision}
+            liveRevisionRecord={liveRevisionRecord}
+            diffOpen={expandedDiff === revision.revision}
+            onToggleDiff={(rev) =>
+              setExpandedDiff((prev) => (prev === rev ? null : rev))
+            }
+            onRollback={setTarget}
+          />
+        ))}
+      </Box>
+      <History history={deployment.history || []} />
+      {target && (
+        <RollbackDialog
+          deployment={deployment}
+          target={target}
+          liveRevisionRecord={liveRevisionRecord}
+          onClose={() => setTarget(null)}
+        />
+      )}
+    </Box>
+  );
+}
+
+RevisionsTab.propTypes = { deployment: PropTypes.object.isRequired };

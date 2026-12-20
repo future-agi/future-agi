@@ -1,0 +1,60 @@
+name: Review Patch-ID Guard
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: >-
+    review-patch-id-guard-${{ github.event_name }}-${{
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
+
+jobs:
+  guard:
+    name: Review Patch-ID Guard
+    if: ${{ github.event_name == 'merge_group' || github.event.pull_request.base.ref == 'dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Pass on merge group (member PRs verified pre-enqueue)
+        if: ${{ github.event_name == 'merge_group' }}
+        run: |
+          echo "merge_group: member pull requests already passed Review Patch-ID Guard."
+
+      - name: Checkout trusted base branch
+        if: ${{ github.event_name != 'merge_group' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          fetch-depth: 0
+
+      - name: Fetch PR head and run Review Patch-ID Guard
+        if: ${{ github.event_name != 'merge_group' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ ! -f .github/scripts/review_patch_id_guard.py ]; then
+            echo "::notice::review_patch_id_guard.py is not yet on ${BASE_REF}; skipping bootstrap check."
+            exit 0
+          fi
+          git fetch --no-tags origin "refs/pull/${PR_NUMBER}/head" "${HEAD_SHA}" || true
+          python3 -I .github/scripts/review_patch_id_guard.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pr "${PR_NUMBER}" \
+            --base-ref "origin/${BASE_REF}" \
+            --head-sha "${HEAD_SHA}" \
+            --repo-dir .

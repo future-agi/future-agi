@@ -1,0 +1,856 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/run/docs/reference/rest",
+    "sha256": "90ab8bd262f154b09436fcd68c837641072e060c33a90ec492a1d103a98056e1"
+  },
+  "tools": [
+    {
+      "name": "list_cloudrun_services",
+      "title": "List Google Cloud Run cloudrun services",
+      "description": "Retrieve a paginated list of cloudrun services from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudrun services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudrun_service",
+      "title": "Get Google Cloud Run cloudrun service",
+      "description": "Fetch full details for one Google Cloud Run cloudrun service by service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/services/{service}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "service": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudrun_service",
+      "title": "Create Google Cloud Run cloudrun service",
+      "description": "Create a new cloudrun service record in Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/locations/{location}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "serviceId": {
+            "type": "string",
+            "description": "Cloud Run service ID"
+          },
+          "template": {
+            "type": "object",
+            "description": "Revision container template"
+          },
+          "ingress": {
+            "type": "string",
+            "description": "Ingress traffic setting"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "serviceId",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloudrun_service",
+      "title": "Update Google Cloud Run cloudrun service",
+      "description": "Update fields on an existing Google Cloud Run cloudrun service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project}/locations/{location}/services/{service}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "service": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun service identifier"
+          },
+          "serviceId": {
+            "type": "string",
+            "description": "Cloud Run service ID"
+          },
+          "template": {
+            "type": "object",
+            "description": "Revision container template"
+          },
+          "ingress": {
+            "type": "string",
+            "description": "Ingress traffic setting"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudrun_service",
+      "title": "Delete Google Cloud Run cloudrun service",
+      "description": "Permanently delete a cloudrun service from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/locations/{location}/services/{service}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "service": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudrun_revisions",
+      "title": "List Google Cloud Run cloudrun revisions",
+      "description": "Retrieve a paginated list of cloudrun revisions from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/services/{service}/revisions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "service": {
+            "type": "string",
+            "description": "Parent service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudrun revisions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudrun_revision",
+      "title": "Get Google Cloud Run cloudrun revision",
+      "description": "Fetch full details for one Google Cloud Run cloudrun revision by revision.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/services/{service}/revisions/{revision}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "service": {
+            "type": "string",
+            "description": "Parent service ID"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun revision identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "service",
+          "revision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudrun_revision",
+      "title": "Delete Google Cloud Run cloudrun revision",
+      "description": "Permanently delete a cloudrun revision from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/locations/{location}/services/{service}/revisions/{revision}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "service": {
+            "type": "string",
+            "description": "Parent service ID"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun revision identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "service",
+          "revision"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudrun_jobs",
+      "title": "List Google Cloud Run cloudrun jobs",
+      "description": "Retrieve a paginated list of cloudrun jobs from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudrun jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudrun_job",
+      "title": "Get Google Cloud Run cloudrun job",
+      "description": "Fetch full details for one Google Cloud Run cloudrun job by job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudrun_job",
+      "title": "Create Google Cloud Run cloudrun job",
+      "description": "Create a new cloudrun job record in Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/locations/{location}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "jobId": {
+            "type": "string",
+            "description": "Cloud Run job ID"
+          },
+          "template": {
+            "type": "object",
+            "description": "Task execution template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "jobId",
+          "template"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloudrun_job",
+      "title": "Update Google Cloud Run cloudrun job",
+      "description": "Update fields on an existing Google Cloud Run cloudrun job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun job identifier"
+          },
+          "jobId": {
+            "type": "string",
+            "description": "Cloud Run job ID"
+          },
+          "template": {
+            "type": "object",
+            "description": "Task execution template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudrun_job",
+      "title": "Delete Google Cloud Run cloudrun job",
+      "description": "Permanently delete a cloudrun job from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudrun_executions",
+      "title": "List Google Cloud Run cloudrun executions",
+      "description": "Retrieve a paginated list of cloudrun executions from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}/executions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Parent job ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudrun executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudrun_execution",
+      "title": "Get Google Cloud Run cloudrun execution",
+      "description": "Fetch full details for one Google Cloud Run cloudrun execution by execution.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}/executions/{execution}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Parent job ID"
+          },
+          "execution": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job",
+          "execution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudrun_execution",
+      "title": "Delete Google Cloud Run cloudrun execution",
+      "description": "Permanently delete a cloudrun execution from Google Cloud Run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}/executions/{execution}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Parent job ID"
+          },
+          "execution": {
+            "type": "string",
+            "description": "Google Cloud Run cloudrun execution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job",
+          "execution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cloudrun_job",
+      "title": "Execute Cloud Run job",
+      "description": "Trigger an on-demand execution of a Google Cloud Run batch job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}:run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Cloud Run job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_cloudrun_execution",
+      "title": "Cancel Cloud Run execution",
+      "description": "Abort a running Google Cloud Run job execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/projects/{project}/locations/{location}/jobs/{job}/executions/{execution}:cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "location": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "job": {
+            "type": "string",
+            "description": "Job ID"
+          },
+          "execution": {
+            "type": "string",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://run.googleapis.com",
+        "required": [
+          "project",
+          "location",
+          "job",
+          "execution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "poe-api"
+version: "1.0.0"
+name: "Poe"
+description: "Multi-model AI bot platform aggregating frontier LLMs and custom creator bots."
+vendor:
+  name: "Quora"
+  domains:
+    - "poe.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ai-bots"
+  - "multi-model-ai"
+  - "generative-ai"
+tags:
+  - "poe"
+  - "multi-llm"
+  - "bots"
+  - "chat"
+docsUrl: "https://creator.poe.com/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://creator.poe.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

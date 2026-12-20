@@ -1,0 +1,664 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.safetyculture.com/",
+    "sha256": "a06600e2fcfd6be0d1d7f9e127a688741cac4d2c108f113b31e47eb740821edc"
+  },
+  "tools": [
+    {
+      "name": "list_safety_inspections",
+      "title": "List SafetyCulture safety inspections",
+      "description": "Retrieve a paginated list of safety inspections from SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/audits/v1/inspections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum safety inspections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_safety_inspection",
+      "title": "Get SafetyCulture safety inspection",
+      "description": "Fetch full details for one SafetyCulture safety inspection by audit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/audits/v1/inspections/{audit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "SafetyCulture safety inspection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "audit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_safety_inspections",
+      "title": "Search SafetyCulture safety inspections",
+      "description": "Search and filter SafetyCulture safety inspections by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/audits/v1/inspections/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for safety inspections"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_safety_inspection",
+      "title": "Create SafetyCulture safety inspection",
+      "description": "Create a new safety inspection record in SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/audits/v1/inspections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Safety inspection template UUID"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Facility site UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_safety_actions",
+      "title": "List SafetyCulture safety actions",
+      "description": "Retrieve a paginated list of safety actions from SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum safety actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_safety_action",
+      "title": "Get SafetyCulture safety action",
+      "description": "Fetch full details for one SafetyCulture safety action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tasks/v1/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "SafetyCulture safety action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_safety_action",
+      "title": "Create SafetyCulture safety action",
+      "description": "Create a new safety action record in SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tasks/v1/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Corrective safety action item"
+          },
+          "priority": {
+            "type": "string",
+            "description": "LOW, MEDIUM, or HIGH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "title",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_safety_action",
+      "title": "Update SafetyCulture safety action",
+      "description": "Update fields on an existing SafetyCulture safety action.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tasks/v1/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "SafetyCulture safety action identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Corrective safety action item"
+          },
+          "priority": {
+            "type": "string",
+            "description": "LOW, MEDIUM, or HIGH"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_safety_action",
+      "title": "Delete SafetyCulture safety action",
+      "description": "Permanently delete a safety action from SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tasks/v1/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "description": "SafetyCulture safety action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_safety_issues",
+      "title": "List SafetyCulture safety issues",
+      "description": "Retrieve a paginated list of safety issues from SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/issues/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum safety issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_safety_issue",
+      "title": "Get SafetyCulture safety issue",
+      "description": "Fetch full details for one SafetyCulture safety issue by issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/issues/v1/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "description": "SafetyCulture safety issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_safety_issues",
+      "title": "Search SafetyCulture safety issues",
+      "description": "Search and filter SafetyCulture safety issues by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/issues/v1/issues/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for safety issues"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_safety_issue",
+      "title": "Create SafetyCulture safety issue",
+      "description": "Create a new safety issue record in SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/issues/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Near-miss or hazard report title"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Hazard category UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "title",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_safety_issue",
+      "title": "Update SafetyCulture safety issue",
+      "description": "Update fields on an existing SafetyCulture safety issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/issues/v1/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "description": "SafetyCulture safety issue identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Near-miss or hazard report title"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Hazard category UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_safety_templates",
+      "title": "List SafetyCulture safety templates",
+      "description": "Retrieve a paginated list of safety templates from SafetyCulture.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum safety templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_safety_template",
+      "title": "Get SafetyCulture safety template",
+      "description": "Fetch full details for one SafetyCulture safety template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/v1/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "SafetyCulture safety template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_safety_templates",
+      "title": "Search SafetyCulture safety templates",
+      "description": "Search and filter SafetyCulture safety templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/templates/v1/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for safety templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_audit_pdf",
+      "title": "Export SafetyCulture inspection PDF",
+      "description": "Generate a signed PDF compliance audit report with embedded hazard photos.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/audits/v1/inspections/{audit_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "audit_id": {
+            "type": "string",
+            "description": "Inspection UUID"
+          },
+          "format": {
+            "type": "string",
+            "description": "PDF or DOCX"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io",
+        "required": [
+          "audit_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sensor_alerts",
+      "title": "List SafetyCulture sensor alerts",
+      "description": "Retrieve cold-chain and facility environmental safety sensor threshold breaches.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sensors/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Facility site UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.safetyculture.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

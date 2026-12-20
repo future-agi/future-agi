@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fastmail"
+version: "1.0.0"
+name: "Fastmail"
+description: "Standards-based JMAP email and Masked Email communications platform for privacy-conscious teams."
+vendor:
+  name: "Fastmail Pty Ltd"
+  domains:
+    - "fastmail.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-email"
+  - "jmap"
+  - "communications"
+tags:
+  - "jmap"
+  - "masked-email"
+  - "mailboxes"
+  - "privacy"
+docsUrl: "https://www.fastmail.com/dev/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.fastmail.com/dev/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

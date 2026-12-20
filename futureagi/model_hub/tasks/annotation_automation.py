@@ -1,7 +1,13 @@
 import structlog
+from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRule
+from model_hub.services.automation_destinations import (
+    PROJECT_DESTINATIONS,
+    rule_actor,
+)
 from model_hub.utils.annotation_queue_helpers import (
+    AUTOMATION_RULE_MATCH_LIMIT,
     evaluate_rule,
     is_automation_rule_due,
 )
@@ -35,13 +41,17 @@ def _has_user_scoped_filter(rule):
 def run_due_automation_rules():
     """Evaluate enabled annotation automation rules whose cadence is due."""
     rules = (
-        AutomationRule.objects.select_related(
+        AutomationRule.no_workspace_objects.select_related(
             "queue",
             "queue__workspace",
             "organization",
             "created_by",
         )
-        .filter(deleted=False, enabled=True, queue__deleted=False)
+        .filter(deleted=False, enabled=True)
+        .filter(
+            Q(queue__deleted=False)
+            | Q(destination__in=PROJECT_DESTINATIONS, queue__isnull=True)
+        )
         .exclude(trigger_frequency="manual")
         .order_by("last_triggered_at", "created_at")
     )
@@ -67,7 +77,16 @@ def run_due_automation_rules():
             # Run as the rule's creator so any non-user-scoped filter that
             # still uses request-time context (workspace fallback, etc.)
             # has a sensible identity to fall back on.
-            result = evaluate_rule(rule, user=rule.created_by)
+            actor = (
+                rule_actor(rule, rule.created_by)
+                if rule.destination in PROJECT_DESTINATIONS
+                else rule.created_by
+            )
+            result = evaluate_rule(
+                rule,
+                user=actor,
+                cap=AUTOMATION_RULE_MATCH_LIMIT,
+            )
         except Exception as exc:
             errors += 1
             logger.exception(
@@ -155,12 +174,15 @@ def evaluate_rule_manual_async(rule_id, triggered_by_user_id=None):
     result = None
     error_message = None
     try:
-        # cap=None → evaluate_rule fetches everything matching the filter.
-        # _evaluate_rule_inner pages internally via cap+1 sentinel; the
-        # watermark filter (last_triggered_at) bounds subsequent runs to
-        # the delta, so even unbounded runs are bounded in practice on
-        # rules that have run before.
-        result = evaluate_rule(rule, user=triggered_by, cap=10_000_000)
+        # Prove the full selection fits the supported ceiling before any queue
+        # write.  A cap+1 sentinel returns a specific error and zero additions
+        # when the rule matches more than 10,000 items.
+        result = evaluate_rule(
+            rule,
+            user=triggered_by,
+            cap=AUTOMATION_RULE_MATCH_LIMIT,
+        )
+        error_message = result.get("error") or None
     except Exception as exc:
         logger.exception(
             "automation_rule_manual_async_failed",

@@ -125,3 +125,23 @@ func TestNewClient_InvalidAddress(t *testing.T) {
 		t.Fatal("expected error for unreachable address")
 	}
 }
+
+func TestNewResilientClient_BootOutageStartsOpenAndFailsClosed(t *testing.T) {
+	client, connected, err := NewResilientClient(Config{
+		Address: "127.0.0.1:1",
+		Timeout: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer client.Close()
+	if connected {
+		t.Fatal("expected connected=false when Redis is unreachable at boot")
+	}
+	if client.Available() {
+		t.Fatal("expected circuit breaker to start open after failed startup ping")
+	}
+	if err := client.Ping(t.Context()); err == nil {
+		t.Fatal("expected Ping to fail closed while circuit breaker is open")
+	}
+}

@@ -548,7 +548,7 @@ def ingest_payload_sync(payload, organization_id, user_id, workspace_id=None):
     # Persist — mirrors the bulk_create_observation_span_task logic
     from tracer.utils.trace_ingestion import (
         _bulk_insert_observation_spans,
-        _bulk_update_traces,
+        _bulk_update_traces_for_parsed_spans,
         _fetch_or_create_traces,
         _fetch_prompt_versions,
         _prepare_observation_spans_and_trace_updates,
@@ -573,7 +573,9 @@ def ingest_payload_sync(payload, organization_id, user_id, workspace_id=None):
     )
 
     _bulk_insert_observation_spans(spans_to_create)
-    _bulk_update_traces(traces_to_update, all_traces)
+    _bulk_update_traces_for_parsed_spans(
+        parsed_data_list, traces_to_update, all_traces, all_sessions
+    )
 
     return parsed_data_list
 
@@ -617,7 +619,9 @@ def assert_llm_span(span, expected, adapter_name):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="OTLP trace routes migrated to fi-collector — pending PII scrubbing port")
+@pytest.mark.skip(
+    reason="OTLP trace routes migrated to fi-collector — pending PII scrubbing port"
+)
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
 class TestOTLPEndpointAuth:
@@ -678,7 +682,9 @@ class TestOTLPEndpointAuth:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="OTLP trace routes migrated to fi-collector — pending PII scrubbing port")
+@pytest.mark.skip(
+    reason="OTLP trace routes migrated to fi-collector — pending PII scrubbing port"
+)
 @pytest.mark.e2e
 @pytest.mark.django_db(transaction=True)
 class TestLangfuseBasicAuth:
@@ -1271,7 +1277,7 @@ def test_redis_storage():
 
     old_storage = ps_mod._payload_storage
     ps_mod._payload_storage = ps_mod.PayloadStorage(
-        redis_url="redis://localhost:16379/0"
+        redis_url=f"redis://localhost:{os.environ.get('FI_TEST_REDIS_PORT', '16379')}/0"
     )
     yield
     ps_mod._payload_storage = old_storage

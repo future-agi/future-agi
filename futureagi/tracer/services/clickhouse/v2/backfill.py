@@ -20,7 +20,7 @@ Design summary (full rationale in DECISIONS.md #013–#016):
       tool; for bulk loads, sync batches give us per-batch error visibility
       and clean backpressure.
     • Per-row conversion failures go to default.spans_v2_dead_letter with
-      the original PG row as raw JSON; the batch continues. Per-batch CH
+      the sanitized PG row as JSON; the batch continues. Per-batch CH
       insert failures retry up to 3x then mark the window failed and move on.
     • After all batches in a window, count parity check
       (PG window count == CH window count + dead-letter count). If mismatch,
@@ -66,25 +66,36 @@ from psycopg.rows import dict_row
 #   bulk loads and well within our budget. Caught by the smoke test against
 #   the local PG; documented in DECISIONS #015.
 
-# Make the adapter importable when running this script via `python scripts/...`
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from adapter import (                                     # noqa: E402
+# Direct script entry needs the package root for the shared storage contract.
+if not __package__:
+    _HERE = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, os.path.abspath(os.path.join(_HERE, "../../../..")))
+from tracer.services.clickhouse.v2.adapter import (  # noqa: E402
     CH_INSERT_COLUMNS,
     AdapterError,
     adapt,
     row_to_tuple,
 )
-
+from tracer.utils.skill_files_read import (  # noqa: E402
+    nonspan_attributes,
+    stored_events,
+    stored_file_attributes,
+)
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
-structlog.configure(
-    processors=[
-        structlog.processors.TimeStamper(fmt="iso"),
-        structlog.processors.add_log_level,
-        structlog.processors.JSONRenderer(),
-    ],
-)
 log = structlog.get_logger("backfill")
+
+
+def _configure_logging() -> None:
+    """Configure structlog for CLI runs. Called from main(), not at import, so
+    importing this module never mutates the process's global structlog config."""
+    structlog.configure(
+        processors=[
+            structlog.processors.TimeStamper(fmt="iso"),
+            structlog.processors.add_log_level,
+            structlog.processors.JSONRenderer(),
+        ],
+    )
 
 
 # ─── PG query (single source of truth for what gets pulled) ───────────────────
@@ -306,6 +317,19 @@ def _completed_windows(ch_http) -> set[tuple[str, datetime]]:
     return out
 
 
+def _dead_letter_payload(row):
+    return json.dumps(
+        {
+            **row,
+            "span_attributes": stored_file_attributes(row.get("span_attributes")),
+            "eval_attributes": stored_file_attributes(row.get("eval_attributes")),
+            "resource_attributes": nonspan_attributes(row.get("resource_attributes")),
+            "span_events": stored_events(row.get("span_events")),
+        },
+        default=str,
+    )
+
+
 def _dead_letter_insert(ch_http, items: list[dict[str, Any]]) -> None:
     if not items:
         return
@@ -461,7 +485,7 @@ def _process_window(
                     "pg_id": str(r.get("id", "")),
                     "project_id": str(r["project_id"]) if r.get("project_id") else None,
                     "trace_id":   str(r["trace_id"])   if r.get("trace_id")   else None,
-                    "raw_pg_row": json.dumps(r, default=str),
+                    "raw_pg_row": _dead_letter_payload(r),
                     "error_class": "ADAPTER_FAIL",
                     "error_message": str(e)[:1000],
                     "error_stage": "adapter",
@@ -619,6 +643,7 @@ def _cmd_status(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_logging()
     args = _build_argparser().parse_args(argv)
 
     if args.status:

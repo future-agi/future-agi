@@ -7,9 +7,12 @@
  *
  * Composite bindings keep only the keys that apply at the binding level
  * (children each carry their own model/mode/tools).
+ *
+ * `base` seeds the result (the caller passes a decision model's typed
+ * overrides); the editor's values are applied over it.
  */
-export function buildRunConfig(evalConfig, { isComposite }) {
-  const runConfig = {};
+export function buildRunConfig(evalConfig, { isComposite, base = {} }) {
+  const runConfig = { ...base };
   if (!isComposite) {
     if (evalConfig.model) runConfig.model = evalConfig.model;
     if (evalConfig.agent_mode) runConfig.agent_mode = evalConfig.agent_mode;

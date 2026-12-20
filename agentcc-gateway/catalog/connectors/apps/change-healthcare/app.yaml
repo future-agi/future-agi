@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "change-healthcare"
+version: "1.0.1"
+name: "Change Healthcare"
+description: "Automate prior authorizations, medical claims, and benefit checks via Change Healthcare."
+vendor:
+  name: "Optum"
+  domains:
+    - "changehealthcare.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "rcm"
+  - "claims"
+tags:
+  - "optum"
+  - "clearinghouse"
+  - "prior-auth"
+  - "eligibility"
+docsUrl: "https://developers.changehealthcare.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.changehealthcare.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

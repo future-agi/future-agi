@@ -1,0 +1,746 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.dash0.com/documentation/dash0/api",
+    "sha256": "38a61762da83dcd7cab0aacaf1b3d66b6fb931defdb5bdf6511f72840a7e24a3"
+  },
+  "tools": [
+    {
+      "name": "list_dash0_check_rules",
+      "title": "List Dash0 dash0 check rules",
+      "description": "Retrieve a paginated list of dash0 check rules from Dash0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerting/check-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dash0 check rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dash0_check_rule",
+      "title": "Get Dash0 dash0 check rule",
+      "description": "Fetch full details for one Dash0 dash0 check rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/alerting/check-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Dash0 dash0 check rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dash0_check_rule",
+      "title": "Create Dash0 dash0 check rule",
+      "description": "Create a new dash0 check rule record in Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/alerting/check-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Check rule name"
+          },
+          "expression": {
+            "type": "string",
+            "description": "PromQL condition"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Telemetry dataset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "name",
+          "expression",
+          "dataset"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dash0_check_rule",
+      "title": "Update Dash0 dash0 check rule",
+      "description": "Update fields on an existing Dash0 dash0 check rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/alerting/check-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Dash0 dash0 check rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Check rule name"
+          },
+          "expression": {
+            "type": "string",
+            "description": "PromQL condition"
+          },
+          "dataset": {
+            "type": "string",
+            "description": "Telemetry dataset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dash0_check_rule",
+      "title": "Delete Dash0 dash0 check rule",
+      "description": "Permanently delete a dash0 check rule from Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/alerting/check-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "Dash0 dash0 check rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dash0_synthetics",
+      "title": "List Dash0 dash0 synthetics",
+      "description": "Retrieve a paginated list of dash0 synthetics from Dash0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/synthetic-checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dash0 synthetics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dash0_synthetic",
+      "title": "Get Dash0 dash0 synthetic",
+      "description": "Fetch full details for one Dash0 dash0 synthetic by check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/synthetic-checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Dash0 dash0 synthetic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dash0_synthetic",
+      "title": "Create Dash0 dash0 synthetic",
+      "description": "Create a new dash0 synthetic record in Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/synthetic-checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Synthetic check name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Probe cadence (e.g. 1m)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "name",
+          "url",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dash0_synthetic",
+      "title": "Update Dash0 dash0 synthetic",
+      "description": "Update fields on an existing Dash0 dash0 synthetic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/synthetic-checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Dash0 dash0 synthetic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Synthetic check name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Probe cadence (e.g. 1m)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dash0_synthetic",
+      "title": "Delete Dash0 dash0 synthetic",
+      "description": "Permanently delete a dash0 synthetic from Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/synthetic-checks/{check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "description": "Dash0 dash0 synthetic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dash0_views",
+      "title": "List Dash0 dash0 views",
+      "description": "Retrieve a paginated list of dash0 views from Dash0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dash0 views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dash0_view",
+      "title": "Get Dash0 dash0 view",
+      "description": "Fetch full details for one Dash0 dash0 view by view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/views/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Dash0 dash0 view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dash0_view",
+      "title": "Create Dash0 dash0 view",
+      "description": "Create a new dash0 view record in Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved telemetry view name"
+          },
+          "filter": {
+            "type": "array",
+            "description": "OpenTelemetry attribute filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "name",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dash0_view",
+      "title": "Delete Dash0 dash0 view",
+      "description": "Permanently delete a dash0 view from Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/views/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "Dash0 dash0 view identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dash0_dashboards",
+      "title": "List Dash0 dash0 dashboards",
+      "description": "Retrieve a paginated list of dash0 dashboards from Dash0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dash0 dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dash0_dashboard",
+      "title": "Get Dash0 dash0 dashboard",
+      "description": "Fetch full details for one Dash0 dash0 dashboard by dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dash0 dash0 dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dash0_dashboard",
+      "title": "Create Dash0 dash0 dashboard",
+      "description": "Create a new dash0 dashboard record in Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Perses dashboard title"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Perses dashboard JSON spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "name",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dash0_dashboard",
+      "title": "Delete Dash0 dash0 dashboard",
+      "description": "Permanently delete a dash0 dashboard from Dash0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dash0 dash0 dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_dash0_spans",
+      "title": "Query Dash0 OTel spans",
+      "description": "Search OpenTelemetry spans by resource attributes and duration in Dash0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/spans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "filter": {
+            "type": "array",
+            "description": "Attribute filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeRange": {
+            "type": "object",
+            "description": "From/to ISO bounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "dataset",
+          "timeRange"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_dash0_logs",
+      "title": "Query Dash0 OTel log records",
+      "description": "Filter structured OpenTelemetry logs in Dash0 by severity and body.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "filter": {
+            "type": "array",
+            "description": "Log filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timeRange": {
+            "type": "object",
+            "description": "From/to ISO bounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us-west-2.aws.dash0.com",
+        "required": [
+          "dataset",
+          "timeRange"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

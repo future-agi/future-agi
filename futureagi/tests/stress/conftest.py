@@ -191,7 +191,7 @@ def _stress_ch(request):
     if non_stress:
         pytest.exit(
             "stress suite rebuilds the ClickHouse `default` database — run it "
-            "standalone: uv run pytest tests/stress/ "
+            "standalone: uv run pytest -m stress tests/stress/ "
             f"(found non-stress tests in this session: {non_stress[0].nodeid})",
             returncode=4,
         )
@@ -244,6 +244,8 @@ def _stress_ch(request):
                 cfg["password"] or "",
                 "--ch-database",
                 "default",
+                # The stress database carries the full schema, gated files included.
+                apply_schema.ALLOW_GATED_FLAG,
             ]
         )
         if rc != 0:

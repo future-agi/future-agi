@@ -12,6 +12,10 @@ import {
   normalizeConfigurationForLoad,
   normalizeConfigurationForSave,
 } from "src/sections/workbench/createPrompt/common";
+import {
+  JUDGE_MODEL_PARAM_KEYS,
+  pickJudgeModelParams,
+} from "../utils/judgeModelParams";
 
 /**
  * Judge-model parameter popover for LLM-as-a-Judge eval config.
@@ -21,11 +25,15 @@ import {
  * and no responseFormat control — the judge pipeline owns the output
  * contract, so exposing a format toggle here could break score parsing.
  *
+ * Only the sliders the judge call honors (JUDGE_MODEL_PARAM_KEYS) are shown;
+ * other workbench controls (top_p, penalties, reasoning) would save values
+ * the judge never sends.
+ *
  * Values only leave this component on Apply (`onChange`), never on
  * close/cancel. `value` and the `onChange` payload use backend snake_case
- * keys (temperature, max_tokens, top_p, …) — the same names
- * run_prompt.py reads from run_config — while the form itself holds the
- * camelCase slider ids `transformModelParams` produces.
+ * keys (temperature, max_tokens) — the names the judge evaluator reads from
+ * run_config.model_params — while the form itself holds the camelCase
+ * slider ids `transformModelParams` produces.
  */
 export default function EvalModelParams({
   model,
@@ -56,10 +64,12 @@ export default function EvalModelParams({
 
   const transformed = useMemo(() => {
     if (!data?.data?.result) return null;
-    const { responseFormat, ...params } = transformModelParams(
-      data.data.result,
-    );
-    return params;
+    const { sliders = [] } = data.data.result;
+    return transformModelParams({
+      sliders: sliders.filter((slider) =>
+        JUDGE_MODEL_PARAM_KEYS.includes(slider?.label),
+      ),
+    });
   }, [data]);
 
   const seeded = useMemo(
@@ -77,10 +87,7 @@ export default function EvalModelParams({
 
   const handleApply = () => {
     const config = normalizeConfigurationForSave(getValues("config")) || {};
-    const applied = Object.fromEntries(
-      Object.entries(config).filter(([, v]) => v !== null && v !== undefined),
-    );
-    onChange(Object.keys(applied).length ? applied : null);
+    onChange(pickJudgeModelParams(config));
   };
 
   return (

@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import MagicMock, patch
 
 import pytest
 from rest_framework import status
@@ -17,10 +18,14 @@ def prompt_config():
     }
 
 
-@pytest.mark.django_db
-def test_litellm_run_prompt_rejects_unknown_request_fields(auth_client):
-    response = auth_client.post(
-        "/model-hub/run-prompt/",
+# ────────────────────────────────────────────────────────────────────────
+# Endpoint × (canonical field, legacy camel-alias) matrix.
+# Each case: (id, url_factory, payload, legacy_alias)
+# url_factory is a callable so per-test UUIDs are fresh.
+_REJECT_UNKNOWN_FIELD_CASES = [
+    (
+        "litellm_run_prompt",
+        lambda: "/model-hub/run-prompt/",
         {
             "dataset_id": str(uuid.uuid4()),
             "model": "gpt-4o",
@@ -28,32 +33,22 @@ def test_litellm_run_prompt_rejects_unknown_request_fields(auth_client):
             "messages": [{"role": "user", "content": "Answer {{input}}"}],
             "modelName": "legacy camel alias",
         },
-        format="json",
-    )
-
-    assert_unknown_field(response, "modelName")
-
-
-@pytest.mark.django_db
-def test_add_run_prompt_column_rejects_unknown_request_fields(auth_client):
-    response = auth_client.post(
-        "/model-hub/develops/add_run_prompt_column/",
+        "modelName",
+    ),
+    (
+        "add_run_prompt_column",
+        lambda: "/model-hub/develops/add_run_prompt_column/",
         {
             "dataset_id": str(uuid.uuid4()),
             "name": "prompt-column",
             "config": prompt_config(),
             "datasetId": "legacy camel alias",
         },
-        format="json",
-    )
-
-    assert_unknown_field(response, "datasetId")
-
-
-@pytest.mark.django_db
-def test_preview_run_prompt_column_rejects_unknown_request_fields(auth_client):
-    response = auth_client.post(
-        "/model-hub/develops/preview_run_prompt_column/",
+        "datasetId",
+    ),
+    (
+        "preview_run_prompt_column",
+        lambda: "/model-hub/develops/preview_run_prompt_column/",
         {
             "dataset_id": str(uuid.uuid4()),
             "name": "prompt-column",
@@ -61,16 +56,11 @@ def test_preview_run_prompt_column_rejects_unknown_request_fields(auth_client):
             "first_n_rows": 1,
             "firstNRows": 1,
         },
-        format="json",
-    )
-
-    assert_unknown_field(response, "firstNRows")
-
-
-@pytest.mark.django_db
-def test_edit_run_prompt_column_rejects_unknown_request_fields(auth_client):
-    response = auth_client.post(
-        "/model-hub/develops/edit_run_prompt_column/",
+        "firstNRows",
+    ),
+    (
+        "edit_run_prompt_column",
+        lambda: "/model-hub/develops/edit_run_prompt_column/",
         {
             "dataset_id": str(uuid.uuid4()),
             "column_id": str(uuid.uuid4()),
@@ -78,23 +68,88 @@ def test_edit_run_prompt_column_rejects_unknown_request_fields(auth_client):
             "config": prompt_config(),
             "columnId": "legacy camel alias",
         },
-        format="json",
-    )
-
-    assert_unknown_field(response, "columnId")
-
-
-@pytest.mark.django_db
-def test_run_prompt_for_rows_rejects_unknown_request_fields(auth_client):
-    response = auth_client.post(
-        "/model-hub/run-prompt-for-rows/",
+        "columnId",
+    ),
+    (
+        "run_prompt_for_rows",
+        lambda: "/model-hub/run-prompt-for-rows/",
         {
             "run_prompt_ids": [str(uuid.uuid4())],
             "row_ids": [str(uuid.uuid4())],
             "selected_all_rows": False,
             "selectedAllRows": True,
         },
-        format="json",
+        "selectedAllRows",
+    ),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "url_factory,payload,legacy_alias",
+    [case[1:] for case in _REJECT_UNKNOWN_FIELD_CASES],
+    ids=[case[0] for case in _REJECT_UNKNOWN_FIELD_CASES],
+)
+def test_endpoint_rejects_unknown_request_field(
+    auth_client, url_factory, payload, legacy_alias
+):
+    response = auth_client.post(url_factory(), payload, format="json")
+    assert_unknown_field(response, legacy_alias)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("run_prompt_config", "expected_format"),
+    [
+        ({"template_format": "jinja2"}, "jinja2"),
+        ({"template_format": "mustache"}, "mustache"),
+        ({"template_format": "f-string"}, "f-string"),
+        ({}, None),
+    ],
+)
+def test_preview_passes_saved_template_format_to_placeholder_renderer(
+    auth_client, user, workspace, run_prompt_config, expected_format
+):
+    from model_hub.models.develop_dataset import Dataset, Row
+
+    dataset = Dataset.objects.create(
+        name="Preview template format dataset",
+        organization=user.organization,
+        workspace=workspace,
+        user=user,
+    )
+    Row.objects.create(dataset=dataset, order=0)
+
+    config = {**prompt_config(), "run_prompt_config": run_prompt_config}
+    mock_runner = MagicMock()
+    mock_runner.litellm_response.return_value = (
+        "ok",
+        {"metadata": {"usage": {}, "cost": {}}},
     )
 
-    assert_unknown_field(response, "selectedAllRows")
+    with (
+        patch("model_hub.views.run_prompt.LiteLLMModelManager") as mock_mgr_cls,
+        patch(
+            "model_hub.views.run_prompt.populate_placeholders",
+            return_value=[{"role": "user", "content": "rendered"}],
+        ) as mock_populate,
+        patch("model_hub.views.run_prompt.RunPrompt", return_value=mock_runner),
+    ):
+        mock_mgr = mock_mgr_cls.return_value
+        mock_mgr.get_provider.return_value = "openai"
+        mock_mgr.get_api_key.return_value = "test-key"
+
+        response = auth_client.post(
+            "/model-hub/develops/preview_run_prompt_column/",
+            {
+                "dataset_id": str(dataset.id),
+                "name": "prompt-column",
+                "config": config,
+                "first_n_rows": 1,
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    mock_populate.assert_called_once()
+    assert mock_populate.call_args.kwargs["template_format"] == expected_format

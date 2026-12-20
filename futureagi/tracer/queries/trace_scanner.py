@@ -7,6 +7,7 @@ All return typed dataclasses — no raw dicts at the boundary.
 
 import hashlib
 import json
+import re
 
 import structlog
 
@@ -14,6 +15,13 @@ from tracer.models.trace_scan import TraceScanConfig, TraceScanResult
 from tracer.types.scan_types import ScanConfig, SpanData, TraceData
 
 logger = structlog.get_logger(__name__)
+
+# Per-message attributes emitted by every ingest adapter, in either the OTel
+# GenAI (gen_ai.*) or OpenInference (llm.*) namespace.
+_MESSAGE_ATTR_RE = re.compile(
+    r"^(?:gen_ai\.(?:input|output)\.messages\.\d+\.message"
+    r"|llm\.(?:input|output)_messages\.\d+\.message)\.(?:role|content)$"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -33,7 +41,7 @@ def get_scan_config(project_id: str) -> ScanConfig | None:
         project_id=project_id,
         defaults={"sampling_rate": 0, "enabled": True},
     )
-    if not config.enabled:
+    if not config.enabled or config.scan_version != "v7.2":
         return None
     return ScanConfig(
         sampling_rate=config.sampling_rate,
@@ -89,6 +97,31 @@ def filter_already_scanned(trace_ids: list[str]) -> list[str]:
     return [tid for tid in trace_ids if str(tid) not in already_scanned]
 
 
+# The reason the sweep writes when it abandons a trace stuck past its lag bound.
+# Must match the literal in tracer/tasks/trace_scanner.py sweep_scannable_traces;
+# test_scan_unresolved.py drives the sweep against this function to pin it.
+SWEEP_ABANDON_REASON = "scan-sweep: abandoned (exceeded max lag)"
+
+
+def content_refusal_is_terminal() -> bool:
+    """Whether a trace left unscanned for unreadable content may get a terminal row.
+
+    Not while the trajectory store is KILLED (the refusal lasts only as long
+    as the switch), nor when the read state cannot be resolved. The switch is
+    a process setting, so the state read here is the one the fetch ran under.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        TrajectoryReadState,
+        trajectory_read_state,
+    )
+
+    try:
+        return trajectory_read_state() is not TrajectoryReadState.KILLED
+    except TrajectoryHydrationUnavailable:
+        return False
+
+
 def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> int:
     """Write a FAILED marker per trace so the anti-join treats it as terminal.
 
@@ -96,8 +129,24 @@ def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> in
     watermark lag bound (stuck scanner/CH, or a candidate root that resolves no
     span data) — giving it a durable record instead of silently losing it or
     letting it pin the cursor. Idempotent: skips ids that already have a result.
+
+    A sweep abandon (``SWEEP_ABANDON_REASON``) writes nothing while
+    ``content_refusal_is_terminal()`` is False. Under the kill switch, or when
+    the read state is unknown, the scan refuses every trace with a compacted
+    side and leaves it unscanned, so it ages past the lag bound. A FAILED row
+    written then would retire it for good once the switch is released. The
+    trace keeps no row and the sweep's watermark still moves to its lag floor.
+    Every other reason is written as before.
     """
     from tracer.models.trace_scan import TraceScanStatus
+
+    if reason == SWEEP_ABANDON_REASON and not content_refusal_is_terminal():
+        logger.warning(
+            "scan_sweep_abandon_deferred_content_unreadable",
+            project_id=project_id,
+            trace_count=len(trace_ids),
+        )
+        return 0
 
     fresh = filter_already_scanned([str(t) for t in trace_ids])
     if not fresh:
@@ -123,7 +172,7 @@ def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> in
 # ---------------------------------------------------------------------------
 
 # Map our observation_type to the span role the scanner understands.
-# Kept vendor-neutral — compress_v2 reads span kind by suffix, not by
+# Kept vendor-neutral — the scanner reads span kind by suffix, not by
 # a specific SDK prefix, so we just emit plain "span.kind".
 _OBS_TYPE_TO_KIND = {
     "GENERATION": "LLM",
@@ -141,13 +190,23 @@ _TOKEN_KEYS = [
 ]
 
 
-def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
+def fetch_trace_data(
+    trace_ids: list[str],
+    project_id: str,
+    *,
+    refused: list[str] | None = None,
+) -> list[TraceData]:
     """Fetch trace spans from DB and build nested span trees for the scanner.
 
     ``project_id`` scopes the read to its (single-project) batch — bounds it and
     stops a cross-project trace_id collision merging a foreign project's spans into
     the tree. ``include_heavy=False`` stubs the fat columns the scanner never reads
     (``_ch_span_to_span`` takes tool defs from ``attrs_string``).
+
+    A trace with a span whose full content could not be read is left out (a
+    preview is not the span's content). When ``refused`` is given, those trace
+    ids are appended to it, so a caller can tell them from traces that resolved
+    no spans at all.
     """
     # Was: ObservationSpan.objects.filter(trace_id=).order_by("start_time")
     #      .values("id", "name", "parent_span_id", "start_time", "end_time",
@@ -160,6 +219,10 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
     # populated before linking — order across parents/children doesn't
     # change the resulting tree).
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        content_unavailable_sides,
+    )
+    from tracer.services.simulation_visibility import is_marked_span_attributes
 
     if not trace_ids:
         return []
@@ -169,6 +232,7 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
             [str(t) for t in trace_ids],
             project_id=str(project_id),
             include_heavy=False,
+            include_simulation_mark=True,
         )
 
     # Group CH spans by trace_id while preserving CH's start_time order.
@@ -183,6 +247,30 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
     for trace_id in trace_ids:
         ch_spans = by_trace.get(str(trace_id))
         if not ch_spans:
+            continue
+
+        # Defense in depth: never feed marked simulated traces into Error Feed
+        # scanner passes even if a trace_id was enqueued directly.
+        if any(
+            is_marked_span_attributes(
+                getattr(span, "attrs_string", None),
+                _parse_resource_attrs(getattr(span, "resource_attrs", None)),
+            )
+            for span in ch_spans
+        ):
+            continue
+
+        unavailable = [s.id for s in ch_spans if content_unavailable_sides(s)]
+        if unavailable:
+            # A preview is not the span's content: the trace is not scanned.
+            logger.warning(
+                "trace_scanner_trace_content_unavailable",
+                trace_id=str(trace_id),
+                project_id=str(project_id),
+                span_count=len(unavailable),
+            )
+            if refused is not None:
+                refused.append(str(trace_id))
             continue
 
         # Build flat map
@@ -203,6 +291,18 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
         traces.append(TraceData(trace_id=str(trace_id), spans=root_spans))
 
     return traces
+
+
+def _parse_resource_attrs(raw: object) -> dict | None:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw:
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else None
+        except (ValueError, TypeError):
+            return None
+    return None
 
 
 def _ch_span_to_span(span) -> SpanData:
@@ -264,6 +364,15 @@ def _ch_span_to_span(span) -> SpanData:
         if val:
             attrs[tool_key] = val
 
+    # Per-message attributes, so the scanner can see the conversation as ordered
+    # turns instead of one flattened blob. Without these, input.value is the whole
+    # serialized message list and the scanner cannot tell which agent reply
+    # answered which user question — it pairs a question from one turn with an
+    # answer from another and reports failures that never happened.
+    for key, val in (span.attrs_string or {}).items():
+        if _MESSAGE_ATTR_RE.match(key):
+            attrs[key] = val
+
     for key in _TOKEN_KEYS:
         if key in metadata:
             attrs[key] = metadata[key]
@@ -307,6 +416,13 @@ def write_scan_results(
     written = 0
 
     for result in results:
+        # A retryable result means the scan could not be completed, not that the
+        # trace is clean. Any row here is terminal — filter_already_scanned
+        # treats FAILED the same as COMPLETED — so writing one would hide the
+        # trace from every later sweep. Leave it unwritten and it gets picked up
+        # again.
+        if getattr(result, "retryable", False):
+            continue
         try:
             # Serialize dataclasses to JSON-safe dicts for JSONField storage.
             # role/span/status/is_failure are the deterministic span

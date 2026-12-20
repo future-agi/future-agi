@@ -24,6 +24,12 @@ import { isCellValueEmpty } from "src/components/table/utils";
 import AnnotationHeaderCellRenderer from "../../agents/CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "../../agents/NewAnnotationCellRenderer";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
+import { evalColumnMinWidth } from "./evalCellModel";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
+import { getLlmCellText } from "./formatters";
 
 // Normalize config object keys from snake_case to camelCase while preserving
 // id values as snake_case. Shared by the trace and span grids. Dedup by id: the
@@ -207,9 +213,12 @@ const NUMBER_FILTER_FIELDS = [
 const DATE_FILTER_FIELDS = ["Last Used", "First Used", "Start Time"];
 
 export const applyQuickFilters =
-  (setFilters, openQuickFilter, setFilterOpen) =>
+  (setFilters, openQuickFilter, _setFilterOpen) =>
   ({ col, value, filterAnchor }) => {
     let filter = null;
+    const registryId =
+      col?.propertyId || col?.property_id || col?.registryId || undefined;
+    const registryIdentity = registryId ? { registryId } : {};
 
     // Early return for number fields with popup
     if (NUMBER_FILTER_FIELDS.includes(col.name)) {
@@ -218,6 +227,10 @@ export const applyQuickFilters =
         value,
         filter: {
           column_id: col.id,
+          ...registryIdentity,
+          // The popover renders "Where <display_name> is"; without it the
+          // heading reads "Where value is".
+          display_name: col.name,
           filter_config: {
             filter_type: "number",
             filter_op: "equals",
@@ -225,6 +238,30 @@ export const applyQuickFilters =
           },
           _meta: {
             parentProperty: col.id,
+          },
+          id: getRandomId(),
+        },
+      });
+      return;
+    }
+
+    if (col.groupBy === "System Metrics") {
+      openQuickFilter({
+        filterAnchor,
+        value,
+        filter: {
+          column_id: col.id,
+          // FilterChips looks labels up at the top level; these are nested.
+          display_name: col.name,
+          filter_config: {
+            filter_type: "number",
+            filter_op: "equals",
+            filter_value: [value, ""],
+            col_type: "SYSTEM_METRIC",
+          },
+          _meta: {
+            parentProperty: "System Metrics",
+            "System Metrics": col.id,
           },
           id: getRandomId(),
         },
@@ -240,6 +277,7 @@ export const applyQuickFilters =
 
       filter = {
         column_id: col.id,
+        ...registryIdentity,
         filter_config: {
           filter_type: filter_type,
           filter_op: "equals",
@@ -261,6 +299,7 @@ export const applyQuickFilters =
       if (DATE_FILTER_FIELDS.includes(col.name)) {
         filter = {
           column_id: _.snakeCase(col.id),
+          ...registryIdentity,
           filter_config: {
             filter_type: "datetime",
             filter_op: "equals",
@@ -274,6 +313,32 @@ export const applyQuickFilters =
       }
     } else if (
       col?.groupBy === "Evaluation Metrics" &&
+      col?.sourceField !== "reason" &&
+      String(col?.outputType || "")
+        .toUpperCase()
+        .replace(/[/ ]/g, "_") === "PASS_FAIL"
+    ) {
+      // Pass/Fail is filtered by token, not score. Casing matches the value
+      // picker's choices; the backend lowercases before matching.
+      // Number("") and Number(null) are 0, which would apply a wrong "Failed".
+      if (value === "" || value === null || value === undefined) return;
+      const rate = Number(value);
+      if (rate !== 0 && rate !== 100) return;
+      filter = {
+        column_id: col.id,
+        filter_config: {
+          filter_type: "text",
+          filter_op: "equals",
+          filter_value: rate === 100 ? "Passed" : "Failed",
+        },
+        _meta: {
+          parentProperty: "Evaluation Metrics",
+          "Evaluation Metrics": col.id,
+        },
+        id: getRandomId(),
+      };
+    } else if (
+      col?.groupBy === "Evaluation Metrics" &&
       col?.sourceField !== "reason"
     ) {
       openQuickFilter({
@@ -281,10 +346,14 @@ export const applyQuickFilters =
         value,
         filter: {
           column_id: col.id,
+          ...registryIdentity,
+          // Eval ids are UUIDs, so the chip has no label without this.
+          display_name: col.name,
           filter_config: {
             filter_type: "number",
             filter_op: "equals",
             filter_value: [value, ""],
+            col_type: "EVAL_METRIC",
           },
           _meta: {
             parentProperty: "Evaluation Metrics",
@@ -296,6 +365,11 @@ export const applyQuickFilters =
     } else if (col?.groupBy === "Annotation Metrics") {
       filter = {
         column_id: col.id,
+        ...registryIdentity,
+        // Annotation ids are UUIDs, so both the chip and the number popover
+        // have nothing to show without this. On the base filter rather than the
+        // NUMERIC branch so every label type gets it.
+        display_name: col.name,
         _meta: {
           parentProperty: "Annotation Metrics",
           "Annotation Metrics": col.id,
@@ -357,6 +431,7 @@ export const applyQuickFilters =
                 filter_type: "number",
                 filter_op: "equals",
                 filter_value: [value, ""],
+                col_type: "ANNOTATION",
               },
             },
           });
@@ -369,9 +444,19 @@ export const applyQuickFilters =
       // Quick filters skip the toolbar normalization, so attach the col_type
       // the backend needs — without it the list 400s on a NORMAL col_type.
       let field = filter.column_id;
-      let fieldName;
+      // Eval and annotation ids are both UUIDs, so the chip has no readable
+      // label without this.
+      let fieldName =
+        col?.groupBy === "Evaluation Metrics" ||
+        col?.groupBy === "Annotation Metrics"
+          ? col?.name
+          : undefined;
       const apiColType =
-        col?.groupBy === "Annotation Metrics" ? "ANNOTATION" : "SYSTEM_METRIC";
+        col?.groupBy === "Annotation Metrics"
+          ? "ANNOTATION"
+          : col?.groupBy === "Evaluation Metrics"
+            ? "EVAL_METRIC"
+            : "SYSTEM_METRIC";
       let operator = filter.filter_config?.filter_op;
       let value = filter.filter_config?.filter_value;
 
@@ -386,21 +471,17 @@ export const applyQuickFilters =
 
       const extraFilter = buildApiFilterFromPanelRow({
         field,
+        registryId,
         fieldName,
         fieldType: filter.filter_config?.filter_type,
         apiColType,
         operator,
         value,
       });
-      setFilters((prev) => {
-        const exists = (prev || []).some(
-          (f) =>
-            f.column_id === extraFilter.column_id &&
-            f.filter_config?.filter_value ===
-              extraFilter.filter_config.filter_value,
-        );
-        return exists ? prev : [...(prev || []), extraFilter];
-      });
+      // Replace by column_id, matching the popover path's avoidDuplicateFilterSet.
+      // Appending instead would AND two values for one column — the grid empties
+      // and the chips give no clue which of the two to remove.
+      setFilters((prev) => avoidDuplicateFilterSet(prev || [], extraFilter));
     }
   };
 
@@ -462,6 +543,20 @@ export const getCachePrimaryFilter = (userId, projectId) => {
 const LoadingHeader = () =>
   React.createElement(Skeleton, { variant: "text", width: 100, height: 20 });
 
+// Reserve room for the full 12px timestamp, including offsets such as
+// GMT+13:45, with padding on both the AG Grid cell and the renderer.
+export const TIMESTAMP_COLUMN_MIN_WIDTH = 272;
+
+// Rows drawn before the real columns arrive keep this value, so it must match.
+const loadingIoColumn = (field) => ({
+  headerComponent: LoadingHeader,
+  field,
+  flex: 2,
+  minWidth: 200,
+  valueGetter: (params) =>
+    getLlmCellText(field, params.data?.[field]) ?? params.data?.[field],
+});
+
 export const TRACE_DEFAULT_COLUMNS = [
   {
     headerComponent: LoadingHeader,
@@ -469,13 +564,13 @@ export const TRACE_DEFAULT_COLUMNS = [
     flex: 2,
     minWidth: 250,
   },
-  { headerComponent: LoadingHeader, field: "input", flex: 2, minWidth: 200 },
-  { headerComponent: LoadingHeader, field: "output", flex: 2, minWidth: 200 },
+  loadingIoColumn("input"),
+  loadingIoColumn("output"),
   {
     headerComponent: LoadingHeader,
     field: "start_time",
     flex: 1,
-    minWidth: 170,
+    minWidth: TIMESTAMP_COLUMN_MIN_WIDTH,
   },
   { headerComponent: LoadingHeader, field: "status", flex: 0, minWidth: 100 },
   { headerComponent: LoadingHeader, field: "latency", flex: 0, minWidth: 120 },
@@ -499,8 +594,14 @@ export const SPAN_DEFAULT_COLUMNS = [
     minWidth: 250,
   },
   { headerComponent: LoadingHeader, field: "status", flex: 0, minWidth: 100 },
-  { headerComponent: LoadingHeader, field: "input", flex: 2, minWidth: 200 },
-  { headerComponent: LoadingHeader, field: "output", flex: 2, minWidth: 200 },
+  {
+    headerComponent: LoadingHeader,
+    field: "start_time",
+    flex: 1,
+    minWidth: TIMESTAMP_COLUMN_MIN_WIDTH,
+  },
+  loadingIoColumn("input"),
+  loadingIoColumn("output"),
   { headerComponent: LoadingHeader, field: "duration", flex: 0, minWidth: 120 },
   {
     headerComponent: LoadingHeader,
@@ -510,12 +611,6 @@ export const SPAN_DEFAULT_COLUMNS = [
   },
   { headerComponent: LoadingHeader, field: "cost", flex: 0, minWidth: 110 },
   { headerComponent: LoadingHeader, field: "model", flex: 1, minWidth: 130 },
-  {
-    headerComponent: LoadingHeader,
-    field: "start_time",
-    flex: 1,
-    minWidth: 140,
-  },
 ];
 
 // Column-specific width overrides for a polished layout
@@ -523,6 +618,7 @@ const COLUMN_SIZE_MAP = {
   trace_name: { minWidth: 250, flex: 2 },
   name: { minWidth: 250, flex: 2 },
   status: { minWidth: 130, maxWidth: 160, flex: 0 },
+  issues: { minWidth: 112, maxWidth: 140, flex: 0 },
   latency: { minWidth: 100, maxWidth: 140, flex: 0 },
   latency_ms: { minWidth: 100, maxWidth: 140, flex: 0 },
   total_tokens: { minWidth: 240, flex: 1 },
@@ -531,7 +627,7 @@ const COLUMN_SIZE_MAP = {
   total_cost: { minWidth: 130, flex: 0 },
   cost: { minWidth: 130, flex: 0 },
   model: { minWidth: 120, flex: 1 },
-  start_time: { minWidth: 170, flex: 1 },
+  start_time: { minWidth: TIMESTAMP_COLUMN_MIN_WIDTH, flex: 1 },
   input: { minWidth: 200, flex: 2 },
   output: { minWidth: 200, flex: 2 },
   tags: { minWidth: 150, flex: 1 },
@@ -550,6 +646,14 @@ const COLUMN_NAME_OVERRIDES = {
   observation_levels: "Observation Levels",
 };
 
+// Keep the empty dash on the same side as a rendered eval chip.
+export const OBSERVE_EVAL_CELL_STYLE = {
+  display: "flex",
+  alignItems: "center",
+  height: "100%",
+  justifyContent: "flex-start",
+};
+
 export const getTraceListColumnDefs = (col) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
@@ -566,9 +670,11 @@ export const getTraceListColumnDefs = (col) => {
     ? 240
     : isCustomColumn
       ? 180
-      : isEvalOrAnnotation
-        ? 150
-        : 80;
+      : col?.groupBy === "Evaluation Metrics"
+        ? evalColumnMinWidth(col, 150)
+        : isEvalOrAnnotation
+          ? 150
+          : 80;
 
   // Custom columns need a valueGetter that handles dot-notation keys
   // and extracts values from flat row data (attributes included by backend).
@@ -617,6 +723,8 @@ export const getTraceListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               // Normalize objects to JSON strings for stable comparison
               if (typeof value === "object") {
                 return JSON.stringify(value);
@@ -626,6 +734,9 @@ export const getTraceListColumnDefs = (col) => {
           }
         : {}),
     cellStyle: (params) => {
+      if (col?.groupBy === "Evaluation Metrics" && !isReasonColumn) {
+        return OBSERVE_EVAL_CELL_STYLE;
+      }
       const value = params.value;
       // The tags column keeps its default left alignment so an empty "+ Tag"
       // sits where the chips will, instead of jumping from center to left.
@@ -652,6 +763,27 @@ export const getTraceListColumnDefs = (col) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
+      // A side listed in content_unavailable holds only a preview. Route it to
+      // IPOPCell even when that preview is empty, so the cell shows the
+      // marker instead of the preview or "-".
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell, params: { subject: "trace" } };
+      }
+      // A qualified null cost means unknown pricing, not an empty cell. Keep
+      // its observed-only explanation reachable through the actual grid path.
+      // The same holds when the list reports the price as unknown apart from
+      // the amount (cost_status / price_known): CostCell shows "Unknown".
+      if (
+        RENDERER_CONFIG.costColumns.includes(colId) &&
+        (params.data?._captureCoverage?.coverage_unknown ||
+          params.data?.cost_status === "unknown" ||
+          params.data?.price_known === false)
+      ) {
+        return { component: CustomTraceRenderer };
+      }
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").
@@ -667,6 +799,7 @@ export const getTraceListColumnDefs = (col) => {
       if (colId === "input" || colId === "output") {
         return {
           component: IPOPCell,
+          params: { subject: "trace" },
         };
       }
       // Use CustomTraceRenderer for non-empty values
@@ -678,7 +811,14 @@ export const getTraceListColumnDefs = (col) => {
     ...(col?.id === "input" || col?.id === "output" || isCustomColumn
       ? {
           tooltipComponent: IPOPTooltipComponent,
+          tooltipComponentParams: { subject: "trace" },
           tooltipValueGetter: (params) => {
+            // Never hand a content_unavailable side's preview to the tooltip.
+            // The non-empty value also keeps the tooltip opening when that
+            // preview is empty.
+            if (isInputOutput && isSideUnavailable(params.data, colId)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             const value = params.value;
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
@@ -700,9 +840,35 @@ export const getTraceListColumnDefs = (col) => {
       : {}),
   };
 };
+
+// A trace-list cell is an aggregate object ({score}, {thumbs_up, thumbs_down}
+// or {choice: count}) next to an `annotators` map. A span-list cell is the
+// bare value of one score: a number, a thumbs boolean, a text string or the
+// list of chosen options. Read either into what NewAnnotationCellRenderer
+// draws; 0 and false are real scores, not empty cells.
+const annotationCellValue = (metricData) => {
+  if (metricData === null || metricData === undefined || metricData === "") {
+    return null;
+  }
+  if (typeof metricData === "boolean") return metricData ? "up" : "down";
+  if (Array.isArray(metricData)) {
+    return metricData.length > 0
+      ? Object.fromEntries(metricData.map((choice) => [choice, 1]))
+      : null;
+  }
+  if (typeof metricData !== "object") return metricData;
+  if (metricData.score !== undefined) return metricData.score;
+  const { annotators: _, ...aggregates } = metricData;
+  return Object.keys(aggregates).length > 0 ? aggregates : null;
+};
+
+// `perAnnotator: false` is for rows that hold one value per label with no
+// per-annotator breakdown (the span list): each label gets a single column
+// that reads that value, since per-annotator sub-columns could only be empty.
 export const generateAnnotationColumnsForTracing = (
   items = [],
   expandedMetrics = [],
+  { perAnnotator = true } = {},
 ) => {
   if (!items.length) {
     return [];
@@ -739,13 +905,8 @@ export const generateAnnotationColumnsForTracing = (
             isTextType: outputType === "text",
             showActions: true,
           },
-          valueGetter: (params) => {
-            const metricData = params?.data?.[metricId];
-            if (!metricData) return null;
-            if (metricData.score !== undefined) return metricData.score;
-            const { annotators: _, ...aggregates } = metricData;
-            return Object.keys(aggregates)?.length > 0 ? aggregates : null;
-          },
+          valueGetter: (params) =>
+            annotationCellValue(params?.data?.[metricId]),
           cellRenderer: NewAnnotationCellRenderer,
           cellRendererParams: {
             annotationType: outputType,
@@ -758,7 +919,9 @@ export const generateAnnotationColumnsForTracing = (
 
       // Expanded columns stay flat so AG Grid does not create a tall global
       // grouped-header row that makes unrelated columns look oversized.
-      const metricAnnotators = Object.values(metric?.annotators || {});
+      const metricAnnotators = perAnnotator
+        ? Object.values(metric?.annotators || {})
+        : [];
 
       const avgColumn = {
         headerName: "Avg",
@@ -774,13 +937,7 @@ export const generateAnnotationColumnsForTracing = (
           subLabelType: "average",
           showActions: true,
         },
-        valueGetter: (params) => {
-          const metricData = params?.data?.[metricId];
-          if (!metricData) return null;
-          if (metricData?.score !== undefined) return metricData?.score;
-          const { annotators: _, ...aggregates } = metricData;
-          return Object.keys(aggregates)?.length > 0 ? aggregates : null;
-        },
+        valueGetter: (params) => annotationCellValue(params?.data?.[metricId]),
         cellRenderer: NewAnnotationCellRenderer,
         cellRendererParams: {
           annotationType: outputType,
@@ -838,7 +995,8 @@ export const generateAnnotationColumnsForTracing = (
               isTextType: true,
               showActions: false,
             },
-            valueGetter: () => null,
+            valueGetter: (params) =>
+              annotationCellValue(params?.data?.[metricId]),
             cellRenderer: NewAnnotationCellRenderer,
             cellRendererParams: {
               annotationType: outputType,
@@ -884,7 +1042,16 @@ export const FILTER_FOR_HAS_EVAL = {
 
 // Strip UI-only keys per UI_FILTER_ITEM_KEYS in src/api/contracts/filter-contract.js.
 export const toBackendFilters = (filters) =>
-  (filters || []).map(({ id, _meta, col_type, ...rest }) => rest);
+  (filters || []).map(({ id, registryId, _meta, col_type, ...rest }) => ({
+    ...rest,
+    ...(registryId && !rest.property_id ? { property_id: registryId } : {}),
+  }));
+
+// Filter rows carried by a link into the observe list. They seed extraFilters
+// rather than the primaryTraceFilter URL state because extraFilters is what the
+// filter panel renders — a scope arriving through this channel is visible and
+// removable, not silently applied.
+export const OBSERVE_LINK_FILTER_PARAM = "observeLinkFilter";
 
 export const FILTER_FOR_ERRORS = {
   column_id: "status",

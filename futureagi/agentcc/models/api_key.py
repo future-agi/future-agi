@@ -60,8 +60,21 @@ class AgentccAPIKey(BaseModel):
     allowed_models = models.JSONField(default=list, blank=True)
     allowed_providers = models.JSONField(default=list, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
+    METADATA_ENFORCEMENT_CHOICES = [
+        ("off", "Off"),
+        ("log_only", "Log only"),
+        ("reject", "Reject"),
+    ]
+    metadata_enforcement = models.CharField(
+        max_length=10,
+        choices=METADATA_ENFORCEMENT_CHOICES,
+        default="off",
+        db_default="off",
+    )
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
+    is_platform_key = models.BooleanField(default=False, db_default=False)
+    encrypted_raw_key = models.BinaryField(null=True, blank=True)
 
     class Meta:
         db_table = "agentcc_api_key"
@@ -72,12 +85,25 @@ class AgentccAPIKey(BaseModel):
                 condition=models.Q(deleted=False),
                 name="unique_agentcc_api_key_id",
             ),
+            models.UniqueConstraint(
+                fields=["organization"],
+                condition=models.Q(
+                    is_platform_key=True, status="active", deleted=False
+                ),
+                name="unique_agentcc_org_platform_key",
+            ),
         ]
         indexes = [
             models.Index(fields=["organization"]),
             models.Index(fields=["gateway_key_id"]),
             models.Index(fields=["key_hash"]),
             models.Index(fields=["status"]),
+            models.Index(
+                fields=["id"],
+                include=["expires_at", "key_hash"],
+                condition=models.Q(status="active", deleted=False),
+                name="agentcc_apikey_live_id_idx",
+            ),
         ]
 
     def __str__(self):

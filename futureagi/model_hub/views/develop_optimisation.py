@@ -18,9 +18,9 @@ from model_hub.serializers.contracts import (
     ModelHubStringResultResponseSerializer,
 )
 from model_hub.serializers.develop_optimisation import (
-    get_optimization_link_errors,
     OptimizationDatasetGetSerializer,
     OptimizationDatasetSerializer,
+    get_optimization_link_errors,
 )
 from model_hub.utils.eval_list import build_user_eval_list_items
 from model_hub.utils.workspace_scope import (
@@ -182,7 +182,7 @@ class OptimisationCreateView(APIView):
 
 
 class OptimizationDatasetListView(generics.ListAPIView):
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
     serializer_class = OptimizationDatasetSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -223,7 +223,7 @@ class OptimizationDatasetListView(generics.ListAPIView):
 
 
 class OptimizationDatasetDetailView(generics.RetrieveAPIView):
-    queryset = OptimizationDataset.objects.all()
+    queryset = OptimizationDataset.no_workspace_objects.none()
     serializer_class = OptimizationDatasetGetSerializer
     permission_classes = [IsAuthenticated]
 

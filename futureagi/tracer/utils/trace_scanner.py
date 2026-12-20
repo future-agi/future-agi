@@ -11,6 +11,8 @@ from typing import List
 
 import structlog
 
+from agentic_eval.core.embeddings.serving_client import serving_available
+
 # Activity-aware stub: used inside Temporal trace-scanner activities.
 from tfc.ee_stub import _ee_activity_stub as _ee_stub
 
@@ -19,10 +21,13 @@ try:
 except ImportError:
     ScanResult = _ee_stub("ScanResult")
     TraceScanner = _ee_stub("TraceScanner")
+from tracer.ee_boundary import distill_scan_briefs
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.queries.scan_clustering import (
+    merge_duplicate_clusters,
     assign_to_cluster,
     create_cluster,
+    delete_centroid,
     embed_texts,
     find_nearest_centroid,
     find_nearest_success_trace,
@@ -33,6 +38,7 @@ from tracer.queries.scan_clustering import (
 )
 from tracer.queries.trace_scanner import (
     apply_sampling,
+    content_refusal_is_terminal,
     fetch_trace_data,
     filter_already_scanned,
     get_scan_config,
@@ -46,6 +52,18 @@ logger = structlog.get_logger(__name__)
 # Scan + write in sub-chunks of this many traces so partial progress survives an
 # activity timeout (the scanner makes one LLM call per trace, serially).
 _SCAN_WRITE_CHUNK = 5
+
+# The terminal reason for a trace whose span content could not be read.
+CONTENT_UNAVAILABLE_REASON = "scan: content_unavailable"
+
+
+def _content_refusal_is_terminal() -> bool:
+    """Whether a trace refused for unreadable content may get a terminal row.
+
+    Same rule the sweep's max-lag abandon uses in ``mark_traces_failed``: not
+    while the trajectory store is KILLED, nor when the read state is unknown.
+    """
+    return content_refusal_is_terminal()
 
 
 def scan_and_write(
@@ -83,13 +101,26 @@ def scan_and_write(
         return []
 
     # Fetch
-    traces_data = fetch_trace_data(trace_ids, project_id)
+    refused: list[str] = []
+    traces_data = fetch_trace_data(trace_ids, project_id, refused=refused)
 
     if mark_unresolved:
         resolved = {td.trace_id for td in traces_data}
-        unresolved = [t for t in map(str, trace_ids) if t not in resolved]
+        held = set(refused)
+        unresolved = [
+            t for t in map(str, trace_ids) if t not in resolved and t not in held
+        ]
         if unresolved:
             mark_traces_failed(unresolved, project_id, "scan: no span data resolved")
+        # A trace refused because a span's full content could not be read gets
+        # a terminal row with that reason, unless the refusal is temporary: under
+        # the kill switch every compacted side reads as unavailable, and a FAILED
+        # row written then would retire the trace for good once the switch is
+        # released. Those traces are left for a later sweep.
+        if refused and _content_refusal_is_terminal():
+            mark_traces_failed(
+                list(dict.fromkeys(refused)), project_id, CONTENT_UNAVAILABLE_REASON
+            )
 
     if not traces_data:
         logger.warning("no_trace_data_found", trace_ids=trace_ids)
@@ -142,6 +173,7 @@ def _emit_scanner_billing(
             return
 
         from tracer.models.project import Project
+
         try:
             from ee.usage.schemas.event_types import BillingEventType
         except ImportError:
@@ -163,9 +195,9 @@ def _emit_scanner_billing(
         except ImportError:
             token_usage_properties = lambda token_usage: {}
 
-        project = Project.objects.select_related("organization").filter(
-            id=project_id
-        ).first()
+        project = (
+            Project.objects.select_related("organization").filter(id=project_id).first()
+        )
         if not project or not project.organization:
             return
 
@@ -202,11 +234,47 @@ def cluster_issues(project_id: str) -> ClusteringSummary:
         logger.info("no_unclustered_issues", project_id=project_id)
         return ClusteringSummary()
 
+    # Checked before distillation so no LLM call is spent on issues that
+    # cannot be embedded; they stay unclustered for a later pass.
+    if not serving_available():
+        logger.info(
+            "cluster_issues_skipped_serving_unavailable",
+            project_id=project_id,
+            unclustered=len(issues),
+        )
+        return ClusteringSummary()
+
+    # Distill each brief to a canonical failure phrase before embedding — briefs
+    # name this trace's ticker, client and feature, and those entities dominate
+    # the embedding, so one bug seeds a cluster per occurrence. Best-effort: a
+    # failed batch leaves ``distilled`` None and the raw brief is embedded.
+    distill_scan_briefs(issues)
+
     # Embed all issue texts in one batch
     texts = [issue.embedding_text for issue in issues]
     embeddings = embed_texts(texts)
 
     summary = ClusteringSummary()
+
+    def _create_counting(issue, embedding) -> None:
+        """Create a cluster for ``issue``, crediting a join as an assignment.
+
+        create_cluster returns an EXISTING cluster's id when the issue turns out
+        to be a repeat the centroid lookup failed to match. Counting that as a
+        new cluster hides exactly the signal this fix exists to expose, so
+        on_join reclassifies it.
+        """
+        joined = False
+
+        def _on_join() -> None:
+            nonlocal joined
+            joined = True
+
+        create_cluster(project_id, issue, embedding, on_join=_on_join)
+        if joined:
+            summary.assigned += 1
+        else:
+            summary.new_clusters += 1
 
     for issue, embedding in zip(issues, embeddings):
         try:
@@ -214,7 +282,24 @@ def cluster_issues(project_id: str) -> ClusteringSummary:
 
             if match:
                 cluster_id, distance = match
-                assign_to_cluster(cluster_id, project_id, issue, embedding)
+                try:
+                    assign_to_cluster(cluster_id, project_id, issue, embedding)
+                except TraceErrorGroup.DoesNotExist:
+                    # The centroid outlived its cluster. Nothing deletes
+                    # centroids when a cluster goes away, so the store keeps
+                    # rows pointing at clusters that no longer exist; matching
+                    # one used to raise straight into the handler below and the
+                    # issue was dropped for good. Drop the stale centroid so the
+                    # store self-heals, then cluster the issue normally.
+                    logger.warning(
+                        "orphaned_centroid_matched",
+                        cluster_id=cluster_id,
+                        issue_id=issue.issue_id,
+                        distance=round(distance, 4),
+                    )
+                    delete_centroid(cluster_id, project_id)
+                    _create_counting(issue, embedding)
+                    continue
                 summary.assigned += 1
                 logger.debug(
                     "issue_matched",
@@ -223,8 +308,7 @@ def cluster_issues(project_id: str) -> ClusteringSummary:
                     distance=round(distance, 4),
                 )
             else:
-                create_cluster(project_id, issue, embedding)
-                summary.new_clusters += 1
+                _create_counting(issue, embedding)
         except Exception:
             logger.exception(
                 "cluster_issue_failed",
@@ -255,15 +339,29 @@ def embed_trace_inputs(trace_ids: List[str], project_id: str) -> int:
         logger.info("no_root_inputs_found", project_id=project_id)
         return 0
 
-    # Kevinify then embed
-    texts = [inp.kevinified_text for inp in inputs]
+    # Kevinify, then drop anything that reduced to nothing before embedding.
+    # The embedder raises on an empty string, and one such trace would take the
+    # whole batch down with it — losing the embedding for every OTHER trace in
+    # the call, silently, since the caller only sees a count. kevinified_text
+    # also returns None when the compression module isn't installed, so this
+    # guards both.
+    pairs = [(inp, inp.kevinified_text) for inp in inputs]
+    usable = [(inp, text) for inp, text in pairs if text and text.strip()]
+    skipped = len(pairs) - len(usable)
+    if not usable:
+        logger.info("no_embeddable_root_inputs", project_id=project_id, skipped=skipped)
+        return 0
+
+    embeddable = [inp for inp, _ in usable]
+    texts = [text for _, text in usable]
     embeddings = embed_texts(texts)
 
-    stored = store_trace_input_embeddings(inputs, embeddings)
+    stored = store_trace_input_embeddings(embeddable, embeddings)
     logger.info(
         "trace_inputs_embedded",
         project_id=project_id,
         traces_with_input=len(inputs),
+        skipped_empty=skipped,
         stored=stored,
     )
     return stored
