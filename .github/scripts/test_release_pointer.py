@@ -204,6 +204,8 @@ class DeriveTests(unittest.TestCase):
             ("workflow_dispatch", "", "refs/tags/v1.67", "v1.67"),
             ("workflow_dispatch", "", "refs/tags/release/v1.67", "release/v1.67"),
             ("workflow_dispatch", "v1.67.0", "", "v1.67.0"),
+            ("push", "", "refs/tags/v1.68.0", "v1.68.0"),
+            ("push", "", "refs/tags/v1.68.0-rc.1", "v1.68.0-rc.1"),
         ):
             with self.subTest(event=event, head=head, ref=ref):
                 with self.assertRaisesRegex(pointer.PointerError, "cannot pair its satellites"):
@@ -225,7 +227,7 @@ class DeriveTests(unittest.TestCase):
         git(fixture.origin, "checkout", "-q", "-b", "release/v1.67", fixture.released)
         line_tip = commit(fixture.origin, "release-line-tip")
         git(fixture.origin, "checkout", "-q", "-b", "alias-branch", line_tip)
-        pr_merge = merge(fixture.origin, fixture.branches["dev"] if hasattr(fixture, "branches") else fixture.released, line_tip, "Merge alias")
+        pr_merge = merge(fixture.origin, fixture.released, line_tip, "Merge alias")
 
         # Pull request from alias branch via PR_HEAD_SHA
         with self.assertRaisesRegex(pointer.PointerError, "points at release line release/v1\\.67"):
@@ -262,6 +264,46 @@ class DeriveTests(unittest.TestCase):
             "",
         )
 
+    def test_release_certification_on_a_release_tag_keeps_the_existing_pairing(self):
+        # release-images.yml calls Backend CI at the tag it publishes; that run
+        # must still pass, including when the tag sits on a release line's tip.
+        fixture = Fixture(self.root)
+        git(fixture.origin, "checkout", "-q", "-b", "release/v1.68", fixture.released)
+        line_tip = commit(fixture.origin, "release-line-tip")
+        for event in ("push", "workflow_dispatch"):
+            for tag in ("v1.68.0", "v1.68.1-rc.2", "v1.68.0-beta.1"):
+                with self.subTest(event=event, tag=tag):
+                    self.assertEqual(
+                        pointer.derive(
+                            fixture.origin, event, "", "", line_tip,
+                            ref=f"refs/tags/{tag}", ref_name=tag, fetch=False, release_gate=True,
+                        ),
+                        "",
+                    )
+                    # Without the release certification mark the same run is refused.
+                    with self.assertRaisesRegex(pointer.PointerError, f"Release-named tag {tag.replace('.', '[.]')}"):
+                        pointer.derive(
+                            fixture.origin, event, "", "", line_tip,
+                            ref=f"refs/tags/{tag}", ref_name=tag, fetch=False,
+                        )
+
+    def test_release_certification_mark_never_admits_a_release_line(self):
+        missing = self.root / "not-a-repository"
+        for event, head, ref, ref_name, expected in (
+            ("push", "", "refs/heads/release/v1.68", "release/v1.68", "Release line release/v1[.]68"),
+            ("workflow_dispatch", "", "refs/heads/release/v1.68", "release/v1.68", "Release line release/v1[.]68"),
+            ("push", "", "refs/tags/release/v1.68", "release/v1.68", "Release-named tag release/v1[.]68"),
+            ("push", "", "refs/tags/v1.68", "v1.68", "Release-named tag v1[.]68"),
+            ("pull_request", "release/v1.68", "", "", "release/v1[.]68 is a release line"),
+            ("pull_request_target", "", "refs/tags/v1.68.0", "v1.68.0", "Release-named tag v1[.]68[.]0"),
+        ):
+            with self.subTest(event=event, head=head, ref=ref):
+                with self.assertRaisesRegex(pointer.PointerError, expected):
+                    pointer.derive(
+                        missing, event, head, "dev", "a" * 40,
+                        ref=ref, ref_name=ref_name, release_gate=True,
+                    )
+
     def test_composite_action_and_workflow_changes_gates_exist(self):
         repo_root = Path(__file__).resolve().parents[2]
         action = (repo_root / ".github/actions/release-pointer/action.yml").read_text(encoding="utf-8")
@@ -271,6 +313,16 @@ class DeriveTests(unittest.TestCase):
         for wf in ("backend-ci.yml", "e2e-ci.yml", "api-contracts.yml"):
             text = (repo_root / ".github/workflows" / wf).read_text(encoding="utf-8")
             self.assertIn("Refuse release-line pairing by name", text, wf)
+        self.assertIn("release-gate:", action)
+        backend = (repo_root / ".github/workflows/backend-ci.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "RELEASE_GATE: ${{ github.workflow == 'release-images' && inputs.scope == 'full' "
+            "&& startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}",
+            backend,
+        )
+        release = (repo_root / ".github/workflows/release-images.yml").read_text(encoding="utf-8")
+        self.assertIn("\nname: release-images\n", release)
+        self.assertIn("uses: ./.github/workflows/backend-ci.yml\n    with:\n      scope: full\n", release)
 
 
 class MainTests(unittest.TestCase):
@@ -295,6 +347,17 @@ class MainTests(unittest.TestCase):
             {"GITHUB_EVENT_NAME": "pull_request", "HEAD": "fix/x", "BASE": "dev", "GITHUB_SHA": "a" * 40}
         )
         self.assertEqual((code, output), (0, "pointer=\n"))
+
+    def test_release_certification_tag_run_writes_an_empty_pointer(self):
+        tag_run = {
+            "GITHUB_EVENT_NAME": "push", "HEAD": "", "BASE": "", "GITHUB_SHA": "a" * 40,
+            "GITHUB_REF": "refs/tags/v1.68.0", "GITHUB_REF_NAME": "v1.68.0", "PR_HEAD_SHA": "",
+        }
+        code, output, _ = self.run_main({**tag_run, "RELEASE_GATE": "true"})
+        self.assertEqual((code, output), (0, "pointer=\n"))
+        code, output, stdout = self.run_main({**tag_run, "RELEASE_GATE": "false"})
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("::error::Release-named tag v1.68.0", stdout)
 
     def test_failure_is_an_error_and_writes_nothing(self):
         code, output, stdout = self.run_main(

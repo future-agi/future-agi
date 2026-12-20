@@ -98,6 +98,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
+  # The release certification run: release-images.yml calls this workflow with
+  # scope full at the vX.Y.Z tag it publishes (github.workflow names the caller
+  # in a called workflow). The release pointer guard keeps that run's existing
+  # pairing; a direct or manual run on a release-named tag is still refused
+  # (.github/actions/release-pointer/release-pointer.py).
+  RELEASE_GATE: ${{ github.workflow == 'release-images' && inputs.scope == 'full' && startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
   # every selected backend change; "metrics shard N" runs its complementary
   # suite on the same candidates and full controls, except a pull request

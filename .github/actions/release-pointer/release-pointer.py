@@ -25,6 +25,14 @@ branch pointing at a release line's current commit. When a pull request's base
 is a release line, the pairing helpers omit that base branch name and walk the
 remaining chain.
 
+The one exception is the release certification run: release-images.yml calls
+Backend CI with scope full at each vX.Y.Z tag it publishes, and every build and
+publish job needs that run to pass. Backend CI marks that run with
+RELEASE_GATE=true (set only when the caller is release-images on a tag ref), and
+a release-named tag run carrying it keeps the pre-existing pairing: an empty
+pointer, no tag or commit-alias refusal. A release line branch stays refused
+even with the mark, and any other run on a release-named tag is still refused.
+
 Writes `pointer=<name or empty>` to GITHUB_OUTPUT.
 """
 
@@ -45,6 +53,8 @@ RELEASE_LINE = re.compile(r"release/v[0-9]+\.[0-9]+")
 RELEASE_TAG = re.compile(
     r"(?:release/)?v[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[A-Za-z0-9.]+)?"
 )
+# The tags release-images.yml publishes (its push trigger): vX.Y.Z, vX.Y.Z-beta.N, vX.Y.Z-rc.N.
+RELEASE_GATE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?")
 # GitHub's subject for the release train's merge of a dev pointer or a release line into main.
 RELEASE_MERGE = re.compile(
     r"Merge pull request #[0-9]+ from future-agi/(release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+)"
@@ -167,6 +177,13 @@ def _candidate_head_commit(
     return ""
 
 
+def is_release_gate_tag(event: str, ref: str) -> bool:
+    """A push or dispatch run of the release certification on a release-named tag."""
+    if event not in ("push", "workflow_dispatch") or not ref.startswith("refs/tags/"):
+        return False
+    return bool(RELEASE_GATE_TAG.fullmatch(ref.removeprefix("refs/tags/")))
+
+
 def _refuse_release_line_if_named(event: str, head: str, base: str, ref: str, ref_name: str) -> None:
     if event == "pull_request" and RELEASE_LINE.fullmatch(head or ""):
         if base == "main":
@@ -202,8 +219,13 @@ def derive(
     head_sha: str = "",
     fetch: bool = True,
     release_lines=None,
+    release_gate: bool = False,
 ) -> str:
     """Return the pointer branch name, or "" when the existing order applies."""
+    if release_gate and not head and is_release_gate_tag(event, ref):
+        # The release certification run keeps the order it had before release
+        # lines were refused; see the module docstring.
+        return ""
     _refuse_release_line_if_named(event, head, base, ref, ref_name)
     release_into_main = event == "pull_request" and is_release_head(head) and base == "main"
     branch = _branch_from_inputs(head, ref, ref_name)
@@ -260,6 +282,7 @@ def main() -> int:
             ref=os.environ.get("GITHUB_REF", ""),
             ref_name=os.environ.get("GITHUB_REF_NAME", ""),
             head_sha=os.environ.get("PR_HEAD_SHA", ""),
+            release_gate=os.environ.get("RELEASE_GATE", "") == "true",
         )
     except PointerError as exc:
         print(f"::error::{exc}")

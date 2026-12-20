@@ -33,6 +33,13 @@ inputs:
     description: Full 40-character SHA of the pull request head commit when available.
     required: false
     default: ${{ github.event.pull_request.head.sha }}
+  release-gate:
+    description: >-
+      "true" only for the release certification run (release-images.yml calling
+      Backend CI at the vX.Y.Z tag it publishes), which keeps its existing
+      pairing. Empty reads RELEASE_GATE from the job environment.
+    required: false
+    default: ""
 outputs:
   pointer:
     description: Derived release/dev-<sha9> pointer or empty string.
@@ -50,4 +57,5 @@ runs:
         GITHUB_REF_NAME: ${{ inputs.ref-name }}
         GITHUB_SHA: ${{ inputs.sha }}
         PR_HEAD_SHA: ${{ inputs.head-sha }}
-      run: python3 -I "$GITHUB_ACTION_PATH/release-pointer.py"
+        INPUT_RELEASE_GATE: ${{ inputs.release-gate }}
+      run: RELEASE_GATE="${INPUT_RELEASE_GATE:-${RELEASE_GATE:-}}" python3 -I "$GITHUB_ACTION_PATH/release-pointer.py"
