@@ -2389,6 +2389,7 @@ def sweep_sessions() -> dict[str, int]:
     keys_revoked, key_revoke_failures = rl_gateway_metering.revoke_ended_session_keys(
         _TERMINAL
     )
+    _revoke_ended_rl_ephemeral_gateway_keys()
     deleted = 0
     if len(pending) > 1 and _delete_sandbox is _DEFAULT_DELETE_SANDBOX:
         sessions_by_id = {
@@ -4330,11 +4331,59 @@ def _bind_rl_ephemeral_gateway_key(
     return ephemeral.key_id
 
 
+def _parse_rl_gateway_run_session_id(run_id: str) -> uuid.UUID | None:
+    """Extract the RL session UUID from an ephemeral sandbox key run id."""
+    for prefix in ("rl-session-", "rl-"):
+        if run_id.startswith(prefix):
+            candidate = run_id[len(prefix) :].strip()
+            try:
+                return uuid.UUID(candidate)
+            except ValueError:
+                return None
+    return None
+
+
 def _revoke_rl_ephemeral_gateway_key(session_id: Any) -> None:
     from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
-    revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id))
-    _forget_rl_gateway_key_id(session_id)
+    if revoke_ephemeral_sandbox_key(run_id=_rl_gateway_run_id(session_id)):
+        _forget_rl_gateway_key_id(session_id)
+
+
+def _revoke_ended_rl_ephemeral_gateway_keys() -> None:
+    """Revoke tracked RL ephemeral sandbox keys whose session ended or vanished.
+
+    Reads from the tracked sandbox key registry rather than scanning historical
+    ``RlSession`` rows, so keys minted before ``provider_ref`` was recorded are
+    still revoked once the session ends without adding table-scan overhead.
+    """
+    from simulate.services.sandbox_ephemeral_key import (
+        list_tracked_sandbox_keys,
+        revoke_ephemeral_sandbox_key,
+    )
+
+    tracked = list_tracked_sandbox_keys()
+    if not tracked:
+        return
+    candidates: list[tuple[str, str, uuid.UUID]] = []
+    for key_id, entry in tracked.items():
+        run_id = str(entry.get("run_id") or "").strip()
+        session_id = _parse_rl_gateway_run_session_id(run_id)
+        if session_id is not None:
+            candidates.append((key_id, run_id, session_id))
+    if not candidates:
+        return
+    session_ids = {session_id for _, _, session_id in candidates}
+    live_ids = set(
+        RlSession.no_workspace_objects.filter(id__in=session_ids)
+        .exclude(state__in=_TERMINAL)
+        .values_list("id", flat=True)
+    )
+    for key_id, run_id, session_id in candidates:
+        if session_id in live_ids:
+            continue
+        if revoke_ephemeral_sandbox_key(run_id, key_id=key_id):
+            _forget_rl_gateway_key_id(session_id)
 
 
 def _is_server_platform_failure(session: RlSession) -> bool:
