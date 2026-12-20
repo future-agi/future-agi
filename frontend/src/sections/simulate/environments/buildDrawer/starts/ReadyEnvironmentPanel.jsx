@@ -458,8 +458,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       const next = { ...before, [worldTool]: agentTool };
       return { versionId, pairing: next };
     });
+  const startInFlightRef = useRef(false);
   const stopped = useCallback(
     (failure) => {
+      startInFlightRef.current = false;
       setSubmitting(false);
       setError(failure);
       onBusyChange?.(false);
@@ -467,14 +469,18 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     [onBusyChange],
   );
   const start = async (mode) => {
+    if (startInFlightRef.current) return;
+    startInFlightRef.current = true;
     setSubmitting(true);
     onBusyChange?.(true);
     setError(null);
     try {
+      const versionSuffix =
+        world.versionNumber != null ? ` v${world.versionNumber}` : "";
       const created = await createHarnessAdaptation({
         suite_id: suite.id,
         agent_version_id: version.id,
-        name: `${displayWorldName} · ${agent.name}`,
+        name: `${displayWorldName}${versionSuffix} · ${agent.name}`,
         idempotency_key: keys[mode],
         pairing: pairingOf(fit.rows),
         mode,
@@ -503,11 +509,15 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
 
   const { verdict, none, measurable, requiresMappingReview } =
     fit && fitQuery.counted ? fitVerdict(fit) : {};
+  const isChatEndpoint =
+    modality === "text" &&
+    (effectiveAgent?.provider === "others" ||
+      effectiveAgent?.source === "others");
   // An agent with no tools of its own has nothing to pair when the world requires tools.
-  // Locked public benchmarks bind canonical world tools directly on the backend, so zero-tool
-  // or partial-tool user agents can always connect and run.
+  // Locked public benchmarks and HTTP/OpenAI chat endpoints run without provider tool patching.
   const noAgentTools =
     !isLockedBenchmark &&
+    !isChatEndpoint &&
     Boolean(fit && fitQuery.counted) &&
     (fit.rows || []).length > 0 &&
     !(fit.agent_tools || []).length;
@@ -682,6 +692,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 counting={!fitQuery.counted}
                 disabled={submitting}
                 lockedBenchmark={isLockedBenchmark}
+                conversationOnly={isChatEndpoint}
                 onPair={pair}
                 onOtherWorld={onOtherWorld}
               />
@@ -705,7 +716,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 severity="error"
                 sx={{ ...T12 }}
                 action={
-                  <Button
+                  <Button variant="outlined"
                     size="small"
                     color="inherit"
                     onClick={() => blocked.retry()}
@@ -740,6 +751,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                     isLockedBenchmark ? "task" : "scenario",
                   ),
                   `release ${world.releaseName}`,
+                  world.versionNumber != null && `version ${world.versionNumber}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -767,7 +779,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 sx={{ ...T12 }}
                 action={
                   error.compositionId && (
-                    <Button
+                    <Button variant="outlined"
                       size="small"
                       color="inherit"
                       onClick={() =>
@@ -956,7 +968,10 @@ function CustomizeTab({ world }) {
     canEdit && !change.trim() && !sources.selection
       ? "Describe a change or attach your policies."
       : "";
+  const buildInFlightRef = useRef(false);
   const build = async () => {
+    if (buildInFlightRef.current) return;
+    buildInFlightRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -985,6 +1000,7 @@ function CustomizeTab({ world }) {
       if (requestError?.error === "idempotency_conflict")
         submission.current = null;
       setError(errorMessage(requestError));
+      buildInFlightRef.current = false;
       setSubmitting(false);
     }
   };

@@ -260,6 +260,10 @@ class HarnessActorSerializer(serializers.Serializer):
     max_turns = serializers.IntegerField(allow_null=True)
     max_lines = serializers.IntegerField(allow_null=True)
     scenarios = serializers.IntegerField(help_text="Scenarios that include the actor.")
+    scenario_names = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The keys of the scenarios that include the actor; `scenarios` counts them.",
+    )
     review_decision = serializers.ChoiceField(
         choices=["accepted", "rejected"],
         allow_null=True,
@@ -272,7 +276,10 @@ class HarnessActorSerializer(serializers.Serializer):
     )
     provenance = HarnessActorProvenanceSerializer(allow_null=True)
     removable = serializers.BooleanField()
-    removal_blocked_by = serializers.ListField(child=serializers.CharField())
+    removal_blocked_by = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Why the actor cannot be removed. When it is in any scenario, the first reason says so.",
+    )
     locked_fields = HarnessActorLockedFieldSerializer(many=True)
     # Ids of the actors this actor's permitted actions reach.
     reaches = serializers.ListField(child=serializers.CharField())

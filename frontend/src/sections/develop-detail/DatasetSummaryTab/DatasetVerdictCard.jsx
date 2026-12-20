@@ -1,4 +1,6 @@
 import React, { useMemo } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
@@ -42,7 +44,8 @@ const experimentTag = (label) =>
  * Summary`. Renders nothing when no experiment has two scored runs.
  */
 export default function DatasetVerdictCard({ datasetId }) {
-  const runsQ = useDatasetRuns(datasetId, { include: "metrics" });
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const runsQ = useDatasetRuns(datasetId, { include: "metrics", enabled: runCatalogOffered });
   const allRuns = runsQ.data?.results ?? [];
   const pinnedId = runsQ.data?.pinned_run_id ?? null;
   const latestExp = latestExperiment(allRuns, pinnedId);
@@ -88,7 +91,7 @@ export default function DatasetVerdictCard({ datasetId }) {
   const analysisQ = useRunAnalysis(datasetId, {
     runIds: exp?.runIds ?? [],
     baselineId: multi ? exp.baselineId : undefined,
-    enabled: Boolean(exp) && multi,
+    enabled: Boolean(exp) && multi && isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.analysis),
   });
   const { kind } = useDatasetKind(datasetId);
   const analysis = analysisQ.data;

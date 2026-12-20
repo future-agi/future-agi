@@ -46,6 +46,51 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
+export function buildAlertPreviewPayload({
+  name,
+  observeId,
+  metricType,
+  thresholdOperator,
+  thresholdType,
+  criticalThresholdValue,
+  warningThresholdValue,
+  alertFrequency,
+  filters,
+  metric,
+  thresholdMetricValue,
+  selectedEval,
+}) {
+  const { observation_type, span_attributes_filters } =
+    convertFiltersToPayload(filters);
+  const payload = {
+    name,
+    project: observeId,
+    metric_type: metricType,
+    threshold_operator: thresholdOperator,
+    threshold_type: thresholdType,
+    ...(thresholdType !== "anomaly_detection" && {
+      critical_threshold_value: criticalThresholdValue,
+      warning_threshold_value: warningThresholdValue,
+    }),
+    alert_frequency: alertFrequency,
+    filters: {
+      ...(observation_type.length > 0 && { observation_type }),
+      ...(!isSpanAttrFilterValid(span_attributes_filters)
+        ? {}
+        : { span_attributes_filters }),
+    },
+  };
+
+  if (metricType === "evaluation_metrics") {
+    payload.metric = metric;
+    if (thresholdMetricValue && evalUsesChoiceThreshold(selectedEval)) {
+      payload.threshold_metric_value = thresholdMetricValue;
+    }
+  }
+
+  return payload;
+}
+
 export default function AlertSettingsForm({
   onThresholdTypeChange,
   setThresholdOperator,
@@ -206,39 +251,24 @@ export default function AlertSettingsForm({
     return [];
   }, [expandedEvaluations, metric, selectedEval]);
 
-  const queryPayload = useMemo(() => {
-    const { observation_type, span_attributes_filters } =
-      convertFiltersToPayload(debounceWatchedFilters);
-    const payload = {
-      name: debouncedName,
-      project: observeId,
-      metric_type: debouncedMetricType,
-      threshold_operator: debouncedOperator,
-      threshold_type: debouncedType,
-      critical_threshold_value: debouncedCritical,
-      warning_threshold_value: debouncedWarning,
-      alert_frequency: debouncedFrequency,
-      filters: {
-        ...(observation_type.length > 0 && { observation_type }),
-        ...(!isSpanAttrFilterValid(span_attributes_filters)
-          ? {}
-          : { span_attributes_filters }),
-      },
-    };
-
-    if (debouncedMetricType === "evaluation_metrics") {
-      payload.metric = debouncedMetric;
-      if (
-        debouncedThresHoldMetricValue &&
-        evalUsesChoiceThreshold(debouncedSelectedEval)
-      ) {
-        payload.threshold_metric_value = debouncedThresHoldMetricValue;
-      }
-    }
-
-    return payload;
+  const queryPayload = useMemo(
+    () =>
+      buildAlertPreviewPayload({
+        name: debouncedName,
+        observeId,
+        metricType: debouncedMetricType,
+        thresholdOperator: debouncedOperator,
+        thresholdType: debouncedType,
+        criticalThresholdValue: debouncedCritical,
+        warningThresholdValue: debouncedWarning,
+        alertFrequency: debouncedFrequency,
+        filters: debounceWatchedFilters,
+        metric: debouncedMetric,
+        thresholdMetricValue: debouncedThresHoldMetricValue,
+        selectedEval: debouncedSelectedEval,
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
+    [
     observeId,
     debouncedMetricType,
     debouncedOperator,
@@ -255,6 +285,11 @@ export default function AlertSettingsForm({
 
   // Validation logic
   const isQueryEnabled = useMemo(() => {
+    // Anomaly detection bands are learned from history after save; the backend
+    // preview explicitly returns anomaly_not_supported rather than replaying.
+    if (debouncedType === "anomaly_detection") {
+      return false;
+    }
     const relevantFields = [
       "metric_type",
       "threshold_operator",

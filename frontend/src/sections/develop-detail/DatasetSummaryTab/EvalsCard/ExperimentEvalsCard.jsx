@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -53,7 +55,10 @@ export default function ExperimentEvalsCard({
   // IT-R5 G2 P4: the borrowed table starts folded (the verdict card above
   // already answers).
   const [open, setOpen] = useState(false);
-  const runsQ = useDatasetRuns(datasetId, { include: "metrics" });
+  const runsQ = useDatasetRuns(datasetId, {
+    include: "metrics",
+    enabled: isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list),
+  });
   const exp = latestExperiment(
     runsQ.data?.results ?? [],
     runsQ.data?.pinned_run_id ?? null,
@@ -61,7 +66,7 @@ export default function ExperimentEvalsCard({
   const analysisQ = useRunAnalysis(datasetId, {
     runIds: exp?.runIds ?? [],
     baselineId: exp?.runIds.length > 1 ? exp.baselineId : undefined,
-    enabled: Boolean(exp),
+    enabled: Boolean(exp) && isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.analysis),
   });
   const analysis = analysisQ.data;
   const runs = analysis?.runs ?? [];

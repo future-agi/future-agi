@@ -30,11 +30,26 @@ from agentcc.contracts.gateway_admin import (
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
 from agentcc.contracts.gateway_admin import GatewayAdminContractModel
 from agentcc.contracts.gateway_admin import (
+    GuardrailCheck as GatewayGuardrailCheck,
+)
+from agentcc.contracts.gateway_admin import (
+    GuardrailConfig as GatewayGuardrailConfig,
+)
+from agentcc.contracts.gateway_admin import IdentityConfig as GatewayIdentityConfig
+from agentcc.contracts.gateway_admin import (
+    IdentityIdPConfig as GatewayIdentityIdPConfig,
+)
+from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
+)
+from agentcc.contracts.gateway_admin import (
+    ManagedModelsConfig as GatewayManagedModelsConfig,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
 from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfig
 from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
+from agentcc.contracts.gateway_admin import RolloutConfig as GatewayRolloutConfig
+from agentcc.contracts.gateway_admin import RoutingConfig as GatewayRoutingConfig
 from agentcc.guardrail_collision_merge import merge_colliding_entries
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
@@ -190,6 +205,10 @@ _ALERT_RULE_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayAlertRuleConf
 _ALERT_CHANNEL_INPUT_FIELDS = frozenset(
     _contract_input_fields(GatewayAlertChannelConfig)
 )
+_GUARDRAIL_CHECK_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayGuardrailCheck))
+_GUARDRAIL_CONFIG_INPUT_FIELDS = frozenset(
+    _contract_input_fields(GatewayGuardrailConfig)
+)
 
 # Keys the Monitoring UI stores on alert rules/channels to drive its own
 # rendering (severity chip, Active/Disabled status). The gateway has no
@@ -333,7 +352,7 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
         # A name saved more than once is ambiguous and is never filled.
         repeated = ambiguous_check_names(policy.checks)
         stored_map[str(policy.id)] = {
-            check.get("name"): check.get("config") or {}
+            check.get("name"): check
             for check in (policy.checks or [])
             if isinstance(check, dict)
             and check.get("name")
@@ -406,21 +425,52 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
             continue
         pid = check.get("_policy")
         cfg = check.get("config")
-        if not isinstance(cfg, dict):
-            continue
         if not pid or not check_name:
-            _strip_sentinels(cfg)
+            if isinstance(cfg, dict):
+                _strip_sentinels(cfg)
+            for key, value in list(check.items()):
+                if value == ENCRYPTED_SENTINEL:
+                    del check[key]
             continue
         policy_secrets = decrypted_map.get(pid, {})
         check_secrets = policy_secrets.get(check_name, {})
         # A stored credential goes only to the destination it was saved for:
         # the check's destination fields must equal the policy's own stored
         # config for this check, or the sentinel is dropped unfilled.
-        stored = stored_map.get(pid, {}).get(check_name)
-        destination_matches = same_destination(
-            cfg, stored
-        ) and destination_fingerprint_matches(cfg, check_secrets)
-        dropped = _restore_mapping(cfg, check_secrets, destination_matches)
+        stored_check = stored_map.get(pid, {}).get(check_name)
+        stored_cfg = (
+            stored_check.get("config") if isinstance(stored_check, dict) else None
+        )
+        # The check's own destination fields count as well as its config's.
+        destination_matches = (
+            isinstance(stored_check, dict)
+            and same_destination(check, stored_check)
+            and (
+                (not isinstance(cfg, dict) and not isinstance(stored_cfg, dict))
+                or same_destination(
+                    cfg if isinstance(cfg, dict) else {},
+                    stored_cfg if isinstance(stored_cfg, dict) else {},
+                )
+            )
+            and destination_fingerprint_matches(cfg, check_secrets)
+        )
+        dropped = False
+        if isinstance(cfg, dict):
+            dropped = _restore_mapping(cfg, check_secrets, destination_matches)
+        # A credential one level up (``client_id`` beside ``config``).
+        for key, value in list(check.items()):
+            if value == ENCRYPTED_SENTINEL:
+                if (
+                    destination_matches
+                    and key != DESTINATION_FINGERPRINT_KEY
+                    and key in check_secrets
+                ):
+                    check[key] = check_secrets[key]
+                else:
+                    del check[key]
+                    dropped = dropped or any(
+                        k != DESTINATION_FINGERPRINT_KEY for k in check_secrets
+                    )
         if dropped and not destination_matches:
             logger.warning(
                 "guardrail_credential_destination_mismatch",
@@ -432,11 +482,16 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
 def _drop_sentinels(checks, sentinel):
     entries = checks if isinstance(checks, list) else list((checks or {}).values())
     for check in entries:
-        cfg = check.get("config") if isinstance(check, dict) else None
+        if not isinstance(check, dict):
+            continue
+        cfg = check.get("config")
         if isinstance(cfg, dict):
             for key, value in list(cfg.items()):
                 if value == sentinel:
                     del cfg[key]
+        for key, value in list(check.items()):
+            if value == sentinel:
+                del check[key]
 
 
 class GuardrailCheckCollision(ValueError):
@@ -603,15 +658,22 @@ def _transform_guardrails(
         for name, cfg in raw_checks.items():
             registry_name = _registry_name(name)
             mapped_spellings.setdefault(registry_name, []).append(name)
-            # Strip internal metadata keys before forwarding to gateway
-            clean_cfg = (
-                {k: v for k, v in cfg.items() if not k.startswith("_")}
-                if isinstance(cfg, dict)
-                else cfg
-            )
-            top_provider = (
-                clean_cfg.pop("provider", None) if isinstance(clean_cfg, dict) else None
-            )
+            # Forward only contract-accepted fields (Settings > Org Config may
+            # also store editor keys such as _originalName, mode, threshold,
+            # stage/phase, or top-level provider alongside config).
+            clean_cfg = cfg
+            top_provider = None
+            if isinstance(cfg, dict):
+                clean_cfg = {
+                    k: v for k, v in cfg.items() if k in _GUARDRAIL_CHECK_INPUT_FIELDS
+                }
+                if (
+                    "threshold" in cfg
+                    and "confidence_threshold" not in clean_cfg
+                    and "confidenceThreshold" not in clean_cfg
+                ):
+                    clean_cfg["confidence_threshold"] = cfg["threshold"]
+                top_provider = cfg.get("provider")
             inner = clean_cfg.get("config") if isinstance(clean_cfg, dict) else None
             if isinstance(clean_cfg, dict):
                 if isinstance(top_provider, str) and top_provider.strip():
@@ -633,7 +695,14 @@ def _transform_guardrails(
         )
         if org_id:
             _inject_fi_credentials(mapped, org_id)
-        return {**guardrails_data, "checks": mapped}
+        return {
+            **{
+                k: v
+                for k, v in guardrails_data.items()
+                if k in _GUARDRAIL_CONFIG_INPUT_FIELDS
+            },
+            "checks": mapped,
+        }
 
     # A populated rules array takes precedence over an empty checks placeholder.
     # Even an empty rules array must be projected to the gateway's checks map.
@@ -1844,6 +1913,95 @@ def _load_metadata_properties(org_id):
     )
 
 
+def _has_mcp_credential_references(mcp: dict[str, Any]) -> bool:
+    servers = mcp.get("servers")
+    if isinstance(servers, dict) and any(
+        isinstance(server, dict) and isinstance(server.get("credential"), dict)
+        for server in servers.values()
+    ):
+        return True
+    for key in ("managed_tools", "managedTools"):
+        section = mcp.get(key)
+        if isinstance(section, dict):
+            creds = section.get("credentials")
+            if isinstance(creds, dict) and any(
+                isinstance(entry, dict) for entry in creds.values()
+            ):
+                return True
+    return False
+
+
+def _assemble_mcp_credentials(org_id) -> dict[str, dict[str, Any]]:
+    try:
+        uuid.UUID(str(org_id))
+    except (ValueError, TypeError):
+        return {}
+    from agentcc.services import mcp_credentials
+
+    return mcp_credentials.assemble_for_push(org_id)
+
+
+def _mcp_payload(org_id, mcp):
+    """Return org MCP config for push with vault secrets and group members resolved.
+
+    Stored org configs never hold plaintext secrets (any stray ``secret`` field
+    is stripped first) and keep canonical ``group:<workspace_id>`` principals in
+    ``virtual_servers[*].access``. Active shared static credentials from
+    ``mcp_credentials.assemble_for_push`` and active workspace-group member user
+    IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
+    """
+    if not isinstance(mcp, dict):
+        return mcp
+    has_creds = _has_mcp_credential_references(mcp)
+    from agentcc.services.connector_virtual_bundles import (
+        expand_virtual_server_group_access,
+        has_virtual_server_group_principals,
+    )
+
+    has_groups = has_virtual_server_group_principals(mcp)
+    if not has_creds and not has_groups:
+        return mcp
+    result = copy.deepcopy(mcp)
+    if has_creds:
+        servers = result.get("servers")
+        if isinstance(servers, dict):
+            for server in servers.values():
+                if isinstance(server, dict) and isinstance(
+                    server.get("credential"), dict
+                ):
+                    server["credential"].pop("secret", None)
+        managed_creds_maps: list[dict[str, Any]] = []
+        for key in ("managed_tools", "managedTools"):
+            section = result.get(key)
+            if isinstance(section, dict) and isinstance(
+                section.get("credentials"), dict
+            ):
+                creds = section["credentials"]
+                for entry in creds.values():
+                    if isinstance(entry, dict):
+                        entry.pop("secret", None)
+                managed_creds_maps.append(creds)
+
+        from agentcc.services import mcp_credentials
+
+        secrets = _assemble_mcp_credentials(org_id)
+        for server_id, secret in secrets.items():
+            if mcp_credentials.is_managed(server_id):
+                for creds in managed_creds_maps:
+                    entry = creds.get(server_id)
+                    if isinstance(entry, dict) and entry.get("state") == "active":
+                        entry["secret"] = secret
+                        break
+            elif isinstance(servers, dict):
+                server = servers.get(server_id)
+                cred = server.get("credential") if isinstance(server, dict) else None
+                if isinstance(cred, dict) and cred.get("state") == "active":
+                    cred["secret"] = secret
+    if has_groups:
+        result = expand_virtual_server_group_access(org_id, result)
+    return result
+
+
 def _build_payload(org_id, config, *, refuse_collisions=False):
     """Build the config payload for the gateway, assembling providers from credentials.
 
@@ -1877,7 +2035,7 @@ def _build_payload(org_id, config, *, refuse_collisions=False):
         "alerting": _normalize_alerting(config.alerting),
         "privacy": _privacy_payload(org_id, config.privacy),
         "tool_policy": config.tool_policy,
-        "mcp": config.mcp,
+        "mcp": _mcp_payload(org_id, config.mcp),
         "a2a": config.a2a,
         "audit": config.audit,
         "model_database": config.model_database,
@@ -2167,7 +2325,7 @@ def lock_org_payload(org_id: object) -> None:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
 
 
-def validate_org_config(config):
+def validate_org_config(config, *, stored_routing=None):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
 
@@ -2644,3 +2802,198 @@ def push_all_org_configs_activity():
     pushing every organization's config while the user's request waits.
     """
     push_all_org_configs()
+
+
+@temporal_activity(max_retries=2, time_limit=60, queue="default")
+def push_active_org_config_activity(org_id: str):
+    """Re-sync one org's active config to the gateway off the request path."""
+    push_active_org_config(org_id)
+
+
+# --- Gateway V2 additive helpers ---
+
+
+class UnsupportedProviderCredentialFields(ValueError):
+    def __init__(self, provider_name, fields):
+        self.provider_name = provider_name
+        self.fields = tuple(sorted(fields))
+        super().__init__(
+            "Unsupported gateway credential fields for provider "
+            f"{provider_name}: {', '.join(self.fields)}"
+        )
+
+
+def field_input_names(contract_model, field_name):
+    """Every spelling the contract accepts for one field (snake and camel)."""
+    field = contract_model.model_fields[field_name]
+    names = {field_name}
+    if field.alias:
+        names.add(field.alias)
+    validation_alias = field.validation_alias
+    if validation_alias is not None:
+        choices = getattr(validation_alias, "choices", (validation_alias,))
+        for choice in choices:
+            if isinstance(choice, str):
+                names.add(choice)
+    return names
+
+
+_ROLLOUT_INPUTS = field_input_names(GatewayRoutingConfig, "rollout")
+
+_ROLLOUT_MANAGED_INPUTS = field_input_names(GatewayRolloutConfig, "managed_models")
+
+
+def guardrail_check_items(checks):
+    """(name, check) pairs of a guardrail checks list, or of a map keyed by
+    name. A list entry is named by its "name" key; anything else yields none."""
+    if isinstance(checks, list):
+        return [
+            (check.get("name"), check) for check in checks if isinstance(check, dict)
+        ]
+    if isinstance(checks, dict):
+        return [
+            (name, check) for name, check in checks.items() if isinstance(check, dict)
+        ]
+    return []
+
+
+def guardrail_policy_id(check):
+    """The canonical id of the policy a check's `_policy` names, or None when
+    it names none. A value that is not a UUID names no policy."""
+    try:
+        return str(uuid.UUID(str(check.get("_policy"))))
+    except ValueError:
+        return None
+
+
+_POLICY_REF_PREFIX_CHARS = 8
+
+
+def guardrail_policy_ref(check):
+    """How a log or a message names the policy a check's `_policy` names: its
+    canonical id. A string that is not a UUID is named by its first 8
+    characters and its length, any other value by its type, so a value
+    pasted there by mistake never reaches a log whole."""
+    pid = guardrail_policy_id(check)
+    if pid is not None:
+        return pid
+    value = check.get("_policy")
+    if isinstance(value, str):
+        return f"{value[:_POLICY_REF_PREFIX_CHARS]}... ({len(value)} chars)"
+    return f"<{type(value).__name__}>"
+
+
+def org_guardrail_policies(org_id, policy_ids):
+    """The org's own live guardrail policies among `policy_ids`.
+
+    `_policy` comes from a stored config a client can write, so a policy is
+    read only when it belongs to the org being pushed. With no org, none is.
+    """
+    from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+
+    if org_id is None or not policy_ids:
+        return AgentccGuardrailPolicy.no_workspace_objects.none()
+    return AgentccGuardrailPolicy.no_workspace_objects.filter(
+        id__in=policy_ids, organization_id=org_id, deleted=False
+    )
+
+
+def _section_present(section, names):
+    return sorted(names & section.keys()) if isinstance(section, dict) else []
+
+
+def _managed_models_enabled(config):
+    """True when the org, or its rollout candidate, opts in to managed models."""
+    managed_models = config.managed_models
+    if isinstance(managed_models, dict) and managed_models.get("enabled") is True:
+        return True
+    routing = config.routing if isinstance(config.routing, dict) else {}
+    for rollout_key in _section_present(routing, _ROLLOUT_INPUTS):
+        for managed_key in _section_present(
+            routing[rollout_key], _ROLLOUT_MANAGED_INPUTS
+        ):
+            overlay = routing[rollout_key][managed_key]
+            if isinstance(overlay, dict) and overlay.get("enabled") is True:
+                return True
+    return False
+
+
+def pushed_guardrails(config):
+    """The guardrails section a push of `config` sends, as the gateway
+    contract dumps it: credentials decrypted and injected, names and provider
+    defaults as the gateway reads them, each check's `enabled` a bool.
+
+    Raises pydantic's ValidationError when the contract cannot read the
+    section; validate_org_config refuses such a version first.
+    """
+    section = _transform_guardrails(
+        config.guardrails, org_id=str(config.organization_id)
+    )
+    dumped = GatewayOrgConfig.model_validate({"guardrails": section}).model_dump(
+        by_alias=True, exclude_none=True
+    )
+    return dumped.get("guardrails") or {}
+
+
+class SecretInConfig(OrgConfigRejected):
+    """A config to be saved holds a push-only secret: managed upstream keys,
+    or the identity section's IdP client secret or delegated grants."""
+
+    code = "secret_in_config"
+
+    def __init__(self, paths):
+        self.paths = tuple(paths)
+        super().__init__(
+            f"{', '.join(self.paths)} cannot be saved in an org config. Push-only "
+            "secrets (per-org managed upstream keys, the IdP client secret and "
+            "delegated grants) are added at push time and never stored."
+        )
+
+
+class MCPCredentialPlacementRefused(OrgConfigRejected):
+    """A push would carry an MCP credential secret the gateway cannot place as
+    it states (see mcp_credential_placement), so the write that
+    pushes it is refused (400, ``param`` naming the field) and rolled back:
+    the secret is never sent elsewhere or in part. The message never holds the
+    value."""
+
+    code = "mcp_credential_placement_unsupported"
+
+    def __init__(self, param, reason):
+        self.param = param
+        super().__init__(f"{param}: {reason}")
+
+
+_UPSTREAM_KEYS_INPUTS = field_input_names(GatewayManagedModelsConfig, "upstream_keys")
+
+_IDENTITY_GRANTS_INPUTS = field_input_names(GatewayIdentityConfig, "delegated_grants")
+
+_IDENTITY_IDP_INPUTS = field_input_names(GatewayIdentityConfig, "idp")
+
+_IDP_SECRET_INPUTS = field_input_names(GatewayIdentityIdPConfig, "client_secret")
+
+
+def push_only_secret_paths(*, managed_models=None, routing=None, identity=None):
+    """Paths in saved config sections that hold push-only secrets: managed
+    upstream keys, and the identity section's IdP
+    client secret and delegated grants."""
+    paths = [
+        f"managed_models.{key}"
+        for key in _section_present(managed_models, _UPSTREAM_KEYS_INPUTS)
+    ]
+    paths += [
+        f"identity.{key}" for key in _section_present(identity, _IDENTITY_GRANTS_INPUTS)
+    ]
+    for idp_key in _section_present(identity, _IDENTITY_IDP_INPUTS):
+        paths += [
+            f"identity.{idp_key}.{key}"
+            for key in _section_present(identity[idp_key], _IDP_SECRET_INPUTS)
+        ]
+    for rollout_key in _section_present(routing, _ROLLOUT_INPUTS):
+        rollout = routing[rollout_key]
+        for managed_key in _section_present(rollout, _ROLLOUT_MANAGED_INPUTS):
+            paths += [
+                f"routing.{rollout_key}.{managed_key}.{key}"
+                for key in _section_present(rollout[managed_key], _UPSTREAM_KEYS_INPUTS)
+            ]
+    return paths

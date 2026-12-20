@@ -71,7 +71,11 @@ test(
     await page.goto("/dashboard/gateway/models/catalog", {
       waitUntil: "domcontentloaded",
     });
-    await expect(page).toHaveURL(/\/dashboard\/gateway\/models\/?$/);
+    // The goto boots the whole app before the redirect; standalone can take
+    // over the default 10 s (seen on #12651 with the main area still Loading).
+    await expect(page).toHaveURL(/\/dashboard\/gateway\/models\/?$/, {
+      timeout: UI_READY,
+    });
 
     await page.goto("/dashboard/gateway/models/auto", {
       waitUntil: "domcontentloaded",
@@ -104,7 +108,11 @@ test(
     await expect(
       page.getByRole("heading", { level: 1, name: "Run not found" }),
     ).toBeVisible({ timeout: UI_READY });
-    await page.getByRole("link", { name: "Runs" }).click();
+    // The page's back link; the gateway rail carries a Runs link of its own.
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Runs", exact: true })
+      .click();
     await expect(page).toHaveURL(/\/dashboard\/gateway\/runs\/?$/);
   },
 );

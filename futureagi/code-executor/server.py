@@ -1424,7 +1424,13 @@ _EXTRA_MODULE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9
 
 
 def _check_extra_modules_importable() -> list[str]:
-    """Return any modules from CODE_EVAL_EXTRA_MODULES that cannot be imported."""
+    """Return any modules from CODE_EVAL_EXTRA_MODULES that cannot be imported.
+
+    The variable does not widen what an eval may import: the jail is the
+    boundary, and anything installed in this image is importable. It lists the
+    modules an operator's evals depend on, so /health reports 503 (and the
+    container turns unhealthy) when one of them is not installed in the image.
+    """
     raw = os.environ.get("CODE_EVAL_EXTRA_MODULES", "").strip()
     if not raw:
         return []
@@ -1439,7 +1445,7 @@ def _check_extra_modules_importable() -> list[str]:
             continue
         try:
             spec = importlib.util.find_spec(name)
-        except (ImportError, ValueError):
+        except Exception:  # noqa: BLE001 - a broken parent package is "missing", not a crash at boot
             spec = None
         if spec is None:
             missing.append(name)
@@ -1447,6 +1453,12 @@ def _check_extra_modules_importable() -> list[str]:
 
 
 _MISSING_EXTRA_MODULES = _check_extra_modules_importable()
+if _MISSING_EXTRA_MODULES:
+    logging.getLogger("gunicorn.error").error(
+        "CODE_EVAL_EXTRA_MODULES lists modules that are not installed in the "
+        "code-executor image: %s; /health returns 503 until they are installed",
+        ", ".join(_MISSING_EXTRA_MODULES),
+    )
 
 
 class HealthResource:

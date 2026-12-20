@@ -322,9 +322,9 @@ def test_a_cancelled_runs_finished_calls_are_analysed(
     ]
     assert {scenario["call_execution_id"] for scenario in scenarios} == {
         str(call_id)
-        for call_id in execution.calls.filter(status=COMPLETED).values_list(
-            "id", flat=True
-        )
+        for call_id in execution.calls.filter(
+            status__in=(COMPLETED, FAILED)
+        ).values_list("id", flat=True)
     }
 
 
@@ -483,3 +483,94 @@ def test_kpis_send_no_rule_connected_count_for_a_live_run(
     )
 
     assert _kpis(auth_client, execution)["debug_failures_connected_calls"] is None
+
+
+def test_call_rerun_retires_the_previous_analysis(auth_client, organization, workspace):
+    from simulate.services.call_rerun import clear_call_for_rerun
+
+    execution = _run(organization, workspace, ELIGIBLE)
+    _analysed(execution)
+    url = _analysis_url(execution)
+    assert (
+        auth_client.get(url).json()["result"]["response"]["insights"]
+        == "Earlier analysis"
+    )
+    call = execution.calls.filter(status=COMPLETED).first()
+    clear_call_for_rerun(call, clear_metadata=False)
+    CallExecution.objects.filter(pk=call.pk).update(
+        status=COMPLETED, duration_seconds=45
+    )
+    assert auth_client.get(url).json()["result"]["response"] is None
+    assert not _kpis(auth_client, execution)["has_debug_failures_analysis"]
+    assert _runs(execution) == 1
+
+    binding = SimulateEvalConfig.objects.create(
+        name="Goal",
+        run_test=execution.run_test,
+        config={},
+        eval_template=EvalTemplate.objects.create(
+            name="Goal", organization=organization, config={}
+        ),
+    )
+    CallExecution.objects.filter(pk=call.pk).update(
+        eval_outputs={
+            str(binding.id): {
+                "name": "Goal",
+                "output_type": "Pass/Fail",
+                "output": "Failed",
+            }
+        },
+    )
+    with patch.object(execute_optimiser_run, "delay") as delay:
+        for _ in range(2):
+            response = auth_client.post(f"{url}refresh/", {}, format="json")
+            assert response.json()["result"]["status"] == "pending"
+        run = execution.agent_optimiser.latest_run
+        delay.assert_called_once_with(str(run.id))
+    scenario = next(
+        row
+        for row in run.input_data["scenarios"]
+        if row["call_execution_id"] == str(call.id)
+    )
+    assert scenario["eval_outputs"][str(binding.id)]["output"] == "Failed"
+    TestExecution.objects.filter(pk=execution.pk).update(
+        eval_explanation_summary_status=EvalExplanationSummaryStatus.COMPLETED,
+        eval_explanation_summary={"Goal": []},
+    )
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_simulation_analysis",
+            return_value={"insights": "New analysis"},
+        ),
+    ):
+        execute_optimiser_run(str(run.id))
+    assert auth_client.get(url).json()["result"]["response"] == {
+        "insights": "New analysis"
+    }
+    assert _runs(execution) == 2
+
+
+def test_call_rerun_skips_queued_optimiser_work(organization, workspace):
+    from simulate.services.call_rerun import clear_call_for_rerun
+
+    execution = _run(organization, workspace, ELIGIBLE)
+    optimiser = AgentOptimiser.objects.create(name="Queued")
+    execution.agent_optimiser = optimiser
+    execution.save(update_fields=["agent_optimiser"])
+    queued = AgentOptimiserRun.objects.create(
+        agent_optimiser=optimiser, input_data={"test_execution_id": str(execution.id)}
+    )
+    clear_call_for_rerun(execution.calls.first(), clear_metadata=False)
+    with (
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
+        patch(
+            "simulate.tasks.agent_optimiser_tasks.execute_simulation_analysis"
+        ) as model,
+        patch("simulate.tasks.eval_summary_tasks._get_cluster_dict_by_eval") as summary,
+    ):
+        execute_optimiser_run(str(queued.id))
+    queued.refresh_from_db()
+    assert queued.status == AgentOptimiserRun.OptimiserStatus.CANCELLED
+    model.assert_not_called()
+    summary.assert_not_called()

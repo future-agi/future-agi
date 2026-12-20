@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
-import { Linter } from "eslint";
+import { ESLint, Linter } from "eslint";
 import rule from "../../../scripts/eslint-rules/ds-no-non-solar-icon.js";
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -48,9 +48,35 @@ describe("ds-no-non-solar-icon ESLint rule", () => {
     }
   });
 
+  it("is on in the lint:ds config, so a new mdi: icon fails lint:ds", async () => {
+    const frontendRoot = path.resolve(CURRENT_DIR, "../../..");
+    const eslint = new ESLint({
+      cwd: frontendRoot,
+      useEslintrc: false,
+      rulePaths: [path.join(frontendRoot, "scripts/eslint-rules")],
+      overrideConfigFile: path.join(frontendRoot, ".eslintrc.ds.cjs"),
+    });
+    const [result] = await eslint.lintText(
+      'export const A = () => <Iconify icon="mdi:history" />;\n',
+      { filePath: path.join(frontendRoot, "src/sections/demo/Sample.jsx") },
+    );
+    const hits = result.messages.filter(
+      (m) => m.ruleId === "ds-no-non-solar-icon",
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0].severity).toBe(2);
+    expect(hits[0].message).toContain("[DS] Non-Solar icon 'mdi:history'");
+  });
+
   it("leaves zero non-Solar icon literals in Datasets & Experiments sections", () => {
     const root = path.resolve(CURRENT_DIR, "../../sections");
-    const dirs = ["develop", "develop-detail"];
+    const dirs = [
+      "develop",
+      "develop-detail",
+      "experiment-detail",
+      "experiment-detail-classic",
+      "task-compare",
+    ];
     const offending = [];
     const walk = (dir) => {
       if (!fs.existsSync(dir)) return;
@@ -60,8 +86,12 @@ describe("ds-no-non-solar-icon ESLint rule", () => {
           if (entry.name === "__tests__") continue;
           walk(full);
         } else if (/\.(js|jsx|ts|tsx)$/.test(entry.name)) {
-          const text = fs.readFileSync(full, "utf8");
-          if (/["'](mdi|eva|mingcute):/.test(text)) {
+          // Commented-out code never renders, so `//` lines don't count.
+          const live = fs
+            .readFileSync(full, "utf8")
+            .split("\n")
+            .filter((line) => !line.trimStart().startsWith("//"));
+          if (live.some((line) => /["'](mdi|eva|mingcute):/.test(line))) {
             offending.push(path.relative(root, full));
           }
         }

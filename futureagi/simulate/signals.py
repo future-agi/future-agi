@@ -5,6 +5,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 from simulate.models import AgentVersion
+from simulate.services import erasure as _erasure  # noqa: F401
 
 logger = logging.getLogger(__name__)
 

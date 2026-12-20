@@ -59,6 +59,12 @@ describe("SimulationRunLimitCard", () => {
 
     expect(await screen.findByText("Max credits per run")).toBeInTheDocument();
     expect(
+      screen.getByText(
+        /The most one simulation run can use at standard rates\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/list rates?/i)).toBeNull();
+    expect(
       screen.getByText("Members can lower a run's limit, never raise it."),
     ).toBeInTheDocument();
 

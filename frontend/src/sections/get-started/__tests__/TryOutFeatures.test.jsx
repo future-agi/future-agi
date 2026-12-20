@@ -23,6 +23,8 @@ vi.mock("src/sections/omega/shell/flags", () => ({
   isOmegaConsoleEnabled: () => mockConsoleEnabled(),
 }));
 
+vi.mock("../ModelRoutes", () => ({ default: () => null }));
+
 vi.mock("src/sections/omega/shell/useOmegaProducts", () => ({
   useOmegaProducts: () => ({ statusOf: (p) => mockStatusOf(p) }),
 }));

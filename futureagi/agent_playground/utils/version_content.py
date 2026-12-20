@@ -16,20 +16,15 @@ from agent_playground.models.edge import Edge
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
-from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.dataset_bridge import activate_version_and_sync
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.services.node_crud import (
-    _create_default_output_port_from_prompt,
-    _create_input_ports_from_prompt,
-    _default_prompt_data,
-    _resolve_or_create_pt_ptv,
-    _resolve_ref_port,
+    _resolve_node_template,
+    create_node_with_ports,
     lock_prompt_templates,
 )
-from agent_playground.utils.reference_locks import reference_versions
 from tfc.routers import primary_required
 
 logger = structlog.get_logger(__name__)
@@ -82,15 +77,9 @@ def update_version_content(
     if node_connections_data is None:
         node_connections_data = []
 
-    # Resolve node types once, without saving. Only dynamic nodes use the
-    # supplied prompt; new prompts have no existing parent to lock.
-    prepared = [(_build_node(version, data), data) for data in nodes_data]
-    template_ids = set()
-    for node, data in prepared:
-        if node.node_template and node.node_template.input_mode == PortMode.DYNAMIC:
-            template_id = (data.get("prompt_template") or {}).get("prompt_template_id")
-            if template_id:
-                template_ids.add(template_id)
+    # Only dynamic nodes use the supplied prompt; new prompts have no existing
+    # parent to lock.
+    template_ids = _dynamic_prompt_template_ids(nodes_data)
 
     if not version._state.adding:
         # A replacement also writes existing nodes. Match PATCH's node-before-
@@ -106,86 +95,31 @@ def update_version_content(
     if version._state.adding:
         version.save(force_insert=True)
     else:
-        now = timezone.now()
-        Edge.no_workspace_objects.filter(graph_version=version).update(
-            deleted=True, deleted_at=now
-        )
-        NodeConnection.no_workspace_objects.filter(graph_version=version).update(
-            deleted=True, deleted_at=now
-        )
-        nodes = Node.no_workspace_objects.filter(graph_version=version)
-        Port.no_workspace_objects.filter(node__in=nodes).update(
-            deleted=True, deleted_at=now
-        )
-        PromptTemplateNode.no_workspace_objects.filter(node__in=nodes).update(
-            deleted=True, deleted_at=now
-        )
-        nodes.update(deleted=True, deleted_at=now)
-
+        _soft_delete_version_content(version)
     skip_validation = new_status != GraphVersionStatus.ACTIVE
 
     node_id_to_node: dict[UUID, Node] = {}
-    for node, node_data in prepared:
-        node.save(skip_validation=skip_validation)
+    for node_data in nodes_data:
+        node_payload = (
+            {
+                **node_data,
+                "ports": [
+                    {k: v for k, v in port.items() if k != "id"}
+                    for port in node_data["ports"]
+                ],
+            }
+            if node_data.get("ports")
+            else node_data
+        )
+        node = create_node_with_ports(
+            version,
+            node_payload,
+            user,
+            organization,
+            workspace,
+            skip_validation=skip_validation,
+        )
         node_id_to_node[node.id] = node
-
-        prompt_data = node_data.get("prompt_template")
-        fe_ports = node_data.get("ports", [])
-        input_mappings = node_data.get("input_mappings", [])
-
-        # Port creation logic - mirrors create_node behavior with backward compatibility
-        # Priority: LLM nodes → Subgraph nodes → FE ports → Template fallback
-
-        # 1. LLM nodes (DYNAMIC input_mode) - input from prompt, output from FE or default
-        if node.node_template and node.node_template.input_mode == PortMode.DYNAMIC:
-            # Create input ports from prompt variables
-            if prompt_data:
-                _create_input_ports_from_prompt(node, prompt_data)
-
-            # Use FE-supplied output ports if provided, otherwise create default output
-            if fe_ports:
-                for port_data in fe_ports:
-                    create_port(node, port_data, skip_validation=skip_validation)
-            else:
-                effective_prompt = prompt_data or _default_prompt_data()
-                _create_default_output_port_from_prompt(node, effective_prompt)
-
-        # 2. Subgraph nodes - input from input_mappings, output from FE
-        elif node.type == NodeType.SUBGRAPH and node.ref_graph_version:
-            # Create input ports from input_mappings list [{key, value}]
-            for mapping in input_mappings:
-                Port(
-                    node=node,
-                    key="custom",
-                    display_name=mapping["key"],
-                    direction=PortDirection.INPUT,
-                    data_schema={"type": "string"},
-                ).save(skip_validation=skip_validation)
-
-            # Create output ports from FE data
-            for port_data in fe_ports:
-                create_port(node, port_data, skip_validation=skip_validation)
-
-        # 3. Use FE ports if provided (fixes the bug - FE ports were being ignored)
-        elif fe_ports:
-            for port_data in fe_ports:
-                create_port(node, port_data, skip_validation=skip_validation)
-
-        # 4. Fallback: template-based auto-creation (preserves backward compatibility)
-        elif node.node_template:
-            _create_ports_from_template(node, skip_validation=skip_validation)
-
-        # Create PromptTemplateNode for LLM nodes (DYNAMIC input_mode)
-        if node.node_template and node.node_template.input_mode == PortMode.DYNAMIC:
-            effective_prompt = prompt_data or _default_prompt_data()
-            pt, pv = _resolve_or_create_pt_ptv(
-                effective_prompt, node.name, user, organization, workspace
-            )
-            PromptTemplateNode.no_workspace_objects.create(
-                node=node,
-                prompt_template=pt,
-                prompt_version=pv,
-            )
 
     for nc_data in node_connections_data:
         source_node_id = nc_data["source_node_id"]
@@ -212,36 +146,38 @@ def update_version_content(
         version.save()
 
 
-def _create_ports_from_template(node: Node, skip_validation: bool = False) -> None:
-    """
-    Auto-create ports from the node's template input/output definitions.
+def _dynamic_prompt_template_ids(nodes_data: list[dict[str, Any]]) -> set[Any]:
+    """Existing prompt templates that LLM (DYNAMIC input) nodes will write."""
+    template_ids = set()
+    for data in nodes_data:
+        if data.get("type") != NodeType.ATOMIC or not data.get("node_template_id"):
+            continue
+        node_template = _resolve_node_template(data["node_template_id"])
+        if node_template.input_mode != PortMode.DYNAMIC:
+            continue
+        template_id = (data.get("prompt_template") or {}).get("prompt_template_id")
+        if template_id:
+            template_ids.add(template_id)
+    return template_ids
 
-    For strict/extensible modes: create ports from definition entries.
-    For dynamic mode: no-op (ports come from prompt data or FE).
-    """
-    template = node.node_template
-    if not template:
-        return
 
-    if template.input_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
-        for defn in template.input_definition:
-            Port(
-                node=node,
-                key=defn["key"],
-                display_name=defn.get("display_name", defn["key"]),
-                direction=PortDirection.INPUT,
-                data_schema=defn.get("data_schema", {}),
-            ).save(skip_validation=skip_validation)
-
-    if template.output_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
-        for defn in template.output_definition:
-            Port(
-                node=node,
-                key=defn["key"],
-                display_name=defn.get("display_name", defn["key"]),
-                direction=PortDirection.OUTPUT,
-                data_schema=defn.get("data_schema", {}),
-            ).save(skip_validation=skip_validation)
+def _soft_delete_version_content(version: GraphVersion) -> None:
+    """Soft-delete all edges, node connections, ports, prompt template nodes, and nodes for a version."""
+    now = timezone.now()
+    Edge.no_workspace_objects.filter(graph_version=version).update(
+        deleted=True, deleted_at=now
+    )
+    NodeConnection.no_workspace_objects.filter(graph_version=version).update(
+        deleted=True, deleted_at=now
+    )
+    nodes = Node.no_workspace_objects.filter(graph_version=version)
+    Port.no_workspace_objects.filter(node__in=nodes).update(
+        deleted=True, deleted_at=now
+    )
+    PromptTemplateNode.no_workspace_objects.filter(node__in=nodes).update(
+        deleted=True, deleted_at=now
+    )
+    nodes.update(deleted=True, deleted_at=now)
 
 
 def _auto_create_edges(
@@ -336,115 +272,6 @@ def _auto_create_edges(
                             source_port=out_port,
                             target_port=in_port,
                         ).save()
-
-
-def _resolve_node_template(node_template_id: str | None) -> NodeTemplate | None:
-    """Fetch a NodeTemplate by ID, raising ValidationError if not found."""
-    if not node_template_id:
-        return None
-    try:
-        return NodeTemplate.no_workspace_objects.get(id=node_template_id)
-    except NodeTemplate.DoesNotExist:
-        raise ValidationError(f"Node template '{node_template_id}' not found") from None
-
-
-def _resolve_ref_graph_version(
-    owner, ref_graph_version_id: str | None
-) -> GraphVersion | None:
-    """Fetch a GraphVersion by ID, raising ValidationError if not found."""
-    if not ref_graph_version_id:
-        return None
-    try:
-        return reference_versions(owner.organization_id, owner.workspace_id).get(
-            pk=ref_graph_version_id
-        )
-    except GraphVersion.DoesNotExist:
-        raise ValidationError(
-            f"Referenced graph version '{ref_graph_version_id}' not found"
-        ) from None
-
-
-def create_node(
-    version: GraphVersion,
-    node_data: dict[str, Any],
-    skip_validation: bool = False,
-) -> Node:
-    """
-    Create a node from node_data dictionary.
-
-    Args:
-        version: The GraphVersion this node belongs to.
-        node_data: Dictionary containing node fields (must include 'id' field).
-            ref_graph_version_id resolves only within the reference scope of
-            the version's own graph.
-
-    Returns:
-        The created Node instance.
-
-    Raises:
-        ValidationError: If referenced node_template or graph_version not found.
-    """
-    node = _build_node(version, node_data)
-    node.save(skip_validation=skip_validation)
-    return node
-
-
-def _build_node(version: GraphVersion, node_data: dict[str, Any]) -> Node:
-    node_template = _resolve_node_template(node_data.get("node_template_id"))
-    ref_graph_version = _resolve_ref_graph_version(
-        version.graph, node_data.get("ref_graph_version_id")
-    )
-
-    return Node(
-        id=node_data["id"],  # Use frontend-provided UUID
-        graph_version=version,
-        type=node_data["type"],
-        name=node_data["name"],
-        node_template=node_template,
-        ref_graph_version=ref_graph_version,
-        config=node_data.get("config", {}),
-        position=node_data.get("position", {}),
-    )
-
-
-def create_port(
-    node: Node,
-    port_data: dict[str, Any],
-    skip_validation: bool = False,
-) -> Port:
-    """
-    Create a port from port_data dictionary.
-
-    Args:
-        node: The Node this port belongs to.
-        port_data: Dictionary containing port fields. ref_port_id resolves
-            only to a same-direction port of the node's referenced version.
-        skip_validation: If True, skip model-level validation (for drafts).
-
-    Returns:
-        The created Port instance.
-    """
-    owner = node.graph_version.graph
-    ref_port = _resolve_ref_port(
-        node,
-        port_data.get("ref_port_id"),
-        port_data["direction"],
-        reference_versions(owner.organization_id, owner.workspace_id),
-    )
-
-    port = Port(
-        node=node,
-        key=port_data["key"],
-        display_name=port_data["display_name"],
-        direction=port_data["direction"],
-        data_schema=port_data.get("data_schema", {}),
-        required=port_data.get("required", True),
-        default_value=port_data.get("default_value"),
-        metadata=port_data.get("metadata", {}),
-        ref_port=ref_port,
-    )
-    port.save(skip_validation=skip_validation)
-    return port
 
 
 def create_node_connection(

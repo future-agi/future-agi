@@ -2,7 +2,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 
 import noneAdded from "../__fixtures__/catalog-none-added.json";
 import IntegrationsSection from "../IntegrationsSection";
@@ -186,8 +186,9 @@ describe("the Integrations page with MCP off for the deployment", () => {
     renderPage();
     expect(await screen.findByTestId("row-acme-docs")).toBeTruthy();
     expect(screen.queryByText(OFF_TITLE)).toBeNull();
+    fireEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
-      screen.getByRole("link", { name: "Custom MCP server" }),
+      screen.getByRole("menuitem", { name: "Custom MCP server" }),
     ).toBeTruthy();
     expect(api.gets).toEqual(expect.arrayContaining([STATUS, CATALOG]));
     expect(
@@ -207,8 +208,9 @@ describe("the Integrations page with MCP off for the deployment", () => {
       screen.queryByRole("link", { name: "Open gateway setup guide" }),
     ).toBeNull();
     expect(screen.queryByTestId("connectors-off-state")).toBeNull();
+    fireEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
-      screen.getByRole("link", { name: "Custom MCP server" }),
+      screen.getByRole("menuitem", { name: "Custom MCP server" }),
     ).toBeTruthy();
     expect(screen.queryByText(OFF_TITLE)).toBeNull();
   });

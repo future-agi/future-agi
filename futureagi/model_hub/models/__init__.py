@@ -81,6 +81,7 @@ from .skills_hub import (
     HubSkillDraft,
     HubSkillFile,
     HubSkillLabel,
+    HubSkillLabelConsequence,
     HubSkillLabelEvent,
     HubSkillUsageDaily,
     HubSkillVersion,
@@ -125,6 +126,11 @@ from .skills_hub_v12 import (
     HubSkillContextReceipt,
     HubSkillContextResolution,
     HubSkillContextSession,
+)
+from .skills_hub_webhooks import (
+    HubSkillWebhookDelivery,
+    HubSkillWebhookEndpoint,
+    HubSkillWebhookEvent,
 )
 from .task_review import TaskReview
 from .tts_voices import TTSVoice

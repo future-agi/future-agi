@@ -47,7 +47,8 @@ export default function UsageSummary() {
   return (
     <>
       <Helmet>
-        <title>Usage</title>
+        {/* The Settings menu's label on cloud, and the heading off it. */}
+        <title>{isCloud ? "Usage & Billing" : "Usage summary"}</title>
       </Helmet>
       {isCloud ? (
         <UsageSummaryV2 credits={creditsAvailable ? credits : null} />

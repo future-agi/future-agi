@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from uuid import UUID
@@ -29,6 +30,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.skills_hub import (
     HubSkill,
     HubSkillDraft,
+    HubSkillLabel,
     HubSkillUsageDaily,
     HubSkillVersion,
 )
@@ -176,6 +178,30 @@ def _split_frontmatter_terms(search: str) -> tuple[str, list[tuple[str, str]]]:
     return " ".join(remaining.split()), terms
 
 
+def _filter_values(value: str | Sequence[str]) -> list[str]:
+    """One value or several, in order, without blanks or repeats."""
+    values = [value] if isinstance(value, str) else value
+    return list(dict.fromkeys(item for item in values if item))
+
+
+def any_tag_q(tags: Sequence[str]) -> Q:
+    """Match a skill or agent context that carries any of ``tags``."""
+    matched = Q()
+    for tag in tags:
+        matched |= Q(tags__contains=[tag])
+    return matched
+
+
+def any_label_q(names: Sequence[str]) -> Q:
+    """Match any of these label names through one correlated EXISTS.
+
+    A join on labels would repeat a row holding two of the names, and the
+    repeats would shift rows across pages and inflate the count.
+    """
+    labels = HubSkillLabel.objects.filter(skill_id=OuterRef("pk"), name__in=names)
+    return Q(Exists(labels))
+
+
 @dataclass
 class LibraryEvidence:
     principal: SkillPrincipal
@@ -193,8 +219,8 @@ def list_skills(
     workspace: Workspace | None,
     *,
     search: str = "",
-    tag: str = "",
-    label: str = "",
+    tag: str | Sequence[str] = "",
+    label: str | Sequence[str] = "",
     sort: str = "updated",
     order: str = "desc",
     frontmatter_key: str = "",
@@ -207,7 +233,18 @@ def list_skills(
     used_by_agent_id: UUID | None = None,
     evidence: LibraryEvidence | None = None,
 ) -> QuerySet[HubSkill]:
-    """Filter the library; pagination stays at the API boundary."""
+    """Filter the library; pagination stays at the API boundary.
+
+    Several tags or labels match a skill with any of them; filters on different
+    fields all apply.
+    """
+    tags, labels = _filter_values(tag), _filter_values(label)
+    if regressed_after_last_label_move and len(labels) > 1:
+        raise SkillsHubError(
+            "invalid_selector",
+            "Choose one label to check for regressions.",
+            status=400,
+        )
     queryset = skills_for_request_scope(organization, workspace)
     if frontmatter_key:
         queryset = queryset.filter(
@@ -222,12 +259,15 @@ def list_skills(
             | Q(description__icontains=search)
             | Q(tags__icontains=search)
         )
-    if tag:
-        queryset = queryset.filter(tags__contains=[tag])
-    if label == "latest":
-        queryset = queryset.filter(latest_version_number__gt=0)
-    elif label:
-        queryset = queryset.filter(labels__name=label)
+    if tags:
+        queryset = queryset.filter(any_tag_q(tags))
+    if labels:
+        # The virtual latest label matches any published skill.
+        named = [name for name in labels if name != "latest"]
+        matched = any_label_q(named) if named else Q()
+        if "latest" in labels:
+            matched |= Q(latest_version_number__gt=0)
+        queryset = queryset.filter(matched)
     runtime = no_runtime_load_days is not None or regressed_after_last_label_move
     if content_search or latest_test_failed or used_by_agent_id or runtime:
         if (
@@ -291,7 +331,7 @@ def list_skills(
                 candidate_ids=candidates.values_list("pk", flat=True),
                 no_runtime_load_days=no_runtime_load_days,
                 regressed=regressed_after_last_label_move,
-                label=label,
+                label=labels[0] if labels else "",
             )
             queryset = queryset.filter(pk__in=ids)
     fields = {"updated": "updated_at", "name": "name", "created": "created_at"}

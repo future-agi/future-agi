@@ -15,6 +15,7 @@ Supports all metric types defined in ``MonitorMetricTypeChoices``:
 - TOKEN_USAGE
 - DAILY_TOKENS_SPENT
 - MONTHLY_TOKENS_SPENT
+- DAILY_COST
 - EVALUATION_METRICS
 
 Three query modes:
@@ -93,7 +94,8 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         project_id: Project UUID string.
         filters: Raw monitor filters dict (the same JSON stored on the
             ``UserAlertMonitor.filters`` field).  These are translated to
-            ClickHouse WHERE clauses via :class:`ClickHouseFilterBuilder`.
+            ClickHouse WHERE clauses by the filter compiler for the builder's
+            schema (see :meth:`_filter_compiler_class`).
         eval_config_id: UUID string of the eval config (only needed for
             ``EVALUATION_METRICS``).
         eval_output_type: One of ``"SCORE"``, ``"PASS_FAIL"``, ``"CHOICES"``
@@ -127,6 +129,28 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         """Choice membership in the JSON list (PG parity: list containment only)."""
         return f"has(JSONExtract(output_str_list, 'Array(String)'), %({param_name})s)"
 
+    def _filter_compiler_class(self) -> type[ClickHouseFilterBuilder]:
+        """The filter compiler for the schema this builder's statements target.
+
+        A builder whose statements are rewritten to the CH25 schema compiles
+        its filters with the v2 compiler, as the span and trace lists do:
+        filters on span input, output and their lengths then read the exact
+        logical values where the stored columns hold only a preview, and
+        refuse only what has no exact logical SQL. The legacy builder keeps
+        the legacy compiler.
+        """
+        from tracer.services.clickhouse.v2.query_builders._rewrite import (
+            V2RewriteMixin,
+        )
+
+        if not isinstance(self, V2RewriteMixin):
+            return ClickHouseFilterBuilder
+        from tracer.services.clickhouse.v2.query_builders.filters import (
+            ClickHouseFilterBuilderV2,
+        )
+
+        return ClickHouseFilterBuilderV2
+
     def _translate_filters(self) -> None:
         """Translate raw monitor filter JSON into CH WHERE clause fragments."""
         ch_conditions: list[str] = []
@@ -141,8 +165,9 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         # parity; alerts count only matching spans) as inline predicates —
         # unlike the dashboard's trace-scoped membership subquery. The
         # date-scope seams stay on for the subqueries some filter types
-        # (end-user, score) still emit; %(start_date)s is bound per build.
-        fb = ClickHouseFilterBuilder(
+        # (end-user, score) still emit; %(start_date)s and %(end_date)s are
+        # bound per build.
+        fb = self._filter_compiler_class()(
             table=SPANS_TABLE,
             score_date_scope=True,
             span_date_scope=True,
@@ -153,7 +178,13 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
 
         for key, value in self.raw_filters.items():
             if key == "span_attributes_filters" and isinstance(value, list):
-                clause, p = fb.translate(value)
+                # The fragment is taken before the v2 compiler's own rewrite
+                # to the CH25 schema: a v2 builder rewrites each whole
+                # statement once at its build boundary, and a second pass is
+                # not idempotent (a bare legacy JSON column reference would
+                # be aliased twice). For the legacy compiler this is its
+                # ordinary ``translate``.
+                clause, p = ClickHouseFilterBuilder.translate(fb, value)
                 if clause:
                     ch_conditions.append(clause)
                     params.update(p)
@@ -211,6 +242,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         # Bound for the filter builder's date-scoped subqueries (span/score
         # membership) — see _translate_filters.
         params["start_date"] = params["start_time"]
+        params["end_date"] = params["end_time"]
 
         base_where = self._spans_base_where()
         time_win = f"AND {_pruned_window('start_time', 'end_time')}"
@@ -329,6 +361,17 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                   {time_win}
             """
 
+        elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+            query = f"""
+                SELECT
+                    CASE WHEN countIf(cost != 0) = 0 THEN NULL
+                         ELSE sum(toFloat64(cost))
+                    END AS value
+                FROM {SPANS_TABLE}
+                {base_where}
+                  {time_win}
+            """
+
         elif metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS:
             query, params = self._build_eval_metric_value_query(params)
 
@@ -338,10 +381,11 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         return query, params
 
     # Eval SQL reads the eval-logger table AND embeds a spans membership
-    # subquery whose monitor-filter fragment carries v1 map tokens (span_attr_*),
-    # so it must go THROUGH the v2 rewrite; the not-deleted predicate uses the
-    # rewrite-safe (deleted-based) form, so no exclusion is needed. These are
-    # reached via the EVALUATION_METRICS branch of the public build_* dispatch.
+    # subquery whose monitor-filter fragment can carry v1 tokens (span_attr_*,
+    # legacy JSON column names), so it must go THROUGH the v2 rewrite; the
+    # not-deleted predicate uses the rewrite-safe (deleted-based) form, so no
+    # exclusion is needed. These are reached via the EVALUATION_METRICS branch
+    # of the public build_* dispatch.
 
     def _build_eval_metric_value_query(
         self, params: dict[str, Any]
@@ -415,6 +459,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         # Bound for the filter builder's date-scoped subqueries (span/score
         # membership) — see _translate_filters.
         params["start_date"] = params["start_time"]
+        params["end_date"] = params["end_time"]
 
         base_where = self._spans_base_where()
         time_win = f"AND {_pruned_window('start_time', 'end_time')}"
@@ -516,18 +561,24 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
             MonitorMetricTypeChoices.TOKEN_USAGE,
             MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
             MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+            MonitorMetricTypeChoices.DAILY_COST,
         ):
             # Stats over calendar-aligned buckets. Empty result collapses to
-            # (0, 0), a single bucket to (value, 0), and no-token buckets are
-            # skipped via nullIf (v2 total_tokens is non-Nullable) — matching
-            # the old Python path. Buckets are on start_time (event time), the
-            # same axis as the window — no out-of-window trailing bucket.
+            # (0, 0), a single bucket to (value, 0), and no-token / no-cost
+            # buckets are skipped (v2 total_tokens and cost are non-Nullable) —
+            # matching the old Python path. Buckets are on start_time (event
+            # time), the same axis as the window — no out-of-window trailing
+            # bucket.
             bucket_fn = self.time_bucket_expr(interval_kind or "hour")
-            agg = (
-                "countIf(status = 'ERROR')"
-                if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS
-                else "nullIf(sum(total_tokens), 0)"
-            )
+            if metric_type == MonitorMetricTypeChoices.COUNT_OF_ERRORS:
+                agg = "countIf(status = 'ERROR')"
+            elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+                agg = (
+                    "CASE WHEN countIf(cost != 0) = 0 THEN NULL "
+                    "ELSE sum(toFloat64(cost)) END"
+                )
+            else:
+                agg = "nullIf(sum(total_tokens), 0)"
             query = f"""
                 SELECT
                     coalesce(ifNotFinite(avg(bucket_value), 0), 0) AS mean,
@@ -623,6 +674,7 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
         # Bound for the filter builder's date-scoped subqueries (span/score
         # membership) — see _translate_filters.
         params["start_date"] = params["start_time"]
+        params["end_date"] = params["end_time"]
         params["freq_seconds"] = frequency_seconds
 
         bucket_expr = _TIME_BUCKET_EXPR
@@ -754,6 +806,18 @@ class MonitorMetricsQueryBuilder(BaseQueryBuilder):
                       AND provider != ''
                     GROUP BY timestamp, provider
                 )
+                GROUP BY timestamp
+                ORDER BY timestamp
+            """
+
+        elif metric_type == MonitorMetricTypeChoices.DAILY_COST:
+            query = f"""
+                SELECT
+                    {bucket_expr} AS timestamp,
+                    sum(toFloat64(cost)) AS value
+                FROM {SPANS_TABLE}
+                {base_where}
+                  {time_filter}
                 GROUP BY timestamp
                 ORDER BY timestamp
             """

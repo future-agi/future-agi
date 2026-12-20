@@ -23,7 +23,7 @@ import {
 } from "src/sections/develop-detail/states";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
-import { Box, Skeleton } from "@mui/material";
+import { Alert, Box, Skeleton } from "@mui/material";
 import { commentGridKey } from "src/api/develop/comment-grid";
 import "./developDataGrid.css";
 import {
@@ -65,6 +65,7 @@ import JsonCellEditor from "./DoubleClickEditCell/JsonCellEditor";
 import usePhone from "src/sections/common/ux/usePhone";
 import TextCellEditor from "./DoubleClickEditCell/TextCellEditor";
 import DataTabLayout from "./DataTabLayout";
+import { getGridSnapshotWarning } from "src/sections/develop/snapshotSizeWarning";
 import { DatasetReadError } from "./DatasetNotFound";
 import { defaultRowHeightMapping } from "src/utils/constants";
 import {
@@ -77,6 +78,7 @@ import {
 const EditColumnName = lazy(() => import("./EditColumnName"));
 const EditColumnType = lazy(() => import("./EditColumnType"));
 const ConfirmDeleteColumn = lazy(() => import("./DeleteColumn"));
+const RerunDependentColumns = lazy(() => import("./RerunDependentColumns"));
 const AddEvaluationFeeback = lazy(
   () => import("./AddEvaluationFeeback/AddEvaluationFeeback"),
 );
@@ -203,6 +205,65 @@ const getColumnSourceId = (column) =>
   column?.source_id !== undefined ? column.source_id : column?.sourceId;
 const getColumnOriginType = (column) =>
   column?.origin_type !== undefined ? column.origin_type : column?.originType;
+const needsColumnRefresh = (column) =>
+  RefreshStatus.includes(column?.status) ||
+  (column?.status === "Queued" && getColumnOriginType(column) === "run_prompt");
+
+// Headers read the unfiltered first page even when a search, sort or scroll
+// makes the grid read a different page. Only copy job status, never its rows.
+function syncPromptStatuses(page, columns) {
+  const result = page?.data?.result;
+  const cached = result?.column_config;
+  const statuses = new Map(
+    columns
+      .filter((c) => getColumnOriginType(c) === "run_prompt")
+      .map((c) => [c.id, c.status]),
+  );
+  let changed = false;
+  const next = cached.map((c) => {
+    if (!statuses.has(c.id) || c.status === statuses.get(c.id)) return c;
+    changed = true;
+    return { ...c, status: statuses.get(c.id) };
+  });
+  if (!changed) return;
+  return {
+    ...page,
+    data: { ...page.data, result: { ...result, column_config: next } },
+  };
+}
+
+// Both getRows and the poll can be the first read to see a terminal run.
+// Cached pages and responses overtaken by a rerun cannot decide its status.
+function syncAndCheckRefresh(client, key, before, columns, cached = false) {
+  const current = client.getQueryState(key);
+  const headers = getResultColumnConfig(current?.data?.data?.result);
+  const isPrompt = (c) => getColumnOriginType(c) === "run_prompt";
+  if (!headers.some(isPrompt)) return columns.some(needsColumnRefresh);
+
+  if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
+    return (
+      headers.some((c) => isPrompt(c) && needsColumnRefresh(c)) ||
+      columns.some((c) => !isPrompt(c) && needsColumnRefresh(c))
+    );
+  }
+  const updated = client.setQueryData(
+    key,
+    (page) => syncPromptStatuses(page, columns),
+    {
+      updatedAt: current.dataUpdatedAt,
+    },
+  );
+  // setQueryData marks the page fresh, but we didn't refresh its rows.
+  if (updated && current.isInvalidated) {
+    client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
+  }
+  return columns.some(needsColumnRefresh);
+}
+
 const getColumnIsFrozen = (column) =>
   column?.is_frozen !== undefined ? column.is_frozen : column?.isFrozen;
 const getColumnIsVisible = (column) =>
@@ -263,6 +324,7 @@ const CustomRowOverlay = ({
   setOpenSummaryDrawer,
   gridApiRef,
   updateProcessingSyntheticData,
+  failureReason,
 }) => {
   const { dataset } = useParams();
   const { data: tableData } = useQuery(
@@ -273,7 +335,11 @@ const CustomRowOverlay = ({
   const resolvedError =
     syntheticGenerationError || getResultSyntheticError(result);
   const getStatus = () => {
-    if (failedToGenerateData || getResultSyntheticStatus(result) === "failed") {
+    if (
+      failedToGenerateData ||
+      getResultSyntheticStatus(result) === "failed" ||
+      Boolean(resolvedError)
+    ) {
       return "failed-to-generate-synthetic";
     }
     if (getResultIsSyntheticRegenerate(result)) return "regenerating-synthetic";
@@ -304,6 +370,7 @@ const CustomRowOverlay = ({
         gridApiRef,
         isSyntheticDataset: getResultIsSyntheticDataset(result),
         updateProcessingSyntheticData,
+        failureReason,
       })}
     </Box>
   );
@@ -315,6 +382,7 @@ CustomRowOverlay.propTypes = {
   setOpenSummaryDrawer: PropTypes.func,
   gridApiRef: PropTypes.object,
   updateProcessingSyntheticData: PropTypes.func,
+  failureReason: PropTypes.string,
 };
 
 /**
@@ -345,6 +413,8 @@ export const getDataSource = (
   overlayTimeoutRef,
   versioned = false,
   onReadError = () => {},
+  setFailureReason = () => {},
+  onTotalRows = () => {},
 ) => {
   let active = true;
   let gridApi;
@@ -398,12 +468,15 @@ export const getDataSource = (
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
           cachedState?.data !== undefined && !cachedState.isInvalidated;
+        const headerKey = getDatasetQueryKey(datasetId, 0, [], [], "");
+        const before = queryClient.getQueryState(headerKey);
         const data = servedFromCache
           ? cachedState.data
           : await queryClient.fetchQuery({
               ...queryOptions,
               meta: { ...queryOptions.meta, errorHandled: true },
             });
+        if (!active) return;
         const result = data?.data?.result;
         const processingData = getResultIsProcessingData(result);
 
@@ -414,6 +487,9 @@ export const getDataSource = (
         const totalRows = processingData
           ? DUMMY_ROWS.length
           : result?.metadata?.total_rows ?? 0;
+        if (!processingData) {
+          onTotalRows(totalRows);
+        }
 
         tempOrigin = getResultIsSyntheticDataset(result)
           ? DATASET_TYPES["SYNTHETIC_DATASET"]
@@ -439,19 +515,44 @@ export const getDataSource = (
               .setSyntheticGenerationError(syntheticError);
             updateProcessingSyntheticData(false);
           } else {
-            if (syntheticPercentage === 100) {
-              setFailedToGenerateData(false);
-              useEditSyntheticDataStore
-                .getState()
-                .setSyntheticGenerationError(null);
-            }
+            setFailedToGenerateData(false);
+            useEditSyntheticDataStore
+              .getState()
+              .setSyntheticGenerationError(null);
             updateProcessingSyntheticData(syntheticPercentage !== 100);
           }
         }
+
+        // If the backend recorded a failure reason, flip the UI into the
+        // failed state and store the reason so DatasetLoader can display it.
+        if (data?.data?.result?.failure_reason) {
+          setFailedToGenerateData(true);
+          setFailureReason(data.data.result.failure_reason);
+          // The rows themselves are valid (HTTP 200), so the success() below
+          // clears the loading overlay and the failure screen would never be
+          // visible. Re-show it once the load settles so the reason persists.
+          if (overlayTimeoutRef.current) {
+            clearTimeout(overlayTimeoutRef.current);
+            overlayTimeoutRef.current = null;
+          }
+          overlayTimeoutRef.current = setTimeout(() => {
+            params.api.showLoadingOverlay();
+          }, 100);
+        } else if (isSynthetic && !syntheticFailed) {
+          setFailedToGenerateData(false);
+          setFailureReason(null);
+        }
+
         updateRefreshing(
           !syntheticFailed &&
-            (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
-              processingData),
+            (processingData ||
+              syncAndCheckRefresh(
+                queryClient,
+                headerKey,
+                before,
+                columnConfig,
+                servedFromCache || cachedState?.fetchStatus === "fetching",
+              )),
         );
 
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
@@ -470,6 +571,10 @@ export const getDataSource = (
           isSynthetic &&
           (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
         ) {
+          params.success({
+            rowData: [],
+            rowCount: 0,
+          });
           if (overlayTimeoutRef.current) {
             clearTimeout(overlayTimeoutRef.current);
             overlayTimeoutRef.current = null;
@@ -1046,6 +1151,8 @@ const DevelopDataV2 = ({
     setFailedToGenerateData,
     syntheticGenerationError,
     setSyntheticGenerationError,
+    failureReason,
+    setFailureReason,
   } = useEditSyntheticDataStore();
 
   // Grid Options
@@ -1076,6 +1183,7 @@ const DevelopDataV2 = ({
   );
   isProcessingSyntheticData;
   const [readFailure, setReadFailure] = useState(null);
+  const [datasetTotalRows, setDatasetTotalRows] = useState(0);
 
   // Reset row selection when dataset changes or component unmounts (tab switch)
   useEffect(() => {
@@ -1098,6 +1206,8 @@ const DevelopDataV2 = ({
       overlayTimeoutRef,
       versioned,
       setReadFailure,
+      setFailureReason,
+      setDatasetTotalRows,
     );
     gridApiRef.current?.api?.setGridOption("serverSideDatasource", dataSource);
   }, [
@@ -1105,6 +1215,7 @@ const DevelopDataV2 = ({
     datasetId,
     queryClient,
     setFailedToGenerateData,
+    setFailureReason,
     updateRefreshing,
     updateProcessingSyntheticData,
     versioned,
@@ -1121,6 +1232,8 @@ const DevelopDataV2 = ({
         overlayTimeoutRef,
         versioned,
         setReadFailure,
+        setFailureReason,
+        setDatasetTotalRows,
       );
       params.api.setGridOption("serverSideDatasource", dataSource);
       params.api.setGridOption("onSelectionChanged", onRowSelectionChanged);
@@ -1131,6 +1244,7 @@ const DevelopDataV2 = ({
       datasetId,
       queryClient,
       setFailedToGenerateData,
+      setFailureReason,
       updateRefreshing,
       updateProcessingSyntheticData,
       versioned,
@@ -1535,6 +1649,8 @@ const DevelopDataV2 = ({
           queryClient.invalidateQueries({
             queryKey: queryOptions.queryKey,
           });
+          const headerKey = getDatasetQueryKey(dataset, 0, [], [], "");
+          const before = queryClient.getQueryState(headerKey);
           const data = await queryOptions.queryFn();
           // A page belongs only to the grid that requested it.
           if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
@@ -1560,15 +1676,19 @@ const DevelopDataV2 = ({
             const percentage = getResultSyntheticPercentage(result);
             isProcessingSyntheticData.current = percentage !== 100;
             api.syntheticDatasetPercentage = percentage;
-            // Need to one complete refresh coz there are no total rows set need to be set
+            // Need one complete purged refresh with fresh data so top rows do not stay in loading state
             if (initialState !== isProcessingSyntheticData.current) {
-              api.refreshServerSide();
+              queryClient.setQueryData(queryOptions.queryKey, data);
+              api.refreshServerSide({ purge: true });
               return;
             }
           }
 
-          isRefreshingColumns.current = columnConfig?.some((v) =>
-            RefreshStatus.includes(v?.status),
+          isRefreshingColumns.current = syncAndCheckRefresh(
+            queryClient,
+            headerKey,
+            before,
+            columnConfig,
           );
 
           if (!isRefreshingColumns.current) {
@@ -2024,8 +2144,19 @@ const DevelopDataV2 = ({
     );
   }
 
+  const gridSnapshotWarning = getGridSnapshotWarning(datasetTotalRows);
+
   return (
     <AudioPlaybackProvider>
+      {gridSnapshotWarning && (
+        <Alert
+          severity="warning"
+          data-testid="dataset-version-size-warning"
+          sx={{ mx: 2, my: 1 }}
+        >
+          {gridSnapshotWarning}
+        </Alert>
+      )}
       <DataTabLayout>
         <Box
           className={`ag-theme-quartz dataset-table${
@@ -2307,6 +2438,7 @@ const DevelopDataV2 = ({
                       failedToGenerateData,
                       syntheticGenerationError,
                       setOpenSummaryDrawer,
+                      failureReason,
                       gridApiRef,
                       updateProcessingSyntheticData,
                     }}
@@ -2323,6 +2455,7 @@ const DevelopDataV2 = ({
       <Suspense fallback={null}>
         <EditColumnName />
         <EditColumnType />
+        <RerunDependentColumns dataset={dataset} />
         <ConfirmDeleteColumn dataset={dataset} />
         <AddEvaluationFeeback />
         <ImprovePrompt />

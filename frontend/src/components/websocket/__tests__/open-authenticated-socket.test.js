@@ -4,12 +4,17 @@ vi.mock("src/config-global", () => ({
   HOST_API: "https://api.example.test",
 }));
 
-import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+import {
+  SS_KEY_USER_ID,
+  SS_KEY_WS_UID_SUPPORTED,
+} from "src/utils/sessionKeys";
 import {
   ACCOUNT_WAIT_INTERVAL_MS,
   authProtocols,
+  isWsUidSupported,
   openAuthenticatedSocket,
   openSocketWithToken,
+  recordWsUidCapability,
 } from "src/components/websocket/open-authenticated-socket";
 
 describe("authProtocols", () => {
@@ -28,7 +33,8 @@ describe("authProtocols", () => {
     ]);
   });
 
-  it("offers the tab's account id as the third entry when the tab knows it", () => {
+  it("offers the tab's account id as the third entry when the backend advertises support", () => {
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
     sessionStorage.setItem(
       SS_KEY_USER_ID,
       "0b7c1a52-7a43-4d0e-9a39-3f7f6f1b2c11",
@@ -42,7 +48,16 @@ describe("authProtocols", () => {
     ]);
   });
 
+  it("offers only two entries to an older backend that did not advertise uid support", () => {
+    recordWsUidCapability({});
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+
+    expect(isWsUidSupported()).toBe(false);
+    expect(authProtocols("token")).toEqual(["fi.auth.v1", "bearer.token"]);
+  });
+
   it("encodes the account id the way the server decodes it", () => {
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
     sessionStorage.setItem(SS_KEY_USER_ID, "user (a)+1");
 
     expect(authProtocols("token")).toEqual([
@@ -53,6 +68,7 @@ describe("authProtocols", () => {
   });
 
   it("prefers an account id the caller passes over the stored one", () => {
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
     sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
 
     expect(authProtocols("token", "user-b")).toEqual([
@@ -65,6 +81,7 @@ describe("authProtocols", () => {
   it.each(["", "undefined", "null"])(
     "sends no account entry when the stored id is %j",
     (stored) => {
+      sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
       sessionStorage.setItem(SS_KEY_USER_ID, stored);
 
       expect(authProtocols("token")).toEqual(["fi.auth.v1", "bearer.token"]);
@@ -94,7 +111,8 @@ describe("openAuthenticatedSocket", () => {
     sessionStorage.clear();
   });
 
-  it("offers the token and the tab's account id, and keeps both out of the URL", () => {
+  it("offers the token and the tab's account id when advertised, and keeps both out of the URL", () => {
+    recordWsUidCapability({ "x-fi-ws-auth-uid": "1" });
     sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
 
     openAuthenticatedSocket("/ws/connect/", "token-a", {
@@ -113,6 +131,37 @@ describe("openAuthenticatedSocket", () => {
     expect(opened[0].url).not.toContain("token-a");
     expect(opened[0].url).not.toContain("user-a");
   });
+
+  it("sends two entries to an older backend without the capability header", () => {
+    recordWsUidCapability({});
+    sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+
+    openAuthenticatedSocket("/ws/connect/", "token-a");
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0].protocols).toEqual(["fi.auth.v1", "bearer.token-a"]);
+  });
+
+  it.each([4003, 4001, 1006, 1011])(
+    "does not downgrade the three-entry offer after close code %i",
+    (closeCode) => {
+      recordWsUidCapability({ "x-fi-ws-auth-uid": "1" });
+      sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
+
+      const first = openAuthenticatedSocket("/ws/connect/", "token-a");
+      first.onclose?.({ code: closeCode });
+
+      openAuthenticatedSocket("/ws/connect/", "token-a");
+
+      expect(opened).toHaveLength(2);
+      expect(opened[1].protocols).toEqual([
+        "fi.auth.v1",
+        "bearer.token-a",
+        "uid.user-a",
+      ]);
+      expect(isWsUidSupported()).toBe(true);
+    },
+  );
 });
 
 describe("a signed-in tab that does not know its account yet", () => {
@@ -153,6 +202,7 @@ describe("a signed-in tab that does not know its account yet", () => {
   });
 
   const storeAccountAndWait = () => {
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
     sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
     vi.advanceTimersByTime(ACCOUNT_WAIT_INTERVAL_MS);
   };
@@ -217,6 +267,7 @@ describe("a signed-in tab that does not know its account yet", () => {
   });
 
   it("opens at once when the tab already knows its account", () => {
+    sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
     sessionStorage.setItem(SS_KEY_USER_ID, "user-a");
 
     openSocketWithToken(URL_, "token-a");

@@ -74,6 +74,7 @@ import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
 import BenchmarkReleaseCard from "./BenchmarkReleaseCard";
 import LockedVersionCard from "./LockedVersionCard";
+import rlNotReadyReason from "../rl/rlNotReadyReason";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
 import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
@@ -179,7 +180,7 @@ function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
       <Alert
         severity="error"
         action={
-          <Button size="small" color="inherit" onClick={() => refetch()}>
+          <Button variant="outlined" size="small" color="inherit" onClick={() => refetch()}>
             Retry
           </Button>
         }
@@ -193,7 +194,7 @@ function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
       <Alert
         severity="warning"
         action={
-          <Button size="small" color="inherit" onClick={() => refetch()}>
+          <Button variant="outlined" size="small" color="inherit" onClick={() => refetch()}>
             Retry
           </Button>
         }
@@ -557,7 +558,7 @@ export default function OverviewPanel({
           <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               color="inherit"
               onClick={() => onReinspectImage(containerImage, env)}
               startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
@@ -660,6 +661,7 @@ export default function OverviewPanel({
           onGo={onGo}
           // a ready-made release keeps its own RL row on BenchmarkReleaseCard
           rlRow={!env.benchmarkRelease}
+          rlBlockedReason={rlNotReadyReason(env.buildStatus)}
         />
       )}
 

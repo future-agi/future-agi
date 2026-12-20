@@ -175,9 +175,15 @@ def _grant_connection(
     from mcp_server.oauth_revocation import (
         ensure_active_grant_connection,
         ensure_connection_generation,
+        principal_revoked_since,
         resolve_accessible_workspace,
     )
     from mcp_server.oauth_utils import session_hash_matches
+
+    if principal_revoked_since(
+        user_id, organization_id, issued_at, fail_open_on_cache_error=True
+    ):
+        return None
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -270,6 +276,19 @@ def _grant_connection_on_fresh_connection(
         close_old_connections()
 
 
+def _org_is_gated_on_fresh_connection(organization_id) -> bool:
+    """The launch waitlist gate, with the same connection handling as above."""
+    from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
+
+    if not waitlist_env_enabled():
+        return False
+    close_old_connections()
+    try:
+        return org_is_gated(organization_id)
+    finally:
+        close_old_connections()
+
+
 def _access_token_hash(token: str) -> str:
     # Hash the decoded bytes, decoded the way Fernet decodes them: base64
     # decoding skips stray characters, so one token has many spellings that
@@ -290,9 +309,30 @@ def _access_hash_key(token_hash: str) -> str:
 
 
 def access_token_is_revoked(token: str) -> bool:
-    """Whether the access token was revoked. A cache error propagates, so a
-    request fails rather than authenticating unchecked."""
-    return cache.get(_revoked_access_key(token)) is not None
+    """Whether the access token was revoked or invalidated by a principal
+    deactivation cutoff. A cache error propagates, so a request fails rather
+    than authenticating unchecked."""
+    if cache.get(_revoked_access_key(token)) is not None:
+        return True
+    from datetime import datetime
+
+    from mcp_server.oauth_revocation import principal_revoked_since
+    from mcp_server.oauth_utils import decrypt_oauth_token
+
+    payload = decrypt_oauth_token(token)
+    if not isinstance(payload, dict) or payload.get("type") != "mcp_oauth":
+        return False
+    user_id = payload.get("user_id")
+    if not user_id:
+        return False
+    issued_at: Any = payload.get("issued_at")
+    if issued_at is None and isinstance(payload.get("expires_at"), str):
+        try:
+            exp_dt = datetime.fromisoformat(payload["expires_at"])
+            issued_at = exp_dt.timestamp() - ACCESS_TTL
+        except ValueError:
+            issued_at = None
+    return principal_revoked_since(user_id, payload.get("org_id"), issued_at)
 
 
 def access_token_is_active_in_cache(token: str) -> bool:
@@ -1209,6 +1249,17 @@ class FutureAGIOAuthProvider:
                 error="invalid_grant",
                 error_description="authorization code expired or already used",
             )
+        # Refused before the owner claim, so a refusal consumes nothing.
+        if await sync_to_async(_org_is_gated_on_fresh_connection)(
+            authorization_code.organization_id
+        ):
+            logger.warning(
+                "oauth_code_org_waitlisted", user_id=authorization_code.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is no longer valid",
+            )
 
         client_key = f"{CLIENT_PREFIX}{authorization_code.client_id}"
         if await sync_to_async(cache.get)(client_key) is None:
@@ -1526,6 +1577,9 @@ class FutureAGIOAuthProvider:
                 refresh_token.api_key_id,
                 session_hash=token_session_hash,
             )
+            gated = active and await sync_to_async(_org_is_gated_on_fresh_connection)(
+                refresh_token.organization_id
+            )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
                 "oauth_refresh_principal_check_unavailable",
@@ -1536,6 +1590,14 @@ class FutureAGIOAuthProvider:
         if not active:
             logger.warning(
                 "oauth_refresh_token_principal_inactive", user_id=refresh_token.user_id
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="refresh token is no longer valid",
+            )
+        if gated:
+            logger.warning(
+                "oauth_refresh_token_org_waitlisted", user_id=refresh_token.user_id
             )
             raise TokenError(
                 error="invalid_grant",

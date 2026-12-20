@@ -9,7 +9,10 @@ from unittest.mock import patch
 import pytest
 
 from simulate.models import HostedHarnessJob
-from simulate.services.chat_sandbox_cleanup import retry_pending_sandbox_stops
+from simulate.services.chat_sandbox_cleanup import (
+    retain_pending_sandbox_stop,
+    retry_pending_sandbox_stops,
+)
 from simulate.services.hosted_harness import LaunchStopped, create_hosted_job
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
@@ -272,3 +275,55 @@ def test_fallback_teardown_accepts_unacknowledged_delete_when_get_reports_absent
     assert client.deleted is True
     scheduled.assert_not_called()
     assert pending_storage.objects == {}
+
+
+def test_retain_pending_sandbox_stop_writes_marker_without_dispatch_and_never_raises(
+    pending_storage, caplog
+):
+    with patch("simulate.tasks.harness_nudges.schedule_sandbox_stop") as scheduled:
+        assert retain_pending_sandbox_stop("conv-retain-1", "sbx-retain-1") is True
+
+    scheduled.assert_not_called()
+    assert len(pending_storage.objects) == 1
+
+    def _storage_down(*_args, **_kwargs):
+        raise RuntimeError("storage unavailable")
+
+    with (
+        patch.object(pending_storage, "put_object", side_effect=_storage_down),
+        patch("simulate.tasks.harness_nudges.schedule_sandbox_stop") as scheduled,
+    ):
+        assert retain_pending_sandbox_stop("conv-retain-2", "sbx-retain-2") is False
+
+    scheduled.assert_not_called()
+    assert "Could not retain a pending sandbox stop" in caplog.text
+
+
+def test_retry_pending_sandbox_stops_breaks_on_first_schedule_failure(
+    pending_storage, caplog
+):
+    for index in range(3):
+        assert (
+            retain_pending_sandbox_stop(f"conv-retry-{index}", f"sbx-retry-{index}")
+            is True
+        )
+    attempts: list[tuple[str, str]] = []
+
+    def _temporal_down(conversation_id, provider_ref):
+        attempts.append((str(conversation_id), provider_ref))
+        raise TimeoutError("temporal frontend unreachable")
+
+    with patch(
+        "simulate.tasks.harness_nudges.schedule_sandbox_stop",
+        side_effect=_temporal_down,
+    ):
+        retry_pending_sandbox_stops()
+
+    assert len(attempts) == 1
+    failures = [
+        record
+        for record in caplog.records
+        if "Could not redispatch pending sandbox stop" in record.message
+    ]
+    assert len(failures) == 1
+    assert "skipped=2" in failures[0].message

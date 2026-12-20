@@ -32,8 +32,10 @@ from tracer.serializers.observability_provider import (
     VerifyAssistantIdRequestSerializer,
     VerifyResponseSerializer,
 )
+from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.observability_providers import ObservabilityService
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityRefused,
     check_observability_prerequisites,
     refusal_body,
@@ -132,6 +134,15 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
 
+            if (
+                serializer.validated_data.get("enabled", True)
+                and not collector_grants_enabled()
+            ):
+                return Response(
+                    refusal_body(ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))),
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             project_name = serializer.validated_data["project_name"]
 
             _org = get_request_organization(request)
@@ -180,6 +191,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 ).first()
                 if agent is not None:
                     check_observability_prerequisites(agent)
+                elif not collector_grants_enabled():
+                    raise ObservabilityRefused((PROVIDER_IMPORT_DISABLED,))
             self.perform_update(serializer)
             return self._gm.success_response(serializer.data)
         except ObservabilityRefused as error:

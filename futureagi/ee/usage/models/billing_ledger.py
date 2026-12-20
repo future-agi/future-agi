@@ -114,6 +114,15 @@ class LedgerServiceCredential(models.Model):
     systems = models.JSONField(default=list)  # allowed source.system values
     products = models.JSONField(default=list)  # allowed products
     enabled = models.BooleanField(default=True)
+    auto_bind_orgs = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Automatically bind newly provisioned or funded organizations "
+            "org-wide (workspace_id=None). Must stay False for ee_daemon and "
+            "tenant-scoped credentials."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     disabled_at = models.DateTimeField(null=True, blank=True)
 

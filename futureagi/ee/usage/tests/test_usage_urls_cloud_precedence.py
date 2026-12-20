@@ -14,6 +14,7 @@ from django.apps import apps
 from django.urls import URLResolver, clear_url_caches, path
 from django.urls.resolvers import RegexPattern
 
+import ee.usage.urls as usage_urls
 import tfc.urls as tfc_urls
 from ee.usage.views.ledger_read import BalanceView
 from ee.usage.views.sandbox_entitlement import SandboxEntitlementView
@@ -58,9 +59,13 @@ def _resolve_on_cloud(url: str, cloud_routes):
                 return_value=True,
             ),
         ):
+            # ee.usage.urls decides at import whether to mount ledger/v1/ (always
+            # on Cloud), so re-import it as Cloud before tfc.urls includes it.
+            importlib.reload(usage_urls)
             module = importlib.reload(tfc_urls)
             return URLResolver(RegexPattern(r"^/"), module.urlpatterns).resolve(url)
     finally:
+        importlib.reload(usage_urls)
         importlib.reload(tfc_urls)
         clear_url_caches()
 

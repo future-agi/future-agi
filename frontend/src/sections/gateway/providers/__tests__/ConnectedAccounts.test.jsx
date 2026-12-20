@@ -158,16 +158,18 @@ describe("ConnectedAccountsPage", () => {
     await waitFor(() => {
       expect(screen.getByText("alice@example.com")).toBeTruthy();
     });
+    // All Accounts: a user's and a key's logs span every account in the
+    // window, not only their top account.
     expect(screen.getByTestId("account-analytics-view-logs-user-u1")).toHaveAttribute(
       "href",
-      "/dashboard/gateway/logs?user_id=u1",
+      "/dashboard/gateway/logs?account_pool_id=acc_codex_1&user_id=u1",
     );
 
     fireEvent.click(screen.getByTestId("account-analytics-subtab-api_key"));
     expect(screen.getByText("Prod Key")).toBeTruthy();
     expect(screen.getByTestId("account-analytics-view-logs-api_key-gw_key_1")).toHaveAttribute(
       "href",
-      "/dashboard/gateway/logs?api_key_id=gw_key_1",
+      "/dashboard/gateway/logs?account_pool_id=acc_codex_1&api_key_id=gw_key_1",
     );
   });
 
@@ -372,11 +374,23 @@ describe("ConnectedAccountsPage", () => {
     });
 
     it("explains the HTTPS requirement up front on plain http installs", async () => {
-      accountsResponse([]);
-      renderPage();
-      fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
-      expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
-      expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
+      const origLocation = window.location;
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: new URL("http://192.168.1.50:3000/dashboard/gateway/accounts"),
+      });
+      try {
+        accountsResponse([]);
+        renderPage();
+        fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
+        expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
+        expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
+      } finally {
+        Object.defineProperty(window, "location", {
+          configurable: true,
+          value: origLocation,
+        });
+      }
     });
 
     it("toggles workspace sharing of Codex subscriptions", async () => {

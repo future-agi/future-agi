@@ -83,6 +83,11 @@ import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindi
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
 import {
+  applyCompositeWeightChange,
+  commitCompositeWeightBlur,
+  displayCompositeWeightValue,
+} from "./compositeWeightInput";
+import {
   getEvalCode,
   getEvalCodeLanguage,
   getEvalConfigParamsDesc,
@@ -433,9 +438,8 @@ const EvalPickerConfigFull = ({
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
-  // Instance note. Shown for dataset bindings, which persist it on
-  // UserEvalMetric.config.description. Other hosts have their own payload
-  // envelopes and would drop a top-level field.
+  // Instance note on UserEvalMetric.config.description. Only dataset bindings
+  // have this field; other hosts keep their config free of a blank key.
   const showInstanceDescription = source === "dataset";
   const [evalDescription, setEvalDescription] = useState("");
   // A saved eval can be renamed only where its edit saves through
@@ -614,6 +618,8 @@ const EvalPickerConfigFull = ({
   // Derived
   const evalType =
     normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+  // The evaluator the template runs. Empty when unknown.
+  const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
@@ -747,7 +753,17 @@ const EvalPickerConfigFull = ({
     childInputs.retry?.();
   };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
+  const [compositeWeightDrafts, setCompositeWeightDrafts] = useState({});
   const [compositeReady, setCompositeReady] = useState(false);
+  const hydrateCompositeWeights = useCallback((children) => {
+    if (!Array.isArray(children)) return;
+    const weights = {};
+    children.forEach((c) => {
+      if (c?.child_id != null) weights[c.child_id] = c.weight ?? 1;
+    });
+    setCompositeChildWeights(weights);
+    setCompositeWeightDrafts({});
+  }, []);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
     if (!isComposite) return;
@@ -1190,10 +1206,15 @@ const EvalPickerConfigFull = ({
       ),
     );
 
-    if (isEditMode) {
-      setEvalName(evalData?.name || fullEval?.name || "");
-      setEvalDescription(readInstanceDescription(evalData));
-    }
+    if (versionSelectionChanged) hydrateCompositeWeights(config.children);
+
+    if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
+    setEvalDescription(
+      isEditMode && showInstanceDescription
+        ? readInstanceDescription(evalData) ||
+            readInstanceDescription(normalizedEvalData)
+        : "",
+    );
     setIsDirty(false);
     setDataReady(true);
     setHydratedVersionId(selectedVersionId);
@@ -1211,11 +1232,13 @@ const EvalPickerConfigFull = ({
     normalizedFullEval,
     normalizedEvalData,
     isEditMode,
+    showInstanceDescription,
     evalData,
     versionSelectionChanged,
     loadedVersion,
     defaultVersion,
     runsDefaultVersion,
+    hydrateCompositeWeights,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1498,7 +1521,6 @@ const EvalPickerConfigFull = ({
       // uniqueness check for same-source same-day repeats.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
-        if (isEditMode) setEvalDescription(readInstanceDescription(evalData));
       } else {
         const baseName =
           fullEval.name ||
@@ -1517,6 +1539,12 @@ const EvalPickerConfigFull = ({
           [truncatedBase, sourceSlug, stamp].filter(Boolean).join("_"),
         );
       }
+      setEvalDescription(
+        isEditMode && showInstanceDescription
+          ? readInstanceDescription(evalData) ||
+              readInstanceDescription(normalizedEvalData)
+          : "",
+      );
 
       initialLoadDone.current = true;
       setDataReady(true);
@@ -1690,6 +1718,7 @@ const EvalPickerConfigFull = ({
                   : selectedVersionId,
             }
           : {}),
+        isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
         composite_weight_overrides: compositeChildWeights,
@@ -1729,6 +1758,7 @@ const EvalPickerConfigFull = ({
       },
       ...decision.payload,
       versionId: selectedVersionId,
+      isDirty,
       ...(selectedVersionId
         ? {
             pinned_version_id:
@@ -1802,6 +1832,7 @@ const EvalPickerConfigFull = ({
     decision.active,
     decision.payload,
     decisionRunConfig,
+    isDirty,
   ]);
 
   const draftBinding = useMemo(
@@ -2147,10 +2178,17 @@ const EvalPickerConfigFull = ({
             : ["variables_only"],
         );
         setUseInternet(config.check_internet ?? false);
+        hydrateCompositeWeights(config.children);
         setIsDirty(false);
       }
     },
-    [versions, fullEval, normalizedFullEval, normalizedEvalData],
+    [
+      versions,
+      fullEval,
+      normalizedFullEval,
+      normalizedEvalData,
+      hydrateCompositeWeights,
+    ],
   );
 
   // ── Save as new version (user evals only) ──
@@ -2700,20 +2738,15 @@ const EvalPickerConfigFull = ({
           <TextField
             fullWidth
             size="small"
-            placeholder="Enter a description for this evaluation"
+            multiline
+            minRows={3}
+            placeholder="Describe this evaluation (optional)"
             value={evalDescription}
             onChange={(e) => {
               setEvalDescription(e.target.value);
               setIsDirty(true);
             }}
-            multiline
-            minRows={3}
-            helperText={
-              fullEval?.description ||
-              normalizedEvalData?.description ||
-              "Optional. Saved with this evaluation."
-            }
-            FormHelperTextProps={{ sx: { mt: 0.25, mx: 0 } }}
+            helperText="Optional. Saved with this evaluation."
           />
         </Box>
       )}
@@ -2877,18 +2910,35 @@ const EvalPickerConfigFull = ({
                                 type="number"
                                 min="0"
                                 step="0.1"
-                                value={
-                                  compositeChildWeights[child.child_id] ??
-                                  child.weight ??
-                                  1
-                                }
+                                aria-label={`Weight for ${child.child_name}`}
+                                value={displayCompositeWeightValue(
+                                  compositeWeightDrafts,
+                                  compositeChildWeights,
+                                  child.child_id,
+                                  child.weight ?? 1,
+                                )}
                                 onChange={(e) => {
-                                  const v = parseFloat(e.target.value) || 0;
-                                  setCompositeChildWeights((prev) => ({
-                                    ...prev,
-                                    [child.child_id]: v,
-                                  }));
-                                  setIsDirty(true);
+                                  const next = applyCompositeWeightChange(
+                                    compositeWeightDrafts,
+                                    compositeChildWeights,
+                                    child.child_id,
+                                    e.target.value,
+                                  );
+                                  setCompositeWeightDrafts(next.drafts);
+                                  if (next.changed) {
+                                    setCompositeChildWeights(next.weights);
+                                    setIsDirty(true);
+                                  }
+                                }}
+                                onBlur={() => {
+                                  const next = commitCompositeWeightBlur(
+                                    compositeWeightDrafts,
+                                    compositeChildWeights,
+                                    child.child_id,
+                                    child.weight ?? 1,
+                                  );
+                                  setCompositeWeightDrafts(next.drafts);
+                                  setCompositeChildWeights(next.weights);
                                 }}
                                 style={{
                                   width: 50,
@@ -3386,6 +3436,8 @@ const EvalPickerConfigFull = ({
                     hasDataInjection={hasDataInjection}
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3449,6 +3501,8 @@ const EvalPickerConfigFull = ({
                     onReadinessChange={handleReadinessChange}
                     taskMapping
                     allowCustomFieldPath
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3484,6 +3538,7 @@ const EvalPickerConfigFull = ({
                     evalName={evalName || ""}
                     instructions={evalType === "code" ? "" : instructions}
                     evalType={evalType}
+                    evalTypeId={evalTypeId}
                     isSystemEval={isSystemEval}
                     requiredKeys={variables}
                     showVersions={!(isSystemEval && evalType === "code")}

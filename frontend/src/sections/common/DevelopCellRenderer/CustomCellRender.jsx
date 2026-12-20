@@ -343,12 +343,16 @@ const BaseCellRender = (props) => {
     );
   }
   // Media, call and persona values render through MediaValue
-  // (image strips, click-to-play waveforms, PDF / video / call / persona
-  // chips); everything else (and empty media cells) renders as before.
+  // (image strips, click-to-play waveforms, video / call / persona chips);
+  // everything else (and empty media cells) renders as before. Document
+  // columns keep FileCellRenderer: its preview opens PdfPreviewDrawer, which
+  // renders PDFs with the same-origin PDF.js worker and keeps the cell's
+  // edit and delete actions.
   if (
     originType !== OriginTypes.EVALUATION &&
     originType !== OriginTypes.OPTIMISATION_EVALUATION &&
     originType !== OriginTypes.ANNOTATION_LABEL &&
+    dataType !== DataTypes.FILE &&
     mediaCellKind(value, dataType)
   )
     return (

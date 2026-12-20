@@ -1,9 +1,6 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
-import { Box, Button, Chip, Link, Tab, Tooltip, Typography } from "@mui/material";
-import { CustomTabs } from "src/components/tabs/tabs";
-import { alpha } from "@mui/material/styles";
-
+import { Box, Button, Chip, Link, Tooltip, Typography } from "@mui/material";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
@@ -17,18 +14,17 @@ import { MANAGED_MODE_LABEL, OWN_KEY_LABEL } from "../../utils/providerLabel";
 import ModelHealth from "./ModelHealth";
 import { pricingColumns } from "./pricingColumns";
 import { modelRoutes, perRequestPrices, pricingRows } from "./modelFacts";
-import { CopyButton, FACT_CELL, FactGrid, FactText, Mono, Section } from "./Section";
+import { FACT_CELL, FactGrid, FactText, Mono, Section } from "./Section";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { hasInclusivePrice } from "../inclusivePricing";
 import { InclusivePricingTable } from "../InclusivePriceViews";
 import useCardLayout from "../../components/useCardLayout";
 import StackedRowCards from "../../components/StackedRowCards";
-import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
-import GatewayEndpointAlert from "./GatewayEndpointAlert";
-import { isPlaceholderEndpoint, resolveModelEndpoint } from "./endpointResolver";
+import { ProviderLogoBadge } from "./providerBrand";
 
 const DASH = "—";
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function capabilityBadges(row) {
   const m = row.model || {};
   const caps = new Set(Array.isArray(row.capabilities) ? row.capabilities : []);
@@ -148,82 +144,70 @@ function HeroCard({ row, onTryInPlayground }) {
   return (
     <Box
       data-testid="model-overview-hero"
-      sx={(theme) => ({
+      sx={{
         p: 2.5,
         borderRadius: 2,
         border: "1px solid",
         borderColor: "divider",
-        background:
-          theme.palette.mode === "dark"
-            ? `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.12)} 0%, ${theme.palette.background.paper} 55%)`
-            : `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.06)} 0%, ${theme.palette.background.paper} 55%)`,
+        bgcolor: "background.paper",
         display: "flex",
         flexDirection: "column",
         gap: 2,
-      })}
+      }}
     >
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: { xs: "flex-start", sm: "center" },
-          justifyContent: "space-between",
-          flexDirection: { xs: "column", sm: "row" },
-          gap: 2,
-        }}
-      >
-        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.75, minWidth: 0 }}>
-          <ProviderLogoBadge vendor={row.vendorName || row.model?.provider} modelId={row.id} size={48} />
-          <Box sx={{ minWidth: 0 }}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-              <Typography typography="m1" fontWeight={600} color="text.primary">
-                {row.name}
-              </Typography>
-              <Chip
-                size="small"
-                label={row.vendorName || row.id.split("/")[0]}
-                variant="outlined"
-              />
-            </Box>
-            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, mt: 0.25 }}>
-              <Mono sx={{ color: "text.secondary", fontSize: 12 }}>{row.id}</Mono>
-              <CopyButton text={row.id} label="Copy model ID" message="Model ID copied" />
-            </Box>
-            {m.description && (
-              <Typography typography="s2" color="text.secondary" sx={{ mt: 0.75, maxWidth: 740 }}>
-                {plainDescription(m.description)}
-              </Typography>
-            )}
-          </Box>
-        </Box>
-
-        {onTryInPlayground && (
-          <Button
-            variant="contained"
-            color="primary"
-            size="medium"
-            onClick={onTryInPlayground}
-            data-testid="overview-try-playground-cta"
-            sx={{ flexShrink: 0, px: 2.5 }}
-          >
-            Try in Playground →
-          </Button>
-        )}
-      </Box>
-
-      {/* Capability pills (strictly from reported catalog capabilities) */}
-      {badges.length > 0 && (
+      {(m.description || badges.length > 0 || onTryInPlayground) && (
         <Box
-          data-testid="model-hero-capabilities"
-          sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
+          sx={{
+            display: "flex",
+            alignItems: { xs: "flex-start", sm: "center" },
+            justifyContent: "space-between",
+            flexDirection: { xs: "column", sm: "row" },
+            gap: 2,
+          }}
         >
-          {badges.map((b) => (
-            <Chip
-              key={b.key || b.label}
-              size="small"
-              variant="outlined"
-              label={b.label}
+          <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, minWidth: 0 }}>
+            <ProviderLogoBadge
+              vendor={row.vendorName || row.model?.provider}
+              modelId={row.id}
+              size={40}
             />
-          ))}
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+              {m.description && (
+                <Typography typography="s2" color="text.secondary" sx={{ maxWidth: 740 }}>
+                  {plainDescription(m.description)}
+                </Typography>
+              )}
+              {/* Capability pills (strictly from reported catalog capabilities) */}
+              {badges.length > 0 && (
+                <Box
+                  data-testid="model-hero-capabilities"
+                  sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}
+                >
+                  {badges.map((b) => (
+                    <Chip
+                      key={b.key || b.label}
+                      size="small"
+                      variant="outlined"
+                      label={b.label}
+                    />
+                  ))}
+                </Box>
+              )}
+            </Box>
+          </Box>
+
+          {onTryInPlayground && (
+            <Button
+              variant="contained"
+              color="primary"
+              size="medium"
+              onClick={onTryInPlayground}
+              data-testid="overview-try-playground-cta"
+              sx={{ flexShrink: 0, px: 2.5 }}
+            >
+              Try in playground
+            </Button>
+          )}
         </Box>
       )}
 
@@ -272,150 +256,6 @@ function HeroCard({ row, onTryInPlayground }) {
 HeroCard.propTypes = {
   row: PropTypes.object.isRequired,
   onTryInPlayground: PropTypes.func,
-};
-
-function QuickstartCodeCard({
-  row,
-  baseUrl,
-  endpoint: endpointProp,
-  reportedBaseUrl,
-  hosted,
-  deploymentModeConfirmed,
-}) {
-  const [lang, setLang] = useState("python");
-  const [copied, setCopied] = useState(false);
-  const resolvedEndpoint = resolveModelEndpoint({
-    endpoint: endpointProp,
-    baseUrl,
-    hosted,
-    deploymentModeConfirmed,
-  });
-  const showEndpointHint = isPlaceholderEndpoint(resolvedEndpoint);
-  const snippets = buildModelQuickstartSnippets({
-    modelId: row.id,
-    baseUrl: resolvedEndpoint.url,
-  });
-  const current = snippets[lang];
-
-  const handleCopy = () => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(current.code).catch(() => {});
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
-
-  return (
-    <Box
-      data-testid="model-quickstart-code"
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1.5,
-        overflow: "hidden",
-        bgcolor: "background.paper",
-      }}
-    >
-      <Box
-        sx={{
-          px: 2,
-          pt: 1.25,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 1,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
-          <Typography typography="s1" fontWeight={600} sx={{ pb: 1 }}>
-            Quickstart
-          </Typography>
-          <CustomTabs
-            value={lang}
-            onChange={(_, v) => setLang(v)}
-          >
-            {Object.entries(snippets).map(([key, item]) => (
-              <Tab
-                key={key}
-                value={key}
-                label={item.label}
-                data-testid={`quickstart-tab-${key}`}
-              />
-            ))}
-          </CustomTabs>
-        </Box>
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={handleCopy}
-          sx={{ mb: 1 }}
-          data-testid="quickstart-copy-btn"
-        >
-          {copied ? "Copied!" : "Copy code"}
-        </Button>
-      </Box>
-      <Box
-        component="pre"
-        sx={{
-          m: 0,
-          p: 2,
-          bgcolor: "background.neutral",
-          color: "text.primary",
-          fontFamily: GATEWAY_MONO,
-          fontSize: 12,
-          lineHeight: 1.6,
-          overflowX: "auto",
-        }}
-      >
-        {current.code}
-      </Box>
-      {showEndpointHint && (
-        <Box sx={{ px: 2, pt: 1.25 }}>
-          <GatewayEndpointAlert
-            endpoint={resolvedEndpoint}
-            reportedBaseUrl={reportedBaseUrl ?? baseUrl}
-            deploymentModeConfirmed={deploymentModeConfirmed}
-            testId="quickstart-endpoint-note"
-          />
-        </Box>
-      )}
-      <Box
-        data-testid="quickstart-key-hint"
-        sx={{
-          px: 2,
-          py: 1,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          bgcolor: "background.paper",
-        }}
-      >
-        <Typography typography="s3" color="text.secondary">
-          Set{" "}
-          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
-            AGENTCC_API_KEY
-          </Box>{" "}
-          to a gateway key (starts with{" "}
-          <Box component="code" sx={{ fontFamily: GATEWAY_MONO }}>
-            sk-agentcc-
-          </Box>
-          ) from Gateway keys.
-        </Typography>
-      </Box>
-    </Box>
-  );
-}
-
-QuickstartCodeCard.propTypes = {
-  row: PropTypes.object.isRequired,
-  baseUrl: PropTypes.string,
-  endpoint: PropTypes.object,
-  reportedBaseUrl: PropTypes.string,
-  hosted: PropTypes.bool,
-  deploymentModeConfirmed: PropTypes.bool,
 };
 
 function Pricing({ row }) {
@@ -646,27 +486,11 @@ function Capabilities({ row }) {
 
 Capabilities.propTypes = { row: PropTypes.object.isRequired };
 
-export function OrgServedOverview({
-  row,
-  baseUrl,
-  endpoint,
-  reportedBaseUrl,
-  hosted,
-  deploymentModeConfirmed,
-  onTryInPlayground,
-}) {
+export function OrgServedOverview({ row, onTryInPlayground }) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard
-        row={row}
-        baseUrl={baseUrl}
-        endpoint={endpoint}
-        reportedBaseUrl={reportedBaseUrl}
-        hosted={hosted}
-        deploymentModeConfirmed={deploymentModeConfirmed}
-      />
       <Box
         sx={{
           display: "grid",
@@ -695,27 +519,11 @@ OrgServedOverview.propTypes = {
   onTryInPlayground: PropTypes.func,
 };
 
-export default function ModelOverview({
-  row,
-  baseUrl,
-  endpoint,
-  reportedBaseUrl,
-  hosted,
-  deploymentModeConfirmed,
-  onTryInPlayground,
-}) {
+export default function ModelOverview({ row, onTryInPlayground }) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard
-        row={row}
-        baseUrl={baseUrl}
-        endpoint={endpoint}
-        reportedBaseUrl={reportedBaseUrl}
-        hosted={hosted}
-        deploymentModeConfirmed={deploymentModeConfirmed}
-      />
       <Box
         sx={{
           display: "grid",

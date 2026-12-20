@@ -150,21 +150,21 @@ def test_span_content_flag_is_the_last_selected_column():
 
 
 @pytest.mark.unit
-def test_span_content_flag_stays_last_with_trajectory_columns(monkeypatch):
+def test_span_content_flag_stays_last_with_trajectory_columns():
     from tracer.services.clickhouse.v2 import trajectory_hydration
 
-    monkeypatch.setattr(
-        trajectory_hydration, "is_trajectory_store_read_enabled", lambda: True
-    )
-    query, _ = SpanListQueryBuilderV2(
-        project_id=PROJECT_ID,
-        page_number=0,
-        page_size=50,
-        filters=[],
-        sort_params=[],
-        eval_config_ids=[],
-        annotation_label_ids=[],
-    ).build_content_query(["span-1"], include_trajectory=True)
+    with trajectory_hydration.pinned_read_state(
+        trajectory_hydration.TrajectoryReadState.READY
+    ):
+        query, _ = SpanListQueryBuilderV2(
+            project_id=PROJECT_ID,
+            page_number=0,
+            page_size=50,
+            filters=[],
+            sort_params=[],
+            eval_config_ids=[],
+            annotation_label_ids=[],
+        ).build_content_query(["span-1"], include_trajectory=True)
     selected = _select_list(query)
 
     # The trajectory pointer columns are selected, and the flag still ends the

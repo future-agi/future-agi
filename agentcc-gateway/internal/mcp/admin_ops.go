@@ -547,3 +547,151 @@ func strPtr(s string) *string {
 	}
 	return &s
 }
+
+// AdminReadResourceResult is the admin hub's view of an org-scoped resources/read call.
+type AdminReadResourceResult struct {
+	Contents   []ResourceContent `json:"contents,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	ServerID   string            `json:"server_id,omitempty"`
+	Code       string            `json:"code,omitempty"`
+	DurationMs float64           `json:"duration_ms"`
+}
+
+// AdminGetPromptResult is the admin hub's view of an org-scoped prompts/get call.
+type AdminGetPromptResult struct {
+	Description string          `json:"description,omitempty"`
+	Messages    []PromptMessage `json:"messages,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	ServerID    string          `json:"server_id,omitempty"`
+	Code        string          `json:"code,omitempty"`
+	DurationMs  float64         `json:"duration_ms"`
+}
+
+// resolvePoolResourceURI maps an unqualified resource URI returned by
+// AdminResources onto its virtual-server exposed name (mcp://<server_id>/<uri>)
+// when the org uses virtual-server naming; already-qualified URIs pass through.
+func resolvePoolResourceURI(v *poolView, uri string) string {
+	if !v.vsNames || strings.HasPrefix(uri, resourceScheme) {
+		return uri
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, r := range ps.Resources {
+			if r.URI == uri {
+				return resourceName(ps.ID, uri)
+			}
+		}
+	}
+	return uri
+}
+
+// resolvePoolPromptName maps an unqualified prompt name returned by
+// AdminPrompts onto its virtual-server prefixed name when the org uses
+// virtual-server naming; already-prefixed names pass through.
+func resolvePoolPromptName(v *poolView, name string) string {
+	if !v.vsNames {
+		return name
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, p := range ps.Prompts {
+			if vserver.EncodePrefixed(ps.ID, p.Name) == name {
+				return name
+			}
+		}
+	}
+	for _, ps := range v.pool.Servers() {
+		for _, p := range ps.Prompts {
+			if p.Name == name {
+				return vserver.EncodePrefixed(ps.ID, p.Name)
+			}
+		}
+	}
+	return name
+}
+
+// AdminReadResource reads one MCP resource for orgID through the standard
+// resources/read chain, answering with its contents or the chain's denial.
+func (s *Server) AdminReadResource(r *http.Request, orgID, uri string) (AdminReadResourceResult, error) {
+	v, err := s.orgPool(orgID)
+	if err != nil {
+		return AdminReadResourceResult{}, err
+	}
+	resolvedURI := resolvePoolResourceURI(v, uri)
+	params, err := json.Marshal(ReadResourceParams{URI: resolvedURI})
+	if err != nil {
+		return AdminReadResourceResult{}, err
+	}
+	call := &Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`"admin-resource-read"`),
+		Method:  MethodResourcesRead,
+		Params:  params,
+	}
+	req := withoutCredentials(r)
+	cc := s.newCallContext(req, call, nil)
+	defer cc.runFinalizers()
+	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.legacy.resourceURI = resolvedURI
+	start := time.Now()
+	s.runChain(cc, resourcesReadChain)
+	out := AdminReadResourceResult{
+		ServerID:   cc.Upstream.ServerID,
+		DurationMs: float64(time.Since(start).Microseconds()) / 1000.0,
+	}
+	if cc.legacy.resource != nil && out.ServerID == "" {
+		out.ServerID = cc.legacy.resource.Server
+	}
+	if d := cc.Decision; d != nil {
+		out.Code = d.Code
+		out.Error = d.Error()
+		return out, nil
+	}
+	if cc.legacy.readResult != nil {
+		out.Contents = cc.legacy.readResult.Contents
+	}
+	return out, nil
+}
+
+// AdminGetPrompt renders one MCP prompt for orgID through the standard
+// prompts/get chain, answering with its messages or the chain's denial.
+func (s *Server) AdminGetPrompt(r *http.Request, orgID, name string, args map[string]string) (AdminGetPromptResult, error) {
+	v, err := s.orgPool(orgID)
+	if err != nil {
+		return AdminGetPromptResult{}, err
+	}
+	resolvedName := resolvePoolPromptName(v, name)
+	params, err := json.Marshal(GetPromptParams{Name: resolvedName, Arguments: args})
+	if err != nil {
+		return AdminGetPromptResult{}, err
+	}
+	call := &Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`"admin-prompt-get"`),
+		Method:  MethodPromptsGet,
+		Params:  params,
+	}
+	req := withoutCredentials(r)
+	cc := s.newCallContext(req, call, nil)
+	defer cc.runFinalizers()
+	cc.Principal = Principal{Kind: PrincipalAdmin, OrgID: orgID}
+	cc.legacy.promptName = resolvedName
+	cc.legacy.promptArgs = args
+	start := time.Now()
+	s.runChain(cc, promptsGetChain)
+	out := AdminGetPromptResult{
+		ServerID:   cc.Upstream.ServerID,
+		DurationMs: float64(time.Since(start).Microseconds()) / 1000.0,
+	}
+	if cc.legacy.prompt != nil && out.ServerID == "" {
+		out.ServerID = cc.legacy.prompt.Server
+	}
+	if d := cc.Decision; d != nil {
+		out.Code = d.Code
+		out.Error = d.Error()
+		return out, nil
+	}
+	if cc.legacy.promptResult != nil {
+		out.Description = cc.legacy.promptResult.Description
+		out.Messages = cc.legacy.promptResult.Messages
+	}
+	return out, nil
+}

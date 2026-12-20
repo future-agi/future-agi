@@ -228,10 +228,10 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       expect(costCellText(pricedCost())).not.toBe('$0.00');
       await expect(costCell(unpricedModel)).toHaveText(EMPTY_COST);
       await expect(costCell(unpricedModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
-      // Zero-rate org custom pricing leaves cost_source null (finalize.go:222-227);
-      // logCost.js renders that as EMPTY_COST titled NO_CHARGE ("No charge computed"), not NO_PRICE.
-      await expect(costCell(freeModel)).toHaveText(EMPTY_COST);
-      await expect(costCell(freeModel).locator(`[title="${NO_CHARGE}"]`)).toHaveCount(1);
+      // Zero-rate org custom pricing is stored with cost_source org_custom (plugins/cost/finalize.go);
+      // logCost.js reads a zero cost with a cost source as a computed charge: $0.00, not NO_CHARGE or NO_PRICE.
+      await expect(costCell(freeModel)).toHaveText('$0.00');
+      await expect(costCell(freeModel).locator(`[title="${NO_CHARGE}"]`)).toHaveCount(0);
       await expect(costCell(freeModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(0);
       await expect(costCell(PRICED_MODEL)).toHaveText(costCellText(pricedCost()));
       await expect(page.locator('.ag-center-cols-container [col-id="builtin:cost"]').locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
@@ -270,8 +270,8 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
     await test.step('backend check 5: drawer Cost for the free request', async () => {
       await openDrawer(freeModel);
       const cost = drawerCost(page);
-      await expect(cost).toContainText(EMPTY_COST);
-      await expect(cost.getByText(NO_CHARGE, { exact: true })).toBeVisible();
+      await expect(cost).toHaveText('Cost$0.00');
+      await expect(cost.getByText(NO_CHARGE, { exact: true })).toHaveCount(0);
       await expect(cost.getByText(NO_PRICE, { exact: true })).toHaveCount(0);
       await closeDrawer();
     }, { timeout: UI_READY });

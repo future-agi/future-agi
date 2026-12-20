@@ -178,6 +178,10 @@ export const WORKSPACE_COPY = {
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
   runFromCodeUnsaved:
     "Available once the environment is saved in your workspace.",
+  schedule: "Schedule",
+  scheduleHint:
+    "Runs a named suite every day or week and emails you on a drop.",
+  scheduleUnsaved: "Save the environment to schedule its runs.",
   moreActions: "More actions",
   fork: "Fork environment",
   forkHint:
@@ -257,6 +261,8 @@ export const WORKSPACE_COPY = {
     default: "default",
     rollBack: (label) => `Roll back to ${label}`,
     fullHistory: "See full history",
+    draftNote:
+      "Your unsaved edits. It gets a number once you review and save it.",
   },
   // Banner shown while the derivation is still in flight — the panels below are
   // loading and this explains why.
@@ -366,11 +372,9 @@ export const VERSIONS_COPY = {
     rollBack: {
       action: (piece, label) => `Roll back to ${piece} ${label}`,
       title: (piece, label) => `Roll back to ${piece} ${label}?`,
-      // The button says the target short, as in the design: "Roll back to env v2".
-      confirm: (piece, label) => `Roll back to ${piece} ${label}`,
+      confirm: "Roll back",
       pending: "Rolling back…",
       pieces: { environment: "environment", suite: "scenarios" },
-      shortPieces: { environment: "env", suite: "scenarios" },
     },
     error: "Couldn't change the default. Try again in a moment.",
   },

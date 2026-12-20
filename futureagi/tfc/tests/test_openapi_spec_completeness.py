@@ -20,6 +20,9 @@ _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
         "/accounts/omega/session-exchange/",
         # The /sos page's one-time code redeem; kept out of the public schema.
         "/accounts/sos/redeem/",
+        # Frozen experiment results: swagger_schema = None until contracted.
+        "/model-hub/experiments/v2/{}/frozen-results/",
+        "/model-hub/experiments/v2/{}/frozen-results/{}/",
         "/tracer/charts/",
         "/tracer/charts/{}/",
         "/tracer/trace-annotation/",

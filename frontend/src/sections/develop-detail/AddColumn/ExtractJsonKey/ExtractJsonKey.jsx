@@ -42,6 +42,7 @@ const PHONE_MEDIA = "@media (max-width:599.95px)";
 const PINNED_HEADER_PX = 56;
 
 const PREVIEW_DONE = "Preview generated successfully";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -78,6 +79,7 @@ export const ExtractJsonKeyChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
   // refetchOnMount: "always" ensures the schema is fresh when the drawer opens,
   // so a newly-created api_call column isn't hidden by a stale cache entry.
   const { data: jsonSchemas = {} } = useGetJsonColumnSchema(dataset, {
@@ -150,6 +152,7 @@ export const ExtractJsonKeyChild = ({
     onSuccess: (res) => {
       const toast = rerunResultToast("Extract a JSON Key", res);
       enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },

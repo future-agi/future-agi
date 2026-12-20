@@ -1135,16 +1135,6 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
 
     permission_classes = [IsAuthenticated]
     swagger_schema = None
-    INLINE_SAFE_TYPES = frozenset(
-        {
-            "image/png",
-            "image/jpeg",
-            "image/gif",
-            "image/webp",
-            "application/pdf",
-            "text/plain",
-        }
-    )
 
     def get(self, request, file_id):
         organization = getattr(request, "organization", None)
@@ -1219,16 +1209,12 @@ class FileDownloadView(FalconAILicenseRequired, APIView):
 
         safe_name = re.sub(r"[^\w\s\-\.()]", "_", falcon_file.name or "attachment")
         resolved_content_type = falcon_file.content_type or "application/octet-stream"
-        disposition = (
-            "inline"
-            if resolved_content_type in self.INLINE_SAFE_TYPES
-            else "attachment"
-        )
         response = HttpResponse(
             file_bytes,
             content_type=resolved_content_type,
         )
-        response["Content-Disposition"] = f'{disposition}; filename="{safe_name}"'
+        # Always force attachment so uploaded bytes are never rendered inline on the app origin.
+        response["Content-Disposition"] = f'attachment; filename="{safe_name}"'
         response["Content-Security-Policy"] = "sandbox"
         response["X-Content-Type-Options"] = "nosniff"
         response["Cache-Control"] = "private, no-store"

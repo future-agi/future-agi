@@ -1,6 +1,10 @@
 import PropTypes from "prop-types";
 import { Stack, Typography } from "@mui/material";
-import { LogExcerpt, LogViewer } from "src/sections/simulate/components/logs";
+import {
+  CopyDebugDetailsButton,
+  LogExcerpt,
+  LogViewer,
+} from "src/sections/simulate/components/logs";
 
 const HOST_NOTE = {
   platform: (h) => `Its own logs stay in ${h.label}.`,
@@ -36,17 +40,30 @@ export default function AgentLogsPane({
       .find((line) => line?.world)?.world ||
     null;
   const headerParts = [
-    trialLog?.sandbox?.id ? `Run sandbox ${trialLog.sandbox.id}` : null,
     world ? `world ${world}` : null,
     note || null,
   ].filter(Boolean);
 
   return (
     <Stack spacing={1.25} sx={{ p: padded ? 2 : 0 }}>
-      {headerParts.length > 0 && (
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {headerParts.join(" · ")}
-        </Typography>
+      {(headerParts.length > 0 || Boolean(trialLog?.sandbox?.id)) && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+        >
+          {headerParts.length > 0 ? (
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {headerParts.join(" · ")}
+            </Typography>
+          ) : (
+            <span />
+          )}
+          {Boolean(trialLog?.sandbox?.id) && (
+            <CopyDebugDetailsButton id={trialLog.sandbox.id} />
+          )}
+        </Stack>
       )}
       {infraFailed && trialLog && <LogExcerpt log={trialLog} />}
       <LogViewer

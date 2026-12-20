@@ -60,9 +60,15 @@ def backfill_queue_item_source_previews(
     docstring on why a cache warm-up must not break a deploy.
     """
     from model_hub.models.annotation_queues import QueueItem
+    from model_hub.utils.annotation_queue_experiment_results import (
+        resolve_source_preview,
+    )
     from model_hub.utils.annotation_queue_helpers import (
         CollectorSourceCache,
-        resolve_source_preview,
+    )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
     )
 
     emit = write or (lambda _msg: None)
@@ -127,10 +133,13 @@ def backfill_queue_item_source_previews(
                         # A source that no longer resolves comes back as the
                         # ``deleted`` sentinel. Don't freeze that into the cache —
                         # leave it NULL so the live path keeps telling the truth.
+                        # The same holds for a preview of content that could not
+                        # be read (``content_unavailable``).
                         if (
                             not payload
                             or payload.get("deleted")
                             or payload.get("error")
+                            or payload.get("content_unavailable")
                         ):
                             chunk_skipped += 1
                             continue
@@ -142,6 +151,26 @@ def backfill_queue_item_source_previews(
                             to_update, ["source_preview"], batch_size=chunk_size
                         )
                         stamped += len(to_update)
+                except (
+                    TrajectoryContentUnavailable,
+                    TrajectoryHydrationUnavailable,
+                ) as exc:
+                    # Content of this chunk is not readable yet (or is gone):
+                    # nothing of it was stamped, so its rows stay NULL and keep
+                    # the live read. Step past it; the group's next chunks
+                    # still run.
+                    failed += len(chunk)
+                    logger.warning(
+                        "queue_item_preview_backfill_chunk_content_unavailable",
+                        project_id=str(project_id),
+                        source_type=source_type,
+                        count=len(chunk),
+                        error_type=type(exc).__name__,
+                    )
+                    offset += len(chunk)
+                    if sleep:
+                        time.sleep(sleep)
+                    continue
                 except Exception as exc:
                     failed += len(chunk)
                     logger.warning(

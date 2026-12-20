@@ -1,7 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import ErrorFeedDetailView from "../ErrorFeedDetailView";
 import ErrorFeedFilters from "../components/ErrorFeedFilters";
 import ErrorFeedTable from "../components/ErrorFeedTable";
@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
     wsLevel: 1,
   },
   useOrgMembers: vi.fn(() => ({ data: [] })),
+  updateIssueMutate: vi.fn(),
 }));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -83,7 +84,10 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
   useErrorFeedSidebar: () => ({ data: undefined, isLoading: false }),
   useLinearTeams: () => ({ data: undefined, isLoading: false }),
   useCreateLinearIssue: () => ({ mutate: vi.fn(), isPending: false }),
-  useUpdateErrorFeedIssue: () => ({ mutate: vi.fn(), isPending: false }),
+  useUpdateErrorFeedIssue: () => ({
+    mutate: mocks.updateIssueMutate,
+    isPending: false,
+  }),
   useExportErrorFeedTraces: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -164,7 +168,7 @@ describe("Error Feed viewer role gating", () => {
     };
   });
 
-  it("hides Status, Severity, and Assignee controls from viewers in ErrorMetadataPanel", () => {
+  it("hides Status, Severity, and Owner controls from viewers in ErrorMetadataPanel", () => {
     renderWithQuery(<ErrorMetadataPanel error={sampleIssue} />);
 
     expect(
@@ -195,7 +199,7 @@ describe("Error Feed viewer role gating", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides Resolve and More actions triage controls from viewers on ErrorFeedDetailView", () => {
+  it("hides the Resolve button and More actions menu from viewers on ErrorFeedDetailView", () => {
     renderWithQuery(<ErrorFeedDetailView />);
 
     expect(
@@ -205,9 +209,12 @@ describe("Error Feed viewer role gating", () => {
       screen.queryByRole("button", { name: "More actions" }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy cluster ID" }),
+    ).toBeInTheDocument();
   });
 
-  it("shows Resolve and More actions triage controls to editors on ErrorFeedDetailView", () => {
+  it("shows the Resolve button and More actions menu to editors on ErrorFeedDetailView", () => {
     mocks.workspace.currentWorkspaceRole = "workspace_member";
     mocks.workspace.wsLevel = 3;
 
@@ -217,6 +224,28 @@ describe("Error Feed viewer role gating", () => {
     expect(
       screen.getByRole("button", { name: "More actions" }),
     ).toBeInTheDocument();
+  });
+
+  it("ignores the E resolve shortcut for viewers", () => {
+    renderWithQuery(<ErrorFeedDetailView />);
+
+    fireEvent.keyDown(window, { key: "e" });
+
+    expect(mocks.updateIssueMutate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the E resolve shortcut for editors", () => {
+    mocks.workspace.currentWorkspaceRole = "workspace_member";
+    mocks.workspace.wsLevel = 3;
+
+    renderWithQuery(<ErrorFeedDetailView />);
+
+    fireEvent.keyDown(window, { key: "e" });
+
+    expect(mocks.updateIssueMutate).toHaveBeenCalledWith({
+      clusterId: "E-VIEWER1",
+      status: "resolved",
+    });
   });
 
   it("hides row selection checkboxes and bulk actions when canTriage is false", () => {

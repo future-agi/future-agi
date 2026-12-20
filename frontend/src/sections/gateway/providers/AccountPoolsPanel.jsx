@@ -1,5 +1,17 @@
-import React, { useContext, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import {
+  useInRouterContext,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -31,7 +43,10 @@ import { enqueueSnackbar } from "notistack";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
-import { gatewayEndpoint, gatewayPublishedPort } from "../utils/gatewayEndpoint";
+import {
+  gatewayEndpoint,
+  gatewayPublishedPort,
+} from "../utils/gatewayEndpoint";
 import { GATEWAY_MONO } from "../utils/fonts";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
@@ -46,15 +61,21 @@ import {
 } from "./providerBrands";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
+  ACCOUNT_POOL_HEALTH_QUERY_KEY,
+  ACCOUNT_POOL_MODELS_QUERY_KEY,
+  ACCOUNT_POOLS_QUERY_KEY,
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
+  useExchangePoolOAuth,
+  useRefreshPoolModels,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
+import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
@@ -66,24 +87,32 @@ const POOL_POLICY_PUT_AVAILABLE = false;
 const POOL_POLICY_UNAVAILABLE_TOOLTIP =
   "Unavailable until backend gateway supports PUT /account-pools/policy";
 
+// Every balancing strategy the gateway serves (accountpool.Strategy).
 const BALANCING_OPTIONS = [
   { id: "cache_sticky_balanced", label: "Cache-Sticky Round Robin" },
   { id: "least_utilized", label: "Least Loaded" },
   { id: "priority_fallback", label: "Priority Failover" },
+  { id: "round_robin", label: "Round Robin" },
+  { id: "prefix_sticky", label: "Prefix-Sticky" },
+  { id: "oauth_first_api_fallback", label: "OAuth First, API Fallback" },
 ];
+const KNOWN_STRATEGIES = new Set(BALANCING_OPTIONS.map((opt) => opt.id));
 
+// The saved strategy as the gateway reports it. A value this list does not
+// know stays visible as its own option instead of reading as the default.
 function normalizeStrategy(rawStrategy) {
-  if (
-    rawStrategy === "least_utilized" ||
-    rawStrategy === "priority_fallback" ||
-    rawStrategy === "cache_sticky_balanced"
-  ) {
-    return rawStrategy;
-  }
-  return "cache_sticky_balanced";
+  const value = typeof rawStrategy === "string" ? rawStrategy.trim() : "";
+  return value || "cache_sticky_balanced";
 }
 
-const accountDisplayLabel = (acc) => acc?.label || acc?.name || "Connected account";
+function balancingOptionsFor(strategy) {
+  return KNOWN_STRATEGIES.has(strategy)
+    ? BALANCING_OPTIONS
+    : [...BALANCING_OPTIONS, { id: strategy, label: strategy }];
+}
+
+const accountDisplayLabel = (acc) =>
+  acc?.label || acc?.name || "Connected account";
 
 function normalizeProviderKey(rawProvider) {
   const key = String(rawProvider || "")
@@ -112,11 +141,12 @@ function ProviderLogo({ providerId }) {
       variant="s3"
       fontWeight={600}
       sx={{
-        color:
-          providerBrandAccent(brand, theme.palette.mode) || "primary.main",
+        color: providerBrandAccent(brand, theme.palette.mode) || "primary.main",
       }}
     >
-      {(brand?.initials || String(providerId || "AI").slice(0, 2)).toUpperCase()}
+      {(
+        brand?.initials || String(providerId || "AI").slice(0, 2)
+      ).toUpperCase()}
     </Typography>
   );
 }
@@ -271,6 +301,174 @@ ClientConnectDialog.propTypes = {
   models: PropTypes.array,
 };
 
+const OAUTH_CALLBACK_PARAMS = [
+  "oauth",
+  "code",
+  "state",
+  "error",
+  "error_description",
+];
+const MAX_OAUTH_ERROR_MESSAGE_LENGTH = 240;
+
+function useOAuthCallbackLanding({
+  searchString,
+  callbackUrl,
+  clearCallbackParams,
+  onNotice,
+}) {
+  const queryClient = useQueryClient();
+  const { mutateAsync: exchangeOAuthMutateAsync } = useExchangePoolOAuth();
+  const handledCallbackKeyRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(searchString || "");
+    const oauthOutcome = params.get("oauth");
+    const code = params.get("code");
+    const state = params.get("state");
+    const oauthError = params.get("error");
+    const oauthErrorDesc = params.get("error_description");
+    const hasCallbackParam =
+      Boolean(oauthOutcome) ||
+      Boolean(oauthError) ||
+      params.has("code") ||
+      Boolean(code && state);
+    if (!hasCallbackParam) return;
+
+    const callbackKey = `${oauthOutcome || ""}|${code || ""}|${state || ""}|${oauthError || ""}|${oauthErrorDesc || ""}`;
+    if (handledCallbackKeyRef.current === callbackKey) return;
+    handledCallbackKeyRef.current = callbackKey;
+
+    clearCallbackParams();
+
+    if (oauthOutcome === "connected") {
+      const msg = "Connected account OAuth sign-in completed.";
+      onNotice({ severity: "success", message: msg });
+      enqueueSnackbar(msg, { variant: "success" });
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
+      });
+      return;
+    }
+
+    if (oauthOutcome === "error") {
+      const msg = "OAuth sign-in did not complete. Please try again.";
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (oauthError) {
+      const msg = String(oauthErrorDesc || oauthError)
+        .trim()
+        .slice(0, MAX_OAUTH_ERROR_MESSAGE_LENGTH);
+      onNotice({ severity: "error", message: msg });
+      enqueueSnackbar(msg, { variant: "error" });
+      return;
+    }
+
+    if (code && state) {
+      exchangeOAuthMutateAsync({ code, state, callback_url: callbackUrl })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          const msg = "Connected account OAuth sign-in completed.";
+          onNotice({ severity: "success", message: msg });
+          enqueueSnackbar(msg, { variant: "success" });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          const msg = extractPoolError(
+            err,
+            "Could not complete OAuth sign-in. Please try again.",
+          );
+          onNotice({ severity: "error", message: msg });
+          enqueueSnackbar(msg, { variant: "error" });
+        });
+    }
+  }, [
+    callbackUrl,
+    clearCallbackParams,
+    exchangeOAuthMutateAsync,
+    onNotice,
+    queryClient,
+    searchString,
+  ]);
+}
+
+function RouterOAuthCallbackBridge({ onNotice }) {
+  const location = useLocation();
+  const [, setSearchParams] = useSearchParams();
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const callbackUrl = `${origin}${location.pathname}${location.search}${location.hash}`;
+
+  const clearCallbackParams = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        OAUTH_CALLBACK_PARAMS.forEach((key) => next.delete(key));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  useOAuthCallbackLanding({
+    searchString: location.search,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+RouterOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
+function WindowOAuthCallbackBridge({ onNotice }) {
+  const searchString =
+    typeof window !== "undefined" ? window.location.search || "" : "";
+  const callbackUrl = typeof window !== "undefined" ? window.location.href : "";
+
+  const clearCallbackParams = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const cleaned = new URLSearchParams(window.location.search || "");
+    OAUTH_CALLBACK_PARAMS.forEach((key) => cleaned.delete(key));
+    const nextSearch = cleaned.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash || ""}`;
+    try {
+      window.history.replaceState({}, "", nextUrl);
+    } catch {
+      // ignore history errors in restricted frames
+    }
+  }, []);
+
+  useOAuthCallbackLanding({
+    searchString,
+    callbackUrl,
+    clearCallbackParams,
+    onNotice,
+  });
+
+  return null;
+}
+
+WindowOAuthCallbackBridge.propTypes = {
+  onNotice: PropTypes.func.isRequired,
+};
+
 export default function AccountPoolsPanel({
   canEdit = true,
   hideHeader = false,
@@ -287,7 +485,10 @@ export default function AccountPoolsPanel({
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
-  const [limits, setLimits] = useState({ daily_token_cap: "", monthly_usd_cap: "" });
+  const [limits, setLimits] = useState({
+    daily_token_cap: "",
+    monthly_usd_cap: "",
+  });
   const [ownerNoticeDismissed, setOwnerNoticeDismissed] = useState(() => {
     try {
       return (
@@ -313,7 +514,8 @@ export default function AccountPoolsPanel({
   };
 
   const authContext = useContext(AuthContext);
-  const currentUserId = authContext?.user?.id != null ? String(authContext.user.id) : "";
+  const currentUserId =
+    authContext?.user?.id != null ? String(authContext.user.id) : "";
   const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
   const poolsQuery = useAccountPools();
   const modelsQuery = useAccountPoolModels({
@@ -321,8 +523,11 @@ export default function AccountPoolsPanel({
   });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
+  const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
+  const refreshModels = useRefreshPoolModels();
+  const [oauthNotice, setOauthNotice] = useState(null);
 
   const canMutateAccount = (account) => {
     const isWorkspace =
@@ -361,7 +566,36 @@ export default function AccountPoolsPanel({
     accounts[0]?.strategy ||
     "cache_sticky_balanced";
   const strategy = normalizeStrategy(rawStrategy);
+  const strategyOptions = balancingOptionsFor(strategy);
   const fallbackToByok = policy?.fallback_to_byok ?? true;
+
+  // Only users who can manage at least one account get the control; the gateway
+  // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
+  const canRefreshModels = useMemo(
+    () =>
+      accounts.some((acc) =>
+        canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
+      ),
+    [accounts, currentUserId, canEdit],
+  );
+
+  const handleRefreshModels = async () => {
+    try {
+      const res = await refreshModels.mutateAsync();
+      const providers = new Set(
+        accounts.map((acc) => acc?.provider).filter(Boolean),
+      );
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: providers.size,
+        hasVisibleAccounts: accounts.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
+    } catch (err) {
+      enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
+        variant: "error",
+      });
+    }
+  };
 
   const countsByProvider = useMemo(() => {
     const map = {};
@@ -545,7 +779,11 @@ export default function AccountPoolsPanel({
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => poolsQuery.refetch()}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => poolsQuery.refetch()}
+            >
               Try again
             </Button>
           }
@@ -588,17 +826,21 @@ export default function AccountPoolsPanel({
               </Typography>
               <Tooltip
                 title={
-                  POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
+                  POOL_POLICY_PUT_AVAILABLE
+                    ? ""
+                    : POOL_POLICY_UNAVAILABLE_TOOLTIP
                 }
               >
                 <Box component="span" sx={{ display: "inline-flex" }}>
                   <Select
                     size="small"
                     value={strategy}
-                    disabled={!POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")}
+                    disabled={
+                      !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                    }
                     onChange={(e) => {
                       const next = e.target.value;
-                      const match = BALANCING_OPTIONS.find((o) => o.id === next);
+                      const match = strategyOptions.find((o) => o.id === next);
                       handlePolicyPatch(
                         { strategy: next },
                         `Balancing set to ${match?.label || next}`,
@@ -610,7 +852,7 @@ export default function AccountPoolsPanel({
                     }}
                     sx={{ minWidth: 200 }}
                   >
-                    {BALANCING_OPTIONS.map((opt) => (
+                    {strategyOptions.map((opt) => (
                       <MenuItem key={opt.id} value={opt.id}>
                         {opt.label}
                       </MenuItem>
@@ -633,7 +875,9 @@ export default function AccountPoolsPanel({
                       size="small"
                       checked={Boolean(fallbackToByok)}
                       disabled={
-                        !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                        !POOL_POLICY_PUT_AVAILABLE ||
+                        !canEdit ||
+                        isBusy("policy")
                       }
                       onChange={(e) =>
                         handlePolicyPatch(
@@ -652,8 +896,8 @@ export default function AccountPoolsPanel({
                   }
                   label={
                     <Typography variant="s3" color="text.secondary">
-                      Fall back to Providers (BYOK) / Credits when OAuth accounts
-                      hit rate limits
+                      Fall back to Providers (BYOK) / Credits when OAuth
+                      accounts hit rate limits
                     </Typography>
                   }
                 />
@@ -665,7 +909,9 @@ export default function AccountPoolsPanel({
               control={
                 <Switch
                   size="small"
-                  checked={sharingPolicy?.allow_shared_codex_subscriptions === true}
+                  checked={
+                    sharingPolicy?.allow_shared_codex_subscriptions === true
+                  }
                   disabled={!canEdit || isBusy("policy")}
                   onChange={(e) =>
                     run(
@@ -694,7 +940,7 @@ export default function AccountPoolsPanel({
 
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => setClientDialogOpen(true)}
             startIcon={<Iconify icon="solar:code-square-linear" width={15} />}
             data-testid="use-in-clients-btn"
@@ -704,6 +950,22 @@ export default function AccountPoolsPanel({
           </Button>
         </Stack>
       </Box>
+
+      {inRouter ? (
+        <RouterOAuthCallbackBridge onNotice={setOauthNotice} />
+      ) : (
+        <WindowOAuthCallbackBridge onNotice={setOauthNotice} />
+      )}
+
+      {oauthNotice && (
+        <Alert
+          severity={oauthNotice.severity}
+          onClose={() => setOauthNotice(null)}
+          data-testid="oauth-callback-notice"
+        >
+          {oauthNotice.message}
+        </Alert>
+      )}
 
       {!ownerNoticeDismissed && (
         <Alert
@@ -735,6 +997,17 @@ export default function AccountPoolsPanel({
               data-testid="connected-subscriptions-count"
             />
           </Stack>
+          {canRefreshModels && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleRefreshModels}
+              disabled={refreshModels.isPending}
+              data-testid="connected-accounts-refresh-models-btn"
+            >
+              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+            </Button>
+          )}
         </Stack>
 
         {poolsQuery.isLoading ? (
@@ -1092,7 +1365,9 @@ export default function AccountPoolsPanel({
         initialProvider={connectPrefill.provider}
         initialLabel={connectPrefill.label}
         initialScope={connectPrefill.scope}
-        defaultStrategy={strategy}
+        defaultStrategy={
+          KNOWN_STRATEGIES.has(strategy) ? strategy : "cache_sticky_balanced"
+        }
       />
 
       <ClientConnectDialog
@@ -1136,7 +1411,11 @@ export default function AccountPoolsPanel({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setLimitsFor(null)}>Cancel</Button>
-          <Button variant="contained" color="primary" onClick={handleSaveLimits}>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={handleSaveLimits}
+          >
             Save limits
           </Button>
         </DialogActions>

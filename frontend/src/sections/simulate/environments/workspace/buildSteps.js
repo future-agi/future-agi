@@ -501,9 +501,44 @@ export function stopCase(status, step) {
 }
 
 const REJECTED_TOOL = /certification rejected:\s*([A-Za-z0-9_.-]+)/;
+const EGRESS_BLOCKED_CODE = "egress_blocked";
+const EGRESS_SETTING =
+  "Additional egress domains (security.allowed_egress_domains)";
+const EGRESS_HOST_RE =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,58}[a-z0-9])$/;
 
 const rejectedTool = (failure) =>
   REJECTED_TOOL.exec(failure?.message || "")?.[1] || null;
+
+function blockedHostsOf(failure) {
+  const raw = failure?.details?.blocked_hosts;
+  if (!Array.isArray(raw)) return [];
+  const hosts = new Set();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const host = item.trim().toLowerCase().replace(/\.+$/, "");
+    if (
+      host.length > 253 ||
+      host.endsWith(".localhost") ||
+      !EGRESS_HOST_RE.test(host)
+    )
+      continue;
+    hosts.add(host);
+    if (hosts.size >= 10) break;
+  }
+  return [...hosts];
+}
+
+function egressBlockedSentence(failure) {
+  const hosts = blockedHostsOf(failure);
+  const target = hosts.join(", ") || "a website";
+  const sites = hosts.length > 1 ? "these websites" : "this website";
+  return (
+    `The environment blocked the request to ${target}. ` +
+    "Only approved websites are allowed. " +
+    `To allow access, add ${sites} to ${EGRESS_SETTING}.`
+  );
+}
 
 export function stopSentence(status, step) {
   if (status?.stage === "canceled") {
@@ -540,6 +575,12 @@ export function stopSentence(status, step) {
   const failure = status?.failure;
   if (failure?.code && CAPTURE_FAILURE_COPY[failure.code]) {
     return CAPTURE_FAILURE_COPY[failure.code].detail;
+  }
+  if (
+    failure?.code === EGRESS_BLOCKED_CODE ||
+    failure?.cause === EGRESS_BLOCKED_CODE
+  ) {
+    return failure.person_message || egressBlockedSentence(failure);
   }
   if (
     failure?.stage === "understanding_agent" &&

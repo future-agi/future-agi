@@ -42,6 +42,7 @@ from simulate.services.run_results_v3_expressions import (
     _safe_json_float,
 )
 from simulate.services.run_results_v3_queries import FacetCount, _value_facets
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 CHART_BUCKETS = 100
 NOT_REPORTED = "Not reported"
@@ -504,6 +505,9 @@ class DashboardCallRow(TypedDict):
     status: str | None
     surface_measurement_status: str | None
     result_harness_passed: bool
+    result_harness_failed: bool
+    result_verdict_withheld: bool
+    result_withheld_unmeasured: bool
     # (name, verdict) per named tool call; the call payloads are not kept.
     tool_calls: list[tuple[str, bool | None]]
 
@@ -511,7 +515,11 @@ class DashboardCallRow(TypedDict):
 def dashboard_call_rows(*, queryset: QuerySet) -> list[DashboardCallRow]:
     """Read each call once: its outcome, breakdown and series scalars, and
     the name and verdict of each recorded tool call."""
-    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.services.run_results_v3_scoring import (
+        HARNESS_FAILED,
+        HARNESS_PASSED,
+        WITHHELD_UNMEASURED_HARNESS_STATUSES,
+    )
 
     rows = (
         annotate_dashboard(queryset)
@@ -526,7 +534,40 @@ def dashboard_call_rows(*, queryset: QuerySet) -> list[DashboardCallRow]:
             ),
             result_harness_passed=Case(
                 When(
+                    **{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True},
+                    then=Value(False),
+                ),
+                When(
                     call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            result_harness_failed=Case(
+                When(
+                    call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            result_verdict_withheld=Case(
+                When(
+                    **{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True},
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            result_withheld_unmeasured=Case(
+                When(
+                    **{
+                        f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True,
+                        "call_metadata__harness_outcome_status__in": list(
+                            WITHHELD_UNMEASURED_HARNESS_STATUSES
+                        ),
+                    },
                     then=Value(True),
                 ),
                 default=Value(False),
@@ -554,6 +595,9 @@ def dashboard_call_rows(*, queryset: QuerySet) -> list[DashboardCallRow]:
             "status",
             "surface_measurement_status",
             "result_harness_passed",
+            "result_harness_failed",
+            "result_verdict_withheld",
+            "result_withheld_unmeasured",
             "recorded_tools",
         )
         .iterator(chunk_size=2000)
