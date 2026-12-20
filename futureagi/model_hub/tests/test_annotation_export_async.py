@@ -710,8 +710,27 @@ def test_async_ch_source_matches_sync_download(
         n_items=3,
     )
 
-    with mock.patch.object(
-        CollectorSourceCache, "for_items", return_value=seed["cache"]
+    # Both paths pass trace content through the recording gate, which reads
+    # each trace's evidence from ClickHouse. Answer it with plain spans (no
+    # simulation call), so the traces are served as they are on both paths.
+    from model_hub.tests.test_eval_playground_call_recording_gate import (
+        evidence_execute_for,
+    )
+
+    trace_ids = [
+        str(trace_id)
+        for trace_id in QueueItem.objects.filter(
+            queue=seed["queue"], trace_id__isnull=False
+        ).values_list("trace_id", flat=True)
+    ]
+    with (
+        mock.patch.object(
+            CollectorSourceCache, "for_items", return_value=seed["cache"]
+        ),
+        mock.patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            evidence_execute_for({trace_id: [({}, {})] for trace_id in trace_ids}),
+        ),
     ):
         sync_resp = auth_client.get(
             EXPORT_URL.format(queue_id=seed["queue"].id) + "?export_format=json"

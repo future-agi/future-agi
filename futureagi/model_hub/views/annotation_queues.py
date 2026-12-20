@@ -4301,6 +4301,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         serializer = self.get_serializer(queue)
         return self._gm.success_response(serializer.data)
 
+    def _export_source_cache(self, items, organization, workspace):
+        try:
+            return _queue_export_source_cache(items, organization, workspace)
+        except QueueExportUnavailable as exc:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                exc.message,
+                code=ApiErrorCode.SERVICE_UNAVAILABLE.value,
+            )
+
     @validated_request(
         query_serializer=QueueExportQuerySerializer,
         responses={

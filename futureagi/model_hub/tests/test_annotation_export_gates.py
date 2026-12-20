@@ -78,13 +78,12 @@ def test_worker_scopes_source_reads_like_the_download(
         organization=organization, workspace=workspace, user=user, n_rows=3
     )
     job = _make_job(seed["queue"], organization, workspace, user)
-    original = CollectorSourceCache.for_items.__func__
+    original = CollectorSourceCache.for_items
 
     with mock.patch.object(
         CollectorSourceCache,
         "for_items",
-        autospec=True,
-        side_effect=lambda cls, *args, **kwargs: original(cls, *args, **kwargs),
+        side_effect=lambda items, **kwargs: original(items, **kwargs),
     ) as for_items:
         response = auth_client.get(
             EXPORT_URL.format(queue_id=seed["queue"].id) + "?export_format=json"
@@ -165,7 +164,10 @@ def test_job_without_its_organization_fails_without_a_file(
     seed = _build_dataset_queue(
         organization=organization, workspace=workspace, user=user, n_rows=2
     )
-    job = _make_job(seed["queue"], None, workspace, user)
+    job = _make_job(seed["queue"], organization, workspace, user)
+    # What the organization's deletion (SET_NULL) leaves behind, written
+    # directly so no save-time default can fill the organization back in.
+    AnnotationExportJob.objects.filter(pk=job.pk).update(organization=None)
 
     with mock.patch("model_hub.tasks.annotation_export._store_export_file") as store:
         with pytest.raises(ValueError):
