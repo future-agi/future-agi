@@ -797,15 +797,18 @@ AFFECTED_KEYS_MAX_ROWS = 200
 
 
 class OrgTwoFactorAffectedKeysView(APIView):
-    """GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+    """GET /accounts/organization/2fa-policy/affected-keys/ - 2FA affected keys.
 
     Lists the organization's usable personal API keys whose user has no second
-    factor (no confirmed authenticator app and no passkey), with that user.
-    Once the grace period ends these keys get ``2fa_required`` on the REST API
-    and over Langfuse Basic auth; machine keys are never listed. Keys are listed
-    whether or not the policy is on, so admins can preview it. Organization
-    admins and owners only, from an organization-wide caller: a workspace-bound
-    key and a support session cannot read it.
+    factor (no confirmed authenticator app and no passkey) in ``keys``, along
+    with machine keys (system, coding_agent, rl_trainer) created or read
+    without a second factor (or legacy system keys with no audit history) in
+    ``machine_keys`` and non-2FA reads of the active system key in
+    ``system_key_reads``. Once the grace period ends personal keys get
+    ``2fa_required`` on the REST API and over Langfuse Basic auth. Keys are
+    listed whether or not the policy is on, so admins can preview it.
+    Organization admins and owners only, from an organization-wide caller: a
+    workspace-bound key and a support session cannot read it.
     """
 
     permission_classes = [
@@ -884,38 +887,55 @@ class OrgTwoFactorAffectedKeysView(APIView):
                 }
             )
 
+        active_system_key = (
+            OrgApiKey.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                enabled=True,
+                type="system",
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .select_related("minted_by", "workspace")
+            .order_by("created_at", "id")
+            .first()
+        )
+        has_active_system_key = active_system_key is not None
+
+        non_system_machine_types = tuple(
+            key_type
+            for key_type in TWO_FACTOR_EXEMPT_KEY_TYPES
+            if key_type != "system"
+        )
         is_active_minter_member = OrganizationMembership.no_workspace_objects.filter(
             user_id=OuterRef("minted_by_id"),
             organization=org,
             is_active=True,
             deleted=False,
         )
-        machine_candidates = list(
+        other_machine_candidates = list(
             OrgApiKey.no_workspace_objects.filter(
                 organization=org,
                 deleted=False,
                 enabled=True,
-                type__in=TWO_FACTOR_EXEMPT_KEY_TYPES,
+                type__in=non_system_machine_types,
+                minted_by__is_active=True,
             )
             .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
-            .filter(
-                Q(type="system")
-                | (Q(minted_by__is_active=True) & Exists(is_active_minter_member))
-            )
+            .filter(Exists(is_active_minter_member))
             .select_related("minted_by", "workspace")
             .order_by("created_at", "id")[:AFFECTED_KEYS_MAX_ROWS]
         )
-
-        active_system_key = next(
-            (key for key in machine_candidates if key.type == "system"),
-            None,
+        machine_candidates = (
+            [active_system_key, *other_machine_candidates]
+            if active_system_key is not None
+            else other_machine_candidates
         )
-        has_active_system_key = active_system_key is not None
 
         candidate_ids = [key.id for key in machine_candidates]
         mint_audit_2fa: dict[object, bool] = {}
+        mint_audit_actor: dict[object, User] = {}
         if candidate_ids:
-            for target_id, changes in (
+            for entry in (
                 AuditLog.objects.filter(
                     organization=org,
                     action__in=(
@@ -924,14 +944,17 @@ class OrgTwoFactorAffectedKeysView(APIView):
                     ),
                     target_id__in=candidate_ids,
                 )
+                .select_related("actor")
                 .order_by("created_at")
-                .values_list("target_id", "changes")
             ):
+                if entry.actor is not None:
+                    mint_audit_actor[entry.target_id] = entry.actor
+                changes = entry.changes
                 if not isinstance(changes, dict):
                     continue
                 minted_with_2fa = changes.get("minted_with_2fa")
                 if isinstance(minted_with_2fa, bool):
-                    mint_audit_2fa[target_id] = minted_with_2fa
+                    mint_audit_2fa[entry.target_id] = minted_with_2fa
 
         fallback_minter_ids = {
             key.minted_by_id
@@ -1003,7 +1026,7 @@ class OrgTwoFactorAffectedKeysView(APIView):
             if reason is None:
                 continue
 
-            minter = key.minted_by
+            minter = key.minted_by or mint_audit_actor.get(key.id)
             workspace = key.workspace
             machine_rows.append(
                 {
@@ -1022,6 +1045,8 @@ class OrgTwoFactorAffectedKeysView(APIView):
                     "can_rotate": key.type == "system",
                 }
             )
+            if len(machine_rows) >= AFFECTED_KEYS_MAX_ROWS:
+                break
 
         return Response(
             {

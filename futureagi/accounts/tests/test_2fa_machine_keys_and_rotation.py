@@ -8,14 +8,18 @@ from unittest.mock import patch
 
 import pyotp
 import pytest
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from accounts.key_scopes import SCOPE_FULL, SCOPE_OBSERVE_READ
 from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.webauthn_credential import WebAuthnCredential
+from accounts.services.offboarding import offboard_organization_member
+from accounts.services.personal_key_lifecycle import revoke_personal_keys
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
 from accounts.tests.personal_keys import personal_key_for
 from model_hub.models.api_key import mask_key
@@ -284,6 +288,9 @@ def test_rotating_system_key_revokes_previous_key_and_clears_2fa_warnings(
 
     with (
         patch("accounts.views.keys._publish_key_revocation") as mock_publish,
+        patch(
+            "agentcc.services.config_push.push_active_org_config_activity.apply_async"
+        ) as mock_push_config,
         django_capture_on_commit_callbacks(execute=True),
     ):
         rotated = signed_in_client.post(SYSTEM_KEY_URL, {}, format="json")
@@ -297,8 +304,13 @@ def test_rotating_system_key_revokes_previous_key_and_clears_2fa_warnings(
     assert payload["rotated_at"] is not None
 
     mock_publish.assert_called_once_with(old_api_key, old_secret_key)
+    mock_push_config.assert_called_once_with(
+        args=(str(organization.id),),
+        dispatch_timeout_seconds=5,
+    )
 
     old_key.refresh_from_db()
+    assert old_key.minted_by_id is None
     assert old_key.deleted is True
     assert old_key.enabled is False
     assert old_key.retired_reason == "rotated"
@@ -310,7 +322,7 @@ def test_rotating_system_key_revokes_previous_key_and_clears_2fa_warnings(
     assert old_auth.get(FIRST_CHECKS_URL).status_code in (401, 403)
 
     new_key = OrgApiKey.no_workspace_objects.get(id=payload["id"])
-    assert new_key.minted_by_id == user.id
+    assert new_key.minted_by_id is None
     assert _key_client(new_key).get(FIRST_CHECKS_URL).status_code == 200
 
     # Audit log records the rotation with masked keys only.
@@ -389,3 +401,137 @@ def test_system_key_rotation_guards_permissions_2fa_and_empty_state(
     system_key.refresh_from_db()
     assert system_key.deleted is False
     assert system_key.enabled is True
+
+    # A disabled system key is not silently re-enabled by rotation.
+    OrgApiKey.no_workspace_objects.filter(pk=system_key.pk).update(enabled=False)
+    disabled_resp = signed_in_client.post(SYSTEM_KEY_URL, {}, format="json")
+    assert disabled_resp.status_code == 400, disabled_resp.content
+    system_key.refresh_from_db()
+    assert system_key.deleted is False
+    assert system_key.enabled is False
+
+
+def test_rotating_system_key_survives_admin_offboarding_and_preserves_metadata(
+    signed_in_client, user, organization, workspace, django_capture_on_commit_callbacks
+):
+    """Rotating the org system key leaves minted_by unset, preserves workspace,
+    name, and scope, and survives when the rotating admin is offboarded."""
+    _enroll_totp(user)
+    rotating_admin = _member(organization, level=Level.ADMIN)
+    _enroll_totp(rotating_admin)
+    rotating_client = sign_in(rotating_admin, workspace=workspace)
+
+    original_key = OrgApiKey.no_workspace_objects.create(
+        name="custom_system_key",
+        organization=organization,
+        workspace=workspace,
+        type="system",
+        scope=SCOPE_FULL,
+    )
+
+    with (
+        patch("accounts.views.keys._publish_key_revocation"),
+        patch(
+            "agentcc.services.config_push.push_active_org_config_activity.apply_async"
+        ) as mock_push_config,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        rotated = rotating_client.post(SYSTEM_KEY_URL, {}, format="json")
+
+    assert rotated.status_code == 200, rotated.content
+    mock_push_config.assert_called_once_with(
+        args=(str(organization.id),),
+        dispatch_timeout_seconds=5,
+    )
+
+    new_key = OrgApiKey.no_workspace_objects.get(id=rotated.json()["data"]["id"])
+    assert new_key.id != original_key.id
+    assert new_key.minted_by_id is None
+    assert new_key.workspace_id == workspace.id
+    assert new_key.name == "custom_system_key"
+    assert new_key.scope == SCOPE_FULL
+
+    # Offboarding the admin who rotated the system key must leave it active.
+    with (
+        patch("accounts.key_cache.publish_key_revocation"),
+        django_capture_on_commit_callbacks(execute=True),
+        transaction.atomic(),
+    ):
+        offboard_organization_member(
+            rotating_admin, organization, actor=user, mark_removed=True
+        )
+
+    new_key.refresh_from_db()
+    assert new_key.enabled is True
+    assert new_key.deleted is False
+    assert _key_client(new_key).get(FIRST_CHECKS_URL).status_code == 200
+
+    # revoke_personal_keys excludes system keys even when minted_by is populated.
+    legacy_admin = _member(organization, level=Level.ADMIN)
+    OrgApiKey.no_workspace_objects.filter(pk=new_key.pk).update(
+        minted_by=legacy_admin
+    )
+    with transaction.atomic():
+        revoke_personal_keys(legacy_admin.id, organization.id)
+    new_key.refresh_from_db()
+    assert new_key.enabled is True
+
+    # Non-default scope is preserved across rotation as well.
+    OrgApiKey.no_workspace_objects.filter(pk=new_key.pk).update(
+        minted_by=None, scope=SCOPE_OBSERVE_READ
+    )
+    with (
+        patch("accounts.views.keys._publish_key_revocation"),
+        patch(
+            "agentcc.services.config_push.push_active_org_config_activity.apply_async"
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        rotated_again = signed_in_client.post(SYSTEM_KEY_URL, {}, format="json")
+    assert rotated_again.status_code == 200, rotated_again.content
+    scoped_key = OrgApiKey.no_workspace_objects.get(
+        id=rotated_again.json()["data"]["id"]
+    )
+    assert scoped_key.scope == SCOPE_OBSERVE_READ
+    assert scoped_key.workspace_id == workspace.id
+    assert scoped_key.name == "custom_system_key"
+    assert scoped_key.minted_by_id is None
+
+
+def test_affected_keys_surfaces_newer_system_key_beyond_machine_key_row_cap(
+    signed_in_client, user, organization, workspace
+):
+    """A newer active system key is queried independently and stays visible
+    even when older machine keys exceed AFFECTED_KEYS_MAX_ROWS."""
+    _enroll_totp(user)
+    minter = _member(organization, level=Level.ADMIN)
+    now = timezone.now()
+
+    for idx in range(3):
+        key = OrgApiKey.no_workspace_objects.create(
+            name=f"Older trainer {idx}",
+            organization=organization,
+            type="rl_trainer",
+            minted_by=minter,
+        )
+        OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(
+            created_at=now - timedelta(days=10 - idx)
+        )
+
+    no_2fa_client = sign_in(minter, workspace=workspace)
+    sys_resp = no_2fa_client.get(SYSTEM_KEY_URL)
+    assert sys_resp.status_code == 200, sys_resp.content
+    system_key_id = sys_resp.json()["data"]["id"]
+
+    _require_2fa(organization)
+    with patch("accounts.views.two_factor_views.AFFECTED_KEYS_MAX_ROWS", 2):
+        response = signed_in_client.get(AFFECTED_KEYS_URL)
+
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert data["has_active_system_key"] is True
+    assert len(data["machine_keys"]) == 2
+    assert data["machine_keys"][0]["id"] == system_key_id
+    assert data["machine_keys"][0]["type"] == "system"
+    assert data["machine_keys"][0]["minted_by_id"] == str(minter.id)
+    assert len(data["system_key_reads"]) == 1

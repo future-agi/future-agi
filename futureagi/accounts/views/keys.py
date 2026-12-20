@@ -160,6 +160,23 @@ def _machine_key_2fa_required(request: Request, reason: str) -> Response:
     return denied
 
 
+def _enqueue_gateway_org_config_push(org_id: str) -> None:
+    """Re-sync the organization's active gateway config off the request path."""
+    try:
+        from agentcc.services.config_push import push_active_org_config_activity
+
+        push_active_org_config_activity.apply_async(
+            args=(org_id,),
+            dispatch_timeout_seconds=5,
+        )
+    except Exception:  # noqa: BLE001 - best-effort off-request-path re-sync
+        logger.warning(
+            "system_key_rotate_gateway_config_sync_dispatch_failed",
+            organization_id=org_id,
+            exc_info=True,
+        )
+
+
 class CanReadOrganizationKey(BasePermission):
     message = (
         "Only organization admins can see the organization key. "
@@ -226,7 +243,6 @@ class GetKeysView(APIView):
                         org_api_key = OrgApiKey.no_workspace_objects.create(
                             organization=user_organization,
                             type="system",
-                            minted_by=None if is_machine_caller else request.user,
                         )
                         created = True
                 except IntegrityError:
@@ -312,10 +328,11 @@ class GetKeysView(APIView):
                     deleted=False,
                 )
             )
-            if not existing:
+            active_existing = [key for key in existing if key.enabled]
+            if not active_existing:
                 return self._gm.bad_request("No active system API key to rotate.")
 
-            previous_key = existing[0]
+            previous_key = active_existing[0]
             previous_key_id = previous_key.id
             previous_api_key_masked = mask_key(previous_key.api_key)
             for old_key in existing:
@@ -338,13 +355,20 @@ class GetKeysView(APIView):
             new_key = OrgApiKey.no_workspace_objects.create(
                 organization=user_organization,
                 type="system",
-                name="system_org_key",
-                minted_by=request.user,
+                name=previous_key.name or "system_org_key",
+                workspace_id=previous_key.workspace_id,
+                scope=previous_key.scope or SCOPE_FULL,
             )
             for old_api_key, old_secret_key in revoked_pairs:
                 transaction.on_commit(
                     partial(_publish_key_revocation, old_api_key, old_secret_key)
                 )
+            transaction.on_commit(
+                partial(
+                    _enqueue_gateway_org_config_push,
+                    str(user_organization.id),
+                )
+            )
 
         if not new_key.secret_key:
             logger.error(
