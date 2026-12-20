@@ -260,6 +260,7 @@ describe("useAskRun", () => {
 
     closed = true;
     await tick(SUMMARY_POLL_MS);
+    await tick(0);
     expect(result.current.status).toBe("done");
     expect(result.current.elapsedMs).toBe(30000);
     const polls = calls("/summary").length;

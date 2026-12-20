@@ -5,6 +5,10 @@ import { useLocation, useNavigationType } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useAuthContext } from "src/auth/hooks";
+// Per user, for this page load: the history entry the strip appeared on
+// and whether it has retired (a page retires it there on the viewer's own
+// in-place moves).
+import { pageLoad } from "./hubStripMemory";
 
 // A compact "How they fit together" for a viewer's first visit to the hub.
 // It shows once per user in this browser, and only on the page where it
@@ -16,11 +20,6 @@ export const HUB_STRIP_HIDE_TIP =
   "Hide. The ⓘ next to Insights brings it back.";
 
 const keyFor = (userId) => `${SEEN_KEY}:${userId}`;
-
-// Per user, for this page load: the history entry the strip appeared on
-// (its key and pathname) and whether it has retired. It outlives a remount
-// of the frame, and stands in for storage when storage is blocked.
-const pageLoad = new Map();
 
 function seenBefore(userId) {
   try {
@@ -67,18 +66,6 @@ function stripShows(userId, { pathname, key }, navigationType) {
 function retire(userId) {
   const entry = pageLoad.get(userId);
   if (entry) entry.gone = true;
-}
-
-/**
- * Retires the strip on the viewer's own action that keeps the page's
- * pathname (starting a run replaces ?new=1 with ?run=…): any navigation
- * retires it, and that is one, unlike a page settling its own URL. Call it
- * before navigating.
- */
-export function retireHubFirstVisitStrip() {
-  pageLoad.forEach((entry) => {
-    entry.gone = true;
-  });
 }
 
 /** Forgets this page load's state, as a reload does. For tests. */

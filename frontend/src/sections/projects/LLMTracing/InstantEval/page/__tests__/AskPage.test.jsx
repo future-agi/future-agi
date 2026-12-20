@@ -110,13 +110,10 @@ vi.mock("../../useJevAvailability", () => ({
   useJevAvailability: () => ({ available: true, isLoading: false }),
 }));
 // Starting a run retires the hub's first-visit strip.
-vi.mock(
-  "src/sections/insights-hub/HubFirstVisitStrip",
-  async (importOriginal) => ({
-    ...(await importOriginal()),
-    retireHubFirstVisitStrip: fakes.retireStrip,
-  }),
-);
+vi.mock("src/sections/insights-hub/hubStripMemory", async (importOriginal) => ({
+  ...(await importOriginal()),
+  retireHubFirstVisitStrip: fakes.retireStrip,
+}));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
   ...(await importOriginal()),
   startAskRun: fakes.startAskRun,

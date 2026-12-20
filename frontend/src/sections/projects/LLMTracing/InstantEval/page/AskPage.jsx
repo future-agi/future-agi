@@ -23,7 +23,7 @@ import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { retireHubFirstVisitStrip } from "src/sections/insights-hub/HubFirstVisitStrip";
+import { retireHubFirstVisitStrip } from "src/sections/insights-hub/hubStripMemory";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { paths } from "src/routes/paths";
