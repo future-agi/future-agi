@@ -235,7 +235,9 @@ def test_summary_endpoint_reads_reasons_from_json_keys(auth_client, user, worksp
         )
 
     statuses = TestExecution.ExecutionStatus
-    recorded = _run(statuses.FAILED, {"status_reason": "timed_out", "notes": "x" * 4096})
+    recorded = _run(
+        statuses.FAILED, {"status_reason": "timed_out", "notes": "x" * 4096}
+    )
     run_limit = _run(
         statuses.FAILED,
         {NATIVE_RUN_BUDGET_KEY: {"limit_reached_at": "2026-12-19T00:00:00Z"}},
