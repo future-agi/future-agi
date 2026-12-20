@@ -42,6 +42,7 @@ query = org_tests.query
 
 pytestmark = [pytest.mark.django_db, pytest.mark.urls(__name__)]
 
+START_END = (START, END)
 PREVIOUS = (START - (END - START), START)
 SPAN = (END - timedelta(days=14), END)
 STAMP = "stamp-want"
@@ -294,15 +295,26 @@ def test_the_week_before_is_read_off_its_totals(
         # No fact before: the numbers can only come from these totals.
         PREVIOUS: _totals(8, 2, partial=2, unresolved=4),
     }
-    monkeypatch.setattr(scope, "matching_unit_ids", lambda *args, **kwargs: None)
+    kept = {"s-0", "s-1"}
 
-    [row] = _result(auth_client.get(URL, query()))["projects"]
+    def matching(project_id, unit, filters, window, limit=None):
+        return set(kept) if filters else None
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+
+    [row] = _result(auth_client.get(URL, _filtered()))["projects"]
 
     assert row["sessions"] == 2
     assert row["outcomes"]["resolved"] == 2
     assert row["previous_sessions"] == 8
     assert row["measure"]["previous"] == pytest.approx(0.25)
-    assert (PREVIOUS, None, STAMP) in stamped.totals_calls
+    assert (PREVIOUS, kept, STAMP) in stamped.totals_calls
+
+    # Without filters the week before is counted on the window index.
+    stamped.totals_calls.clear()
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+    assert row["previous_sessions"] == 0
+    assert [call[0] for call in stamped.totals_calls] == [START_END]
 
 
 def test_outcomes_are_counted_when_the_totals_do_not_add_up(
@@ -442,9 +454,10 @@ def test_canonical_ids_keep_a_set_of_canonical_uuids_as_they_are():
     assert store._canonical_ids([upper, upper.lower()]) == [upper.lower()]
 
 
-def test_a_large_set_is_named_once_and_again_when_it_changes(monkeypatch):
-    ids = {str(uuid.uuid4()) for _ in range(analytics.DIGEST_KEPT_MIN)}
+def test_a_filters_ids_are_named_once_and_again_when_they_change(monkeypatch):
+    ids = scope.UnitIds(str(uuid.uuid4()) for _ in range(50))
     first = analytics.ids_digest(ids)
+    assert first == analytics.ids_digest(set(ids))
     sorts = []
     real_sorted = sorted
 
@@ -459,8 +472,25 @@ def test_a_large_set_is_named_once_and_again_when_it_changes(monkeypatch):
     changed = analytics.ids_digest(ids)
     assert changed != first
     assert changed == analytics.ids_digest(set(ids))
-    # A small set is named each time, as before.
+    # Any other collection is named each time, as before.
     assert analytics.ids_digest({"a", "b"}) == analytics.ids_digest(["b", "a"])
+
+
+def test_the_ids_a_filter_keeps_come_named_from_the_read_and_the_cache(
+    reads, monkeypatch
+):
+    monkeypatch.setattr(scope, "CACHE_MAX_IDS", 2)
+    reads["ids"] = [str(uuid.uuid4()) for _ in range(5)]
+    found = scope.matching_unit_ids("p1", "traces", [scope_tests.MODEL], START_END)
+    again = scope.matching_unit_ids("p1", "traces", [scope_tests.MODEL], START_END)
+
+    assert isinstance(found, scope.UnitIds) and isinstance(again, scope.UnitIds)
+    assert again == found and again is not found
+    named = analytics.ids_digest(set(found))
+    assert found.digest == (5, named)
+    # Kept compressed, the cache's copy comes named too.
+    assert again.digest == (5, named)
+    assert analytics.ids_digest(again) == named
 
 
 # ─── Filters keeping fewer units than Topics read ────────────────────────────

@@ -141,7 +141,17 @@ class ScopeUnavailable(ValueError):
     (``unavailable_response``) with this message."""
 
 
-class AllUnits(set):
+class UnitIds(set):
+    """The ids of the units filters keep (``matching_unit_ids``): a set like
+    any other, which also keeps the short name its reads key their copies
+    on (``analytics.ids_digest``) once named, with how many ids it named.
+    A broad filter's tens of thousands of ids are then sorted for it once,
+    not on every read, and the name goes with the set."""
+
+    digest: tuple[int, str] | None = None
+
+
+class AllUnits(UnitIds):
     """The ids of every unit in ``window``: what filters that keep them all
     (Status is one of OK, ERROR) match. A set like any other, so a caller
     may read it as one; a read over that window may skip narrowing to it
@@ -195,9 +205,13 @@ def _packed(ids: set[str]):
     else ``{"z": zlib of the newline-joined ids}`` (with ``"all"``, the
     window, for AllUnits); None when even that is over CACHE_MAX_BYTES."""
     ordered = sorted(ids)
+    text = "\n".join(ordered)
+    if isinstance(ids, UnitIds):
+        # Sorted and joined here anyway: the set's name, for its reads.
+        ids.digest = (len(ids), _digest_of(text))
     if len(ordered) <= CACHE_MAX_IDS and not isinstance(ids, AllUnits):
         return ordered
-    blob = zlib.compress("\n".join(ordered).encode("utf-8"), 1)
+    blob = zlib.compress(text.encode("utf-8"), 1)
     if len(blob) > CACHE_MAX_BYTES:
         return None
     packed: dict = {"z": blob}
@@ -210,19 +224,26 @@ def _unpacked(hit) -> set[str] | None:
     """The ids a cache entry holds (``_packed``), or None when it holds
     none it can read."""
     if isinstance(hit, list | tuple):
-        return set(hit)
+        return UnitIds(hit)
     if isinstance(hit, dict) and isinstance(hit.get("z"), bytes):
         try:
             text = zlib.decompress(hit["z"]).decode("utf-8")
-            ids = set(text.split("\n")) if text else set()
+            ids = UnitIds(text.split("\n")) if text else UnitIds()
             held = hit.get("all")
             if held:
                 start, end = (datetime.fromisoformat(value) for value in held)
-                return AllUnits(ids, (start, end))
+                ids = AllUnits(ids, (start, end))
         except (zlib.error, UnicodeDecodeError, TypeError, ValueError):
             return None
+        # The text is the sorted ids, one a line: what the digest names.
+        ids.digest = (len(ids), _digest_of(text))
         return ids
     return None
+
+
+def _digest_of(text: str) -> str:
+    """``analytics.ids_digest`` of the ids ``text`` holds sorted, one a line."""
+    return hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 _CANONICAL_UUID = re.compile(
@@ -422,7 +443,7 @@ def matching_unit_ids(
 
     if not limit and len(picked) > MAX_MATCHED:
         raise ScopeUnavailable(TOO_MANY)
-    ids = {_canonical(unit, row_id) for row_id, _ in picked if row_id}
+    ids = UnitIds(_canonical(unit, row_id) for row_id, _ in picked if row_id)
     if (
         not limit
         and unit == "sessions"

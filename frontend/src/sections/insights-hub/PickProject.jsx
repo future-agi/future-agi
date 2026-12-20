@@ -31,7 +31,6 @@ import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { headlineWindow, useOrgHeadlines } from "./orgHeadlines";
 import OrgOverview from "./OrgOverview";
 import OrgScope from "./OrgScope";
-import { useOrgFilterRows } from "./orgFilterApi";
 import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { ScopeChips } from "src/sections/topics/explore/TopicsScope";
@@ -444,9 +443,8 @@ function PickFrame({ tab, topics }) {
   // has Topics on; until then (or while it loads) the pick cards show. It is
   // Insights data too, read only once Insights is known to be on.
   const range = headlineWindow();
-  // All projects' filters (System fields only), kept in the URL: a reload or
-  // a shared link opens the same filtered page.
-  const [rows, setRows] = useOrgFilterRows();
+  // All projects' filters (System fields only), kept while the page is open.
+  const [rows, setRows] = useState([]);
   const [filterAnchor, setFilterAnchor] = useState(null);
   const filters = useMemo(() => rows.map(buildApiFilterFromPanelRow), [rows]);
   // Only Topics reads All projects: Ask and Reports ask for a project, even

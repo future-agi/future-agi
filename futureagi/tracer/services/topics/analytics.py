@@ -21,7 +21,7 @@ import json
 import threading
 import time
 import uuid
-from collections import OrderedDict, deque
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import TypeVar, cast
@@ -167,36 +167,21 @@ def _ratio(part, whole) -> float | None:
     return (part / whole) if whole else None
 
 
-# A hub filter's ids (``scope.matching_unit_ids``), tens of thousands, name
-# every copy a filtered read keeps; sorting them took 0.1 s a time, a few
-# dozen times a page. The digest of each of the last few large sets is kept
-# with the set itself (so its id is not reused while kept); they are never
-# changed once read.
-_DIGESTS: OrderedDict[int, tuple[object, int, str]] = OrderedDict()
-_DIGESTS_LOCK = threading.Lock()
-DIGEST_KEPT = 16
-DIGEST_KEPT_MIN = 1000
-
-
 def ids_digest(unit_ids) -> str | None:
-    """A short name for a set of unit ids (None: every unit)."""
+    """A short name for a set of unit ids (None: every unit). A hub filter's
+    ids (``scope.UnitIds``, tens of thousands) name every copy a filtered
+    read keeps, a few dozen a page: the set keeps its name, with how many
+    ids it named, so they are sorted for it once."""
     if unit_ids is None:
         return None
-    kept = isinstance(unit_ids, set | frozenset) and len(unit_ids) >= DIGEST_KEPT_MIN
-    if kept:
-        with _DIGESTS_LOCK:
-            hit = _DIGESTS.get(id(unit_ids))
-        if hit is not None and hit[0] is unit_ids and hit[1] == len(unit_ids):
-            return hit[2]
+    kept = getattr(unit_ids, "digest", None)
+    if isinstance(kept, tuple) and len(kept) == 2 and kept[0] == len(unit_ids):
+        return str(kept[1])
     digest = hashlib.sha1(
         "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
     ).hexdigest()
-    if kept:
-        with _DIGESTS_LOCK:
-            _DIGESTS[id(unit_ids)] = (unit_ids, len(unit_ids), digest)
-            _DIGESTS.move_to_end(id(unit_ids))
-            while len(_DIGESTS) > DIGEST_KEPT:
-                _DIGESTS.popitem(last=False)
+    if hasattr(type(unit_ids), "digest"):
+        unit_ids.digest = (len(unit_ids), digest)
     return digest
 
 

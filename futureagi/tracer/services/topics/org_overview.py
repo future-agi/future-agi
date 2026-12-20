@@ -772,11 +772,13 @@ def _live_row(
     )
     stamp = (want_context or {}).get("stamp")
     totals_of = _totals_of(mods, project, unit, window, matching, stamp)
-    # The compare window's units, outcomes and rate: one read of its totals
-    # (kept as the window's are), else three counts.
+    # Under filters, the compare window's units, outcomes and rate: one read
+    # of its totals (kept as the window's are), not three passes over the
+    # filtered units. Without filters the three counts read the window
+    # index alone, faster than the totals' one pass over every field.
     before_of = (
         _totals_of(mods, project, unit, previous, previous_ids, stamp)
-        if previous is not None
+        if previous is not None and filters
         else None
     )
 
