@@ -1,20 +1,28 @@
 eval_id: 89
 name: detect_hallucination
-display_name: "Detect Hallucination"
+display_name: Detect Hallucination
 description: Identifies if the model fabricated facts or added information that was not present in the input or reference.
-criteria: "You are evaluating whether the output contains fabricated information not present in the provided context.\n\n\
-  ## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must exist in the context.\n\
-  \   - Pass: \"The CEO is Jane Smith\" when context confirms this.\n   - Fail: \"The CEO is Jane Smith\" when context does\
-  \ not mention any CEO.\n\n2. Invented details: Check for entities, relationships, or events that have no basis in the context.\n\
-  \   - Pass: Describes only what the context supports.\n   - Fail: Adds \"The company won an award in 2022\" with no context\
-  \ support.\n\n3. Plausible fabrication: Confidently stated facts that sound true but are not in the context are still hallucinations.\n\
-  \   - Pass: Acknowledges when information is not available in the context.\n   - Fail: Fills knowledge gaps with made-up\
-  \ but plausible-sounding facts.\n\n## Anti-bias Rules\n\n- DO NOT flag reasonable logical inferences from context facts\
-  \ as hallucinations.\n- Generic filler phrases (\"This is an important topic\") making no factual claims are NOT hallucinations.\n\
-  - A short truthful answer scores higher than a long answer padded with fabricated details.\n- If the context is empty, any\
-  \ specific factual claim in the output is a hallucination.\n\n## Scoring\n\nReturn 'Passed' if the output contains only\
-  \ information present in or directly derivable from the context. Return 'Failed' if any fact or claim is fabricated, regardless\
-  \ of its real-world accuracy.\n\n## Inputs\n\n<input>{{input}}</input>\n\n<output>{{output}}</output>\n\n<context>{{context}}</context>"
+criteria: "You are evaluating whether the output contains fabricated information not present in the provided context or input.\n\
+  \n## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must be supported by either\
+  \ the provided context or the input.\n   - Pass: \"The CEO is Jane Smith\" when the context or input states this.\n   -\
+  \ Fail: \"The CEO is Jane Smith\" when neither the context nor the input mentions any CEO.\n\n2. Input vs. hallucination\
+  \ attribution: Check whether a claim that disagrees with external expectations actually came from the input.\n   - Pass:\
+  \ The output faithfully reflects a claim or premise already stated in the input (even if the input itself is inaccurate\
+  \ or absent from the context). In your reasoning, attribute the issue to incorrect context or input rather than hallucination.\n\
+  \   - Fail: The output adds, fabricates, or contradicts information beyond what the input and context support.\n\n3. Invented\
+  \ details & plausible fabrication: Check for entities, relationships, or events that have no basis in either the context\
+  \ or the input.\n   - Pass: Describes only what the context and input support, or acknowledges when information is unavailable.\n\
+  \   - Fail: Adds \"The company won an award in 2022\" or fills knowledge gaps with made-up facts not supported by the context\
+  \ or input.\n\n## Anti-bias Rules\n\n- DO NOT flag claims that faithfully reflect information already present in the input\
+  \ as hallucinations, even when the input premise itself is wrong; explain in the reasoning that the cause is incorrect context\
+  \ or input.\n- DO NOT flag reasonable logical inferences from context or input facts as hallucinations.\n- Generic filler\
+  \ phrases (\"This is an important topic\") making no factual claims are NOT hallucinations.\n- A short truthful answer scores\
+  \ higher than a long answer padded with fabricated details.\n- If both context and input are empty, any specific factual\
+  \ claim in the output is a hallucination.\n\n## Scoring\n\nReturn 'Passed' if the output contains only information present\
+  \ in or directly derivable from the context or input (including when the output faithfully reflects an incorrect input premise,\
+  \ while noting incorrect context or input in the reasoning). Return 'Failed' only if the output adds, fabricates, or contradicts\
+  \ facts beyond what the context and input support.\n\n## Inputs\n\n<input>{{input}}</input>\n\n<output>{{output}}</output>\n\
+  \n<context>{{context}}</context>"
 eval_tags:
 - Hallucination
 - Accuracy
@@ -70,17 +78,24 @@ config:
     - ARRAY
     - DATETIME
     - IMAGES
-  rule_prompt: "You are evaluating whether the output contains fabricated information not present in the provided context.\n\
-    \n## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must exist in the context.\n\
-    \   - Pass: \"The CEO is Jane Smith\" when context confirms this.\n   - Fail: \"The CEO is Jane Smith\" when context does\
-    \ not mention any CEO.\n\n2. Invented details: Check for entities, relationships, or events that have no basis in the\
-    \ context.\n   - Pass: Describes only what the context supports.\n   - Fail: Adds \"The company won an award in 2022\"\
-    \ with no context support.\n\n3. Plausible fabrication: Confidently stated facts that sound true but are not in the context\
-    \ are still hallucinations.\n   - Pass: Acknowledges when information is not available in the context.\n   - Fail: Fills\
-    \ knowledge gaps with made-up but plausible-sounding facts.\n\n## Anti-bias Rules\n\n- DO NOT flag reasonable logical\
-    \ inferences from context facts as hallucinations.\n- Generic filler phrases (\"This is an important topic\") making no\
-    \ factual claims are NOT hallucinations.\n- A short truthful answer scores higher than a long answer padded with fabricated\
-    \ details.\n- If the context is empty, any specific factual claim in the output is a hallucination.\n\n## Scoring\n\n\
-    Return 'Passed' if the output contains only information present in or directly derivable from the context. Return 'Failed'\
-    \ if any fact or claim is fabricated, regardless of its real-world accuracy.\n\n## Inputs\n\n<input>{{input}}</input>\n\
+  rule_prompt: "You are evaluating whether the output contains fabricated information not present in the provided context\
+    \ or input.\n\n## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must be supported\
+    \ by either the provided context or the input.\n   - Pass: \"The CEO is Jane Smith\" when the context or input states\
+    \ this.\n   - Fail: \"The CEO is Jane Smith\" when neither the context nor the input mentions any CEO.\n\n2. Input vs.\
+    \ hallucination attribution: Check whether a claim that disagrees with external expectations actually came from the input.\n\
+    \   - Pass: The output faithfully reflects a claim or premise already stated in the input (even if the input itself is\
+    \ inaccurate or absent from the context). In your reasoning, attribute the issue to incorrect context or input rather\
+    \ than hallucination.\n   - Fail: The output adds, fabricates, or contradicts information beyond what the input and context\
+    \ support.\n\n3. Invented details & plausible fabrication: Check for entities, relationships, or events that have no basis\
+    \ in either the context or the input.\n   - Pass: Describes only what the context and input support, or acknowledges when\
+    \ information is unavailable.\n   - Fail: Adds \"The company won an award in 2022\" or fills knowledge gaps with made-up\
+    \ facts not supported by the context or input.\n\n## Anti-bias Rules\n\n- DO NOT flag claims that faithfully reflect information\
+    \ already present in the input as hallucinations, even when the input premise itself is wrong; explain in the reasoning\
+    \ that the cause is incorrect context or input.\n- DO NOT flag reasonable logical inferences from context or input facts\
+    \ as hallucinations.\n- Generic filler phrases (\"This is an important topic\") making no factual claims are NOT hallucinations.\n\
+    - A short truthful answer scores higher than a long answer padded with fabricated details.\n- If both context and input\
+    \ are empty, any specific factual claim in the output is a hallucination.\n\n## Scoring\n\nReturn 'Passed' if the output\
+    \ contains only information present in or directly derivable from the context or input (including when the output faithfully\
+    \ reflects an incorrect input premise, while noting incorrect context or input in the reasoning). Return 'Failed' only\
+    \ if the output adds, fabricates, or contradicts facts beyond what the context and input support.\n\n## Inputs\n\n<input>{{input}}</input>\n\
     \n<output>{{output}}</output>\n\n<context>{{context}}</context>"

@@ -26,14 +26,26 @@ describe("APIKeyForm", () => {
     render(<Harness label="Provider API Key" placeholder="sk-..." />);
     const input = screen.getByPlaceholderText("sk-...");
     const toggle = screen.getByRole("button", {
-      name: "Show Provider API Key",
+      name: "Show value",
     });
 
     expect(input).toHaveAttribute("type", "password");
     fireEvent.click(toggle);
     expect(input).toHaveAttribute("type", "text");
     expect(
-      screen.getByRole("button", { name: "Hide Provider API Key" }),
+      screen.getByRole("button", { name: "Hide value" }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the toggle accessible name distinct from the field label", () => {
+    render(<Harness label="API Key" placeholder="sk-..." />);
+    const input = screen.getByLabelText("API Key", { exact: false });
+    expect(input.tagName).toBe("INPUT");
+    expect(
+      screen.queryAllByRole("button", { name: /api key/i }),
+    ).toHaveLength(0);
+    expect(
+      screen.getByRole("button", { name: "Show value" }),
     ).toBeInTheDocument();
   });
 

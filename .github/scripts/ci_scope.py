@@ -34,6 +34,8 @@ BACKEND_READS = (
     "README.md",
     # agentcc/tests/test_mcp_service_provisioning.py reads the attach contract.
     "docs/gateway/connectors/omega-ee-attach.md",
+    # tests/test_oss_seamless_upgrade_migration.py runs its SQL and shell check.
+    "docs/ops/guardrail-credential-blob-check.md",
     "docs/readme/**",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",

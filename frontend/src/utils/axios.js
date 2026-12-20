@@ -137,6 +137,38 @@ const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
 const NO_WORKSPACE_ACCESS_CODE = "no_workspace_access";
 export const NO_WORKSPACE_ACCESS_EVENT = "no-workspace-access";
 
+// A waitlisted account gets 403 code=waitlisted from gated endpoints. Send the
+// tab to the waitlist screen once; the hard load re-reads user-info.
+const WAITLIST_PATH = "/auth/jwt/waitlist";
+const WAITLIST_SAFE_PATHS = [WAITLIST_PATH, "/auth/jwt/setup-org"];
+const WAITLIST_REDIRECT_KEY = "fai_waitlist_redirect_at"; // loop breaker only, never a gate
+const WAITLIST_REDIRECT_COOLDOWN_MS = 10_000;
+let waitlistRedirecting = false;
+
+function sendToWaitlist() {
+  const { pathname } = window.location;
+  if (waitlistRedirecting || WAITLIST_SAFE_PATHS.includes(pathname)) return;
+  try {
+    const last = Number(sessionStorage.getItem(WAITLIST_REDIRECT_KEY) || 0);
+    if (Date.now() - last < WAITLIST_REDIRECT_COOLDOWN_MS) return;
+    sessionStorage.setItem(WAITLIST_REDIRECT_KEY, String(Date.now()));
+  } catch {
+    // Storage blocked: still redirect at most once per page load.
+  }
+  waitlistRedirecting = true;
+  window.location.replace(WAITLIST_PATH);
+}
+
+// True right after a 403 `waitlisted` sent the tab to the waitlist screen.
+export const sentToWaitlistRecently = () => {
+  try {
+    const last = Number(sessionStorage.getItem(WAITLIST_REDIRECT_KEY) || 0);
+    return Date.now() - last < WAITLIST_REDIRECT_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+};
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -213,6 +245,13 @@ axiosInstance.interceptors.response.use(
     return checkResponseContract(res);
   },
   async (error) => {
+    // Checked on the raw response, before a strict contract check can reject.
+    const waitlisted =
+      !usesContextCredential(error?.config) &&
+      error?.response?.status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === "waitlisted";
+    if (waitlisted) sendToWaitlist();
+
     if (error?.response) {
       try {
         error.response = await checkResponseContract(error.response);
@@ -374,6 +413,7 @@ axiosInstance.interceptors.response.use(
         resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
+        return Promise.reject(error);
       }
 
       originalRequest._retry = true;
@@ -477,6 +517,7 @@ axiosInstance.interceptors.response.use(
       error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE;
 
     const isAuthError =
+      !waitlisted &&
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
       !isWorkspaceUnavailable &&
@@ -682,6 +723,8 @@ export const endpoints = {
     login: apiPath("/accounts/token/"),
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
+    waitlistStatus: apiPath("/accounts/waitlist/"),
+    waitlistPost: apiPath("/accounts/waitlist/post/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
     changePassword: apiPath("/accounts/change-password/"),
     passwordReset: (uidb64, token) =>
@@ -1258,6 +1301,10 @@ export const endpoints = {
           "/model-hub/develops/{dataset_id}/delete_user_eval/{eval_id}/",
           { dataset_id: datasetId, eval_id: evalId },
         ),
+      bulkDeleteEvals: (datasetId) =>
+        apiPath("/model-hub/develops/{dataset_id}/bulk_delete_user_evals/", {
+          dataset_id: datasetId,
+        }),
       editEval: (datasetId, evalId) =>
         apiPath(
           "/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/",
@@ -1485,6 +1532,11 @@ export const endpoints = {
             { id: promptTemplate },
           ),
           { id: evalId },
+        ),
+      bulkDeleteEvalConfigs: (promptTemplate) =>
+        apiPath(
+          "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/",
+          { id: promptTemplate },
         ),
       runEvalsOnMultipleVersions: (id) =>
         apiPath(

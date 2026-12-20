@@ -22,7 +22,7 @@ type Kpis = {
   connected_calls: number;
   debug_failures_connected_calls: number;
 };
-type Decision = { disabled: boolean; reason: string };
+type Decision = { disabled: boolean; reason: string; checking: boolean };
 type RowsUpdate = { rowData?: CallRow[]; update?: CallRow[] };
 type GridApi = {
   setGridOption: () => void;
@@ -142,19 +142,22 @@ const { default: TestRunDetailGrid } = await import("../TestRunDetailGrid");
 
 const EXECUTION_ID = "e1";
 const POLL_MS = 5000;
-const ENABLED: Decision = { disabled: false, reason: "" };
+const ENABLED: Decision = { disabled: false, reason: "", checking: false };
 const BLOCKED: Decision = {
   disabled: true,
   reason: "You need at least 15 connected calls to debug failures.",
+  checking: false,
 };
 const COUNT_NOT_LOADED: Decision = {
   disabled: true,
   reason: "Couldn't load the call count. Refresh to try again.",
+  checking: false,
 };
 const STILL_RUNNING: Decision = {
   disabled: true,
   reason:
     "The test run is still running. You can debug its failures once it finishes.",
+  checking: false,
 };
 
 const runPage = (status: RunStatus, results: CallRow[] = []): RunPage => ({
@@ -405,7 +408,11 @@ describe("Debug failures when the first status read is already finished", () => 
     await vi.waitFor(() => expect(server.kpis).toHaveBeenCalledTimes(2));
     await settle();
     // The first read answered 15, but it says nothing about the finished run.
-    expect(decision.current).toEqual({ disabled: true, reason: "" });
+    expect(decision.current).toEqual({
+      disabled: true,
+      reason: "",
+      checking: true,
+    });
 
     await act(async () => finalRead.resolve(kpis(14)));
     await vi.waitFor(() => expect(decision.current).toEqual(BLOCKED));

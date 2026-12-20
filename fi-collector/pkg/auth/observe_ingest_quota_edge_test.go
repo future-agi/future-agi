@@ -134,8 +134,9 @@ func TestCheckUsageExplicitZeroAllowanceRefusesAndUnsetDoesNotCap(t *testing.T) 
 	}
 }
 
-// An unreadable total_spend flag must not admit spend, and a set flag must
-// refuse even when the byte counter is far below the allowance.
+// An unreadable total_spend flag admits unchecked (fail open, every plan), and
+// a set flag that can be read refuses even when the byte counter is far below
+// the allowance.
 func TestCheckIngestBytesTotalSpendFlagUnreadableAndSet(t *testing.T) {
 	orgID := "org-total-spend"
 	mr, rdb, m := newEdgeMetering(t, orgID, "free")
@@ -147,17 +148,17 @@ func TestCheckIngestBytesTotalSpendFlagUnreadableAndSet(t *testing.T) {
 
 	rdb.AddHook(failGetHook{key: "pause:" + orgID + ":total_spend"})
 	res := m.CheckIngestBytes(ctx, orgID, 100)
-	if res.Allowed || !res.Unavailable || res.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("unreadable total_spend flag must refuse as QUOTA_UNAVAILABLE, got %+v", res)
+	if !res.Allowed || !res.Unchecked || res.Unavailable {
+		t.Fatalf("unreadable total_spend flag must admit unchecked (fail open), got %+v", res)
 	}
 
-	// A paid plan is not byte-capped, but the same unreadable flag still refuses.
+	// A paid plan is not byte-capped; the same unreadable flag admits unchecked too.
 	if err := mr.Set("plan:"+orgID, "team"); err != nil {
 		t.Fatal(err)
 	}
 	m2 := NewMetering(rdb, nil, slog.Default())
-	if res := m2.CheckIngestBytes(ctx, orgID, 100); res.Allowed || !res.Unavailable {
-		t.Fatalf("unreadable total_spend flag must refuse on a paid plan, got %+v", res)
+	if res := m2.CheckIngestBytes(ctx, orgID, 100); !res.Allowed || !res.Unchecked {
+		t.Fatalf("unreadable total_spend flag must admit unchecked on a paid plan, got %+v", res)
 	}
 }
 

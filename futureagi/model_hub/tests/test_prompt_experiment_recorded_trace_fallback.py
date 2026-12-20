@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from django.urls import reverse
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
@@ -25,12 +26,18 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.otel_spans import NATIVE_PROMPT_TRIAL_SPAN
 from model_hub.models.choices import CellStatus
 from model_hub.models.develop_dataset import Cell, Dataset
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.models.experiments import (
     DatasetVersion,
     ExperimentRun,
     ExperimentRunItem,
 )
 from model_hub.models.native_experiment_runs import NativeExampleBinding
+from model_hub.serializers.run_paths import RunPathsResponseSerializer
 from model_hub.services.experiment_run_traces import (
     NOT_FOUND,
     RECORDED_TRACE_METADATA_KEY,
@@ -41,6 +48,7 @@ from model_hub.services.native_run_recording import record_attempt, start_attemp
 from model_hub.tests import test_native_run_binding as binding_fixtures
 from model_hub.tests.test_native_run_binding import bind
 from model_hub.tests.test_native_run_recording import prepared
+from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.experiment_runner import (
     ExperimentRunner,
     _process_row_impl,
@@ -691,3 +699,337 @@ def test_trace_view_recorded_trace_enforces_request_org_and_workspace_isolation(
         workspace=None,
     )
     assert resp_no_req_org.status_code in (403, 404)
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(OTEL_ENABLED=False)
+def test_two_row_prompt_experiment_runner_with_judge_serves_run_paths_without_hand_seeding(
+    native_world,
+    auth_client,
+    monkeypatch,
+):
+    """True E2E PG16 test: 2-row native prompt experiment + pinned judge
+    through ExperimentRunner.process_row, _process_row_impl, and
+    ExperimentRunner.run_evaluations with OTEL_ENABLED=False, then
+    GET /model-hub/r4/runs/<run>/paths/ WITHOUT hand-seeding score_refs or
+    recorded_trace."""
+    w = native_world
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"native-judge-{uuid.uuid4().hex[:8]}",
+        owner="user",
+        eval_type="llm",
+        output_type_normalized="percentage",
+        pass_threshold=0.5,
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "criteria": "Answer must be grounded and accurate.",
+            "higher_is_better": True,
+        },
+    )
+    pin = EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=True,
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        output_type_normalized="percentage",
+        pass_threshold=0.5,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "criteria": "Answer must be grounded and accurate.",
+            "higher_is_better": True,
+        },
+    )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name=template.name,
+        template=template,
+        pinned_version=pin,
+        dataset=w["snapshot"],
+        source_id=str(w["experiment"].id),
+        user=w["created_by"],
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        config={"mapping": {"output": "output"}},
+    )
+    w["experiment"].user_eval_template_ids.add(metric)
+
+    run = bind(w)
+    assert len(run.evaluator_versions) == 1
+    assert run.evaluator_versions[0]["metric_id"] == str(metric.id)
+    assert run.evaluator_versions[0]["evaluator_version_id"] == str(pin.id)
+
+    links = list(
+        NativeExampleBinding.objects.select_related("snapshot_row", "version_item")
+        .filter(snapshot__experiment=w["experiment"])
+        .order_by("row_order")
+    )
+    assert len(links) == 2
+
+    fake_llm = _fake_llm_factory("judged-otel-off")
+    monkeypatch.setattr(RunPrompt, "_litellm_response_new", fake_llm)
+    monkeypatch.setattr(RunPrompt, "_litellm_response_old", fake_llm)
+    monkeypatch.setattr(
+        "model_hub.views.experiment_runner.close_old_connections", lambda: None
+    )
+    monkeypatch.setattr(
+        "model_hub.views.eval_runner.close_old_connections", lambda: None
+    )
+
+    # Row 0 passes judge (0.9 >= 0.5); Row 1 fails judge (0.2 < 0.5).
+    row_scores = {
+        links[0].snapshot_row.id: (
+            {"score": 0.9, "reason": "grounded answer"},
+            CellStatus.PASS.value,
+            "0.9",
+        ),
+        links[1].snapshot_row.id: (
+            {"score": 0.2, "reason": "missing detail"},
+            CellStatus.PASS.value,
+            "0.2",
+        ),
+    }
+
+    def _fake_process_eval_result(self, row, mappings, *, selected_row=False):
+        return row_scores[row.id]
+
+    monkeypatch.setattr(
+        EvaluationRunner, "_process_eval_result", _fake_process_eval_result
+    )
+
+    # Ensure ClickHouse span store is never consulted when OTEL_ENABLED=False.
+    def _fail_read_trace_detail(*_args, **_kwargs):
+        raise AssertionError(
+            "ClickHouse read_trace_detail must not run when OTEL is disabled"
+        )
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.trace_detail_reads.read_trace_detail",
+        _fail_read_trace_detail,
+    )
+
+    # 1. Execute both prompt rows through the production runner paths.
+    runner = ExperimentRunner(experiment_id=w["experiment"].id)
+    runner.load_experiment()
+    runner.dataset = w["snapshot"]
+    runner.process_row(
+        row=links[0].snapshot_row,
+        column=w["output_column"],
+        messages=[{"role": "user", "content": "row 0 prompt"}],
+        model="acme/test-chat-model",
+        model_config={},
+    )
+    _process_row_impl(
+        row_id=links[1].snapshot_row.id,
+        column_id=w["output_column"].id,
+        dataset_id=w["snapshot"].id,
+        experiment_id=w["experiment"].id,
+        messages=[{"role": "user", "content": "row 1 prompt"}],
+        model="acme/test-chat-model",
+        model_config={},
+        skip_celery_evals=True,
+    )
+
+    # 2. Run the pinned judge through the production ExperimentRunner.run_evaluations
+    #    -> EvaluationRunner path (no manual score_refs or recorded_trace seeding).
+    runner.run_evaluations(w["output_column"], metric.id, w["variant"])
+
+    # Verify ExperimentRunItem.score_refs were populated with the pinned evaluator version.
+    items_by_example = {
+        item.example_id: item
+        for item in ExperimentRunItem.no_workspace_objects.filter(
+            run=run, deleted=False
+        )
+    }
+    assert set(items_by_example.keys()) == {
+        links[0].version_item.example_id,
+        links[1].version_item.example_id,
+    }
+    item_0 = items_by_example[links[0].version_item.example_id]
+    item_1 = items_by_example[links[1].version_item.example_id]
+    assert item_0.score_refs == [
+        {
+            "metric_id": str(metric.id),
+            "evaluator_version_id": str(pin.id),
+            "status": "assessed",
+            "value": 0.9,
+            "explanation": "grounded answer",
+        }
+    ]
+    assert item_1.score_refs == [
+        {
+            "metric_id": str(metric.id),
+            "evaluator_version_id": str(pin.id),
+            "status": "assessed",
+            "value": 0.2,
+            "explanation": "missing detail",
+        }
+    ]
+
+    # 3. Call GET /model-hub/r4/runs/<run>/paths/ and assert non-empty paths
+    #    with valid pass/fail outcomes.
+    paths_url = reverse("r4-run-paths", kwargs={"run_id": run.id})
+    assert paths_url == f"/model-hub/r4/runs/{run.id}/paths/"
+    response = auth_client.get(paths_url)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] is True
+
+    serializer = RunPathsResponseSerializer(data=body)
+    assert serializer.is_valid(), serializer.errors
+
+    result = body["result"]
+    assert result["run_id"] == str(run.id)
+    assert result["scored"] == 2
+    assert result["attempts"] == 2
+    assert result["failed"] == 1
+    assert len(result["paths"]) == 1
+
+    path = result["paths"][0]
+    assert path["attempts"] == 2
+    assert path["failed"] == 1
+    assert path["share"] == pytest.approx(1.0)
+    assert path["fail_share"] == pytest.approx(0.5)
+    assert set(path["example_rows"]) == {
+        str(links[0].version_item.example_id),
+        str(links[1].version_item.example_id),
+    }
+    assert path["example_rows"][0] == str(links[1].version_item.example_id)
+
+    end_node = next(n for n in result["graph"]["nodes"] if n["type"] == "end")
+    assert end_node["trace_count"] == 2
+    assert end_node["error_count"] == 1
+    assert end_node["failing_checks"] == {str(metric.id): 1}
+
+
+@pytest.mark.django_db
+def test_native_eval_score_sync_handles_error_and_ignores_unpinned_or_sealed_items(
+    native_world,
+    monkeypatch,
+):
+    """Judge errors record status='error', unpinned metrics are ignored, and
+    receipt-sealed items (record_attempt) are never mutated."""
+    from model_hub.services.native_eval_score_sync import sync_native_eval_score_ref
+
+    w = native_world
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"native-err-judge-{uuid.uuid4().hex[:8]}",
+        owner="user",
+        eval_type="llm",
+        output_type_normalized="pass_fail",
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+    )
+    pin = EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=True,
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        output_type_normalized="pass_fail",
+    )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name=template.name,
+        template=template,
+        pinned_version=pin,
+        dataset=w["snapshot"],
+        source_id=str(w["experiment"].id),
+        user=w["created_by"],
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+    )
+    w["experiment"].user_eval_template_ids.add(metric)
+    run = bind(w)
+
+    links = list(
+        NativeExampleBinding.objects.select_related("snapshot_row", "version_item")
+        .filter(snapshot__experiment=w["experiment"])
+        .order_by("row_order")
+    )
+    assert len(links) == 2
+
+    # Create unsealed item for row 0 via native prompt sync path.
+    with override_settings(OTEL_ENABLED=False):
+        _sync_native_run_item_trace(
+            run_prompt_config={
+                "run_id": str(run.id),
+                "example_id": str(links[0].version_item.example_id),
+                "trial_number": 1,
+            },
+            trace_id=None,
+            root_span_id=None,
+            is_error=False,
+            response="ok",
+            messages=[{"role": "user", "content": "hi"}],
+            model="acme/test-chat-model",
+            value_info={},
+        )
+
+    source_configs = {
+        "dataset_id": str(w["variant"].id),
+        "input": str(w["output_column"].id),
+        "experiment_id": str(w["experiment"].id),
+        "source": "experiment",
+    }
+
+    # Unpinned metric must return False and leave score_refs empty.
+    assert (
+        sync_native_eval_score_ref(
+            source_configs=source_configs,
+            user_eval_metric_id=uuid.uuid4(),
+            row_id=links[0].snapshot_row_id,
+            value="1.0",
+            response={"score": 1.0},
+            status=CellStatus.PASS.value,
+        )
+        is False
+    )
+
+    # Judge execution error writes status='error' with pinned version.
+    assert (
+        sync_native_eval_score_ref(
+            source_configs=source_configs,
+            user_eval_metric_id=metric.id,
+            row_id=links[0].snapshot_row_id,
+            value="Provider timeout",
+            response={"reason": "Provider timeout"},
+            status=CellStatus.ERROR.value,
+        )
+        is True
+    )
+    item_0 = ExperimentRunItem.no_workspace_objects.get(
+        run=run, example_id=links[0].version_item.example_id, trial_number=1
+    )
+    assert item_0.score_refs == [
+        {
+            "metric_id": str(metric.id),
+            "evaluator_version_id": str(pin.id),
+            "status": "error",
+            "reason": "evaluator_execution_failed",
+            "explanation": "Provider timeout",
+        }
+    ]
+
+    # Re-evaluating row 0 updates the metric's entry in place (no duplicate metric_id).
+    assert (
+        sync_native_eval_score_ref(
+            source_configs=source_configs,
+            user_eval_metric_id=metric.id,
+            row_id=links[0].snapshot_row_id,
+            value="Passed",
+            response={"failure": False, "reason": "now passing"},
+            status=CellStatus.PASS.value,
+        )
+        is True
+    )
+    item_0.refresh_from_db()
+    assert item_0.score_refs == [
+        {
+            "metric_id": str(metric.id),
+            "evaluator_version_id": str(pin.id),
+            "status": "assessed",
+            "value": 1,
+            "explanation": "now passing",
+        }
+    ]

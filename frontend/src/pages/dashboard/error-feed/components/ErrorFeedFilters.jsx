@@ -258,7 +258,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
             }
             sx={{
               height: 30,
-              fontSize: "12.5px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}

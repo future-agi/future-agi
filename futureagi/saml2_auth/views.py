@@ -55,6 +55,7 @@ from accounts.utils import (
     get_request_organization,
 )
 from accounts.views.handoff_exchange import set_binder_cookie
+from accounts.waitlist.gate import waitlist_active
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -1267,7 +1268,9 @@ class Auth0LoginView(APIView):
         return response
 
 
-def resolve_sso_user(user_email, name, onboarding_token, mode):
+def resolve_sso_user(
+    user_email, name, onboarding_token, mode, *, email_verified: bool = False
+):
     """Find or create the user behind a verified SSO identity.
 
     Shared by the OAuth callbacks so the Marketplace rules hold whichever
@@ -1275,6 +1278,9 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
     organization their procurement account already created, and an account that
     exists already can never absorb a subscription, because it belongs to an
     organization with its own billing.
+
+    ``email_verified``: the provider proved this exact address; only then may a
+    new signup skip the launch waitlist through the domain allow-list.
 
     Returns (user, next_url, new_org).
     """
@@ -1304,8 +1310,34 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
         else:
             # first_signup emits its own product-analytics event.
             data = {"full_name": name, "email": user_email}
-            user_model = first_signup(data, mode=mode)
+            user_model = first_signup(
+                data, mode=mode, self_serve=True, email_verified=email_verified
+            )
         return user_model, get_started_url, "true"
+
+
+def _github_email_verified(user_email: str, headers: dict[str, str]) -> bool:
+    """True only if GitHub's /user/emails lists this address as verified; fails closed."""
+    try:
+        response = requests.get(
+            f"{GITHUB_API_ENDPOINT}/user/emails", headers=headers, timeout=10
+        )
+        if response.status_code != 200:
+            return False
+        emails = response.json()
+    except Exception:  # noqa: BLE001 - GitHub API boundary; fail closed
+        logger.warning("github_email_verification_unavailable")
+        return False
+    if not isinstance(emails, list):
+        return False
+    wanted = user_email.lower()
+    return any(
+        isinstance(entry, dict)
+        and entry.get("verified") is True
+        and isinstance(entry.get("email"), str)
+        and entry["email"].lower() == wanted
+        for entry in emails
+    )
 
 
 class Auth0CallbackView(APIView):
@@ -1451,6 +1483,7 @@ class Auth0CallbackView(APIView):
                     name,
                     onboarding_token,
                     MixpanelModes.GOOGLE.value,
+                    email_verified=True,
                 )
 
                 fault_reason = "session_issue_failed"
@@ -1589,6 +1622,7 @@ class GithubCallbackView(APIView):
                 emails_api_url, headers=user_headers, timeout=10
             )
             user_email = None
+            email_verified = False
             if emails_response.status_code == 200:
                 emails = emails_response.json()
                 if isinstance(emails, list):
@@ -1603,6 +1637,7 @@ class GithubCallbackView(APIView):
                     ]
                     if primary_emails:
                         user_email = primary_emails[0]
+                        email_verified = True
 
             # Process the user data: create or update a local user
             if not user_email:
@@ -1617,11 +1652,16 @@ class GithubCallbackView(APIView):
             #     # return self._gm.bad_request("Email must be a work email")
             #     raise Exception("Email must be a work email")
 
+            # A public profile email is unproven; only the waitlist needs the check.
+            if not email_verified and waitlist_active():
+                email_verified = _github_email_verified(user_email, user_headers)
+
             user_model, next_url, new_org = resolve_sso_user(
                 user_email,
                 name,
                 login.onboarding_token,
                 MixpanelModes.GITHUB.value,
+                email_verified=email_verified,
             )
 
             if user_model.has_2fa_enabled:
@@ -2000,8 +2040,12 @@ class MicrosoftCallbackView(APIView):
                     }
                     # The account and its link commit together.
                     with transaction.atomic():
+                        # _microsoft_email returns proven addresses only.
                         user_model = first_signup(
-                            data, mode=MixpanelModes.MICROSOFT.value
+                            data,
+                            mode=MixpanelModes.MICROSOFT.value,
+                            self_serve=True,
+                            email_verified=True,
                         )
                         MicrosoftIdentityLink.objects.create(
                             user=user_model,
