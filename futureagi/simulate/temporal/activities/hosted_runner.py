@@ -1358,7 +1358,6 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             )
             if value:
                 resolved[str(key)] = str(value)
-        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
@@ -1454,6 +1453,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                 value = os.environ.get(source)
             if value:
                 resolved[str(key)] = str(value)
+        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
