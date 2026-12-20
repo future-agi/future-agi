@@ -674,8 +674,7 @@ def _flatten_log_value(val: Any) -> str:
 
 def is_authoring_validation_code(code: str | None) -> bool:
     return (
-        code == AUTHORING_VALIDATION_FAILED
-        or (code or "") in _WORLD_SEED_FAILURE_CODES
+        code == AUTHORING_VALIDATION_FAILED or (code or "") in _WORLD_SEED_FAILURE_CODES
     )
 
 
@@ -823,9 +822,8 @@ def parse_world_seed_failure(
             seed_detail = detail
 
     structured_seed = (
-        (code or "") in _WORLD_SEED_FAILURE_CODES
-        or hf_code in _WORLD_SEED_FAILURE_CODES
-    )
+        code or ""
+    ) in _WORLD_SEED_FAILURE_CODES or hf_code in _WORLD_SEED_FAILURE_CODES
     if saw_other_terminal and not structured_seed:
         return None
 
