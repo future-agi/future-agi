@@ -3954,6 +3954,20 @@
                 }
               }
             },
+            "authRevocationRedis": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when `omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on`) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`) only when it uses `rediss://` or `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` is set; otherwise left unset so assertion pooling stays off on non-TLS stack Redis. Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: \"\"` to disable assertion pooling explicitly."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key of the URL in `existingSecret`."
+                }
+              }
+            },
             "allowedOrigins": {
               "type": "array",
               "description": "[OMEGA_ALLOWED_ORIGINS] HTTPS browser origins allowed to call the gateway. Empty: the UI's URL (`urls.app`, else the ingress or Gateway API host)."
