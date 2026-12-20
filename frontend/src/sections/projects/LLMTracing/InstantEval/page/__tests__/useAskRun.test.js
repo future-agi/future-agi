@@ -222,12 +222,16 @@ describe("useAskRun", () => {
     http.get.mockImplementation((url) => {
       if (url === "/summary")
         return Promise.resolve(
-          ok(
-            summary({
+          ok({
+            ...summary({
               status: closed ? "completed" : "running",
               answered: 3,
             }),
-          ),
+            // The server counts a settled run's time to its last answer,
+            // before it closes the run as after.
+            active_s: 28,
+            idle_s: 0,
+          }),
         );
       return Promise.resolve(
         ok({
@@ -254,10 +258,13 @@ describe("useAskRun", () => {
       answered: 3,
       pending: 0,
     });
+    // Shown finished, its time holds: it doesn't tick on while it closes.
+    expect(result.current.activeMs).toBe(28000);
     const before = calls("/summary").length;
     await tick(SUMMARY_POLL_MS);
     expect(calls("/summary").length).toBe(before + 1);
     expect(result.current.status).toBe("done");
+    expect(result.current.activeMs).toBe(28000);
 
     closed = true;
     const atClose = calls("/summary").length;
@@ -276,6 +283,7 @@ describe("useAskRun", () => {
       finishedAt: "2026-10-15T10:00:30Z",
     });
     expect(result.current.elapsedMs).toBe(30000);
+    expect(result.current.activeMs).toBe(28000);
     const polls = calls("/summary").length;
     await tick(SUMMARY_POLL_MS * 3);
     expect(calls("/summary")).toHaveLength(polls);
