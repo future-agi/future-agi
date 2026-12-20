@@ -961,10 +961,24 @@ def _cards_body(
                 agg_measure, now.get(tid) or {}, prev_all().get(tid) or {}
             )
             if trial["delta"] is not None and analytics.is_worse(trial["delta"], hib):
-                after_release = _release_kept(
-                    _attributed_marker(project, lens, tid, release_span, measure_id),
-                    pinned_versions,
+                marker = _attributed_marker(
+                    project, lens, tid, release_span, measure_id
                 )
+                if _release_kept(marker, pinned_versions):
+                    # Only when this week's units are all on the release
+                    # too; a filter that leaves it out keeps its before.
+                    kept = _filtered_note(
+                        project,
+                        unit,
+                        lens,
+                        tid,
+                        window,
+                        unit_ids,
+                        marker,
+                        words,
+                        move=move,
+                    )
+                    after_release = bool(kept) and kept[0] == "only"
         if comparable and (n0 < MIN_N or after_release):
             before_group = prev_all().get(tid) or {}
             fallback = True
