@@ -183,34 +183,24 @@ export const hostedConfigurationRows = (facts) =>
     { label: "Prompt", value: facts.description, multiline: true },
   ]);
 
+const hasConfiguredEnvName = (configuredEnvNames, setting) => {
+  if (!setting || !configuredEnvNames) return false;
+  for (const name of configuredEnvNames) {
+    if (name === setting) return true;
+  }
+  return false;
+};
+
 /**
  * The Model row. When the code reads its model from a setting, the customer
  * sets that setting, so the name in the code is only its default: the row
- * says which setting sets the model and where the code reads it, and never
+ * says which setting sets the model and where the code reads it, notes when
+ * that exact setting is configured in the version's env values, and never
  * shows the default as the model in use. Any other row shows the model as the
  * reading stored it, under "Model" as before: a reading with no setting may be
  * one stored before settings were recorded, so it can't be said to name the
- * model in use.
+ * model in use or claim an override from unrelated environment variables.
  */
-const MODEL_ENV_NAMES = [
-  "MODEL",
-  "LLM_MODEL",
-  "MODEL_NAME",
-  "OPENAI_MODEL",
-  "ANTHROPIC_MODEL",
-  "GEMINI_MODEL",
-];
-
-const configuredModelEnvName = (configuredEnvNames, sourceSetting) => {
-  if (!configuredEnvNames) return null;
-  const names = new Set(
-    [...configuredEnvNames].filter((name) => typeof name === "string" && name),
-  );
-  if (!names.size) return null;
-  if (sourceSetting && names.has(sourceSetting)) return sourceSetting;
-  return MODEL_ENV_NAMES.find((name) => names.has(name)) ?? null;
-};
-
 const modelRow = ({ kind, model, extension }, configuredEnvNames = null) => {
   const tuning = model
     ? [
@@ -219,35 +209,22 @@ const modelRow = ({ kind, model, extension }, configuredEnvNames = null) => {
       ]
     : [];
   const source = kind === "source" ? extension?.model_source : null;
-  const configuredEnv =
-    kind === "source"
-      ? configuredModelEnvName(configuredEnvNames, source?.setting)
-      : null;
   if (source?.setting) {
+    const configured = hasConfiguredEnvName(configuredEnvNames, source.setting);
     const where = source.path
       ? ` in ${source.path}${source.line != null ? `:${source.line}` : ""}`
       : "";
     const setBy = `Set by ${source.setting}${where}`;
-    const detail =
-      configuredEnv === source.setting
-        ? model?.name
-          ? `${setBy} (configured in env · default ${model.name})`
-          : `${setBy} (configured in env)`
-        : model?.name
-          ? `${setBy} (default ${model.name})`
-          : setBy;
+    const detail = configured
+      ? model?.name
+        ? `${setBy} (configured in env · default ${model.name})`
+        : `${setBy} (configured in env)`
+      : model?.name
+        ? `${setBy} (default ${model.name})`
+        : setBy;
     return {
       label: "Model",
       value: join([detail, ...tuning]),
-    };
-  }
-  if (configuredEnv) {
-    const overrideText = model?.name
-      ? `Overridden by ${configuredEnv} env (default ${model.name})`
-      : `Set by ${configuredEnv} env`;
-    return {
-      label: "Model",
-      value: join([overrideText, ...tuning]),
     };
   }
   return {
@@ -256,12 +233,20 @@ const modelRow = ({ kind, model, extension }, configuredEnvNames = null) => {
   };
 };
 
+/**
+ * The Tracing library row reflects the code reading. Only when no library was
+ * detected and the linked Observe project has received traces do we append a
+ * live hint alongside "None".
+ */
 const tracingLibraryValue = (instrumentation, observeProject) => {
   const detected = TRACING[instrumentation] ?? humanize(instrumentation);
-  if ((instrumentation == null || instrumentation === "none") && observeProject) {
+  if (
+    (instrumentation == null || instrumentation === "none") &&
+    observeProject?.hasTraces === true
+  ) {
     return observeProject.name
-      ? `Linked to Observe (${observeProject.name})`
-      : "Linked to Observe";
+      ? `None · traces received in ${observeProject.name}`
+      : "None · traces received in Observe";
   }
   return detected;
 };

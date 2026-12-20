@@ -315,6 +315,7 @@ export default function AgentDefinitionTab() {
     !agent ||
     isLoading ||
     stored.isLoading ||
+    versionValues.isLoading ||
     (!versionId && versionsList.isLoading);
   const versionLabel = version?.label ?? newest?.label ?? null;
   const isCode = kind === "source";
@@ -369,8 +370,11 @@ export default function AgentDefinitionTab() {
       <Note>{stored.error?.message || "Couldn't load the stored Agent"}</Note>
     );
   } else if (details) {
+    const isCurrentVersion =
+      version?.isActive === true ||
+      (agent?.activeVersionId != null && versionId === agent.activeVersionId);
     configRows = storedAgentRows(details, {
-      observeProject: agent?.observeProject ?? null,
+      observeProject: isCurrentVersion ? (agent?.observeProject ?? null) : null,
       configuredEnvNames,
     });
     configNote = (
