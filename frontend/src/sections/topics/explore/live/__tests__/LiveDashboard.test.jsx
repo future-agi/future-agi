@@ -1271,6 +1271,12 @@ describe("the toolbar's menus", () => {
       "true",
     );
     expect(within(end).queryByTestId("why-changes-pill")).toBeNull();
+    // As tall as the row's 28px controls: the row keeps its height (at 32
+    // it grew and moved the page down 4px).
+    expect(box.closest(".MuiInputBase-root")).toHaveStyle({
+      height: "28px",
+      minHeight: "28px",
+    });
     fireEvent.change(box, { target: { value: "ref" } });
     expect(await screen.findByTestId("topics-found")).toHaveTextContent(
       "508 sessions · “ref”",
