@@ -169,8 +169,9 @@ def test_the_drafts_say_each_difference_with_its_own_numbers_and_pass_the_checks
     first = drafts[0]
     assert first == {
         "difference_id": "unresolved:refund",
-        "headline": "Refund status: 83% of Prompt v2.4 sessions end unresolved, "
-        "against 17% in earlier versions",
+        # Number first, as a report's finding reads.
+        "headline": "10 of 12 (83%) · Refund status: Prompt v2.4 sessions end "
+        "unresolved, vs 1 of 6 (17%) in earlier versions",
         "detail": "In Refund status, 10 of 12 Prompt v2.4 sessions end unresolved, "
         "against 1 of 6 in earlier versions.",
         "refs_a": ["s0", "s1"],

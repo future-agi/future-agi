@@ -464,6 +464,22 @@ describe("scopeHeadline", () => {
     expect(scopeRest(undefined, "Weekly review")).toBe("");
   });
 
+  it("names an Ask hand-off's question once", () => {
+    const asked = "Did it resolve the issue?";
+    const source = `Instant eval: ${asked}`;
+    expect(scopeRest(`No · ${asked}`, source)).toBe("No");
+    expect(scopeRest(`No · ${asked} · 300 of 1,241`, source)).toBe(
+      "No · 300 of 1,241",
+    );
+    const line = scopeHeadline({
+      unit: "sessions",
+      total: 241,
+      source,
+      scopeText: `No · ${asked}`,
+    });
+    expect(line.detail).toBe(` from ${source} · No`);
+  });
+
   it("has nothing to say before the count", () => {
     expect(scopeHeadline({ unit: "sessions", total: undefined })).toBeNull();
   });

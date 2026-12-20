@@ -407,7 +407,11 @@ class TestSummary:
                     {"text": "A grew 73% this week.", "category_ids": ["a"]},
                 ],
                 "highlights": [
-                    {"ref": 1, "reason": "r"},
+                    {
+                        "ref": 1,
+                        "reason": "r",
+                        "short_title": "  Offer repeated,  cancel ignored ",
+                    },
                     {"ref": 9, "reason": "bad ref"},
                 ],
             },
@@ -428,6 +432,16 @@ class TestSummary:
         assert out["key_points"][0]["refs"] == [{"ref": 1, "unit_id": "trace-1"}]
         assert out["dropped_points"] == 1
         assert [h["unit_id"] for h in out["highlights"]] == ["trace-1"]
+        # The card title of six words at most, as the design writes one.
+        assert out["highlights"][0]["short_title"] == "Offer repeated, cancel ignored"
+
+    def test_highlight_short_title_is_kept_only_within_six_words(self):
+        assert summary.short_title("Refund claimed, tool declined") == (
+            "Refund claimed, tool declined"
+        )
+        assert summary.short_title("one two three four five six seven") == ""
+        assert summary.short_title(None) == ""
+        assert summary.short_title("   ") == ""
 
     def test_null_or_malformed_category_ids_and_highlights_are_read_as_empty(
         self, monkeypatch

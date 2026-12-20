@@ -141,9 +141,10 @@ def test_the_compare_report_is_seeded_from_a_completed_report(observe_project, u
         "a": ["session-0", "session-1"],
         "b": ["session-21", "session-22"],
     }
+    # Number first, as the usage report's findings read.
     assert contrast["statements"][0]["headline"] == (
-        "Refund status: 83% of Prompt v2.4 sessions end unresolved, "
-        "against 17% in earlier versions"
+        "10 of 12 (83%) · Refund status: Prompt v2.4 sessions end unresolved, "
+        "vs 1 of 6 (17%) in earlier versions"
     )
     # The findings are the statements, the notable one first and high.
     findings = run.result["summary"]["findings"]

@@ -565,6 +565,9 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
         assert "sampled conversation" in item["detail"]
     refund_line = summary["findings"][0]["headline"]
     assert re.search(r": v2\.4 \d+% vs v2\.3 \d+%$", refund_line), refund_line
+    # It counts every outcome short of resolved, so it says "not resolved":
+    # the table's Unresolved % (and finding 2's "unresolved") counts fewer.
+    assert " · not resolved: " in refund_line, refund_line
     cited = {ref["unit_id"] for item in summary["findings"] for ref in item["refs"]}
     assert cited and cited <= units
 
@@ -584,6 +587,11 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
         assert f"Agent: {item['quote']}" in turn
     assert summary["highlights"]
     assert {item["unit_id"] for item in summary["highlights"]} <= units
+    # Each highlight carries a card title of six words at most, so the card
+    # never cuts its full title mid-phrase.
+    for item in summary["highlights"]:
+        assert 0 < len(item["short_title"].split()) <= 6, item
+        assert item["short_title"] != item["title"]
     categories = {item["id"]: item for item in run.result["categories"]}
     assert categories["refund-status-1"]["parent_id"] == "refund-status"
 

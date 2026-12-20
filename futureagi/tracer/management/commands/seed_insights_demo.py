@@ -4059,7 +4059,11 @@ def _report_summary(seed: ProjectSeed) -> dict:
     if refund:
         new = [entry for entry in refund if entry["on_release"]]
         before = [entry for entry in refund if not entry["on_release"]]
-        headline = number_first(_unresolved(refund), len(refund), "unresolved")
+        # "not resolved" counts every outcome short of resolved, as the
+        # table's Failure % does and as the Why story's resolution rate
+        # reads it. "unresolved" is the table's narrower Unresolved %
+        # (unresolved and abandoned), which finding 2 uses.
+        headline = number_first(_unresolved(refund), len(refund), "not resolved")
         if new and before:
             headline += (
                 f": {release.version} {_pct(_unresolved(new) / len(new))} vs "
@@ -4130,21 +4134,28 @@ def _report_summary(seed: ProjectSeed) -> dict:
                 "evidence": evidence("address"),
             }
         )
+    # Each highlight's full title, its card title of six words at most (as
+    # the design writes one, "Offer repeated, cancel ignored") and why it
+    # was picked.
     titles = {
         "refund": (
             "Told the refund was done while it was still pending",
+            "Refund claimed, still pending",
             f"Shows the failure that started with {release.name}.",
         ),
         "cancel": (
             "Asked to cancel and got the discount offer again",
+            "Offer repeated, cancel ignored",
             "Shows why cancellations end unresolved.",
         ),
         "address": (
             "Could not change the address on a placed order",
+            "Address change refused, no tool",
             "The agent has no tool for this request.",
         ),
         "track": (
             "Found the order and gave a delivery time",
+            "Order found, delivery time given",
             "A typical resolved conversation.",
         ),
     }
@@ -4154,13 +4165,14 @@ def _report_summary(seed: ProjectSeed) -> dict:
     highlights = []
     examples = []
     for ref, entry in cited:
-        title, reason = titles[pick_of[entry["unit_id"]]]
+        title, short_title, reason = titles[pick_of[entry["unit_id"]]]
         highlights.append(
             {
                 "ref": ref,
                 "unit_id": entry["unit_id"],
                 "category_id": entry["topic"],
                 "title": title,
+                "short_title": short_title,
                 "summary": entry["summary"],
                 "reason": reason,
                 "quote": entry["reply"] or entry["ask"],

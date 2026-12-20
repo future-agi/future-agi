@@ -21,6 +21,9 @@ MAX_HIGHLIGHTS = 6
 EXAMPLES_PER_CATEGORY = 2
 MAX_FINDING_QUOTES = 3
 EXAMPLE_QUOTE_CHARS = 200
+# A highlight card's title, as the design writes one: six words at most
+# ("Offer repeated, cancel ignored"), the full title in its tooltip.
+SHORT_TITLE_WORDS = 6
 
 # A finding's headline, as the design writes it: the number first, then what
 # happened, short enough to scan ("13 of 24 (54%) · ignored the request").
@@ -77,6 +80,14 @@ def _outcome_counts(stats: dict) -> str:
 def model_list(value) -> list:
     """A list the model wrote, or nothing when it wrote something else."""
     return value if isinstance(value, list) else []
+
+
+def short_title(value) -> str:
+    """A highlight's card title as the model wrote it, or "" when it wrote
+    none or one longer than SHORT_TITLE_WORDS words (the card then cuts the
+    full title itself)."""
+    words = str(value or "").split()
+    return " ".join(words) if 0 < len(words) <= SHORT_TITLE_WORDS else ""
 
 
 def _notable_text(note: dict) -> str:
@@ -297,7 +308,9 @@ def write_summary(
         'happens, citing examples as #n", "action": "imperative fix, at most 120 '
         'characters", "severity": "high|medium|low", "category_ids": ["..."]}}], '
         f'"highlights": [up to {MAX_HIGHLIGHTS} {{"ref": n, "title": "at most 90 '
-        'characters, what happened", "reason": "why this example matters, one line"}}]}}. '
+        'characters, what happened", "short_title": "the same in at most '
+        f'{SHORT_TITLE_WORDS} words, e.g. Offer repeated, cancel ignored", '
+        '"reason": "why this example matters, one line"}}]}}. '
         "Lead with the biggest or most actionable finding. Be specific: name the task, tool, "
         "policy or behaviour, never 'some users had issues'. The quotes are copied from the "
         "conversations: claim only what the examples show."
@@ -377,6 +390,7 @@ def write_summary(
                 "summary": example["unit"]["summary"],
                 "title": " ".join(str(entry.get("title", "")).split())[:120]
                 or example["unit"]["summary"][:90],
+                "short_title": short_title(entry.get("short_title")),
                 "reason": " ".join(str(entry.get("reason", "")).split())[:240],
                 "quote": quote["quote"] if quote else "",
             }

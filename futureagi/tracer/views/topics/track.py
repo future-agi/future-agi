@@ -476,8 +476,11 @@ def _report_categories(project, config_id) -> list[dict]:
 def _name_matches(project, config_id, lens: str, tracked: list[dict]) -> list[dict]:
     """The report's categories an active topic of the lens already counts
     under the same name (case and spacing aside), so the row says so before
-    it is clicked. Tracked categories are left out; the catch-all never
-    matches. One query for every name, however many categories there are."""
+    it is clicked. Tracked categories are left out. The report's catch-all
+    matches too when the lens has an active topic of that name, as POST
+    then answers "Already a topic", so the row never offers a Track that
+    can only say so. One query for every name, however many categories
+    there are."""
     done = {str(item["category_id"]) for item in tracked}
     categories = [
         c for c in _report_categories(project, config_id) if c["id"] not in done
@@ -485,9 +488,6 @@ def _name_matches(project, config_id, lens: str, tracked: list[dict]) -> list[di
     if not categories:
         return []
     names = {c["name"].casefold() for c in categories}
-    names.discard(OTHER_LABEL.casefold())
-    if not names:
-        return []
     first: dict[str, Topic] = {}
     topics = (
         Topic.objects.filter(project=project, lens=lens, status=TopicStatus.ACTIVE)

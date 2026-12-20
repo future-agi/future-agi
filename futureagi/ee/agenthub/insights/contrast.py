@@ -80,7 +80,8 @@ _SYSTEM = (
     "per difference. Rewrite each draft so a product team reads, in plain "
     "words, what the first group's units do differently from the second's. Use "
     "only the numbers in that difference, written exactly as given. Keep each "
-    "headline under 16 words. Cite units by id: refs_a from the first group's "
+    "headline under 16 words and number first, as the draft is: '<n> of <N> "
+    "(<p>%) · <what>'. Cite units by id: refs_a from the first group's "
     "evidence, refs_b from the second's, at least one from each group that has "
     "evidence. Reply with JSON only, in the draft's shape: "
     '{"statements": [{"difference_id", "headline", "detail", "refs_a", '
@@ -281,16 +282,23 @@ def _pct(value: float) -> str:
     return f"{round(value * 100)}%"
 
 
+def _count(side: dict) -> str:
+    """``"10 of 12 (83%)"``: a group's count, its total and the share."""
+    return f"{side['k']} of {side['n']} ({_pct(side['value'])})"
+
+
 def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
-    """A statement per difference, written from its numbers alone."""
+    """A statement per difference, written from its numbers alone. Its
+    headline leads with the first group's number, as a report's finding
+    does ("<n> of <N> (<p>%) · <what>"), then the second group's."""
     noun = UNIT_WORDS.get(unit, "units")
     a, b = groups["a"]["label"], groups["b"]["label"]
     statements = []
     for d in differences:
         if d["kind"] == "share":
             headline = (
-                f"{d['category']}: {_pct(d['a']['value'])} of {a} {noun}, "
-                f"against {_pct(d['b']['value'])} in {b}"
+                f"{_count(d['a'])} · {a} {noun} in {d['category']}, "
+                f"vs {_count(d['b'])} in {b}"
             )
             detail = (
                 f"{d['a']['k']} of {d['a']['n']} {a} {noun} are in "
@@ -298,8 +306,8 @@ def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
             )
         else:
             headline = (
-                f"{d['category']}: {_pct(d['a']['value'])} of {a} {noun} "
-                f"{d['words']}, against {_pct(d['b']['value'])} in {b}"
+                f"{_count(d['a'])} · {d['category']}: {a} {noun} "
+                f"{d['words']}, vs {_count(d['b'])} in {b}"
             )
             detail = (
                 f"In {d['category']}, {d['a']['k']} of {d['a']['n']} {a} {noun} "

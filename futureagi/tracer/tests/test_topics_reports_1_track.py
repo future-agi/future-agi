@@ -668,3 +668,44 @@ def test_get_tracked_names_the_categories_a_topic_already_counts_by_name(
     again = auth_client.get(TRACK, query).json()["result"]
     assert [item["category_id"] for item in again["tracked"]] == ["c2"]
     assert again["matches"] == []
+
+
+def test_get_tracked_matches_the_catch_all_when_topics_has_one(
+    auth_client, observe_project, report
+):
+    """The report's "Other" reads "Open in Topics" up front when the lens
+    already has an active "Other", since tracking it can only answer
+    "Already a topic: Other"; with no such topic it is not a match."""
+    live(observe_project)
+    config, run = report
+    run.result = {
+        "categories": [
+            *run.result["categories"],
+            {"id": "c9", "name": "Other", "level": 1},
+        ]
+    }
+    run.save(update_fields=["result"])
+    query = {
+        "project_id": str(observe_project.id),
+        "config_id": str(config.id),
+        "lens": "want",
+    }
+
+    assert auth_client.get(TRACK, query).json()["result"]["matches"] == []
+
+    other = topic(observe_project, "Other")
+    matches = auth_client.get(TRACK, query).json()["result"]["matches"]
+    assert matches == [
+        {
+            "category_id": "c9",
+            "topic_id": str(other.id),
+            "name": "Other",
+            "lens": "want",
+            "reason": "same_name",
+        }
+    ]
+    tracked = post(
+        auth_client, observe_project, from_report(report, "c9"), name="Other"
+    ).json()["result"]
+    assert tracked["already_exists"] is True
+    assert tracked["existing"]["topic_id"] == str(other.id)
