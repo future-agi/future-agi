@@ -2100,7 +2100,9 @@ def test_pathb_live_job_log_default_window_reports_the_whole_run(lock):
     )
     run.refresh_from_db()
     key = execs[0].execution_key
-    _pathb_event(attempt, 1, {"message": "early boom", "level": "error", "trial_key": key})
+    _pathb_event(
+        attempt, 1, {"message": "early boom", "level": "error", "trial_key": key}
+    )
     for seq in range(2, 7):
         _pathb_event(
             attempt, seq, {"message": f"line {seq}", "level": "info", "trial_key": key}
@@ -2152,9 +2154,7 @@ def test_pathb_trial_log_keeps_target_trial_when_a_sibling_floods_newer_events(l
         )
     call = CallExecution.objects.get(id=target.call_execution_id)
 
-    tail = build_trial_sandbox_logs(
-        call, filters=SandboxLogFilters(limit=2, tail=True)
-    )
+    tail = build_trial_sandbox_logs(call, filters=SandboxLogFilters(limit=2, tail=True))
     tail_text = " ".join(_entry_messages(tail))
     assert tail["available"] is True
     assert "target 3" in tail_text
