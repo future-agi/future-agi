@@ -460,7 +460,9 @@ def _create_target(data, organization, workspace, user, selected):
 def copy_results_to_dataset(request, dataset_id, data):
     organization, workspace = _authorize(request)
     # Serialize creation/name checks and quota admission before dataset locks.
-    organization = Organization.objects.select_for_update().get(pk=organization.pk)
+    organization = Organization.objects.select_for_update(no_key=True).get(
+        pk=organization.pk
+    )
     is_new = str(dataset_id) == "new"
     ids = {str(data["source_dataset_id"])}
     if not is_new:

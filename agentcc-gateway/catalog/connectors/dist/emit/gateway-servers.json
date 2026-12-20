@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.18.0",
-    "sha256": "3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd"
+    "version": "2026.12.19.0",
+    "sha256": "f924cb9a09b0839500e99e0df576fea5dfc88b05e71077d8f04af71131b54fb9"
   },
   "servers": [
     {
@@ -1052,7 +1052,7 @@
       }
     },
     {
-      "catalogRef": "akeneo/futureagi-rest@2.0.2",
+      "catalogRef": "akeneo/futureagi-rest@2.0.3",
       "app": "akeneo",
       "provider": "futureagi-rest",
       "default": true,
@@ -1076,7 +1076,7 @@
       "server": {
         "url": "https://{connectorsHost}/akeneo/mcp",
         "transport": "http",
-        "catalog_ref": "akeneo/futureagi-rest@2.0.2"
+        "catalog_ref": "akeneo/futureagi-rest@2.0.3"
       }
     },
     {
@@ -3450,7 +3450,7 @@
       }
     },
     {
-      "catalogRef": "backstage-spotify/futureagi-rest@2.0.2",
+      "catalogRef": "backstage-spotify/futureagi-rest@2.0.3",
       "app": "backstage-spotify",
       "provider": "futureagi-rest",
       "default": true,
@@ -3474,7 +3474,7 @@
       "server": {
         "url": "https://{connectorsHost}/backstage-spotify/mcp",
         "transport": "http",
-        "catalog_ref": "backstage-spotify/futureagi-rest@2.0.2"
+        "catalog_ref": "backstage-spotify/futureagi-rest@2.0.3"
       }
     },
     {
@@ -15810,7 +15810,7 @@
       }
     },
     {
-      "catalogRef": "harbor-registry/futureagi-rest@2.0.2",
+      "catalogRef": "harbor-registry/futureagi-rest@2.0.3",
       "app": "harbor-registry",
       "provider": "futureagi-rest",
       "default": true,
@@ -15834,7 +15834,7 @@
       "server": {
         "url": "https://{connectorsHost}/harbor-registry/mcp",
         "transport": "http",
-        "catalog_ref": "harbor-registry/futureagi-rest@2.0.2"
+        "catalog_ref": "harbor-registry/futureagi-rest@2.0.3"
       }
     },
     {
@@ -22467,7 +22467,7 @@
       }
     },
     {
-      "catalogRef": "moodle-lms/futureagi-rest@2.0.2",
+      "catalogRef": "moodle-lms/futureagi-rest@2.0.3",
       "app": "moodle-lms",
       "provider": "futureagi-rest",
       "default": true,
@@ -22491,7 +22491,7 @@
       "server": {
         "url": "https://{connectorsHost}/moodle-lms/mcp",
         "transport": "http",
-        "catalog_ref": "moodle-lms/futureagi-rest@2.0.2"
+        "catalog_ref": "moodle-lms/futureagi-rest@2.0.3"
       }
     },
     {
@@ -24807,7 +24807,7 @@
       }
     },
     {
-      "catalogRef": "orthanc-dicom/futureagi-rest@2.0.2",
+      "catalogRef": "orthanc-dicom/futureagi-rest@2.0.3",
       "app": "orthanc-dicom",
       "provider": "futureagi-rest",
       "default": true,
@@ -24831,7 +24831,7 @@
       "server": {
         "url": "https://{connectorsHost}/orthanc-dicom/mcp",
         "transport": "http",
-        "catalog_ref": "orthanc-dicom/futureagi-rest@2.0.2"
+        "catalog_ref": "orthanc-dicom/futureagi-rest@2.0.3"
       }
     },
     {
@@ -27543,7 +27543,7 @@
       }
     },
     {
-      "catalogRef": "prometheus-api/futureagi-rest@2.0.2",
+      "catalogRef": "prometheus-api/futureagi-rest@2.0.3",
       "app": "prometheus-api",
       "provider": "futureagi-rest",
       "default": true,
@@ -27567,7 +27567,7 @@
       "server": {
         "url": "https://{connectorsHost}/prometheus-api/mcp",
         "transport": "http",
-        "catalog_ref": "prometheus-api/futureagi-rest@2.0.2"
+        "catalog_ref": "prometheus-api/futureagi-rest@2.0.3"
       }
     },
     {

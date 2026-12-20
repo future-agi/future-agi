@@ -126,7 +126,9 @@ export default function UniversalMcpModal({
 
   const exposureSummary = useMemo(() => {
     if (!hasExposureProps) {
-      const toolsText = `${legacyExposedTools.toLocaleString()} ${legacyExposedTools === 1 ? "tool" : "tools"}`;
+      const toolsText = hasUnknownInventoryTools
+        ? "unknown tools"
+        : `${legacyExposedTools.toLocaleString()} ${legacyExposedTools === 1 ? "tool" : "tools"}`;
       return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
     }
     if (!hasGatewayConfig) {
@@ -164,6 +166,7 @@ export default function UniversalMcpModal({
     resolvedEndpoint,
     exposedTools,
     legacyExposedTools,
+    hasUnknownInventoryTools,
     personalCount,
     workspaceCount,
   ]);
@@ -475,7 +478,7 @@ export default function UniversalMcpModal({
                   {(gatewayKeys || [])
                     .filter((item) => item && item.status !== "revoked")
                     .map((item) => {
-                      const keyId = item.gatewayKeyId;
+                      const keyId = item.gatewayKeyId || item.id;
                       if (!keyId) return null;
                       const label = item.name
                         ? `${item.name}${item.keyPrefix ? ` (${item.keyPrefix})` : ""}`

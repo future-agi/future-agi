@@ -86,7 +86,7 @@ class TestMCPAnalyticsWebhookAndPayloads:
     def test_webhook_ingests_tool_calls_buckets_p95_clients_spend_and_scope_counts(
         self, auth_client, api_client, organization, workspace, user
     ):
-        now = timezone.now().replace(minute=30, second=0, microsecond=0)
+        now = datetime(2026, 12, 16, 15, 30, tzinfo=UTC)
         org_id = str(organization.id)
 
         AgentccAPIKey.no_workspace_objects.create(
@@ -176,71 +176,75 @@ class TestMCPAnalyticsWebhookAndPayloads:
             organization=organization, request_id="mcp_tc_evt_18"
         ).exists()
 
-        resp = auth_client.get(
-            "/agentcc/mcp/analytics/", {"range": "7d", "scope": "all"}
-        )
-        assert resp.status_code == status.HTTP_200_OK
-        data = resp.json()
-        assert MCPAnalyticsResponseSerializer(data=data).is_valid(raise_exception=True)
+        with patch("agentcc.views.mcp_analytics.timezone.now", return_value=now):
+            resp = auth_client.get(
+                "/agentcc/mcp/analytics/", {"range": "7d", "scope": "all"}
+            )
+            assert resp.status_code == status.HTTP_200_OK
+            data = resp.json()
+            assert MCPAnalyticsResponseSerializer(data=data).is_valid(
+                raise_exception=True
+            )
 
-        summary = data["summary"]
-        assert summary["total_calls"] == 20
-        assert summary["errors"] == 1
-        assert summary["error_count"] == 1
-        assert summary["guardrail_blocks"] == 1
-        assert summary["p95_latency_ms"] == _nearest_rank_p95(latencies)
-        assert summary["p95_latency_ms"] == 190
-        assert summary["p50_latency_ms"] == 105
-        assert summary["managed_oauth_calls"] == 6
-        assert summary["byo_calls"] == 14
-        # 6 * $0.25 + 14 * $0.05 = $1.50 + $0.70 = $2.20
-        assert summary["estimated_spend_usd"] == pytest.approx(2.2, abs=1e-6)
-        assert summary["unique_users"] == 1
-        assert summary["unique_api_keys"] == 1
-        assert summary["active_connectors"] == 2
+            summary = data["summary"]
+            assert summary["total_calls"] == 20
+            assert summary["errors"] == 1
+            assert summary["error_count"] == 1
+            assert summary["guardrail_blocks"] == 1
+            assert summary["p95_latency_ms"] == _nearest_rank_p95(latencies)
+            assert summary["p95_latency_ms"] == 190
+            assert summary["p50_latency_ms"] == 105
+            assert summary["managed_oauth_calls"] == 6
+            assert summary["byo_calls"] == 14
+            # 6 * $0.25 + 14 * $0.05 = $1.50 + $0.70 = $2.20
+            assert summary["estimated_spend_usd"] == pytest.approx(2.2, abs=1e-6)
+            assert summary["unique_users"] == 1
+            assert summary["unique_api_keys"] == 1
+            assert summary["active_connectors"] == 2
 
-        buckets = data["buckets"]
-        assert len(buckets) == 7
-        assert sum(b["total_calls"] for b in buckets) == 20
-        assert sum(b["errors"] for b in buckets) == 1
-        assert sum(b["guardrail_blocks"] for b in buckets) == 1
-        non_empty_buckets = [b for b in buckets if b["total_calls"] > 0]
-        assert len(non_empty_buckets) == 3
-        assert all(b["p95_latency_ms"] > 0 for b in non_empty_buckets)
+            buckets = data["buckets"]
+            assert len(buckets) == 7
+            assert sum(b["total_calls"] for b in buckets) == 20
+            assert sum(b["errors"] for b in buckets) == 1
+            assert sum(b["guardrail_blocks"] for b in buckets) == 1
+            non_empty_buckets = [b for b in buckets if b["total_calls"] > 0]
+            assert len(non_empty_buckets) == 3
+            assert all(b["p95_latency_ms"] > 0 for b in non_empty_buckets)
 
-        clients = {c["client_id"]: c for c in data["top_clients"]}
-        assert clients["cursor"]["calls"] == 12
-        assert clients["desktop-mcp"]["calls"] == 8
-        assert clients["desktop-mcp"]["p95_latency_ms"] == 200
+            clients = {c["client_id"]: c for c in data["top_clients"]}
+            assert clients["cursor"]["calls"] == 12
+            assert clients["desktop-mcp"]["calls"] == 8
+            assert clients["desktop-mcp"]["p95_latency_ms"] == 200
 
-        assert data["by_api_key"][0]["key_name"] == "Alpha Agent Key"
-        assert data["by_api_key"][0]["key_prefix"] == "fai_alpha"
-        assert data["by_user"][0]["email"] == user.email
-        assert len(data["recent_calls"]) == 20
+            assert data["by_api_key"][0]["key_name"] == "Alpha Agent Key"
+            assert data["by_api_key"][0]["key_prefix"] == "fai_alpha"
+            assert data["by_user"][0]["email"] == user.email
+            assert len(data["recent_calls"]) == 20
 
-        # Scope filtering splits personal (14 BYO) vs workspace (6 managed).
-        personal = auth_client.get(
-            "/agentcc/mcp/analytics/", {"range": "7d", "scope": "personal"}
-        )
-        assert personal.status_code == status.HTTP_200_OK
-        assert personal.json()["summary"]["total_calls"] == 14
+            # Scope filtering splits personal (14 BYO) vs workspace (6 managed).
+            personal = auth_client.get(
+                "/agentcc/mcp/analytics/", {"range": "7d", "scope": "personal"}
+            )
+            assert personal.status_code == status.HTTP_200_OK
+            assert personal.json()["summary"]["total_calls"] == 14
 
-        workspace_scope = auth_client.get(
-            "/agentcc/mcp/analytics/", {"range": "7d", "scope": "workspace"}
-        )
-        assert workspace_scope.status_code == status.HTTP_200_OK
-        assert workspace_scope.json()["summary"]["total_calls"] == 6
+            workspace_scope = auth_client.get(
+                "/agentcc/mcp/analytics/", {"range": "7d", "scope": "workspace"}
+            )
+            assert workspace_scope.status_code == status.HTTP_200_OK
+            assert workspace_scope.json()["summary"]["total_calls"] == 6
 
-        # 24h range produces 24 hourly buckets and counts only calls within last 24h.
-        h24 = auth_client.get(
-            "/agentcc/mcp/analytics/", {"range": "24h", "scope": "all"}
-        )
-        assert h24.status_code == status.HTTP_200_OK
-        assert len(h24.json()["buckets"]) == 24
-        assert (
-            sum(b["total_calls"] for b in h24.json()["buckets"])
-            == h24.json()["summary"]["total_calls"]
-        )
+            # 24h range produces 24 hourly buckets and counts calls within
+            # the last 24h.
+            h24 = auth_client.get(
+                "/agentcc/mcp/analytics/", {"range": "24h", "scope": "all"}
+            )
+            assert h24.status_code == status.HTTP_200_OK
+            assert len(h24.json()["buckets"]) == 24
+            assert (
+                sum(b["total_calls"] for b in h24.json()["buckets"])
+                == h24.json()["summary"]["total_calls"]
+            )
 
     def test_per_gateway_and_virtual_server_routes_filter_distinct_traffic(
         self, auth_client, api_client, organization
@@ -677,7 +681,7 @@ class TestMCPAnalyticsSecurityAndIsolation:
     def test_sql_aggregation_bounded_queries_ts_ms_fallback_and_guardrails(
         self, auth_client, organization
     ):
-        now = timezone.now().replace(minute=30, second=0, microsecond=0)
+        now = datetime(2026, 12, 16, 15, 30, tzinfo=UTC)
 
         rows = []
         for idx in range(56):
@@ -760,7 +764,10 @@ class TestMCPAnalyticsSecurityAndIsolation:
         )
         AgentccToolCall.objects.bulk_create(rows)
 
-        with CaptureQueriesContext(connection) as ctx:
+        with (
+            patch("agentcc.views.mcp_analytics.timezone.now", return_value=now),
+            CaptureQueriesContext(connection) as ctx,
+        ):
             resp = auth_client.get("/agentcc/mcp/analytics/", {"range": "30d"})
         assert resp.status_code == status.HTTP_200_OK
         data = resp.json()

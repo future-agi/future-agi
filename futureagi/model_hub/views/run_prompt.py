@@ -582,7 +582,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     # Saves in one organization take turns on its row, so a
                     # second save for the same provider and scope finds the
                     # key the first one wrote and updates it.
-                    Organization.objects.select_for_update().get(
+                    Organization.objects.select_for_update(no_key=True).get(
                         pk=scope["organization"].pk
                     )
                     api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
@@ -2381,6 +2381,7 @@ class AddRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         from django.db import transaction
@@ -2533,6 +2534,7 @@ class PreviewRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         try:
@@ -2706,6 +2708,7 @@ class EditRunPromptColumnView(APIView):
             **MODEL_HUB_ERROR_RESPONSES,
         },
         reject_unknown_fields=True,
+        serializer_context=lambda request: {"request": request},
     )
     def post(self, request, *args, **kwargs):
         from django.db import transaction
