@@ -2455,7 +2455,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         observation_span.get("start_time"),
                         observation_span.get("end_time"),
                     ),
+                    observation_type=observation_span.get("observation_type") or "",
+                    total_tokens=observation_span.get("total_tokens"),
                 )
+                if isinstance(raw_span_attrs, dict) and "fi.cost.kind" in cost_attrs:
+                    raw_span_attrs["fi.cost.kind"] = cost_attrs["fi.cost.kind"]
 
                 observation_span["cost"] = cost
 

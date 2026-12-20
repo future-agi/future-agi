@@ -2092,10 +2092,19 @@ DETAILED_USAGE_KEYS = (
     "gen_ai.usage.reasoning.output_tokens",
 )
 
-_DETAILED_USAGE_LOOKUP_KEYS = (
-    *DETAILED_USAGE_KEYS,
-    "llm.token_count.prompt_tokens_details.cache_read",
-    "llm.token_count.prompt_tokens_details.cache_write",
+# Keep in sync with detailedUsageKeys in
+# fi-collector/exporter/clickhouse25exporter/converter.go.
+_DETAILED_USAGE_LOOKUP_KEYS = tuple(
+    dict.fromkeys(
+        (
+            *DETAILED_USAGE_KEYS,
+            *AttributeAliases.CACHE_READ_TOKENS,
+            *AttributeAliases.CACHE_WRITE_TOKENS,
+            "llm.token_count.prompt_details.cache_read",
+            "llm.token_count.prompt_details.cache_write",
+            "llm.token_count.completion_details.reasoning",
+        )
+    )
 )
 
 
@@ -2165,9 +2174,20 @@ def _has_detailed_usage(attributes: dict) -> bool:
     """Whether attributes carry any cache or reasoning count (flat or nested)."""
     for key in _DETAILED_USAGE_LOOKUP_KEYS:
         for value in _alias_values(attributes, key):
-            if value is not None:
-                return True
+            if value is None:
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            return True
     return False
+
+
+def _is_positive_count(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value > 0
+    )
 
 
 def _resolve_converted_span_cost(
@@ -2277,7 +2297,8 @@ def calculate_cost_with_availability(
     # even without a producer profile. Only the unknown label is added here;
     # qualified-only rules (detailed usage) keep keying on track_cost.
     llm_usage = observation_type == "llm" and any(
-        (count or 0) > 0 for count in (prompt_tokens, completion_tokens, total_tokens)
+        _is_positive_count(count)
+        for count in (prompt_tokens, completion_tokens, total_tokens)
     )
 
     # A user-provided gen_ai.cost.* / llm.cost.* amount wins, then a sender's
