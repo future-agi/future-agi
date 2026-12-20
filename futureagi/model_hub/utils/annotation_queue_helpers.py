@@ -5586,6 +5586,12 @@ def _evaluate_filter_mode_rule(
         "cap": cap,
         "user": user,
     }
+    if source_type in (
+        QueueItemSourceType.TRACE.value,
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE_SESSION.value,
+    ):
+        resolver_kwargs["strict_filters"] = True
     if source_type == QueueItemSourceType.TRACE.value:
         resolver_kwargs["is_voice_call"] = bool(scope.get("is_voice_call", False))
         resolver_kwargs["remove_simulation_calls"] = bool(

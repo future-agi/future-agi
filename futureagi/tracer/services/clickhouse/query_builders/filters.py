@@ -42,6 +42,25 @@ from tracer.utils.constants import (
     FilterType,
 )
 
+class FilterTranslationError(ValueError):
+    """Raised in strict mode when a filter clause cannot be translated to ClickHouse."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        column_id: str | None = None,
+        col_type: str | None = None,
+        filter_type: str | None = None,
+        filter_op: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.column_id = column_id
+        self.col_type = col_type
+        self.filter_type = filter_type
+        self.filter_op = filter_op
+
+
 # Skill scope lives in span attributes (an array, so it lands in the
 # attributes_extra JSON text); there is no dedicated spans column. The
 # position() guard skips JSON parsing for the spans that carry no scope.
@@ -3129,7 +3148,9 @@ class ClickHouseFilterBuilder:
         )
         return span_conditions
 
-    def translate(self, filters: list[dict]) -> tuple[str, dict[str, Any]]:
+    def translate(
+        self, filters: list[dict], *, strict: bool = False
+    ) -> tuple[str, dict[str, Any]]:
         """Translate a filter list to ClickHouse WHERE clause fragments.
 
         Returns only the filter conditions **without** the ``WHERE`` keyword.
@@ -3176,6 +3197,12 @@ class ClickHouseFilterBuilder:
                 continue
 
             if not col_id or not config:
+                if strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause: missing column_id or filter_config "
+                        f"(column_id={col_id!r})",
+                        column_id=str(col_id) if col_id else None,
+                    )
                 continue
 
             filter_type = config.get("filter_type") or config.get("filterType")
@@ -3208,6 +3235,15 @@ class ClickHouseFilterBuilder:
                 )
                 if cond:
                     conditions.append(cond)
+                elif strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause for column {col_id!r} "
+                        f"(filter_op={filter_op!r})",
+                        column_id=str(col_id),
+                        col_type=str(col_type),
+                        filter_type=str(filter_type) if filter_type else None,
+                        filter_op=str(filter_op) if filter_op else None,
+                    )
                 continue
 
             if col_id == "annotator" and col_type not in {
@@ -3217,6 +3253,15 @@ class ClickHouseFilterBuilder:
                 cond = self._build_annotator_condition(filter_value, filter_op)
                 if cond:
                     conditions.append(cond)
+                elif strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause for column {col_id!r} "
+                        f"(filter_op={filter_op!r})",
+                        column_id=str(col_id),
+                        col_type=str(col_type),
+                        filter_type=str(filter_type) if filter_type else None,
+                        filter_op=str(filter_op) if filter_op else None,
+                    )
                 continue
 
             # Handle has_eval filter — subquery against tracer_eval_logger
@@ -3228,6 +3273,15 @@ class ClickHouseFilterBuilder:
                 cond = self._build_has_eval_condition(filter_value, filter_op)
                 if cond:
                     conditions.append(cond)
+                elif strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause for column {col_id!r} "
+                        f"(filter_op={filter_op!r})",
+                        column_id=str(col_id),
+                        col_type=str(col_type),
+                        filter_type=str(filter_type) if filter_type else None,
+                        filter_op=str(filter_op) if filter_op else None,
+                    )
                 continue
 
             # Handle has_annotation filter — subquery against model_hub_score
@@ -3238,6 +3292,15 @@ class ClickHouseFilterBuilder:
                 cond = self._build_has_annotation_condition(filter_value, filter_op)
                 if cond:
                     conditions.append(cond)
+                elif strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause for column {col_id!r} "
+                        f"(filter_op={filter_op!r})",
+                        column_id=str(col_id),
+                        col_type=str(col_type),
+                        filter_type=str(filter_type) if filter_type else None,
+                        filter_op=str(filter_op) if filter_op else None,
+                    )
                 continue
 
             condition = self._build_condition(
@@ -3250,6 +3313,16 @@ class ClickHouseFilterBuilder:
             )
             if condition:
                 conditions.append(condition)
+            elif strict:
+                raise FilterTranslationError(
+                    f"Unsupported filter clause for column {col_id!r} "
+                    f"(col_type={col_type!r}, filter_type={filter_type!r}, "
+                    f"filter_op={filter_op!r})",
+                    column_id=str(col_id),
+                    col_type=str(col_type),
+                    filter_type=str(filter_type) if filter_type else None,
+                    filter_op=str(filter_op) if filter_op else None,
+                )
 
         where = " AND ".join(conditions) if conditions else ""
         return where, self._params
