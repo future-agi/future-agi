@@ -365,12 +365,13 @@ def test_a_langfuse_ingestion_request_body_is_not_captured(settings, path, captu
         (WHY_EXPLANATIONS, False),
         (WHY_EXPLANATIONS.rstrip("/"), False),
         (f"{WHY_EXPLANATIONS}6f1c2a9e-0000-4000-8000-000000000001/", False),
-        ("/tracer/why/events/", True),
+        ("/tracer/project/", True),
     ],
 )
 def test_a_change_explanation_request_body_is_not_captured(settings, path, captured):
-    """Its scope filters carry values read from span attributes. Another Why
-    route, as a control, still has the same body captured."""
+    """Its scope filters carry values read from span attributes. A route outside
+    the Insights namespace, as a control, still has the same body captured (every
+    Why route is private, see tfc.utils.private_paths)."""
     settings.OTEL_CAPTURE_REQUEST_BODY = True
     marker = "SYNTHETIC_FILTER_VALUE"
     body = {

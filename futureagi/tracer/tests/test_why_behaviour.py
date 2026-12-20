@@ -1204,9 +1204,10 @@ def test_no_example_pair_is_recorded_on_the_request_span(settings, path):
     }
     assert "http.response.body" not in recorded
     assert "Where is my refund" not in str(recorded)
-    # Another route's response is still recorded, as a control (the telemetry
-    # middleware truncates turn text, so check the recorded body and trace id).
-    request = RequestFactory().post("/tracer/why/series/")
+    # A route outside the Insights namespace still has its response recorded, as
+    # a control (the telemetry middleware truncates turn text, so check the
+    # recorded body and trace id). Every Why route is private.
+    request = RequestFactory().post("/tracer/project/")
     request.user = MagicMock(is_authenticated=False)
     span = MagicMock()
     middleware._capture_response(span, request, response, 1.0)
