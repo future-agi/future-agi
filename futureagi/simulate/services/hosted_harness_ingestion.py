@@ -814,19 +814,25 @@ def ingest_event_batch(
     )
     rejected: list[dict[str, Any]] = []
     pending_listen_ops: list[tuple[str, str | None, dict[str, Any] | None]] = []
-    live_view_active = live_view_enabled(org=attempt.job.organization_id)
-    assigns_live_seq = live_view_active and any(
+    has_live_events = any(
         event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events
     )
     with _bounded_ingestion_transaction(kind="event_batch", attempt_id=attempt.id):
-        if assigns_live_seq:
-            # Lock the job before the attempt, the canonical order artifact uploads
-            # use, so platform-assigned live_seq stays contiguous across attempts.
-            list(
-                HostedHarnessJob.no_workspace_objects.select_for_update()
-                .filter(id=attempt.job_id)
-                .values_list("id", flat=True)
+        if has_live_events:
+            job_org_id = (
+                HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id)
+                .values_list("organization_id", flat=True)
+                .first()
             )
+            if job_org_id is not None and live_view_enabled(org=job_org_id):
+                # Lock the job before the attempt, the canonical order artifact
+                # uploads use, so platform-assigned live_seq stays contiguous
+                # across attempts.
+                list(
+                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    .filter(id=attempt.job_id)
+                    .values_list("id", flat=True)
+                )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
@@ -842,7 +848,10 @@ def ingest_event_batch(
         )
 
         was_terminal = attempt.terminal_event_received
-        initial_live_event_seq = attempt.job.live_event_seq
+        live_view_active = live_view_enabled(
+            org=getattr(attempt.job, "organization_id", None)
+        )
+        initial_live_event_seq = getattr(attempt.job, "live_event_seq", None)
         attribution_verdict = None
         attr_fields: list[str] = []
         pending_live_events: list[tuple[int, dict[str, Any]]] = []
@@ -898,7 +907,10 @@ def ingest_event_batch(
             attempt.last_guest_event_at = now
             update_fields.append("last_guest_event_at")
         attempt.save(update_fields=update_fields)
-        if attempt.job.live_event_seq != initial_live_event_seq:
+        if (
+            live_view_active
+            and getattr(attempt.job, "live_event_seq", None) != initial_live_event_seq
+        ):
             HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
                 live_event_seq=attempt.job.live_event_seq, updated_at=now
             )
@@ -959,7 +971,7 @@ def ingest_event_batch(
         }
         attempt_id = attempt.id
         job_id = attempt.job_id
-        execution_id = attempt.job.test_execution_id
+        execution_id = getattr(attempt.job, "test_execution_id", None)
     if live_view_active:
         _apply_pending_listen_ops(
             attempt_id=attempt_id,
@@ -1182,7 +1194,7 @@ def ingest_result_receipt(
             .filter(**receipt_filter)
             .first()
         )
-        execution_id = attempt.job.test_execution_id
+        execution_id = getattr(attempt.job, "test_execution_id", None)
         if existing and existing.digest == supplied_digest:
             # Same-digest receipt delivery is a cheap no-op unless repair is
             # requested, a late authoring output changed the resolved
@@ -1274,18 +1286,21 @@ def ingest_result_receipt(
         update_execution_counts(attempt.job)
         if attempt.cleanup_verified_at is not None:
             settle_late_run_delivery(attempt)
-        if live_view_enabled(org=attempt.job.organization_id):
+        if execution_id is not None and live_view_enabled(
+            org=getattr(attempt.job, "organization_id", None)
+        ):
             from simulate.selectors.live_run import invalidate_live_run_snapshot
 
-            invalidate_live_run_snapshot(attempt.job.test_execution_id)
-            if execution_id is not None:
-                publish_live_run_resync(execution_id)
+            invalidate_live_run_snapshot(execution_id)
+            publish_live_run_resync(execution_id)
         if replay_usage:
             transaction.on_commit(
                 lambda: replay_harness_usage(attempt, incremental=True)
             )
         job = attempt.job
-    if execution_id is not None and live_view_enabled(org=job.organization_id):
+    if execution_id is not None and live_view_enabled(
+        org=getattr(job, "organization_id", None)
+    ):
         clear_trial_listen_url(
             execution_id=execution_id,
             scenario_key=body["scenario_key"],
@@ -2364,14 +2379,6 @@ def _strip_sensitive_listen_fields(value: Any) -> Any:
     return value
 
 
-def _queue_listen_op(
-    pending_listen_ops: list[tuple[str, str | None, dict[str, Any] | None]] | None,
-    op: tuple[str, str | None, dict[str, Any] | None],
-) -> None:
-    if pending_listen_ops is not None:
-        pending_listen_ops.append(op)
-
-
 def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
@@ -2386,9 +2393,18 @@ def _store_event(
     if batch_ctx is not None:
         if event["event_id"] in batch_ctx.existing_by_id:
             return None, []
-    elif HostedHarnessEvent.no_workspace_objects.filter(
-        event_id=event["event_id"]
-    ).exists():
+        # A sequence is stored once per attempt (uniq_harness_event_sequence): a
+        # conflicting event is reported as rejected but not stored again.
+        if event["sequence"] in batch_ctx.existing_by_seq:
+            return None, []
+    elif (
+        HostedHarnessEvent.no_workspace_objects.filter(
+            event_id=event["event_id"]
+        ).exists()
+        or HostedHarnessEvent.no_workspace_objects.filter(
+            attempt=attempt, sequence=event["sequence"]
+        ).exists()
+    ):
         return None, []
     if rejection is None:
         # The digest was checked against the payload as sent. Store, and act on
@@ -2404,7 +2420,17 @@ def _store_event(
                 _json_ready(event["payload"])
             )
     if live_view_active is None:
-        live_view_active = live_view_enabled(org=attempt.job.organization_id)
+        live_view_active = live_view_enabled(
+            org=getattr(getattr(attempt, "job", None), "organization_id", None)
+        )
+
+    def _append_listen_op(
+        ops: list[tuple[str, str | None, dict[str, Any] | None]] | None,
+        op: tuple[str, str | None, dict[str, Any] | None],
+    ) -> None:
+        if ops is not None:
+            ops.append(op)
+
     live_seq: int | None = None
     if (
         live_view_active
@@ -2572,9 +2598,7 @@ def _store_event(
         ):
             provider = payload["provider"]
             if provider == CallMonitorProvider.VAPI.value:
-                _queue_listen_op(
-                    pending_listen_ops,
-                    (
+                _append_listen_op(pending_listen_ops, (
                         "set",
                         scenario_key,
                         {
@@ -2589,9 +2613,7 @@ def _store_event(
                     payload["livekit_url"]
                 )
                 if normalized_livekit_url is not None:
-                    _queue_listen_op(
-                        pending_listen_ops,
-                        (
+                    _append_listen_op(pending_listen_ops, (
                             "set",
                             scenario_key,
                             {
@@ -2608,7 +2630,7 @@ def _store_event(
     }:
         scenario_key = event["payload"].get("scenario_key")
         if isinstance(scenario_key, str) and scenario_key:
-            _queue_listen_op(pending_listen_ops, ("clear_trial", scenario_key, None))
+            _append_listen_op(pending_listen_ops, ("clear_trial", scenario_key, None))
     if rejection is None and event["type"] == "terminal":
         if batch_ctx is not None:
             _flush_pending_event_rows(batch_ctx)
@@ -2616,7 +2638,7 @@ def _store_event(
         from simulate.services.hosted_harness import platform_set_failure
 
         attempt.terminal_event_received = True
-        _queue_listen_op(pending_listen_ops, ("clear_run", None, None))
+        _append_listen_op(pending_listen_ops, ("clear_run", None, None))
         if (
             attempt.cleanup_verified_at is not None
             and attempt.job.state != HostedHarnessJob.State.RETRY_WAIT

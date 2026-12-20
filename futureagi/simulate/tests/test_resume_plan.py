@@ -753,10 +753,9 @@ def test_resume_plan_refuses_completed_all_finished_in_progress_non_harness_and_
     finished_run,  # noqa: F811
     calls,  # noqa: F811
 ):
-    # 1. Completed run -> 409 run_not_interrupted.
+    # 1. A completed run with unfinished calls can be resumed (any ended run can).
     completed_response = _get_resume_plan(auth_client, finished_run.test_execution_id)
-    assert completed_response.status_code == status.HTTP_409_CONFLICT
-    assert completed_response.json()["code"] == "run_not_interrupted"
+    assert completed_response.status_code == status.HTTP_200_OK
 
     # 2. Active/evaluating run -> 409 rerun_in_progress.
     TestExecution.no_workspace_objects.filter(id=finished_run.test_execution_id).update(

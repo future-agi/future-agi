@@ -3300,9 +3300,7 @@ def rerun_calls_in_run(
         next_metadata.pop("usage_limit", None)
         next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
-        from simulate.services.harness_cancel import ensure_active_stop_record
-
-        ensure_active_stop_record(job)
+        ensure_live_stop_record(job)
         job.payload = payload
         # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
         from simulate.services.sandbox_admission import (
@@ -3623,9 +3621,7 @@ def resume_run(
         next_metadata.pop("usage_limit", None)
         next_metadata.pop("capacity_wait_from", None)
         payload["metadata"] = next_metadata
-        from simulate.services.harness_cancel import ensure_active_stop_record
-
-        ensure_active_stop_record(job)
+        ensure_live_stop_record(job)
         job.payload = payload
         # A retry starts a new attempt: a lapse left by the old one must not hand it a place.
         from simulate.services.sandbox_admission import (
@@ -5000,14 +4996,18 @@ def delete_environment(
                 exc_info=True,
             )
 
+    from simulate.services.live_view_flag import live_view_enabled
     from simulate.tasks.hosted_harness_cancel import schedule_deferred_harness_cancel
 
+    environment_org_id = getattr(job, "organization_id", None)
     for job_id in jobs_to_cancel:
         try:
             cancel_hosted_harness_gateway_workflow(job_id)
         except Exception:
             logger.exception("hosted_harness_delete_cancel_failed", job_id=job_id)
-            if not schedule_deferred_harness_cancel(
+            if not live_view_enabled(
+                org=environment_org_id
+            ) or not schedule_deferred_harness_cancel(
                 job_id, reason=DELETE_CANCEL_REASON
             ):
                 try:
@@ -5449,18 +5449,16 @@ def validate_cancellation_reason(reason: str) -> None:
         )
 
 
-def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob:
-    from simulate.services.live_listen_cache import clear_job_listen_urls
-
-    locked = _request_cancellation_locked(job, reason)
-    clear_job_listen_urls(locked)
-    return locked
-
-
 def _record_stop_and_refresh_live_view(locked: HostedHarnessJob, reason: str) -> None:
-    """Record the stop the cancel requested and drop the run's cached live snapshot."""
+    """With live view on: record the stop, drop the cached live snapshot, and clear
+    the run's listen URLs once the stop commits."""
+    from simulate.services.live_view_flag import live_view_enabled
+
+    if not live_view_enabled(org=getattr(locked, "organization_id", None)):
+        return
     from simulate.selectors.live_run import invalidate_live_run_snapshot
     from simulate.services.harness_cancel import record_stop_request
+    from simulate.services.live_listen_cache import clear_job_listen_urls
 
     record_stop_request(
         locked,
@@ -5468,13 +5466,21 @@ def _record_stop_and_refresh_live_view(locked: HostedHarnessJob, reason: str) ->
         cancel_reason=locked.cancel_reason or reason,
     )
     invalidate_live_run_snapshot(locked.test_execution_id)
+    transaction.on_commit(partial(clear_job_listen_urls, locked), robust=True)
 
 
-def _request_cancellation_locked(
-    job: HostedHarnessJob, reason: str
-) -> HostedHarnessJob:
+def ensure_live_stop_record(job: HostedHarnessJob) -> None:
+    """Keep the live view's stop record in step with the job, only with live view on."""
+    from simulate.services.live_view_flag import live_view_enabled
+
+    if not live_view_enabled(org=getattr(job, "organization_id", None)):
+        return
     from simulate.services.harness_cancel import ensure_active_stop_record
 
+    ensure_active_stop_record(job)
+
+
+def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob:
     validate_cancellation_reason(reason)
     removed_parked_key: str | None = None
     with transaction.atomic():
@@ -5491,7 +5497,7 @@ def _request_cancellation_locked(
             locked.state == HostedHarnessJob.State.CLEANING_UP
             and locked.cancel_requested_at is not None
         ):
-            ensure_active_stop_record(locked)
+            ensure_live_stop_record(locked)
             return locked
         from simulate.services.harness_design_review import close_open_review
         from simulate.services.harness_held_builds import is_held
