@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.chainalysis.com/api/",
+    "sha256": "a89532feab9d0d157a7cbdbd63f4410f348e2794acd6051100ae590490046f68"
+  },
+  "tools": [
+    {
+      "name": "list_ch_kyt_users",
+      "title": "List Chainalysis ch kyt users",
+      "description": "Retrieve a paginated list of ch kyt users from Chainalysis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Severe/High/Medium/Low"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch kyt users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_kyt_user",
+      "title": "Get Chainalysis ch kyt user",
+      "description": "Fetch full details for one Chainalysis ch kyt user by ch_kyt_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/users/{ch_kyt_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Severe/High/Medium/Low"
+          },
+          "ch_kyt_user_id": {
+            "type": "string",
+            "description": "Chainalysis ch kyt user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_kyt_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_kyt_user",
+      "title": "Create Chainalysis ch kyt user",
+      "description": "Create a new ch kyt user record in Chainalysis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/kyt/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Severe/High/Medium/Low"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Exchange or fintech user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_kyt_user",
+      "title": "Update Chainalysis ch kyt user",
+      "description": "Update fields on an existing Chainalysis ch kyt user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/kyt/v2/users/{ch_kyt_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "Severe/High/Medium/Low"
+          },
+          "ch_kyt_user_id": {
+            "type": "string",
+            "description": "Chainalysis ch kyt user identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Exchange or fintech user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_kyt_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_transfers",
+      "title": "List Chainalysis ch transfers",
+      "description": "Retrieve a paginated list of ch transfers from Chainalysis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "received or sent"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch transfers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_transfer",
+      "title": "Get Chainalysis ch transfer",
+      "description": "Fetch full details for one Chainalysis ch transfer by ch_transfer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/transfers/{ch_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "received or sent"
+          },
+          "ch_transfer_id": {
+            "type": "string",
+            "description": "Chainalysis ch transfer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_transfer",
+      "title": "Create Chainalysis ch transfer",
+      "description": "Create a new ch transfer record in Chainalysis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/kyt/v2/transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "received or sent"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "network": {
+            "type": "string",
+            "description": "Bitcoin/Ethereum/Solana"
+          },
+          "asset": {
+            "type": "string",
+            "description": "BTC/ETH/USDC"
+          },
+          "transfer_reference": {
+            "type": "string",
+            "description": "On-chain tx hash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "user_id",
+          "network",
+          "asset",
+          "transfer_reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ch_transfer",
+      "title": "Update Chainalysis ch transfer",
+      "description": "Update fields on an existing Chainalysis ch transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/kyt/v2/transfers/{ch_transfer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "direction": {
+            "type": "string",
+            "description": "received or sent"
+          },
+          "ch_transfer_id": {
+            "type": "string",
+            "description": "Chainalysis ch transfer identifier"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "network": {
+            "type": "string",
+            "description": "Bitcoin/Ethereum/Solana"
+          },
+          "asset": {
+            "type": "string",
+            "description": "BTC/ETH/USDC"
+          },
+          "transfer_reference": {
+            "type": "string",
+            "description": "On-chain tx hash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_alerts",
+      "title": "List Chainalysis ch alerts",
+      "description": "Retrieve a paginated list of ch alerts from Chainalysis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_alert",
+      "title": "Get Chainalysis ch alert",
+      "description": "Fetch full details for one Chainalysis ch alert by ch_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/alerts/{ch_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "ch_alert_id": {
+            "type": "string",
+            "description": "Chainalysis ch alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ch_alerts",
+      "title": "Search Chainalysis ch alerts",
+      "description": "Search and filter Chainalysis ch alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OPEN/CLOSED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ch alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ch_withdraw_addrs",
+      "title": "List Chainalysis ch withdraw addrs",
+      "description": "Retrieve a paginated list of ch withdraw addrs from Chainalysis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/withdrawal-addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ch withdraw addrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ch_withdraw_addr",
+      "title": "Get Chainalysis ch withdraw addr",
+      "description": "Fetch full details for one Chainalysis ch withdraw addr by ch_withdraw_addr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/withdrawal-addresses/{ch_withdraw_addr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ch_withdraw_addr_id": {
+            "type": "string",
+            "description": "Chainalysis ch withdraw addr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_withdraw_addr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ch_withdraw_addr",
+      "title": "Create Chainalysis ch withdraw addr",
+      "description": "Create a new ch withdraw addr record in Chainalysis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/kyt/v2/withdrawal-addresses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "network": {
+            "type": "string",
+            "description": "Blockchain network"
+          },
+          "address": {
+            "type": "string",
+            "description": "Destination wallet address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "user_id",
+          "network",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ch_withdraw_addr",
+      "title": "Delete Chainalysis ch withdraw addr",
+      "description": "Permanently delete a ch withdraw addr from Chainalysis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/kyt/v2/withdrawal-addresses/{ch_withdraw_addr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ch_withdraw_addr_id": {
+            "type": "string",
+            "description": "Chainalysis ch withdraw addr identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "ch_withdraw_addr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_ch_sanctions_addr",
+      "title": "Screen Address via Chainalysis",
+      "description": "Verify whether a blockchain wallet address appears on OFAC sanctions lists.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/risk/v2/entities/{address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "On-chain wallet address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_ch_transfer_exposures",
+      "title": "Fetch Chainalysis Risk Exposures",
+      "description": "Retrieve direct and indirect darknet, mixer, and ransomware exposures.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/kyt/v2/transfers/{external_id}/exposures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "KYT transfer UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.chainalysis.com",
+        "required": [
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

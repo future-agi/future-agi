@@ -1,0 +1,920 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.gravitee.io/apim/api-reference",
+    "sha256": "1bca8043e5351b90a051213be08c67506d54eea22c2514c8f141849395fe78af"
+  },
+  "tools": [
+    {
+      "name": "list_grav_apis",
+      "title": "List Gravitee grav apis",
+      "description": "Retrieve a paginated list of grav apis from Gravitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grav apis per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grav_api",
+      "title": "Get Gravitee grav api",
+      "description": "Fetch full details for one Gravitee grav api by api_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Gravitee grav api identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grav_api",
+      "title": "Create Gravitee grav api",
+      "description": "Create a new grav api record in Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "API display name"
+          },
+          "apiVersion": {
+            "type": "string",
+            "description": "Version tag"
+          },
+          "definitionVersion": {
+            "type": "string",
+            "description": "V4"
+          },
+          "type": {
+            "type": "string",
+            "description": "PROXY or MESSAGE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "name",
+          "apiVersion",
+          "definitionVersion",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grav_api",
+      "title": "Update Gravitee grav api",
+      "description": "Update fields on an existing Gravitee grav api.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Gravitee grav api identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "API display name"
+          },
+          "apiVersion": {
+            "type": "string",
+            "description": "Version tag"
+          },
+          "definitionVersion": {
+            "type": "string",
+            "description": "V4"
+          },
+          "type": {
+            "type": "string",
+            "description": "PROXY or MESSAGE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grav_api",
+      "title": "Delete Gravitee grav api",
+      "description": "Permanently delete a grav api from Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "Gravitee grav api identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grav_plans",
+      "title": "List Gravitee grav plans",
+      "description": "Retrieve a paginated list of grav plans from Gravitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grav plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grav_plan",
+      "title": "Get Gravitee grav plan",
+      "description": "Fetch full details for one Gravitee grav plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Gravitee grav plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grav_plan",
+      "title": "Create Gravitee grav plan",
+      "description": "Create a new grav plan record in Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Access plan name"
+          },
+          "security": {
+            "type": "object",
+            "description": "KEY_LESS, API_KEY, or OAUTH2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "name",
+          "security"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grav_plan",
+      "title": "Delete Gravitee grav plan",
+      "description": "Permanently delete a grav plan from Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Gravitee grav plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grav_subscriptions",
+      "title": "List Gravitee grav subscriptions",
+      "description": "Retrieve a paginated list of grav subscriptions from Gravitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grav subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grav_subscription",
+      "title": "Get Gravitee grav subscription",
+      "description": "Fetch full details for one Gravitee grav subscription by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "sub_id": {
+            "type": "string",
+            "description": "Gravitee grav subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grav_subscription",
+      "title": "Create Gravitee grav subscription",
+      "description": "Create a new grav subscription record in Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "applicationId": {
+            "type": "string",
+            "description": "Consumer app UUID"
+          },
+          "planId": {
+            "type": "string",
+            "description": "Plan UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "applicationId",
+          "planId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grav_subscription",
+      "title": "Delete Gravitee grav subscription",
+      "description": "Permanently delete a grav subscription from Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/subscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "sub_id": {
+            "type": "string",
+            "description": "Gravitee grav subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id",
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_grav_apps",
+      "title": "List Gravitee grav apps",
+      "description": "Retrieve a paginated list of grav apps from Gravitee.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum grav apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_grav_app",
+      "title": "Get Gravitee grav app",
+      "description": "Fetch full details for one Gravitee grav app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Gravitee grav app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_grav_app",
+      "title": "Create Gravitee grav app",
+      "description": "Create a new grav app record in Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Consumer application name"
+          },
+          "description": {
+            "type": "string",
+            "description": "App overview"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "name",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_grav_app",
+      "title": "Delete Gravitee grav app",
+      "description": "Permanently delete a grav app from Gravitee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Gravitee grav app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deploy_grav_api",
+      "title": "Deploy Gravitee API to gateways",
+      "description": "Synchronize the latest API definition and flow policies to gateways.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          },
+          "deploymentLabel": {
+            "type": "string",
+            "description": "Release label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_grav_api",
+      "title": "Start Gravitee API lifecycle",
+      "description": "Start serving live traffic on a stopped Gravitee API definition.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/management/v2/organizations/{org_id}/environments/{env_id}/apis/{api_id}/_start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Env ID"
+          },
+          "api_id": {
+            "type": "string",
+            "description": "API UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.gravitee.io",
+        "required": [
+          "org_id",
+          "env_id",
+          "api_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

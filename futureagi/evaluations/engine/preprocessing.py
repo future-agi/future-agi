@@ -11,10 +11,20 @@ network access or ML models inside the sandbox.
 import base64
 import json
 import os
+import subprocess
+import threading
+from typing import Any
 
 import structlog
 
+from agentic_eval.core.embeddings.serving_client import (
+    ServingUnavailableError,
+    require_serving,
+    serving_base_url,
+)
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -33,36 +43,52 @@ _BROWSER_UA = (
 # reaching downstream consumers that inline the resulting data: URI.
 _REJECTED_CONTENT_TYPES = frozenset({"image/svg+xml"})
 
+_DEFAULT_FID_BATCH_SIZE = 32
+_FID_METRICS: dict[str, Any] = {}
+_FID_INFERENCE_LOCK = threading.Lock()
+
 
 def _fetch_url_bytes(url):
     """SSRF-guarded fetch. Returns (bytes, content_type) or None on any failure."""
     if not isinstance(url, str):
         return None
     stripped = url.strip()
-    if not stripped or not stripped.startswith(("http://", "https://")):
+    if not stripped or not stripped.lower().startswith(("http://", "https://")):
         return None
     try:
         response = safe_fetch(
-            stripped, method="GET", headers={"User-Agent": _BROWSER_UA}
+            stripped,
+            method="GET",
+            headers={"User-Agent": _BROWSER_UA},
+            refuse_address=storage_endpoint_address,
         )
         if response.status_code != 200:
             logger.warning(
                 "image_preprocess_bad_status",
                 status=response.status_code,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
-        ct = (response.headers.get("Content-Type", "") or "").split(";")[0].strip().lower()
+        ct = (
+            (response.headers.get("Content-Type", "") or "")
+            .split(";")[0]
+            .strip()
+            .lower()
+        )
         if ct in _REJECTED_CONTENT_TYPES:
             logger.warning(
                 "image_preprocess_rejected_content_type",
                 content_type=ct,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         return response.content, ct or "application/octet-stream"
     except Exception as e:
-        logger.warning("image_preprocess_fetch_failed", url=stripped[:120], error=str(e))
+        logger.warning(
+            "image_preprocess_fetch_failed",
+            url=redact_media_url(stripped),
+            error=redact_media_error(e, raw_url=stripped),
+        )
         return None
 
 
@@ -142,12 +168,74 @@ def _resolve_fid_input(value):
     resolved = []
     for item in value:
         if isinstance(item, str):
-            resolved.append(_resolve_image_input_as_data_uri(item))
+            res = _resolve_image_input_as_data_uri(item)
+            if isinstance(res, str) and res.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "Refused to forward unverified external image URL to model serving"
+                )
+            resolved.append(res)
         else:
             resolved.append(item)
     if was_json_string:
         return json.dumps(resolved)
     return resolved
+
+
+def _fid_batch_size():
+    """Return the configured FID batch size, falling back to a safe default."""
+    configured = os.getenv("FID_BATCH_SIZE")
+    if configured is None:
+        return _DEFAULT_FID_BATCH_SIZE
+    try:
+        batch_size = int(configured)
+    except ValueError:
+        logger.warning(
+            "fid_invalid_batch_size",
+            value=configured,
+            default=_DEFAULT_FID_BATCH_SIZE,
+        )
+        return _DEFAULT_FID_BATCH_SIZE
+    if batch_size < 1:
+        logger.warning(
+            "fid_invalid_batch_size",
+            value=configured,
+            default=_DEFAULT_FID_BATCH_SIZE,
+        )
+        return _DEFAULT_FID_BATCH_SIZE
+    return batch_size
+
+
+def _get_fid_metric(FrechetInceptionDistance, device):
+    """Reuse one FID feature extractor per concrete device."""
+    metric = _FID_METRICS.get(device)
+    if metric is None:
+        metric = FrechetInceptionDistance(feature=2048).to(device)
+        _FID_METRICS[device] = metric
+    return metric
+
+
+def _fid_device(torch):
+    """Return a stable cache key and placement target for the active device."""
+    if not torch.cuda.is_available():
+        return "cpu"
+    return f"cuda:{torch.cuda.current_device()}"
+
+
+def _update_fid_in_batches(
+    metric, images, real, batch_size, device, torch, image_to_tensor
+):
+    """Update a FID metric with batched CPU preprocessing and device transfers."""
+    update_count = 0
+    for start in range(0, len(images), batch_size):
+        tensors = [
+            image_to_tensor(image) for image in images[start : start + batch_size]
+        ]
+        batch = torch.cat(tensors, dim=0).to(device)
+        metric.update(batch, real=real)
+        update_count += 1
+    return update_count
 
 
 def register_preprocessor(eval_name):
@@ -171,9 +259,30 @@ def preprocess_inputs(eval_name, inputs):
 
     try:
         return preprocessor(inputs)
+    except ServingUnavailableError:
+        # Fail the eval with the reason, not a score computed without data.
+        raise
     except Exception as e:
-        logger.warning(f"Preprocessing failed for {eval_name}: {e}")
+        logger.warning(
+            "eval_preprocessing_failed",
+            eval_name=eval_name,
+            error=redact_media_error(e),
+        )
         return inputs
+
+
+@register_preprocessor("embedding_similarity")
+@register_preprocessor("semantic_list_contains")
+def _preprocess_serving_embeddings(inputs):
+    """Evals whose sandbox code calls model serving directly.
+
+    Fails fast when serving is not running, instead of letting the sandbox
+    time out on it and report a 0 score, and hands the sandbox the configured
+    ``MODEL_SERVING_URL`` in place of its built-in ``http://serving:8080``.
+    """
+    require_serving()
+    inputs["_model_serving_url"] = serving_base_url()
+    return inputs
 
 
 @register_preprocessor("clip_score")
@@ -191,6 +300,8 @@ def _preprocess_clip(inputs):
 
     if not images or not text:
         return inputs
+
+    require_serving()
 
     try:
         # Parse image inputs
@@ -223,9 +334,37 @@ def _preprocess_clip(inputs):
 
         # Resolve URLs to data URIs server-side (with SSRF guard + UA) so
         # the serving service decodes base64 locally instead of doing its
-        # own outbound HTTP. On any fetch failure, the URL passes through
-        # untouched and serving gets a last-resort attempt.
-        image_list = [_resolve_image_input_as_data_uri(img) for img in image_list]
+        # own outbound HTTP. Never forward an unresolved http(s):// URL to
+        # model serving — if safe_fetch refused or failed to download it,
+        # abort preprocessing rather than letting serving fetch it unguarded.
+        resolved_images = []
+        for img in image_list:
+            resolved = _resolve_image_input_as_data_uri(img)
+            if isinstance(resolved, str) and resolved.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "Refused to forward unverified external image URL to model serving"
+                )
+            resolved_images.append(resolved)
+        image_list = resolved_images
+
+        resolved_texts = []
+        for txt in text_list:
+            if isinstance(txt, str) and txt.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                resolved_txt = _resolve_image_input_as_data_uri(txt)
+                if isinstance(
+                    resolved_txt, str
+                ) and resolved_txt.strip().lower().startswith(("http://", "https://")):
+                    raise ValueError(
+                        "Refused to forward unverified external URL to model serving"
+                    )
+                resolved_texts.append(resolved_txt)
+            else:
+                resolved_texts.append(txt)
+        text_list = resolved_texts
 
         # Both image and text go through the unified CLIP model
         # (`image_text_embedding` = openai/clip-vit-base-patch32). No
@@ -247,7 +386,8 @@ def _preprocess_clip(inputs):
         # the eval body will see no embeddings and return its standard
         # "preprocessing required" error, which is the right UX.
         logger.warning(
-            f"CLIP preprocessing failed (eval will return preprocessing-required error): {e}"
+            "clip_preprocessing_failed",
+            error=redact_media_error(e),
         )
 
     return inputs
@@ -268,7 +408,6 @@ def _preprocess_fid(inputs):
         return inputs
 
     try:
-        import numpy as np
         import torch
         from torchmetrics.image.fid import FrechetInceptionDistance
 
@@ -288,30 +427,42 @@ def _preprocess_fid(inputs):
         fake_pil = _parse_image_list(fake_images)
 
         if len(real_pil) < 2 or len(fake_pil) < 2:
-            inputs["_fid_error"] = f"FID requires at least 2 images per set (got {len(real_pil)} real, {len(fake_pil)} fake)"
+            inputs["_fid_error"] = (
+                f"FID requires at least 2 images per set (got {len(real_pil)} real, {len(fake_pil)} fake)"
+            )
             return inputs
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = _fid_device(torch)
 
-        # Extract Inception features using FID metric's feature extractor
-        fid_metric = FrechetInceptionDistance(feature=2048).to(device)
-
-        # Get features for real images
-        for img in real_pil:
-            x = _pil_to_uint8_tensor(img).to(device)
-            fid_metric.update(x, real=True)
-
-        for img in fake_pil:
-            x = _pil_to_uint8_tensor(img).to(device)
-            fid_metric.update(x, real=False)
-
-        # Extract the raw features
-        real_features = fid_metric.real_features_sum.cpu().numpy()
-        fake_features = fid_metric.fake_features_sum.cpu().numpy()
-
-        # Actually, we need per-image features, not sums.
-        # Simpler approach: compute FID directly and pass the score
-        score = float(fid_metric.compute().detach().cpu())
+        # The metric owns mutable running statistics, so serialize each complete
+        # calculation while reusing its Inception feature extractor.
+        with _FID_INFERENCE_LOCK:
+            fid_metric = _get_fid_metric(FrechetInceptionDistance, device)
+            fid_metric.reset()
+            try:
+                with torch.inference_mode():
+                    batch_size = _fid_batch_size()
+                    real_updates = _update_fid_in_batches(
+                        fid_metric,
+                        real_pil,
+                        real=True,
+                        batch_size=batch_size,
+                        device=device,
+                        torch=torch,
+                        image_to_tensor=_pil_to_uint8_tensor,
+                    )
+                    fake_updates = _update_fid_in_batches(
+                        fid_metric,
+                        fake_pil,
+                        real=False,
+                        batch_size=batch_size,
+                        device=device,
+                        torch=torch,
+                        image_to_tensor=_pil_to_uint8_tensor,
+                    )
+                    score = float(fid_metric.compute().detach().cpu())
+            finally:
+                fid_metric.reset()
 
         # Pass pre-computed score as a feature
         inputs["_fid_precomputed_score"] = score
@@ -319,13 +470,20 @@ def _preprocess_fid(inputs):
         inputs["_fake_features"] = [[1.0]]
 
         logger.info(
-            f"FID preprocessing: {len(real_pil)} real, {len(fake_pil)} fake images, score={score:.3f}"
+            "fid_preprocessing_done",
+            real_images=len(real_pil),
+            fake_images=len(fake_pil),
+            batched_updates=real_updates + fake_updates,
+            score=round(score, 3),
         )
 
     except ImportError as e:
         logger.warning(f"FID preprocessing requires torch/torchmetrics: {e}")
     except Exception as e:
-        logger.warning(f"FID preprocessing failed: {e}")
+        logger.warning(
+            "fid_preprocessing_failed",
+            error=redact_media_error(e),
+        )
 
     return inputs
 
@@ -378,19 +536,26 @@ def _preprocess_dead_air_detection(inputs):
         inputs["_dead_air_error"] = f"Audio loader unavailable: {e}"
         return inputs
 
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
     try:
         audio_bytes = audio_bytes_from_url_or_base64(
             audio_value,
-            min_duration_seconds=None,
-            pad_silence=False,
+            **loader_kwargs,
         )
     except Exception as e:
-        logger.warning("dead_air_preprocess_load_failed", error=str(e))
+        logger.warning(
+            "dead_air_preprocess_load_failed",
+            error=redact_media_error(e, raw_url=audio_value),
+        )
         inputs["_dead_air_error"] = f"Could not load audio: {e}"
         return inputs
 
     try:
         import io
+
         import librosa
     except ImportError as e:
         logger.warning("dead_air_preprocess_librosa_missing", error=str(e))
@@ -405,9 +570,22 @@ def _preprocess_dead_air_detection(inputs):
     try:
         y, sr = librosa.load(io.BytesIO(audio_bytes), sr=None)
     except Exception as e:
-        logger.warning("dead_air_preprocess_decode_failed", error=str(e))
-        inputs["_dead_air_error"] = f"Could not decode audio: {e}"
-        return inputs
+        # Raw uploads and own-bucket recordings aren't always readable by
+        # libsndfile. A PCM retry avoids adding an MP3 encoder delay.
+        from evaluations.engine.dead_air_audio import RecordingDecodeError, aac_to_wav
+        from tfc.utils.media_tools import MediaToolUnavailable
+
+        try:
+            y, sr = librosa.load(io.BytesIO(aac_to_wav(audio_bytes)), sr=None)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as retry:
+            reason = str(e)
+            if isinstance(retry, MediaToolUnavailable):
+                reason = f"{reason} {retry}"
+            elif isinstance(retry, RecordingDecodeError):
+                reason = str(retry)
+            logger.warning("dead_air_preprocess_decode_failed", error=reason)
+            inputs["_dead_air_error"] = f"Could not decode audio: {reason}"
+            return inputs
 
     duration = float(librosa.get_duration(y=y, sr=sr))
     if duration <= 0:
@@ -451,6 +629,55 @@ def _preprocess_dead_air_detection(inputs):
     return inputs
 
 
+@register_preprocessor("audio_signal_metrics")
+def _preprocess_audio_signal_metrics(inputs):
+    audio_value = inputs.get("input_audio")
+    if audio_value is None or audio_value == "":
+        inputs["_audio_metrics_error"] = "Missing input_audio"
+        return inputs
+
+    try:
+        from tfc.utils.storage import audio_bytes_from_url_or_base64
+    except ImportError as exc:
+        logger.warning(
+            "audio_metrics_preprocess_import_failed", error=str(exc), exc_info=True
+        )
+        inputs["_audio_metrics_error"] = f"Audio loader unavailable: {exc}"
+        return inputs
+
+    org_id = inputs.get("organization_id") or inputs.get("_organization_id")
+    loader_kwargs: dict = {"min_duration_seconds": None, "pad_silence": False}
+    if org_id is not None:
+        loader_kwargs["organization_id"] = str(org_id)
+    try:
+        audio_bytes = audio_bytes_from_url_or_base64(
+            audio_value,
+            **loader_kwargs,
+        )
+    except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
+        logger.warning(
+            "audio_metrics_preprocess_load_failed",
+            error=redact_media_error(exc, raw_url=audio_value),
+        )
+        inputs["_audio_metrics_error"] = f"Could not load audio: {exc}"
+        return inputs
+
+    try:
+        from evaluations.engine.audio_metrics import analyze_audio
+
+        metrics = analyze_audio(audio_bytes)
+    except (ValueError, RuntimeError, EOFError, OSError) as exc:
+        logger.warning(
+            "audio_metrics_preprocess_analysis_failed", error=str(exc), exc_info=True
+        )
+        inputs["_audio_metrics_error"] = f"Could not analyse audio: {exc}"
+        return inputs
+
+    inputs["_audio_average_pitch_hz"] = metrics.average_pitch_hz
+    inputs["_audio_estimated_snr_db"] = metrics.estimated_snr_db
+    return inputs
+
+
 @register_preprocessor("meteor_score")
 def _preprocess_meteor(inputs):
     """Compute METEOR via NLTK on the backend, inject the score as a kwarg.
@@ -474,14 +701,18 @@ def _preprocess_meteor(inputs):
         return inputs
     try:
         from nltk.translate.meteor_score import meteor_score as _meteor
+
+        from tfc.utils.nltk_data import ensure_nltk_data
+
+        ensure_nltk_data("wordnet")
         inputs["_meteor_precomputed_score"] = float(_meteor([ref_tokens], hyp_tokens))
     except LookupError as e:
-        # WordNet / punkt missing on the backend image. Tell the eval body
-        # exactly what to ask for — beats a silent zero score.
+        # WordNet missing on the backend image. Tell the eval body exactly
+        # what is missing — beats a silent zero score.
         logger.warning("meteor_preprocess_corpora_missing", error=str(e))
         inputs["_meteor_error"] = (
             "METEOR requires NLTK WordNet on the backend image. "
-            "Add `python -m nltk.downloader wordnet omw-1.4` to backend Dockerfile."
+            "bin/install_nltk_data.py installs it (corpora/wordnet)."
         )
     except Exception as e:
         logger.warning("meteor_preprocess_failed", error=str(e))

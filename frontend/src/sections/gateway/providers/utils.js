@@ -1,3 +1,54 @@
+export const DEFAULT_API_PATH_PREFIX = "/v1";
+
+// The decision-model wire format (TypeSafe, Perplexity Decider, a custom
+// endpoint). The gateway also accepts "typesafe" for it.
+export const SYSTEMONE_API_FORMAT = "systemone";
+
+export const DEEPGRAM_API_FORMAT = "deepgram";
+
+export function normalizeApiFormat(apiFormat) {
+  return apiFormat === "typesafe" ? SYSTEMONE_API_FORMAT : apiFormat;
+}
+
+export function isSystemOneFormat(apiFormat) {
+  return normalizeApiFormat(apiFormat) === SYSTEMONE_API_FORMAT;
+}
+
+// The chat formats read fine as their IDs; only System One needs saying what it
+// is. Anything empty comes back as-is so the caller's placeholder still shows.
+export function apiFormatLabel(apiFormat) {
+  return isSystemOneFormat(apiFormat)
+    ? "System One (decision models)"
+    : apiFormat;
+}
+
+const API_FORMAT_DISPLAY_NAMES = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  cohere: "Cohere",
+  google: "Google",
+  gemini: "Gemini",
+  azure: "Azure",
+  bedrock: "Bedrock",
+  [DEEPGRAM_API_FORMAT]: "Deepgram",
+};
+
+// The name a person reads for an API format ("Google", not "google"). Unknown
+// formats fall back to apiFormatLabel so nothing is hidden.
+export function apiFormatDisplayName(apiFormat) {
+  return API_FORMAT_DISPLAY_NAMES[apiFormat] ?? apiFormatLabel(apiFormat);
+}
+
+export function getApiPathPrefix(config) {
+  return config?.api_path_prefix ?? DEFAULT_API_PATH_PREFIX;
+}
+
+export function withApiPathPrefix(config, apiFormat, apiPathPrefix) {
+  return apiFormat === "openai"
+    ? { ...config, api_path_prefix: apiPathPrefix }
+    : config;
+}
+
 export function parseTimeoutSeconds(value) {
   const text = String(value ?? "")
     .trim()

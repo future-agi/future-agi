@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton } from "@mui/material";
+import { Box, IconButton } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import {
   useInfiniteQuery,
   useMutation,
@@ -18,7 +19,6 @@ import AnnotationsMainForm from "./AnnotationsMainForm";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AnnotationFormSchema } from "./validation";
 import logger from "src/utils/logger";
-
 const ConfigureAnnotationsForm = ({
   onClose,
   annotationId,
@@ -254,7 +254,7 @@ const ConfigureAnnotationsForm = ({
       annotationUserData?.map(({ id, name }) => ({
         id: id,
         label: name,
-        img: "https://cdn-icons-png.flaticon.com/512/149/149071.png",
+        img: "/assets/icons/navbar/ic_user.svg",
       })) || [];
 
     // Map annotation users with additional fields
@@ -430,8 +430,8 @@ const ConfigureAnnotations = ({
   handleSetRenderAnnotationTable,
 }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       // onClose={onClose}
       PaperProps={{
@@ -439,9 +439,6 @@ const ConfigureAnnotations = ({
           height: "100vh",
           position: "fixed",
           zIndex: 99,
-          borderRadius: "10px",
-          backgroundColor: "background.paper",
-          width: "640px",
         },
       }}
       ModalProps={{
@@ -454,14 +451,14 @@ const ConfigureAnnotations = ({
         onClick={onClose}
         sx={{ position: "absolute", top: "12px", right: "12px" }}
       >
-        <Iconify icon="mingcute:close-line" />
+        <Iconify icon="solar:close-linear" />
       </IconButton>
       <ConfigureAnnotationsForm
         onClose={onClose}
         handleSetRenderAnnotationTable={handleSetRenderAnnotationTable}
         annotationId={annotationId}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

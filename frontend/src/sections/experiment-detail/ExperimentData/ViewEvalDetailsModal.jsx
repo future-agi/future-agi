@@ -2,18 +2,16 @@ import {
   Box,
   Button,
   Chip,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
-import Iconify from "src/components/iconify";
 import AudioErrorCard from "src/components/custom-audio/AudioErrorCard";
 import ErrorLocalizeCard from "src/sections/common/ErrorLocalizeCard";
 import { ShowComponent } from "src/components/show";
@@ -46,7 +44,7 @@ export default function ViewDetailsModal({
   );
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       TransitionProps={{
@@ -56,9 +54,9 @@ export default function ViewDetailsModal({
       }}
       PaperProps={{
         sx: {
-          width: "500px",
+          width: "560px",
           maxWidth: "none",
-          borderRadius: "16px !important",
+          borderRadius: "12px !important",
           padding: "20px !important",
         },
       }}
@@ -81,9 +79,6 @@ export default function ViewDetailsModal({
           >
             {evalDetail?.headerName}
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="material-symbols:close-rounded" />
-          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent
@@ -105,7 +100,7 @@ export default function ViewDetailsModal({
           </Typography>
           <Box>
             {evalDetail?.status === "error" ? (
-              <Box sx={{ color: theme.palette.error.main, fontSize: "14px" }}>
+              <Box sx={{ color: theme.palette.error.main, fontSize: "12px" }}>
                 Error
               </Box>
             ) : (
@@ -137,12 +132,12 @@ export default function ViewDetailsModal({
                         label={"None"}
                         size="small"
                         sx={{
-                          backgroundColor: theme.palette.red.o10,
-                          color: theme.palette.red[500],
+                          backgroundColor: theme.palette.status.danger.bg,
+                          color: theme.palette.status.danger.fg,
                           marginRight: "10px",
                           transition: "none",
                           "&:hover": {
-                            backgroundColor: theme.palette.red.o10, // Lock it to same color
+                            backgroundColor: theme.palette.status.danger.bg, // Lock it to same color
                             boxShadow: "none",
                           },
                         }}
@@ -296,7 +291,7 @@ export default function ViewDetailsModal({
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

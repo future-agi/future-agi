@@ -1,6 +1,10 @@
 from dataclasses import dataclass
 from typing import Optional
 
+# The ApplicationError type fetch_trace_data fails with when the trace root's
+# full content could not be read: not retried, recorded as a failed analysis.
+CONTENT_UNAVAILABLE_ERROR_TYPE = "TrajectoryContentUnavailable"
+
 
 @dataclass
 class ImagineAnalysisInput:
@@ -10,6 +14,9 @@ class ImagineAnalysisInput:
     trace_id: str  # trace to analyze
     org_id: str  # organization for DB access
     prompt: str  # analysis prompt from the widget
+    # Project of the saved view; the trace is read only inside it. Empty for
+    # runs started before the field existed, which then read no trace.
+    project_id: str = ""
 
 
 @dataclass
@@ -23,12 +30,14 @@ class ImagineAnalysisOutput:
 class FetchTraceInput:
     trace_id: str
     org_id: str
+    project_id: str = ""  # saved view's project; empty matches no trace
 
 
 @dataclass
 class RunAnalysisInput:
     prompt: str
     trace_context: str  # formatted trace data for LLM
+    org_id: str  # organization for capability gating
 
 
 @dataclass

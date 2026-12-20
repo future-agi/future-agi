@@ -9,7 +9,9 @@ import {
   Popover,
   Tooltip,
   Typography,
+  ButtonBase,
 } from "@mui/material";
+import { useSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, {
   useCallback,
@@ -21,9 +23,11 @@ import React, {
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import axios, { endpoints } from "src/utils/axios";
+import { getThrottledMessage } from "src/utils/errorUtils";
 import PromptEditor from "src/components/PromptCards/PromptEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import ModelSelector from "./ModelSelector";
+import RequiredMark from "src/components/RequiredMark";
 
 const TEMPLATE_FORMATS = [
   {
@@ -270,6 +274,9 @@ const InstructionEditor = ({
   // ModelSelector (bottom bar: model picker, + menu, mode pill) editable.
   // Defaults to `disabled` for backward compat.
   modelSelectorDisabled,
+  openModelMenuSignal = 0,
+  outputType,
+  choiceCount,
   label = "Instructions",
   templateFormat = "mustache",
   onTemplateFormatChange,
@@ -280,6 +287,7 @@ const InstructionEditor = ({
   // parent form can collect mode / internet / summary / connectors / KBs.
   mode,
   onModeChange,
+  previousModeRef,
   useInternet,
   onUseInternetChange,
   activeSummary,
@@ -292,6 +300,7 @@ const InstructionEditor = ({
   onActiveContextOptionsChange,
   hideDatasetContextToggle = false,
 }) => {
+  const { enqueueSnackbar } = useSnackbar();
   const modelBarDisabled = modelSelectorDisabled ?? disabled;
   const quillRef = useRef(null);
   const followUpRef = useRef(null);
@@ -498,19 +507,45 @@ const InstructionEditor = ({
     }
   }, []);
 
-  // Convert string value → blocks for PromptEditor
-  const prompt = useMemo(
-    () => (value ? [{ type: "text", text: value }] : []),
-    [value],
-  );
+  // The last text sent to or received from the parent.
+  const lastValue = useRef(value);
+  // Value set from outside (not text this editor sent), while the render
+  // that brought it commits: PromptEditor applies it in its own effect,
+  // which runs before this one, so Quill's echo arrives in that window.
+  const syncedValue = useRef(null);
 
-  // Convert blocks → string for parent onChange
+  // Convert string value → blocks for PromptEditor
+  const prompt = useMemo(() => {
+    // PromptEditor does not apply changes that differ only in trailing newlines.
+    if (
+      (value || "").replace(/\n+$/, "") !==
+      (lastValue.current || "").replace(/\n+$/, "")
+    )
+      syncedValue.current = value;
+    lastValue.current = value;
+    return value ? [{ type: "text", text: value }] : [];
+  }, [value]);
+  useEffect(() => {
+    syncedValue.current = null;
+  }, [value]);
+
+  // Convert blocks → string for parent onChange. Quill keeps a terminal
+  // "\n" in its document, so a value set from outside (a version picked)
+  // comes back once with that "\n" added; that echo is not an edit. Typed
+  // text, a line break at the end included, reports.
   const handlePromptChange = useCallback(
     (blocks) => {
       const text = blocks
         .filter((b) => b.type === "text")
         .map((b) => b.text)
         .join("");
+      const synced = syncedValue.current;
+      syncedValue.current = null;
+      const echoed =
+        text === lastValue.current ||
+        (synced !== null && text === `${synced}\n`);
+      if (echoed) return;
+      lastValue.current = text;
       onChange(text);
     },
     [onChange],
@@ -567,13 +602,18 @@ const InstructionEditor = ({
           setTimeout(() => followUpRef.current?.focus(), 100);
         }
       } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn("AI failed:", err?.message);
+        const limitMessage = getThrottledMessage(err);
+        if (limitMessage) {
+          enqueueSnackbar(limitMessage, { variant: "error" });
+        } else {
+          // eslint-disable-next-line no-console
+          console.warn("AI failed:", err?.message);
+        }
       } finally {
         setAiLoading(false);
       }
     },
-    [value, originalValue, callAI, setQuillText],
+    [value, originalValue, callAI, setQuillText, enqueueSnackbar],
   );
 
   const handleAccept = useCallback(() => {
@@ -616,13 +656,13 @@ const InstructionEditor = ({
       >
         <Typography variant="body2" fontWeight={600}>
           {label}
-          <span style={{ color: "#d32f2f" }}>*</span>
+          <RequiredMark />
         </Typography>
 
         {/* Template format selector */}
         {onTemplateFormatChange && (
           <>
-            <Box
+            <ButtonBase
               onClick={(e) => !disabled && setFormatAnchor(e.currentTarget)}
               sx={{
                 display: "inline-flex",
@@ -653,11 +693,15 @@ const InstructionEditor = ({
                   ?.label || "Mustache"}
               </Typography>
               <Iconify
-                icon={formatAnchor ? "mdi:chevron-up" : "mdi:chevron-down"}
+                icon={
+                  formatAnchor
+                    ? "solar:alt-arrow-up-linear"
+                    : "solar:alt-arrow-down-linear"
+                }
                 width={14}
                 sx={{ color: "text.disabled" }}
               />
-            </Box>
+            </ButtonBase>
             <Popover
               open={Boolean(formatAnchor)}
               anchorEl={formatAnchor}
@@ -666,7 +710,7 @@ const InstructionEditor = ({
               transformOrigin={{ vertical: "top", horizontal: "right" }}
               slotProps={{
                 paper: {
-                  sx: { borderRadius: "8px", p: 0.5, minWidth: 220 },
+                  sx: { borderRadius: "8px", p: 0.5, minWidth: 240 },
                 },
               }}
             >
@@ -682,8 +726,8 @@ const InstructionEditor = ({
                 >
                   <Typography
                     sx={{
-                      fontSize: "14px",
-                      fontWeight: 700,
+                      fontSize: "12px",
+                      fontWeight: 600,
                       fontFamily: "monospace",
                       width: 40,
                       textAlign: "center",
@@ -698,14 +742,14 @@ const InstructionEditor = ({
                   <Box>
                     <Typography
                       variant="body2"
-                      sx={{ fontSize: "13px", fontWeight: 600 }}
+                      sx={{ fontSize: "12px", fontWeight: 600 }}
                     >
                       {fmt.label}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="text.secondary"
-                      sx={{ fontSize: "11px" }}
+                      sx={{ fontSize: "12px" }}
                     >
                       {fmt.description}
                     </Typography>
@@ -739,8 +783,7 @@ const InstructionEditor = ({
             sx={{
               borderBottom: "1px solid",
               borderColor: "divider",
-              backgroundColor: (theme) =>
-                theme.palette.mode === "dark" ? "#1a1a2e" : "#fafafe",
+              backgroundColor: "background.aiSurface",
               borderRadius: "8px 8px 0 0",
             }}
           >
@@ -765,7 +808,7 @@ const InstructionEditor = ({
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ fontSize: "13px" }}
+                    sx={{ fontSize: "12px" }}
                   >
                     Generating...
                   </Typography>
@@ -788,14 +831,14 @@ const InstructionEditor = ({
                     }
                     if (e.key === "Escape") handleClose();
                   }}
-                  sx={{ fontSize: "13px", flex: 1 }}
+                  sx={{ fontSize: "12px", flex: 1 }}
                 />
               ) : (
                 <Typography
                   variant="body2"
                   sx={{
                     flex: 1,
-                    fontSize: "13px",
+                    fontSize: "12px",
                     color: "text.secondary",
                     fontStyle: "italic",
                   }}
@@ -819,11 +862,8 @@ const InstructionEditor = ({
                       size="small"
                       onClick={handleReject}
                       sx={{
-                        textTransform: "none",
-                        fontSize: "12px",
                         color: "text.secondary",
                         minWidth: 0,
-                        px: 1,
                       }}
                     >
                       Reject
@@ -833,11 +873,7 @@ const InstructionEditor = ({
                       variant="outlined"
                       onClick={handleAccept}
                       sx={{
-                        textTransform: "none",
-                        fontSize: "12px",
                         minWidth: 0,
-                        px: 1.5,
-                        fontWeight: 600,
                       }}
                     >
                       Accept
@@ -849,10 +885,9 @@ const InstructionEditor = ({
                     size="small"
                     onClick={() => handleSubmit(aiPrompt)}
                     disabled={!aiPrompt.trim()}
-                    sx={{ p: 0.5 }}
                   >
                     <Iconify
-                      icon="mdi:arrow-up-circle"
+                      icon="solar:round-arrow-up-linear"
                       width={20}
                       sx={{
                         color: aiPrompt.trim()
@@ -862,9 +897,9 @@ const InstructionEditor = ({
                     />
                   </IconButton>
                 )}
-                <IconButton size="small" onClick={handleClose} sx={{ p: 0.25 }}>
+                <IconButton size="small" onClick={handleClose}>
                   <Iconify
-                    icon="mdi:close"
+                    icon="solar:close-linear"
                     width={16}
                     sx={{ color: "text.disabled" }}
                   />
@@ -891,7 +926,7 @@ const InstructionEditor = ({
                     if (e.key === "Escape") handleClose();
                   }}
                   sx={{
-                    fontSize: "13px",
+                    fontSize: "12px",
                     borderTop: "1px solid",
                     borderColor: "divider",
                     pt: 0.75,
@@ -938,13 +973,13 @@ const InstructionEditor = ({
               outline: "none !important",
               padding: 0,
               minHeight: 140,
-              fontSize: "14px",
+              fontSize: "12px",
               lineHeight: 1.6,
               ...(disabled && { cursor: "not-allowed !important" }),
             },
             "& .ql-editor:focus": {
               outline: "none !important",
-              boxShadow: "none !important",
+              boxShadow: "none",
             },
             "& .ql-editor.ql-blank::before": {
               fontStyle: "normal",
@@ -976,6 +1011,7 @@ const InstructionEditor = ({
               disabled={modelBarDisabled}
               mode={mode}
               onModeChange={onModeChange}
+              previousModeRef={previousModeRef}
               useInternet={useInternet}
               onUseInternetChange={onUseInternetChange}
               activeSummary={activeSummary}
@@ -987,22 +1023,20 @@ const InstructionEditor = ({
               activeContextOptions={activeContextOptions}
               onActiveContextOptionsChange={onActiveContextOptionsChange}
               hideDatasetContextToggle={hideDatasetContextToggle}
+              openModelMenuSignal={openModelMenuSignal}
+              outputType={outputType}
+              choiceCount={choiceCount}
             />
           </Box>
           {!aiOpen && (
-            <Tooltip title="Write with Falcon AI" arrow placement="top">
+            <Tooltip title="Write with AI" arrow placement="top">
               <IconButton
                 size="small"
                 onClick={() => setAiOpen(true)}
                 disabled={disabled}
                 sx={{
-                  width: 32,
-                  height: 32,
                   "&:hover": {
-                    backgroundColor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(124,77,255,0.12)"
-                        : "rgba(124,77,255,0.06)",
+                    backgroundColor: "status.discovery.bg",
                   },
                 }}
               >

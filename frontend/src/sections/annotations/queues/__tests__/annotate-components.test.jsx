@@ -6,6 +6,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { createTheme } from "@mui/material/styles";
 import {
+  fireEvent,
   render,
   screen,
   userEvent,
@@ -398,6 +399,36 @@ describe("queue detail workspace mode helpers", () => {
           },
         }),
       ).toEqual({ currentPosition: 5, total: 7 });
+    });
+
+    it("falls back to queue-wide progress when user_progress is 1/1 while navigating across more queue items", () => {
+      expect(
+        resolveAnnotationFooterProgress({
+          isReviewMode: false,
+          hasPrev: false,
+          hasNext: true,
+          progress: {
+            total: 5,
+            current_position: 2,
+            user_progress: { total: 1, current_position: 1 },
+          },
+        }),
+      ).toEqual({ currentPosition: 2, total: 5 });
+    });
+
+    it("falls back to queue-wide progress when user_progress current_position is null", () => {
+      expect(
+        resolveAnnotationFooterProgress({
+          isReviewMode: false,
+          hasPrev: true,
+          hasNext: false,
+          progress: {
+            total: 6,
+            current_position: 4,
+            user_progress: { total: 1, current_position: null },
+          },
+        }),
+      ).toEqual({ currentPosition: 4, total: 6 });
     });
   });
 
@@ -840,6 +871,55 @@ describe("LabelPanel", () => {
     expect(action).toContainElement(
       screen.getByRole("button", { name: /submit for review/i }),
     );
+  });
+
+  it("enables submit only when every label is answered and re-disables on clear", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <LabelPanel
+        labels={[
+          {
+            id: "ql-1",
+            label_id: "label-1",
+            name: "Content",
+            type: "thumbs_up_down",
+            settings: {},
+            allow_notes: false,
+          },
+          {
+            id: "ql-2",
+            label_id: "label-2",
+            name: "Latency",
+            type: "thumbs_up_down",
+            settings: {},
+            allow_notes: false,
+          },
+        ]}
+        annotations={[]}
+        onSubmit={vi.fn()}
+        queueId="queue-1"
+        itemId="item-1"
+        submitLabel="Submit for Review"
+      />,
+    );
+
+    const submit = () =>
+      screen.getByRole("button", { name: /submit for review/i });
+
+    expect(submit()).toBeDisabled();
+
+    // One of two labels answered → still disabled.
+    await user.click(screen.getAllByText("Yes")[0]);
+    expect(submit()).toBeDisabled();
+
+    // Both answered → enabled.
+    await user.click(screen.getAllByText("No")[1]);
+    expect(submit()).toBeEnabled();
+
+    // Clearing the first label re-disables it.
+    await user.click(screen.getAllByText("Yes")[0]);
+    expect(submit()).toBeDisabled();
   });
 
   it("prefills and submits whole-item notes", async () => {
@@ -2375,7 +2455,6 @@ describe("AnnotationComparisonPanel", () => {
   });
 
   it("keeps request actions reachable when targeted feedback drafts grow", async () => {
-    const user = userEvent.setup();
     const manyLabels = Array.from({ length: 6 }, (_, index) => ({
       id: `ql-many-${index + 1}`,
       label_id: `label-many-${index + 1}`,
@@ -2408,33 +2487,35 @@ describe("AnnotationComparisonPanel", () => {
     );
 
     for (const label of manyLabels) {
-      await user.click(
+      fireEvent.click(
         screen.getByRole("button", {
           name: new RegExp(`feedback for ${label.name} / narda`, "i"),
         }),
       );
-      await user.type(
+      fireEvent.change(
         screen.getByLabelText(`Feedback for ${label.name} / Narda`),
-        `adjust ${label.name}`,
+        { target: { value: `adjust ${label.name}` } },
       );
     }
 
-    const actionBar = screen.getByTestId("review-action-bar");
-    const summary = screen.getByTestId("review-feedback-draft-summary");
-    const draftList = screen.getByTestId("review-feedback-draft-list");
+    await waitFor(() => {
+      const actionBar = screen.getByTestId("review-action-bar");
+      const summary = screen.getByTestId("review-feedback-draft-summary");
+      const draftList = screen.getByTestId("review-feedback-draft-list");
 
-    expect(actionBar).toContainElement(summary);
-    expect(actionBar).toContainElement(draftList);
-    expect(draftList).toHaveAttribute("data-scroll-locked", "true");
-    expect(
-      within(summary).getByText(`${manyLabels.length} targeted`),
-    ).toBeInTheDocument();
-    expect(
-      within(actionBar).getByRole("button", { name: /request changes/i }),
-    ).toBeEnabled();
-    expect(
-      within(actionBar).getByRole("button", { name: /approve/i }),
-    ).toBeDisabled();
+      expect(actionBar).toContainElement(summary);
+      expect(actionBar).toContainElement(draftList);
+      expect(draftList).toHaveAttribute("data-scroll-locked", "true");
+      expect(
+        within(summary).getByText(`${manyLabels.length} targeted`),
+      ).toBeInTheDocument();
+      expect(
+        within(actionBar).getByRole("button", { name: /request changes/i }),
+      ).toBeEnabled();
+      expect(
+        within(actionBar).getByRole("button", { name: /approve/i }),
+      ).toBeDisabled();
+    });
   });
 
   it("does not offer targeted feedback for annotators without a submitted score", () => {

@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.growthbook.io",
+    "sha256": "edc975eeae7a9fb95036185a70a8b39bef6cb3f37ad324ee8e51e092a5aeee97"
+  },
+  "tools": [
+    {
+      "name": "list_gb_experiments",
+      "title": "List GrowthBook gb experiments",
+      "description": "Retrieve a paginated list of gb experiments from GrowthBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gb experiments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gb_experiment",
+      "title": "Get GrowthBook gb experiment",
+      "description": "Fetch full details for one GrowthBook gb experiment by gb_experiment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/experiments/{gb_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_experiment_id": {
+            "type": "string",
+            "description": "GrowthBook gb experiment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gb_experiment",
+      "title": "Create GrowthBook gb experiment",
+      "description": "Create a new gb experiment record in GrowthBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "tracking_key": {
+            "type": "string",
+            "description": "Assignment tracking key"
+          },
+          "variations": {
+            "type": "array",
+            "description": "Variation list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "name",
+          "tracking_key",
+          "variations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gb_experiment",
+      "title": "Update GrowthBook gb experiment",
+      "description": "Update fields on an existing GrowthBook gb experiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/experiments/{gb_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_experiment_id": {
+            "type": "string",
+            "description": "GrowthBook gb experiment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "tracking_key": {
+            "type": "string",
+            "description": "Assignment tracking key"
+          },
+          "variations": {
+            "type": "array",
+            "description": "Variation list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gb_experiment",
+      "title": "Delete GrowthBook gb experiment",
+      "description": "Permanently delete a gb experiment from GrowthBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/experiments/{gb_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_experiment_id": {
+            "type": "string",
+            "description": "GrowthBook gb experiment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gb_features",
+      "title": "List GrowthBook gb features",
+      "description": "Retrieve a paginated list of gb features from GrowthBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gb features per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gb_feature",
+      "title": "Get GrowthBook gb feature",
+      "description": "Fetch full details for one GrowthBook gb feature by gb_feature_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/features/{gb_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_feature_id": {
+            "type": "string",
+            "description": "GrowthBook gb feature identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gb_feature",
+      "title": "Create GrowthBook gb feature",
+      "description": "Create a new gb feature record in GrowthBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Feature flag ID"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "boolean, string, or json"
+          },
+          "default_value": {
+            "type": "string",
+            "description": "Default value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "id",
+          "value_type",
+          "default_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gb_feature",
+      "title": "Update GrowthBook gb feature",
+      "description": "Update fields on an existing GrowthBook gb feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/features/{gb_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_feature_id": {
+            "type": "string",
+            "description": "GrowthBook gb feature identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Feature flag ID"
+          },
+          "value_type": {
+            "type": "string",
+            "description": "boolean, string, or json"
+          },
+          "default_value": {
+            "type": "string",
+            "description": "Default value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gb_metrics",
+      "title": "List GrowthBook gb metrics",
+      "description": "Retrieve a paginated list of gb metrics from GrowthBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gb metrics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gb_metric",
+      "title": "Get GrowthBook gb metric",
+      "description": "Fetch full details for one GrowthBook gb metric by gb_metric_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/metrics/{gb_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_metric_id": {
+            "type": "string",
+            "description": "GrowthBook gb metric identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gb_metric",
+      "title": "Create GrowthBook gb metric",
+      "description": "Create a new gb metric record in GrowthBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "type": {
+            "type": "string",
+            "description": "binomial, count, or revenue"
+          },
+          "datasource_id": {
+            "type": "string",
+            "description": "Warehouse datasource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "name",
+          "type",
+          "datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gb_metric",
+      "title": "Update GrowthBook gb metric",
+      "description": "Update fields on an existing GrowthBook gb metric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/metrics/{gb_metric_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gb_metric_id": {
+            "type": "string",
+            "description": "GrowthBook gb metric identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Metric name"
+          },
+          "type": {
+            "type": "string",
+            "description": "binomial, count, or revenue"
+          },
+          "datasource_id": {
+            "type": "string",
+            "description": "Warehouse datasource ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "gb_metric_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sdk_connections",
+      "title": "List GrowthBook sdk connections",
+      "description": "Retrieve a paginated list of sdk connections from GrowthBook.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sdk-connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sdk connections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sdk_connection",
+      "title": "Get GrowthBook sdk connection",
+      "description": "Fetch full details for one GrowthBook sdk connection by sdk_connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/sdk-connections/{sdk_connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sdk_connection_id": {
+            "type": "string",
+            "description": "GrowthBook sdk connection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "sdk_connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sdk_connection",
+      "title": "Create GrowthBook sdk connection",
+      "description": "Create a new sdk connection record in GrowthBook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/sdk-connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SDK connection name"
+          },
+          "language": {
+            "type": "string",
+            "description": "js, python, go, or react"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "name",
+          "language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_gb_snapshot",
+      "title": "Trigger GrowthBook snapshot",
+      "description": "Run warehouse SQL queries to refresh experiment Bayesian results.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/experiments/{experiment_id}/snapshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "Experiment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_gb_feature",
+      "title": "Toggle GrowthBook feature flag",
+      "description": "Enable or disable a GrowthBook feature in a target environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/features/{feature_id}/toggle"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feature_id": {
+            "type": "string",
+            "description": "Feature ID"
+          },
+          "environment": {
+            "type": "string",
+            "description": "Environment slug"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Target state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.growthbook.io",
+        "required": [
+          "feature_id",
+          "environment",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -115,8 +115,7 @@ class TestSafeBackgroundTask:
 
     def test_wrapper_executes_function(self):
         """Test that wrapper executes the wrapped function."""
-        # Import the wrapper - it's a local function, so we need to test indirectly
-        from django.db import close_old_connections, connection
+        from model_hub.views import prompt_template
 
         executed = []
 
@@ -124,25 +123,15 @@ class TestSafeBackgroundTask:
             executed.append((arg1, arg2))
             return "result"
 
-        # Simulate what _safe_background_task does
-        def safe_wrapper(func, *args, **kwargs):
-            def wrapped():
-                try:
-                    close_old_connections()
-                    connection.ensure_connection()
-                    return func(*args, **kwargs)
-                finally:
-                    close_old_connections()
-
-            return wrapped
-
         with (
-            patch("django.db.close_old_connections"),
-            patch("django.db.connection.ensure_connection"),
+            patch.object(prompt_template, "close_old_connections") as close,
+            patch.object(prompt_template, "connection") as connection,
         ):
-            wrapped = safe_wrapper(test_func, "a", "b")
+            wrapped = prompt_template._safe_background_task(test_func, "a", "b")
             result = wrapped()
 
+        assert close.call_count == 2
+        connection.ensure_connection.assert_called_once_with()
         assert executed == [("a", "b")]
         assert result == "result"
 
@@ -422,14 +411,12 @@ class TestValidateAllFiles:
 class TestCreateKnowledgeBaseEntitlements:
     @patch("model_hub.views.develop_dataset.User.objects.get")
     @patch("model_hub.views.develop_dataset.KnowledgeBaseFile.objects.filter")
-    @patch("ee.usage.services.entitlements.Entitlements.check_feature")
     @patch("ee.usage.services.entitlements.Entitlements.can_create")
     @patch("model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request")
     def test_post_uses_entitlements_instead_of_legacy_resource_limit(
         self,
         mock_legacy_limit,
         mock_can_create,
-        mock_check_feature,
         mock_kb_filter,
         mock_user_get,
     ):
@@ -455,7 +442,6 @@ class TestCreateKnowledgeBaseEntitlements:
         mock_user_get.return_value.name = "tester"
         mock_kb_filter.return_value.count.return_value = 0
         mock_can_create.return_value = MagicMock(allowed=True)
-        mock_check_feature.return_value = MagicMock(allowed=True)
         mock_legacy_limit.return_value = MagicMock(
             status=APICallStatusChoices.RESOURCE_LIMIT.value
         )
@@ -467,7 +453,6 @@ class TestCreateKnowledgeBaseEntitlements:
         response = view.post(request)
 
         mock_can_create.assert_called_once_with("org-1", "knowledge_bases", 0)
-        mock_check_feature.assert_called_once_with("org-1", "has_knowledge_base")
         mock_legacy_limit.assert_not_called()
         assert response.status_code == 400
 
@@ -484,6 +469,7 @@ class TestCreateFilesAndUpload:
         from model_hub.views.develop_dataset import CreateKnowledgeBaseView
 
         view = CreateKnowledgeBaseView()
+        mock_upload.return_value = "http://storage.test/test.pdf"
 
         mock_file = MagicMock()
         mock_file.name = "test.pdf"
@@ -505,6 +491,7 @@ class TestCreateFilesAndUpload:
         from model_hub.views.develop_dataset import CreateKnowledgeBaseView
 
         view = CreateKnowledgeBaseView()
+        mock_upload.return_value = "http://storage.test/document.docx"
 
         mock_file = MagicMock()
         mock_file.name = "document.docx"

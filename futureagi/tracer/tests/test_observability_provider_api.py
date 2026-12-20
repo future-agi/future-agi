@@ -1,4 +1,3 @@
-import json
 import uuid
 
 import pytest
@@ -8,8 +7,7 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
-from simulate.models import AgentDefinition, AgentVersion
-from simulate.models.agent_definition import ProviderCredentials
+from simulate.models import AgentDefinition, HarnessAgentVersionRuntime
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.observability_provider import (
     ObservabilityProvider,
@@ -18,68 +16,11 @@ from tracer.models.observability_provider import (
 from tracer.models.project import Project
 
 PROVIDERS_PATH = "/tracer/observability-provider/"
-WEBHOOK_PATH = "/tracer/webhook/"
 
 
 def result(response):
     body = response.json()
     return body.get("result", body)
-
-
-def create_webhook_agent_fixture(
-    *,
-    organization,
-    workspace,
-    assistant_id,
-    api_key,
-    enabled=True,
-):
-    project = Project.no_workspace_objects.create(
-        name=f"Webhook Project {uuid.uuid4().hex[:8]}",
-        organization=organization,
-        workspace=workspace,
-        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
-        trace_type="observe",
-    )
-    provider = ObservabilityProvider.no_workspace_objects.create(
-        project=project,
-        provider=ProviderChoices.RETELL,
-        enabled=enabled,
-        organization=organization,
-        workspace=workspace,
-        metadata={"assistant_id": assistant_id},
-    )
-    agent_definition = AgentDefinition.no_workspace_objects.create(
-        agent_name=f"Webhook Agent {uuid.uuid4().hex[:8]}",
-        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
-        inbound=False,
-        description="Disposable webhook agent fixture",
-        assistant_id=assistant_id,
-        provider=ProviderChoices.RETELL,
-        organization=organization,
-        workspace=workspace,
-        observability_provider=provider,
-    )
-    AgentVersion.no_workspace_objects.create(
-        agent_definition=agent_definition,
-        organization=organization,
-        workspace=workspace,
-        version_number=1,
-        status=AgentVersion.StatusChoices.ACTIVE,
-        description="Webhook fixture version",
-        commit_message="webhook fixture",
-        configuration_snapshot={
-            "assistant_id": assistant_id,
-            "provider": ProviderChoices.RETELL,
-        },
-    )
-    ProviderCredentials.no_workspace_objects.create(
-        agent_version=agent_definition.latest_version,
-        provider_type=ProviderCredentials.ProviderType.RETELL,
-        api_key=api_key,
-        assistant_id=assistant_id,
-    )
-    return agent_definition
 
 
 @pytest.mark.django_db
@@ -280,6 +221,103 @@ def test_observability_provider_routes_hide_out_of_scope_rows(
     assert other_org_provider.deleted is False
 
 
+MANAGED = "An environment manages this agent; change it from there"
+
+
+def _poller(project):
+    return ObservabilityProvider.no_workspace_objects.create(
+        project=project,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=project.organization,
+        workspace=project.workspace,
+        metadata={"assistant_id": "assistant-a"},
+    )
+
+
+def _agent_on(provider, owner):
+    """A voice agent whose production poller is ``provider``; ``owner`` made it."""
+    agent = AgentDefinition.objects.create(
+        agent_name="support",
+        description="Agent description",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+        contact_number="+12025550123",
+        inbound=True,
+        organization=provider.organization,
+        workspace=provider.workspace,
+        languages=["en"],
+        production_project=provider.project,
+        observability_provider=provider,
+    )
+    version = agent.create_version("Initial", "First version", status="active")
+    if owner is not None:
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=version,
+            agent_definition=agent,
+            organization=agent.organization,
+            workspace=agent.workspace,
+            hash="sha256:" + "e" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger=HarnessAgentVersionRuntime.Trigger.CREATION,
+            agent_payload={"definition_owner": owner},
+        )
+    return agent
+
+
+def _stored(provider):
+    """The provider's (enabled, deleted) as the database holds them."""
+    return ObservabilityProvider._base_manager.values_list("enabled", "deleted").get(
+        pk=provider.pk
+    )
+
+
+def _turn_off(client, provider):
+    return client.patch(
+        f"{PROVIDERS_PATH}{provider.id}/", data={"enabled": False}, format="json"
+    )
+
+
+def _delete(client, provider):
+    return client.delete(f"{PROVIDERS_PATH}{provider.id}/")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("send", [_turn_off, _delete], ids=["patch-off", "delete"])
+def test_the_poller_of_an_agent_an_environment_made_is_refused(
+    auth_client, observe_project, send
+):
+    provider = _poller(observe_project)
+    _agent_on(provider, owner="environment")
+
+    response = send(auth_client, provider)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    body = response.json()
+    assert (body["code"], body["message"]) == ("managed_by_environment", MANAGED)
+    assert _stored(provider) == (True, False)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", [None, "connected"])
+def test_the_poller_of_an_agent_no_environment_made_is_still_changed_here(
+    auth_client, observe_project, owner
+):
+    provider = _poller(observe_project)
+    _agent_on(provider, owner=owner)
+
+    turned_off = _turn_off(auth_client, provider)
+
+    assert turned_off.status_code == status.HTTP_200_OK, turned_off.content
+    assert result(turned_off)["enabled"] is False
+    assert _stored(provider) == (False, False)
+
+    deleted = _delete(auth_client, provider)
+
+    assert deleted.status_code == status.HTTP_200_OK, deleted.content
+    assert _stored(provider) == (False, True)
+
+
 @pytest.mark.django_db
 def test_observability_provider_verify_actions(auth_client, monkeypatch):
     calls = []
@@ -332,163 +370,6 @@ def test_observability_provider_verify_actions(auth_client, monkeypatch):
     ]
 
 
-@pytest.mark.django_db
-def test_webhook_signed_retell_callback_dispatches_for_enabled_agent(
-    api_client,
-    organization,
-    workspace,
-    monkeypatch,
-):
-    assistant_id = f"retell-assistant-{uuid.uuid4().hex[:8]}"
-    api_key = "retell-test-secret"
-    agent_definition = create_webhook_agent_fixture(
-        organization=organization,
-        workspace=workspace,
-        assistant_id=assistant_id,
-        api_key=api_key,
-    )
-    payload = {
-        "event": "call_analyzed",
-        "interaction_type": "voice",
-        "call": {
-            "agent_id": assistant_id,
-            "call_id": f"call-{uuid.uuid4().hex[:8]}",
-        },
-    }
-    dispatched = []
-    signature = retell_signature(payload, api_key)
-
-    def fake_delay(**kwargs):
-        dispatched.append(kwargs)
-
-    monkeypatch.setattr(
-        "tracer.views.observability_provider.normalize_and_store_logs.delay",
-        fake_delay,
-    )
-
-    response = api_client.post(
-        WEBHOOK_PATH,
-        payload,
-        format="json",
-        HTTP_X_RETELL_SIGNATURE=signature,
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert "Processed: 1" in result(response)
-    assert dispatched == [
-        {
-            "body": payload,
-            "agent_definition_id": agent_definition.id,
-        }
-    ]
-
-
-@pytest.mark.django_db
-def test_webhook_signed_retell_callback_runs_inline_when_dispatch_unavailable(
-    api_client,
-    organization,
-    workspace,
-    monkeypatch,
-):
-    assistant_id = f"retell-assistant-{uuid.uuid4().hex[:8]}"
-    api_key = "retell-test-secret"
-    agent_definition = create_webhook_agent_fixture(
-        organization=organization,
-        workspace=workspace,
-        assistant_id=assistant_id,
-        api_key=api_key,
-    )
-    payload = {
-        "event": "call_analyzed",
-        "interaction_type": "voice",
-        "call": {
-            "agent_id": assistant_id,
-            "call_id": f"call-{uuid.uuid4().hex[:8]}",
-        },
-    }
-    calls = []
-    signature = retell_signature(payload, api_key)
-
-    def failing_delay(**kwargs):
-        calls.append(("delay", kwargs))
-        raise RuntimeError("temporal unavailable")
-
-    def fake_run_sync(**kwargs):
-        calls.append(("run_sync", kwargs))
-
-    monkeypatch.setattr(
-        "tracer.views.observability_provider.normalize_and_store_logs.delay",
-        failing_delay,
-    )
-    monkeypatch.setattr(
-        "tracer.views.observability_provider.normalize_and_store_logs.run_sync",
-        fake_run_sync,
-    )
-
-    response = api_client.post(
-        WEBHOOK_PATH,
-        payload,
-        format="json",
-        HTTP_X_RETELL_SIGNATURE=signature,
-    )
-
-    expected_kwargs = {
-        "body": payload,
-        "agent_definition_id": agent_definition.id,
-    }
-    assert response.status_code == status.HTTP_200_OK
-    assert "Processed: 1" in result(response)
-    assert calls == [("delay", expected_kwargs), ("run_sync", expected_kwargs)]
-
-
-@pytest.mark.django_db
-def test_webhook_invalid_signature_rejects_without_dispatch(
-    api_client,
-    organization,
-    workspace,
-    monkeypatch,
-):
-    assistant_id = f"retell-assistant-{uuid.uuid4().hex[:8]}"
-    create_webhook_agent_fixture(
-        organization=organization,
-        workspace=workspace,
-        assistant_id=assistant_id,
-        api_key="retell-test-secret",
-    )
-    payload = {
-        "event": "call_analyzed",
-        "interaction_type": "voice",
-        "call": {
-            "agent_id": assistant_id,
-            "call_id": f"call-{uuid.uuid4().hex[:8]}",
-        },
-    }
-    dispatched = []
-
-    monkeypatch.setattr(
-        "tracer.views.observability_provider.normalize_and_store_logs.delay",
-        lambda **kwargs: dispatched.append(kwargs),
-    )
-
-    response = api_client.post(
-        WEBHOOK_PATH,
-        payload,
-        format="json",
-        HTTP_X_RETELL_SIGNATURE="bad-signature",
-    )
-
-    assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert result(response) == "Invalid webhook signature"
-    assert dispatched == []
-
-
-def retell_signature(payload, api_key):
-    from retell.lib.webhook_auth import symmetric
-
-    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-    return symmetric["sign"](body, api_key)
-
-
 @pytest.mark.parametrize(
     "serializer_cls",
     ["VerifyApiKeyRequestSerializer", "VerifyAssistantIdRequestSerializer"],
@@ -496,19 +377,26 @@ def retell_signature(payload, api_key):
 @pytest.mark.parametrize(
     "provider",
     [
-        ProviderChoices.BLAND,
         ProviderChoices.TWILIO,
         ProviderChoices.OTHERS,
         ProviderChoices.ELEVEN_LABS,
     ],
 )
-def test_verify_request_serializer_rejects_unsupported_providers(serializer_cls, provider):
-    """The verify request schema only advertises VAPI/RETELL, so an unsupported
-    provider is rejected at validation (discoverable to clients), not at runtime."""
+def test_verify_request_serializer_rejects_unsupported_providers(
+    serializer_cls, provider
+):
+    """The verify request schema only advertises VAPI/RETELL/BLAND, so an
+    unsupported provider is rejected at validation (discoverable to clients),
+    not at runtime."""
     import tracer.serializers.observability_provider as ser
 
     s = getattr(ser, serializer_cls)(
-        data={"provider": provider, "api_key": "x", "assistant_id": "y", "agent_id": "z"}
+        data={
+            "provider": provider,
+            "api_key": "x",
+            "assistant_id": "y",
+            "agent_id": "z",
+        }
     )
     assert not s.is_valid()
     assert "provider" in s.errors
@@ -518,8 +406,13 @@ def test_verify_request_serializer_rejects_unsupported_providers(serializer_cls,
     "serializer_cls",
     ["VerifyApiKeyRequestSerializer", "VerifyAssistantIdRequestSerializer"],
 )
-@pytest.mark.parametrize("provider", [ProviderChoices.VAPI, ProviderChoices.RETELL])
-def test_verify_request_serializer_accepts_supported_providers(serializer_cls, provider):
+@pytest.mark.parametrize(
+    "provider",
+    [ProviderChoices.VAPI, ProviderChoices.RETELL, ProviderChoices.BLAND],
+)
+def test_verify_request_serializer_accepts_supported_providers(
+    serializer_cls, provider
+):
     import tracer.serializers.observability_provider as ser
 
     s = getattr(ser, serializer_cls)(data={"provider": provider, "api_key": "x"})

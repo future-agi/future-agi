@@ -4,7 +4,9 @@ Serializers for the new RBAC endpoints.
 
 from rest_framework import serializers
 
+from accounts.serializers.contracts import CreatedGatewayKeyRefSerializer
 from tfc.constants.levels import Level
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -38,7 +40,7 @@ class InviteCreateSerializer(serializers.Serializer):
     """
 
     emails = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         min_length=1,
         max_length=50,
     )
@@ -75,11 +77,25 @@ class InviteCreateSerializer(serializers.Serializer):
         return sanitized
 
 
+class InviteLinkSerializer(serializers.Serializer):
+    email = IDNAEmailField()
+    invite_link = serializers.CharField()
+
+
 class InviteCreateResultSerializer(serializers.Serializer):
-    invited = serializers.ListField(child=serializers.EmailField())
+    invited = serializers.ListField(child=IDNAEmailField())
     already_members = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         required=False,
+    )
+    invites = InviteLinkSerializer(
+        many=True,
+        required=False,
+        help_text=(
+            "Accept-invite links for the invites just created. Present on OSS "
+            "deployments only, where SMTP may not be configured; omitted on "
+            "Cloud/EE."
+        ),
     )
 
 
@@ -167,7 +183,7 @@ class MemberWorkspaceAccessSerializer(serializers.Serializer):
 class MemberListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField(allow_blank=True)
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     org_level = serializers.IntegerField(required=False, allow_null=True)
     org_role = serializers.CharField(required=False, allow_null=True)
     ws_level = serializers.IntegerField(required=False, allow_null=True)
@@ -177,6 +193,14 @@ class MemberListItemSerializer(serializers.Serializer):
     created_at = serializers.CharField(allow_blank=True)
     type = serializers.ChoiceField(choices=["member", "invite"])
     auto_access = serializers.BooleanField(required=False)
+    invite_link = serializers.CharField(
+        required=False,
+        help_text=(
+            "Accept-invite link for a pending invite. Present on OSS "
+            "deployments only, where SMTP may not be configured; omitted on "
+            "Cloud/EE and on active-member rows."
+        ),
+    )
 
 
 class MemberListResultSerializer(serializers.Serializer):
@@ -198,7 +222,7 @@ class WorkspaceMemberRowSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     name = serializers.CharField(allow_blank=True)
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     ws_level = serializers.IntegerField(required=False, allow_null=True)
     ws_role = serializers.CharField(required=False, allow_null=True)
     org_level = serializers.IntegerField(required=False, allow_null=True)
@@ -207,6 +231,15 @@ class WorkspaceMemberRowSerializer(serializers.Serializer):
     created_at = serializers.CharField(allow_blank=True)
     type = serializers.ChoiceField(choices=["member", "invite"])
     auto_access = serializers.BooleanField(required=False)
+    invite_link = serializers.CharField(
+        required=False,
+        help_text=(
+            "Accept-invite link for a pending invite. Present on OSS "
+            "deployments only, where SMTP may not be configured; omitted on "
+            "Cloud/EE, on active-member rows, and on Admin+ invites when the "
+            "caller is only a workspace admin."
+        ),
+    )
 
 
 class WorkspaceMemberListResultSerializer(serializers.Serializer):
@@ -240,6 +273,7 @@ class MemberRemoveSerializer(serializers.Serializer):
 class MemberUserMutationResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_id = serializers.UUIDField()
+    created_gateway_keys = CreatedGatewayKeyRefSerializer(many=True, required=False)
 
 
 class MemberUserMutationResponseSerializer(serializers.Serializer):
@@ -316,7 +350,9 @@ class WorkspaceMemberListRequestSerializer(serializers.Serializer):
     limit = serializers.IntegerField(min_value=1, max_value=100, default=20)
     search = serializers.CharField(required=False, allow_blank=True, default="")
     filter_status = serializers.ListField(
-        child=serializers.ChoiceField(choices=["Active", "Pending", "Expired"]),
+        child=serializers.ChoiceField(
+            choices=["Active", "Pending", "Expired", "Deactivated"]
+        ),
         required=False,
         default=list,
     )

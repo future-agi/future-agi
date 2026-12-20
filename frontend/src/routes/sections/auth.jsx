@@ -3,9 +3,14 @@
 import React from "react";
 import { Suspense } from "react";
 import lazyWithRetry from "src/utils/lazyWithRetry";
-import { Outlet } from "react-router-dom";
+import { Navigate, Outlet } from "react-router-dom";
 
-import { AuthGuard, GuestGuard } from "src/auth/guard";
+import {
+  AuthGuard,
+  GuestGuard,
+  OssRestrictedGuard,
+  OssSetupGuard,
+} from "src/auth/guard";
 import AuthClassicLayout from "src/layouts/auth/classic";
 
 import { SplashScreen } from "src/components/loading-screen";
@@ -13,10 +18,22 @@ import { SplashScreen } from "src/components/loading-screen";
 // ----------------------------------------------------------------------
 
 // JWT
-const JwtLoginPage = lazyWithRetry(() => import("src/pages/auth/jwt/login"));
-const JwtRegisterPage = lazyWithRetry(
-  () => import("src/pages/auth/jwt/register"),
-);
+const loadJwtLoginPage = () => import("src/pages/auth/jwt/login");
+const loadJwtRegisterPage = () => import("src/pages/auth/jwt/register");
+const JwtLoginPage = lazyWithRetry(loadJwtLoginPage);
+const JwtRegisterPage = lazyWithRetry(loadJwtRegisterPage);
+
+// Preload the active auth page chunk in parallel with deployment-info and auth
+// bootstrap so cold loads do not wait serially for the route chunk after boot.
+export const preloadAuthRouteForPath = (pathname) => {
+  if (pathname === "/auth/jwt/login") return loadJwtLoginPage();
+  if (pathname === "/auth/jwt/register") return loadJwtRegisterPage();
+  return null;
+};
+
+if (typeof window !== "undefined") {
+  preloadAuthRouteForPath(window.location?.pathname)?.catch(() => {});
+}
 const ForgetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/forget-password"),
 );
@@ -25,6 +42,9 @@ const ResetPassword = lazyWithRetry(
 );
 const SSOLogin = lazyWithRetry(() => import("src/sections/auth/jwt/sso-login"));
 const SetupOrg = lazyWithRetry(() => import("src/sections/auth/jwt/setup-org"));
+const Waitlist = lazyWithRetry(
+  () => import("src/sections/auth/jwt/waitlist-view"),
+);
 const OrgRemoved = lazyWithRetry(
   () => import("src/sections/auth/jwt/org-removed"),
 );
@@ -36,6 +56,19 @@ const InviteAccepted = lazyWithRetry(
 );
 
 // ----------------------------------------------------------------------
+
+// Static gate (HO S2 leak scan): other builds keep every auth page.
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+
+/**
+ * L7c g1 (switcher:logout): the prototype signs in with email and password
+ * only (POST /accounts/token/ is mocked). Sign up, password reset and SSO
+ * are not mocked, so their deep links land on sign-in instead.
+ */
+const protoSignIn = (element) =>
+  PROTOTYPE_BUILD ? <Navigate to="/auth/jwt/login" replace /> : element;
 
 const authJwt = {
   path: "jwt",
@@ -60,6 +93,8 @@ const authJwt = {
       element: <InviteAccepted />,
     },
     {
+      // Deliberately not behind OssSetupGuard: completion is per-browser, so
+      // guarding login would throw an existing user into the setup wizard.
       path: "login",
       element: (
         <AuthClassicLayout>
@@ -69,30 +104,36 @@ const authJwt = {
     },
     {
       path: "forget-password",
-      element: (
+      element: protoSignIn(
         <AuthClassicLayout>
           <ForgetPassword />
-        </AuthClassicLayout>
+        </AuthClassicLayout>,
       ),
     },
     {
       path: "verify/:uuid/:token",
-      element: (
+      element: protoSignIn(
         <AuthClassicLayout>
           <ResetPassword />
-        </AuthClassicLayout>
+        </AuthClassicLayout>,
       ),
     },
     {
       path: "register",
-      element: <JwtRegisterPage />,
+      element: protoSignIn(
+        <OssSetupGuard>
+          <JwtRegisterPage />
+        </OssSetupGuard>,
+      ),
     },
     {
       path: "sso-sml",
-      element: (
-        <AuthClassicLayout>
-          <SSOLogin />
-        </AuthClassicLayout>
+      element: protoSignIn(
+        <OssRestrictedGuard>
+          <AuthClassicLayout>
+            <SSOLogin />
+          </AuthClassicLayout>
+        </OssRestrictedGuard>,
       ),
     },
     {
@@ -101,6 +142,16 @@ const authJwt = {
         <AuthClassicLayout>
           <AuthGuard>
             <SetupOrg />
+          </AuthGuard>
+        </AuthClassicLayout>
+      ),
+    },
+    {
+      path: "waitlist",
+      element: (
+        <AuthClassicLayout>
+          <AuthGuard>
+            <Waitlist />
           </AuthGuard>
         </AuthClassicLayout>
       ),

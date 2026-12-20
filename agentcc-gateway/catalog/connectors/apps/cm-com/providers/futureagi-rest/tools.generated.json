@@ -1,0 +1,643 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cm.com/",
+    "sha256": "86582017323d26af4b52c7f4ae2c07af892a38929e587f91026005feffa5033a"
+  },
+  "tools": [
+    {
+      "name": "list_cm_messages",
+      "title": "List CM.com cm messages",
+      "description": "Retrieve a paginated list of cm messages from CM.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/message"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_message",
+      "title": "Get CM.com cm message",
+      "description": "Fetch full details for one CM.com cm message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/message/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "CM.com cm message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_message",
+      "title": "Create CM.com cm message",
+      "description": "Create a new cm message record in CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/message"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Sender name or number"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient phone list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "body": {
+            "type": "object",
+            "description": "Message text content"
+          },
+          "allowed_channels": {
+            "type": "array",
+            "description": "SMS, WhatsApp, or RCS",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "from",
+          "to",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_message",
+      "title": "Delete CM.com cm message",
+      "description": "Permanently delete a cm message from CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/message/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "CM.com cm message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_otp_requests",
+      "title": "List CM.com cm otp requests",
+      "description": "Retrieve a paginated list of cm otp requests from CM.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/otp/v2/otp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm otp requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_otp_request",
+      "title": "Get CM.com cm otp request",
+      "description": "Fetch full details for one CM.com cm otp request by otp_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/otp/v2/otp/{otp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otp_id": {
+            "type": "string",
+            "description": "CM.com cm otp request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "otp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_otp_request",
+      "title": "Create CM.com cm otp request",
+      "description": "Create a new cm otp request record in CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/otp/v2/otp"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "string",
+            "description": "User phone or email"
+          },
+          "channel": {
+            "type": "string",
+            "description": "SMS or Voice"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "recipient",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_otp_request",
+      "title": "Delete CM.com cm otp request",
+      "description": "Permanently delete a cm otp request from CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/otp/v2/otp/{otp_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otp_id": {
+            "type": "string",
+            "description": "CM.com cm otp request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "otp_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_voice_instructions",
+      "title": "List CM.com cm voice instructions",
+      "description": "Retrieve a paginated list of cm voice instructions from CM.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/voiceapi/v2/Notification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm voice instructions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_voice_instruction",
+      "title": "Get CM.com cm voice instruction",
+      "description": "Fetch full details for one CM.com cm voice instruction by instruction_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/voiceapi/v2/Notification/{instruction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instruction_id": {
+            "type": "string",
+            "description": "CM.com cm voice instruction identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "instruction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_voice_instruction",
+      "title": "Create CM.com cm voice instruction",
+      "description": "Create a new cm voice instruction record in CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/voiceapi/v2/Notification"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "callee": {
+            "type": "string",
+            "description": "Callee E.164 phone"
+          },
+          "caller": {
+            "type": "string",
+            "description": "Caller ID"
+          },
+          "prompt": {
+            "type": "string",
+            "description": "TTS voice message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "callee",
+          "caller",
+          "prompt"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cm_voice_instruction",
+      "title": "Delete CM.com cm voice instruction",
+      "description": "Permanently delete a cm voice instruction from CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.0/voiceapi/v2/Notification/{instruction_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "instruction_id": {
+            "type": "string",
+            "description": "CM.com cm voice instruction identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "instruction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cm_address_books",
+      "title": "List CM.com cm address books",
+      "description": "Retrieve a paginated list of cm address books from CM.com.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/cdp/v1/addressbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cm address books per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cm_address_book",
+      "title": "Get CM.com cm address book",
+      "description": "Fetch full details for one CM.com cm address book by book_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.0/cdp/v1/addressbooks/{book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "CM.com cm address book identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cm_address_book",
+      "title": "Create CM.com cm address book",
+      "description": "Create a new cm address book record in CM.com.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/cdp/v1/addressbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Messaging contact group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cm_address_book",
+      "title": "Update CM.com cm address book",
+      "description": "Update fields on an existing CM.com cm address book.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.0/cdp/v1/addressbooks/{book_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {
+            "type": "string",
+            "description": "CM.com cm address book identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Messaging contact group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "book_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_cm_otp_token",
+      "title": "Verify CM.com OTP code",
+      "description": "Verify a user-submitted one-time verification code via CM.com Authenticator API.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/otp/v2/otp/{otp_id}/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "otp_id": {
+            "type": "string",
+            "description": "OTP request UUID"
+          },
+          "code": {
+            "type": "string",
+            "description": "Entered verification code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "otp_id",
+          "code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_cm_number_validation",
+      "title": "Validate phone via CM.com Lookup",
+      "description": "Check number syntax, carrier country, and mobile reachability.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.0/numbervalidation/v1/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phonenumber": {
+            "type": "string",
+            "description": "Phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gw.cmtelecom.com",
+        "required": [
+          "phonenumber"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

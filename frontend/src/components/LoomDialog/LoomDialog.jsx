@@ -1,29 +1,19 @@
-import {
-  Box,
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  IconButton,
-} from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
+import { Box, DialogContent, DialogTitle } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "../iconify";
 
 const LoomDialog = ({ open, onClose, title, loomUrl }) => {
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
+    <ClosableDialog
+      open={open}
+      onClose={onClose}
+      fullWidth
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 960 } }}
+    >
       <DialogTitle sx={{ padding: 2 }}>{title}</DialogTitle>
-      <IconButton
-        onClick={onClose}
-        sx={{
-          position: "absolute",
-          top: "12px",
-          right: "12px",
-          color: "text.primary",
-        }}
-      >
-        <Iconify icon="akar-icons:cross" />
-      </IconButton>
       <DialogContent sx={{ padding: 2, paddingTop: 0 }}>
         <Box
           sx={{
@@ -32,7 +22,7 @@ const LoomDialog = ({ open, onClose, title, loomUrl }) => {
             height: 0,
           }}
         >
-          <iframe
+          <ExternalContentFrame
             src={loomUrl}
             frameBorder="0"
             title={title}
@@ -43,10 +33,10 @@ const LoomDialog = ({ open, onClose, title, loomUrl }) => {
               width: "100%",
               height: "100%",
             }}
-          ></iframe>
+          ></ExternalContentFrame>
         </Box>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

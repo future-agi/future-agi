@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.raygun.com/v3/docs",
+    "sha256": "ca8d52c64ecdb1762d5fe4090698139b5563e4e3259a3c42dd2754e3d482b347"
+  },
+  "tools": [
+    {
+      "name": "list_raygun_apps",
+      "title": "List Raygun raygun apps",
+      "description": "Retrieve a paginated list of raygun apps from Raygun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raygun apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raygun_app",
+      "title": "Get Raygun raygun app",
+      "description": "Fetch full details for one Raygun raygun app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Raygun raygun app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_raygun_app",
+      "title": "Create Raygun raygun app",
+      "description": "Create a new raygun app record in Raygun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Application name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_raygun_app",
+      "title": "Delete Raygun raygun app",
+      "description": "Permanently delete a raygun app from Raygun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Raygun raygun app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_raygun_error_groups",
+      "title": "List Raygun raygun error groups",
+      "description": "Retrieve a paginated list of raygun error groups from Raygun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/error-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raygun error groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raygun_error_group",
+      "title": "Get Raygun raygun error group",
+      "description": "Fetch full details for one Raygun raygun error group by error_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/error-groups/{error_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "error_group_id": {
+            "type": "string",
+            "description": "Raygun raygun error group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "error_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_raygun_error_group",
+      "title": "Update Raygun raygun error group",
+      "description": "Update fields on an existing Raygun raygun error group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/applications/{app_id}/error-groups/{error_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "error_group_id": {
+            "type": "string",
+            "description": "Raygun raygun error group identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "Active, Resolved, Ignored, or PermanentlyIgnored"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "error_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_raygun_deployments",
+      "title": "List Raygun raygun deployments",
+      "description": "Retrieve a paginated list of raygun deployments from Raygun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raygun deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raygun_deployment",
+      "title": "Get Raygun raygun deployment",
+      "description": "Fetch full details for one Raygun raygun deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Raygun raygun deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_raygun_deployment",
+      "title": "Create Raygun raygun deployment",
+      "description": "Create a new raygun deployment record in Raygun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/applications/{app_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "version": {
+            "type": "string",
+            "description": "Release semver"
+          },
+          "ownerName": {
+            "type": "string",
+            "description": "Deployer name"
+          },
+          "scmIdentifier": {
+            "type": "string",
+            "description": "Git commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_raygun_deployment",
+      "title": "Update Raygun raygun deployment",
+      "description": "Update fields on an existing Raygun raygun deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/applications/{app_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Raygun raygun deployment identifier"
+          },
+          "version": {
+            "type": "string",
+            "description": "Release semver"
+          },
+          "ownerName": {
+            "type": "string",
+            "description": "Deployer name"
+          },
+          "scmIdentifier": {
+            "type": "string",
+            "description": "Git commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_raygun_deployment",
+      "title": "Delete Raygun raygun deployment",
+      "description": "Permanently delete a raygun deployment from Raygun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/applications/{app_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Raygun raygun deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_raygun_source_maps",
+      "title": "List Raygun raygun source maps",
+      "description": "Retrieve a paginated list of raygun source maps from Raygun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/source-maps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum raygun source maps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_raygun_source_map",
+      "title": "Get Raygun raygun source map",
+      "description": "Fetch full details for one Raygun raygun source map by sourcemap_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/source-maps/{sourcemap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "sourcemap_id": {
+            "type": "string",
+            "description": "Raygun raygun source map identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "sourcemap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_raygun_source_map",
+      "title": "Delete Raygun raygun source map",
+      "description": "Permanently delete a raygun source map from Raygun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/applications/{app_id}/source-maps/{sourcemap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "sourcemap_id": {
+            "type": "string",
+            "description": "Raygun raygun source map identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "sourcemap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_raygun_rum_metrics",
+      "title": "Fetch Raygun RUM performance",
+      "description": "Retrieve Core Web Vitals and page load percentiles from Raygun RUM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/applications/{app_id}/metrics/time-series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "start": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "end": {
+            "type": "string",
+            "description": "ISO end time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reprocess_raygun_group",
+      "title": "Reprocess Raygun error group",
+      "description": "Re-symbolicate stack frames for a Raygun error group after uploading symbols.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/applications/{app_id}/error-groups/{error_group_id}/reprocess"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application UUID"
+          },
+          "error_group_id": {
+            "type": "string",
+            "description": "Error group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.raygun.com",
+        "required": [
+          "app_id",
+          "error_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

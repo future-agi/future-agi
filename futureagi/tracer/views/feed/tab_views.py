@@ -10,6 +10,7 @@ Per-tab endpoints for the Error Feed detail view.
 """
 
 import structlog
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -36,8 +37,17 @@ from tracer.serializers.feed import (
     TrendsTabQuerySerializer,
     TrendsTabResponseSerializer,
 )
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    request_organization,
+    request_recording_memo,
+)
 from tracer.utils import feed as feed_service
-from tracer.views.feed._permissions import resolve_requested_project_ids
+from tracer.views.feed._permissions import (
+    ErrorFeedLicenseRequired,
+    resolve_requested_project_ids,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -58,7 +68,25 @@ def _accessible_project_ids_or_response(request, gm):
     return project_ids, None
 
 
-class FeedOverviewView(APIView):
+def _recordings_unavailable_response(gm, tab: str, cluster_id: str, exc: Exception):
+    """The answer of a tab whose traces' recording gate reached no verdict
+    (a read of its traces or a recording lookup failed): nothing of it is
+    served, with the status, code and wording the trace detail answers its
+    own with."""
+    logger.warning(
+        "feed_tab_recordings_unavailable",
+        tab=tab,
+        cluster_id=cluster_id,
+        error_type=type(exc.__cause__ or exc).__name__,
+    )
+    return gm.custom_error_response(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Issue data is temporarily unavailable. Please retry.",
+        code="service_unavailable",
+    )
+
+
+class FeedOverviewView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/overview/"""
 
     permission_classes = [IsAuthenticated]
@@ -79,6 +107,11 @@ class FeedOverviewView(APIView):
                 cluster_id,
                 project_ids,
                 rep_limit=params.get("rep_limit", 20),
+                organization=request_organization(request),
+            )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            return _recordings_unavailable_response(
+                self._gm, "overview", cluster_id, exc
             )
         except Exception:
             logger.exception("feed_overview_failed", cluster_id=cluster_id)
@@ -90,7 +123,7 @@ class FeedOverviewView(APIView):
         return self._gm.success_response(OverviewResponseSerializer(result).data)
 
 
-class FeedTracesView(APIView):
+class FeedTracesView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/traces/"""
 
     permission_classes = [IsAuthenticated]
@@ -112,7 +145,10 @@ class FeedTracesView(APIView):
                 project_ids,
                 limit=params.get("limit", 50),
                 offset=params.get("offset", 0),
+                organization=request_organization(request),
             )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            return _recordings_unavailable_response(self._gm, "traces", cluster_id, exc)
         except Exception:
             logger.exception("feed_traces_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to fetch traces")
@@ -123,7 +159,7 @@ class FeedTracesView(APIView):
         return self._gm.success_response(TracesTabResponseSerializer(result).data)
 
 
-class FeedTrendsView(APIView):
+class FeedTrendsView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/trends/"""
 
     permission_classes = [IsAuthenticated]
@@ -151,7 +187,7 @@ class FeedTrendsView(APIView):
         return self._gm.success_response(TrendsTabResponseSerializer(result).data)
 
 
-class FeedSidebarView(APIView):
+class FeedSidebarView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/sidebar/
 
     Accepts an optional ``?trace_id=`` query param. When present, the
@@ -175,7 +211,23 @@ class FeedSidebarView(APIView):
 
         try:
             result = feed_service.get_sidebar(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=request_organization(request),
+                memo=request_recording_memo(request),
+            )
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "feed_sidebar_recordings_unavailable",
+                cluster_id=cluster_id,
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Sidebar is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
         except Exception:
             logger.exception("feed_sidebar_failed", cluster_id=cluster_id)
@@ -187,7 +239,7 @@ class FeedSidebarView(APIView):
         return self._gm.success_response(FeedSidebarSerializer(result).data)
 
 
-class FeedRootCauseView(APIView):
+class FeedRootCauseView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/root-cause/?trace_id=X
 
     Read cached deep-analysis results for a single trace within the
@@ -211,7 +263,23 @@ class FeedRootCauseView(APIView):
 
         try:
             result = feed_service.get_deep_analysis(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=request_organization(request),
+                memo=request_recording_memo(request),
+            )
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "feed_root_cause_recordings_unavailable",
+                cluster_id=cluster_id,
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Root cause analysis is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
         except Exception:
             logger.exception(
@@ -229,7 +297,7 @@ class FeedRootCauseView(APIView):
         return self._gm.success_response(DeepAnalysisResponseSerializer(result).data)
 
 
-class FeedDeepAnalysisView(APIView):
+class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
     """POST /tracer/feed/issues/{cluster_id}/deep-analysis/
 
     Body: ``{trace_id, force?}``. On first click (``force=False``),

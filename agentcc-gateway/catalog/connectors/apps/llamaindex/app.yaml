@@ -1,0 +1,22 @@
+# Vendor pages cited (saved under /tmp/b18pages/llamaindex/):
+#   https://developers.llamaindex.ai/llamaparse/for-agents/mcp/
+#     sha256 b4be27eab8d0478119fabf422769ba2b93b33e59a3cdc022bd141493f3e66063  (2026-11-21)
+schema: "connector-manifest/v1#app"
+id: llamaindex
+version: 1.0.0
+name: LlamaIndex (LlamaParse)
+description: "LlamaParse document parsing and extraction from LlamaIndex, for agents."
+vendor:
+  name: LlamaIndex
+  domains: [llamaindex.ai]
+eeCategory: data
+group: other
+categories: [data, documents]
+tags: [llamaparse, document-parsing]
+docsUrl: https://developers.llamaindex.ai/llamaparse/for-agents/mcp/
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.llamaindex.ai/llamaparse/for-agents/mcp/
+    fetchedAt: 2026-11-21

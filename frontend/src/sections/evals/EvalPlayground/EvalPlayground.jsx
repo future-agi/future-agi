@@ -1,4 +1,5 @@
-import { Box, Drawer, Stack } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, Stack } from "@mui/material";
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import PlaygroundHeader from "./PlaygroundHeader";
@@ -58,8 +59,8 @@ EvalPlaygroundChild.propTypes = {
 
 const EvalPlayground = ({ open, onClose, evaluation }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={onClose}
       PaperProps={{
@@ -67,8 +68,7 @@ const EvalPlayground = ({ open, onClose, evaluation }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          width: "85vw",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -79,7 +79,7 @@ const EvalPlayground = ({ open, onClose, evaluation }) => {
       }}
     >
       <EvalPlaygroundChild evaluation={evaluation} onClose={onClose} />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

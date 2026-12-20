@@ -7,10 +7,12 @@ import {
   MenuItem,
   Select,
   Tab,
-  Tabs,
   Tooltip,
   Typography,
+  Button,
+  ButtonBase,
 } from "@mui/material";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import React, {
   useCallback,
@@ -31,6 +33,7 @@ import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import logger from "src/utils/logger";
 import { canonicalEntries } from "src/utils/utils";
 import { camelCaseToTitleCase } from "src/utils/utils";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import CodeEditor from "./CodeEditor";
 import DatasetTestMode from "./DatasetTestMode";
 import TracingTestMode from "./TracingTestMode";
@@ -41,6 +44,15 @@ import {
 } from "../hooks/useEvalVersions";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import EvalResultDisplay from "./EvalResultDisplay";
+import {
+  clearDatasetPreviewSnapshot,
+  loadDatasetPreviewSnapshot,
+  PREVIEW_DATASET_ID_PARAM,
+  PREVIEW_DATASET_NAME_PARAM,
+  PREVIEW_SOURCE_PARAM,
+  readDatasetPreviewParams,
+  saveDatasetPreviewSnapshot,
+} from "./datasetPreviewHistory";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import VersionBadge from "./VersionBadge";
 import { useAuthContext } from "src/auth/hooks";
@@ -51,6 +63,9 @@ import {
 } from "../hooks/useCompositeEval";
 
 const SOURCE_TABS = ["Dataset", "Tracing", "Simulation", "Custom"];
+
+// Stable default so an omitted `requiredKeys` doesn't remint an array each render.
+const NO_REQUIRED_KEYS = [];
 
 const camelizeKey = (key = "") =>
   key.replace(/_([a-z])/g, (_, char) => char.toUpperCase());
@@ -65,9 +80,14 @@ const CustomJsonInput = ({
   instructions,
   evalName,
   onColumnsLoaded,
+  onJsonErrorChange,
+  onJsonValidChange,
 }) => {
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState(null);
+  useEffect(() => {
+    onJsonErrorChange?.(jsonError);
+  }, [jsonError, onJsonErrorChange]);
   const followUpRef = useRef(null);
   const { enqueueSnackbar } = useSnackbar();
 
@@ -143,48 +163,74 @@ const CustomJsonInput = ({
     });
   }, [variables, jsonKeys]);
 
-  // Sync JSON keys with variables - add new ones, remove stale ones
+  // Sync the scaffold with the variables without clobbering what the user is typing.
+  const prevVarsRef = useRef(null);
   useEffect(() => {
-    // Parse current JSON
-    let current = {};
+    const prev = prevVarsRef.current;
+    const varsChanged =
+      prev === null ||
+      prev.length !== variables.length ||
+      !prev.every((v, i) => v === variables[i]);
+
+    // Only reconcile when the variable set changes. On any other re-render
+    // (every keystroke, since jsonText is a dep) leave the user's text alone.
+    if (!varsChanged) return;
+
+    let current;
     try {
-      current = JSON.parse(jsonText);
+      current = JSON.parse(jsonText || "{}");
     } catch {
-      /* keep empty */
+      return; // invalid / mid-edit — leave the user's text alone
+    }
+    if (
+      typeof current !== "object" ||
+      current === null ||
+      Array.isArray(current)
+    ) {
+      return;
     }
 
     const varSet = new Set(variables);
-
-    // Remove keys that are no longer in variables (only if their value is empty)
+    const prevSet = new Set(prev || []);
+    const updated = { ...current };
     let changed = false;
-    const updated = {};
-    for (const [k, v] of Object.entries(current)) {
-      if (!varSet.has(k) && (v === "" || v === null || v === undefined)) {
-        changed = true; // drop this stale key
-      } else {
-        updated[k] = v;
+
+    // Drop a removed variable's empty field only — never a user's key.
+    for (const k of Object.keys(updated)) {
+      if (
+        !varSet.has(k) &&
+        prevSet.has(k) &&
+        (updated[k] === "" || updated[k] === null || updated[k] === undefined)
+      ) {
+        delete updated[k];
+        changed = true;
       }
     }
 
-    // Add new variables that aren't already in the JSON
+    // Add any missing variable field.
     variables.forEach((v) => {
-      updated[v] = v in current ? current[v] : inputValues[v] || "";
-      if (!(v in current)) changed = true;
+      if (!(v in updated)) {
+        updated[v] = inputValues[v] || "";
+        changed = true;
+      }
     });
 
-    // Check if any old keys were removed
-    for (const key of Object.keys(current)) {
-      if (!varSet.has(key)) {
-        changed = true;
-        break;
-      }
-    }
+    prevVarsRef.current = variables;
 
     if (changed) {
-      const keys = Object.keys(updated);
-      setJsonText(keys.length > 0 ? JSON.stringify(updated, null, 2) : "{\n}");
+      setJsonText(
+        Object.keys(updated).length > 0
+          ? JSON.stringify(updated, null, 2)
+          : "{\n}",
+      );
+      setJsonError(null);
     }
-  }, [variables]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [variables, jsonText]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Report JSON validity to parent whenever jsonError changes.
+  useEffect(() => {
+    onJsonValidChange?.(!jsonError);
+  }, [jsonError, onJsonValidChange]);
 
   // Parse JSON and update individual input values
   const handleJsonChange = useCallback(
@@ -192,19 +238,40 @@ const CustomJsonInput = ({
       setJsonText(text);
       try {
         const parsed = JSON.parse(text);
-        setJsonError(null);
-        if (typeof parsed === "object" && !Array.isArray(parsed)) {
-          Object.entries(parsed).forEach(([k, v]) => {
-            const val =
-              typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
-            onInputChange(k, val);
-          });
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          setJsonError("JSON must be an object");
+          return;
         }
+        setJsonError(null);
+        Object.entries(parsed).forEach(([k, v]) => {
+          const val =
+            typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
+          onInputChange(k, val);
+        });
+        // Resolve each variable from its source — a direct key, or the
+        // key it's bound to in the mapping panel. Clear only when it has
+        // no source, so a deleted key's stale value isn't silently
+        // submitted while a mapped binding is left intact.
+        variables.forEach((v) => {
+          if (v in parsed) return;
+          const mapped = varMapping[v];
+          const val = mapped
+            ? mapped.split(".").reduce((obj, k) => obj?.[k], parsed)
+            : undefined;
+          onInputChange(
+            v,
+            val === undefined
+              ? ""
+              : typeof val === "object"
+                ? JSON.stringify(val)
+                : String(val ?? ""),
+          );
+        });
       } catch {
         setJsonError("Invalid JSON");
       }
     },
-    [onInputChange],
+    [onInputChange, variables, varMapping],
   );
 
   // Call AI
@@ -259,7 +326,7 @@ const CustomJsonInput = ({
           setTimeout(() => followUpRef.current?.focus(), 100);
         }
       } catch (err) {
-        logger.error("Falcon test-data generation failed", err);
+        logger.error("Test data generation failed", err);
         enqueueSnackbar("Couldn't generate test data. Please try again.", {
           variant: "error",
         });
@@ -310,10 +377,7 @@ const CustomJsonInput = ({
               zIndex: 10,
               borderBottom: "1px solid",
               borderColor: "divider",
-              backgroundColor: (theme) =>
-                theme.palette.mode === "dark"
-                  ? "rgba(26,26,46,0.95)"
-                  : "rgba(250,250,254,0.95)",
+              backgroundColor: "background.aiSurface",
               borderRadius: "8px 8px 0 0",
             }}
           >
@@ -331,7 +395,7 @@ const CustomJsonInput = ({
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ fontSize: "13px" }}
+                    sx={{ fontSize: "12px" }}
                   >
                     Generating...
                   </Typography>
@@ -354,7 +418,7 @@ const CustomJsonInput = ({
                     flex: 1,
                     border: "none",
                     outline: "none",
-                    fontSize: "13px",
+                    fontSize: "12px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     "&::placeholder": { color: "text.disabled" },
@@ -365,7 +429,7 @@ const CustomJsonInput = ({
                   variant="body2"
                   sx={{
                     flex: 1,
-                    fontSize: "13px",
+                    fontSize: "12px",
                     color: "text.secondary",
                     fontStyle: "italic",
                   }}
@@ -384,37 +448,20 @@ const CustomJsonInput = ({
               >
                 {hasResult && (
                   <>
-                    <Box
-                      component="button"
+                    <Button
+                      size="small"
                       onClick={handleReject}
-                      sx={{
-                        border: "none",
-                        background: "none",
-                        cursor: "pointer",
-                        fontSize: "12px",
-                        color: "text.secondary",
-                        p: "4px 8px",
-                      }}
+                      sx={{ color: "text.secondary" }}
                     >
                       Reject
-                    </Box>
-                    <Box
-                      component="button"
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
                       onClick={handleAccept}
-                      sx={{
-                        border: "1px solid",
-                        borderColor: "primary.main",
-                        background: "none",
-                        cursor: "pointer",
-                        fontSize: "12px",
-                        color: "primary.main",
-                        fontWeight: 600,
-                        p: "4px 10px",
-                        borderRadius: "4px",
-                      }}
                     >
                       Accept
-                    </Box>
+                    </Button>
                   </>
                 )}
                 {!hasResult && !aiLoading && (
@@ -422,7 +469,6 @@ const CustomJsonInput = ({
                     size="small"
                     onClick={() => handleSubmit(aiPrompt)}
                     disabled={!aiPrompt.trim()}
-                    sx={{ p: 0.5 }}
                   >
                     <SvgColor
                       src="/assets/icons/navbar/ic_falcon_ai.svg"
@@ -436,10 +482,10 @@ const CustomJsonInput = ({
                     />
                   </IconButton>
                 )}
-                <IconButton size="small" onClick={handleClose} sx={{ p: 0.25 }}>
+                <IconButton size="small" onClick={handleClose}>
                   <Box
                     sx={{
-                      fontSize: "14px",
+                      fontSize: "12px",
                       color: "text.disabled",
                       lineHeight: 1,
                     }}
@@ -467,7 +513,7 @@ const CustomJsonInput = ({
                     width: "100%",
                     border: "none",
                     outline: "none",
-                    fontSize: "13px",
+                    fontSize: "12px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     borderTop: "1px solid",
@@ -493,24 +539,16 @@ const CustomJsonInput = ({
         {/* ── Falcon button overlay (bottom-right) ── */}
         {!aiOpen && (
           <Box sx={{ position: "absolute", bottom: 8, right: 12, zIndex: 5 }}>
-            <Tooltip title="Generate test data with Falcon AI" arrow>
+            <Tooltip title="Generate test data with AI" arrow>
               <IconButton
                 size="small"
                 onClick={() => setAiOpen(true)}
                 sx={{
-                  width: 30,
-                  height: 30,
-                  backgroundColor: (theme) =>
-                    theme.palette.mode === "dark"
-                      ? "rgba(20,26,33,0.9)"
-                      : "rgba(250,251,252,0.9)",
+                  backgroundColor: "background.paper",
                   border: "1px solid",
                   borderColor: "divider",
                   "&:hover": {
-                    backgroundColor: (theme) =>
-                      theme.palette.mode === "dark"
-                        ? "rgba(124,77,255,0.15)"
-                        : "rgba(124,77,255,0.08)",
+                    backgroundColor: "status.discovery.bg",
                   },
                 }}
               >
@@ -527,8 +565,8 @@ const CustomJsonInput = ({
       {jsonError && (
         <Typography
           variant="caption"
-          color="error.main"
-          sx={{ fontSize: "11px" }}
+          color="status.danger.fg"
+          sx={{ fontSize: "12px" }}
         >
           {jsonError}
         </Typography>
@@ -557,7 +595,7 @@ const CustomJsonInput = ({
               >
                 <Box
                   sx={{
-                    fontSize: "13px",
+                    fontSize: "12px",
                     color: "text.secondary",
                     fontFamily: "monospace",
                   }}
@@ -568,7 +606,7 @@ const CustomJsonInput = ({
                   {variable}
                 </Typography>
               </Box>
-              <Box sx={{ fontSize: "14px", color: "text.disabled" }}>→</Box>
+              <Box sx={{ fontSize: "12px", color: "text.disabled" }}>→</Box>
               <Select
                 size="small"
                 displayEmpty
@@ -593,7 +631,7 @@ const CustomJsonInput = ({
                 }}
                 sx={{ flex: 1, fontSize: "12px", height: 30 }}
               >
-                <MenuItem value="" disabled sx={{ fontSize: "12px" }}>
+                <MenuItem value="" disabled>
                   Select column
                 </MenuItem>
                 {jsonKeys.map((k, i) => (
@@ -601,12 +639,10 @@ const CustomJsonInput = ({
                     key={`${k}-${i}`}
                     value={k}
                     sx={{
-                      fontSize: "12px",
                       fontFamily: "monospace",
                       pl: k.includes(".")
                         ? `${12 + (k.split(".").length - 1) * 12}px`
                         : undefined,
-                      color: k.includes(".") ? "primary.main" : "text.primary",
                     }}
                   >
                     {k}
@@ -628,6 +664,8 @@ CustomJsonInput.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   onColumnsLoaded: PropTypes.func,
+  onJsonErrorChange: PropTypes.func,
+  onJsonValidChange: PropTypes.func,
 };
 
 const TestPlayground = React.forwardRef(
@@ -637,8 +675,10 @@ const TestPlayground = React.forwardRef(
       instructions = "",
       evalName = "",
       evalType,
+      // The evaluator the template runs (config.eval_type_id), if known.
+      evalTypeId = null,
       model = "turing_large",
-      requiredKeys = [],
+      requiredKeys = NO_REQUIRED_KEYS,
       showVersions,
       onTestResult,
       onColumnsLoaded,
@@ -652,16 +692,40 @@ const TestPlayground = React.forwardRef(
       functionParamsSchema = null,
       configParamsDesc = null,
       codeParams: controlledCodeParams = null,
+      runConfig,
       onCodeParamsChange,
       code = "",
       codeLanguage = "python",
       isSystemEval = false,
       onReadyChange,
+      useWorkingCopy = false,
+      // The page's form has changes not saved yet: setting a version as
+      // default would load it over them.
+      unsavedChanges = false,
     },
     ref,
   ) => {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialDatasetPreview = readDatasetPreviewParams(searchParams);
     const [activeMainTab, setActiveMainTab] = useState("test"); // "test" or "versions"
-    const [activeTab, setActiveTab] = useState("Custom");
+    const [activeTab, setActiveTab] = useState(() =>
+      initialDatasetPreview.isDatasetSource ? "Dataset" : "Custom",
+    );
+    const [urlDatasetId, setUrlDatasetId] = useState(
+      () => initialDatasetPreview.datasetId,
+    );
+    const [urlDatasetName, setUrlDatasetName] = useState(
+      () => initialDatasetPreview.datasetName,
+    );
+    const [restoredDatasetResult, setRestoredDatasetResult] = useState(() =>
+      initialDatasetPreview.datasetId
+        ? loadDatasetPreviewSnapshot(
+            templateId,
+            initialDatasetPreview.datasetId,
+          )?.result ?? null
+        : null,
+    );
+    const [datasetResultLive, setDatasetResultLive] = useState(false);
     const { data: versionsData } = useEvalVersions(templateId);
     const setDefaultVersion = useSetDefaultVersion(templateId);
     const { enqueueSnackbar } = useSnackbar();
@@ -682,7 +746,7 @@ const TestPlayground = React.forwardRef(
 
     const { role } = useAuthContext();
     const canEditEvals = Boolean(
-      RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS]?.[role]
+      RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS]?.[role],
     );
 
     // Version hover menu state
@@ -690,7 +754,108 @@ const TestPlayground = React.forwardRef(
     const [hoveredVersionId, setHoveredVersionId] = useState(null);
     const [menuVersion, setMenuVersion] = useState(null);
     const [selectedVersionId, setSelectedVersionId] = useState(null);
-    const [searchParams] = useSearchParams();
+    // Sync URL changes (Browser Back / Forward / deep link navigation) into
+    // Dataset preview selection and cached result state.
+    const previewParamsKey = `${searchParams.get(PREVIEW_SOURCE_PARAM) || ""}|${
+      searchParams.get(PREVIEW_DATASET_ID_PARAM) || ""
+    }|${searchParams.get(PREVIEW_DATASET_NAME_PARAM) || ""}`;
+    useEffect(() => {
+      const parsed = readDatasetPreviewParams(searchParams);
+      if (parsed.isDatasetSource) {
+        setActiveTab("Dataset");
+        setUrlDatasetId(parsed.datasetId);
+        setUrlDatasetName(parsed.datasetName);
+        if (parsed.datasetId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, parsed.datasetId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !parsed.datasetName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        }
+      }
+    }, [previewParamsKey, templateId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const handleDatasetSelect = useCallback(
+      (selection) => {
+        const nextId = (selection?.id || "").trim();
+        const nextName = (selection?.name || "").trim();
+        setUrlDatasetId(nextId);
+        setUrlDatasetName(nextName);
+        if (nextId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, nextId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !nextName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        } else {
+          setRestoredDatasetResult(null);
+          setDatasetResultLive(false);
+        }
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(PREVIEW_SOURCE_PARAM, "dataset");
+            if (nextId) {
+              next.set(PREVIEW_DATASET_ID_PARAM, nextId);
+              if (nextName) {
+                next.set(PREVIEW_DATASET_NAME_PARAM, nextName);
+              } else {
+                next.delete(PREVIEW_DATASET_NAME_PARAM);
+              }
+            } else {
+              next.delete(PREVIEW_DATASET_ID_PARAM);
+              next.delete(PREVIEW_DATASET_NAME_PARAM);
+            }
+            return next;
+          },
+          { replace: true },
+        );
+      },
+      [templateId, setSearchParams],
+    );
+
+    const handleDatasetTestResult = useCallback(
+      (success, nextResult) => {
+        if (success && nextResult && typeof nextResult === "object") {
+          setDatasetResultLive(true);
+          setRestoredDatasetResult(nextResult);
+          const activeDatasetId =
+            urlDatasetId || datasetTestRef.current?.selectedDatasetId || "";
+          const activeDatasetName =
+            urlDatasetName || datasetTestRef.current?.selectedDatasetName || "";
+          if (activeDatasetId) {
+            saveDatasetPreviewSnapshot(templateId, activeDatasetId, {
+              datasetName: activeDatasetName,
+              result: nextResult,
+            });
+          }
+        }
+        onTestResult?.(success, nextResult);
+      },
+      [onTestResult, templateId, urlDatasetId, urlDatasetName],
+    );
+
+    const handleResetRestoredDataset = useCallback(() => {
+      if (urlDatasetId) {
+        clearDatasetPreviewSnapshot(templateId, urlDatasetId);
+      }
+      setUrlDatasetId("");
+      setUrlDatasetName("");
+      setRestoredDatasetResult(null);
+      setDatasetResultLive(false);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete(PREVIEW_DATASET_ID_PARAM);
+          next.delete(PREVIEW_DATASET_NAME_PARAM);
+          return next;
+        },
+        { replace: true },
+      );
+      onClearResult?.();
+    }, [templateId, urlDatasetId, setSearchParams, onClearResult]);
 
     const urlVersionParam = searchParams.get("v");
     useEffect(() => {
@@ -698,8 +863,7 @@ const TestPlayground = React.forwardRef(
       if (!list.length) return;
       if (urlVersionParam) {
         const match = list.find(
-      ver =>
-            String(ver.version_number) === String(urlVersionParam),
+          (ver) => String(ver.version_number) === String(urlVersionParam),
         );
         if (match && match.id !== selectedVersionId) {
           setSelectedVersionId(match.id);
@@ -719,26 +883,85 @@ const TestPlayground = React.forwardRef(
       setMenuVersion(null);
     }, []);
 
+    // Keep refs to mount/template/dirty/in-flight state for async continuations.
+    const mountedRef = useRef(true);
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+    const templateIdRef = useRef(templateId);
+    templateIdRef.current = templateId;
+    const settingDefaultRef = useRef(false);
+    const versionActionSeqRef = useRef(0);
+
+    // Set as Default loads the version into the form, so it waits for unsaved
+    // changes to be saved or discarded.
+    const setDefaultBlocked = unsavedChanges;
+    const setDefaultPending = Boolean(setDefaultVersion.isPending);
+    // Read again when the answer comes: an edit made meanwhile is kept.
+    const unsavedChangesRef = useRef(unsavedChanges);
+    unsavedChangesRef.current = unsavedChanges;
+
     const handleSetDefault = useCallback(async () => {
-      if (!menuVersion) return;
+      const target = menuVersion;
+      if (
+        !target ||
+        setDefaultBlocked ||
+        setDefaultPending ||
+        settingDefaultRef.current
+      ) {
+        return;
+      }
+      const requestTemplateId = templateIdRef.current;
+      const actionSeq = ++versionActionSeqRef.current;
+      settingDefaultRef.current = true;
+      handleVersionMenuClose();
       try {
-        await setDefaultVersion.mutateAsync(menuVersion.id);
-        enqueueSnackbar(`V${menuVersion.version_number} set as default`, {
+        await setDefaultVersion.mutateAsync({
+          templateId: requestTemplateId,
+          versionId: target.id,
+        });
+        enqueueSnackbar(`V${target.version_number} set as default`, {
           variant: "success",
         });
-      } catch {
-        enqueueSnackbar("Failed to set default version", { variant: "error" });
+        if (
+          mountedRef.current &&
+          templateIdRef.current === requestTemplateId &&
+          versionActionSeqRef.current === actionSeq &&
+          !unsavedChangesRef.current &&
+          onVersionSelect
+        ) {
+          setSelectedVersionId(target.id);
+          onVersionSelect({
+            ...target,
+            is_default: true,
+            isDefault: true,
+            activated: true,
+          });
+        }
+      } catch (error) {
+        enqueueSnackbar(
+          getSafeActionErrorMessage(error, "Failed to set default version"),
+          { variant: "error" },
+        );
+      } finally {
+        settingDefaultRef.current = false;
       }
-      handleVersionMenuClose();
     }, [
       menuVersion,
       setDefaultVersion,
       enqueueSnackbar,
       handleVersionMenuClose,
+      setDefaultBlocked,
+      setDefaultPending,
+      onVersionSelect,
     ]);
 
     const handleRestore = useCallback(() => {
       if (!menuVersion) return;
+      versionActionSeqRef.current += 1;
       setSelectedVersionId(menuVersion.id);
       onVersionSelect?.(menuVersion);
       enqueueSnackbar(
@@ -750,6 +973,7 @@ const TestPlayground = React.forwardRef(
 
     const handleVersionClick = useCallback(
       (version) => {
+        versionActionSeqRef.current += 1;
         const isAlreadySelected = selectedVersionId === version.id;
         if (isAlreadySelected) {
           setSelectedVersionId(null);
@@ -761,12 +985,6 @@ const TestPlayground = React.forwardRef(
       },
       [selectedVersionId, onVersionSelect],
     );
-
-    // Keep a ref to templateId so imperative handle always has latest value
-    const templateIdRef = useRef(templateId);
-    useEffect(() => {
-      templateIdRef.current = templateId;
-    }, [templateId]);
 
     // Extract variables from instructions
     const variables = React.useMemo(() => {
@@ -860,10 +1078,15 @@ const TestPlayground = React.forwardRef(
       );
     }, [functionParamsSchema, variables]);
 
-    // Per-tab readiness - Custom always allows running (empty strings are
-    // a valid input for exploratory testing); Dataset/Tracing/Simulation
-    // report up via their own onReadyChange callbacks because they require
-    // a row / dataset selection.
+    // Per-tab readiness - Custom allows running when its JSON input parses
+    // cleanly; Dataset/Tracing/Simulation report up via their own onReadyChange
+    // callbacks because they require a row / dataset selection.
+    const [customJsonError, setCustomJsonError] = useState(null);
+    const customJsonErrorRef = useRef(null);
+    useEffect(() => {
+      customJsonErrorRef.current = customJsonError;
+    }, [customJsonError]);
+
     const [tabReady, setTabReady] = useState({
       Custom: true,
       Dataset: false,
@@ -871,6 +1094,14 @@ const TestPlayground = React.forwardRef(
       Simulation: false,
     });
 
+    const handleCustomJsonErrorChange = useCallback((err) => {
+      const nextErr = err || null;
+      setCustomJsonError(nextErr);
+      setTabReady((prev) => {
+        const nextReady = !nextErr;
+        return prev.Custom === nextReady ? prev : { ...prev, Custom: nextReady };
+      });
+    }, []);
 
     const handleDatasetReady = useCallback(
       (isReady, mapping) => {
@@ -901,7 +1132,7 @@ const TestPlayground = React.forwardRef(
       },
       [onReadyChange],
     );
-  useEffect(() => {
+    useEffect(() => {
       if (!onReadyChange) return;
       onReadyChange(!!tabReady[activeTab]);
     }, [activeTab, tabReady, onReadyChange]);
@@ -910,6 +1141,13 @@ const TestPlayground = React.forwardRef(
     const executeCompositeAdhoc = useExecuteCompositeEvalAdhoc();
 
     const handleRunTest = useCallback(async () => {
+      if (activeTab === "Custom" && (customJsonErrorRef.current || !tabReady.Custom)) {
+        const invalidMsg =
+          "Fix invalid JSON input before running the evaluation.";
+        setError(invalidMsg);
+        onTestResult?.(false, invalidMsg);
+        return;
+      }
       const tid = templateIdRef.current;
       // Adhoc composite (eval create page) doesn't need a saved templateId.
       if (!tid && !compositeAdhocConfig) {
@@ -983,9 +1221,11 @@ const TestPlayground = React.forwardRef(
           endpoints.develop.eval.evalPlayground,
           {
             template_id: tid,
-            model,
+            ...(evalType !== "code" && model ? { model } : {}),
+            ...(useWorkingCopy ? { use_working_copy: true } : {}),
             error_localizer: errorLocalizerEnabled,
             config: {
+              ...(runConfig ? { run_config: runConfig } : {}),
               mapping,
               ...(evalType === "code" ? { params } : {}),
             },
@@ -1004,7 +1244,7 @@ const TestPlayground = React.forwardRef(
             startErrorLocalizerPoll(data.result.log_id);
           }
         } else {
-          const errMsg = data?.result || "Evaluation failed";
+          const errMsg = "Evaluation failed. Please retry.";
           setError(errMsg);
           onTestResult?.(false, errMsg);
         }
@@ -1018,12 +1258,10 @@ const TestPlayground = React.forwardRef(
         if (handleCreditError(err)) {
           onTestResult?.(false, err?.result || "Usage limit exceeded");
         } else {
-          const errMsg =
-            err?.result ||
-            err?.detail ||
-            err?.response?.data?.result ||
-            err?.message ||
-            "Failed to run evaluation";
+          const errMsg = getSafeActionErrorMessage(
+            err,
+            "Failed to run evaluation. Please retry.",
+          );
           setError(errMsg);
           onTestResult?.(false, errMsg);
         }
@@ -1031,7 +1269,12 @@ const TestPlayground = React.forwardRef(
         setIsRunning(false);
       }
     }, [
+      activeTab,
+      tabReady.Custom,
       variables,
+      evalType,
+      model,
+      runConfig,
       onTestResult,
       errorLocalizerEnabled,
       startErrorLocalizerPoll,
@@ -1040,6 +1283,7 @@ const TestPlayground = React.forwardRef(
       compositeAdhocConfig,
       executeCompositeAdhoc,
       handleCreditError,
+      useWorkingCopy,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1086,7 +1330,7 @@ const TestPlayground = React.forwardRef(
       >
         {/* Header - Test Evaluations + Versions (only if saved) */}
         <Box sx={{ display: "flex", gap: 2, mb: 1.5 }}>
-          <Box
+          <ButtonBase
             onClick={() => setActiveMainTab("test")}
             sx={{
               display: "flex",
@@ -1104,7 +1348,7 @@ const TestPlayground = React.forwardRef(
             }}
           >
             <Iconify
-              icon="lucide:play"
+              icon="solar:play-linear"
               width={14}
               sx={{
                 color:
@@ -1122,9 +1366,9 @@ const TestPlayground = React.forwardRef(
             >
               Test Evaluation
             </Typography>
-          </Box>
+          </ButtonBase>
           {(templateId || showVersions) && (
-            <Box
+            <ButtonBase
               onClick={() => setActiveMainTab("versions")}
               sx={{
                 display: "flex",
@@ -1142,7 +1386,7 @@ const TestPlayground = React.forwardRef(
               }}
             >
               <Iconify
-                icon="iconamoon:history"
+                icon="solar:history-linear"
                 width={14}
                 sx={{
                   color:
@@ -1164,7 +1408,7 @@ const TestPlayground = React.forwardRef(
               >
                 Versions
               </Typography>
-            </Box>
+            </ButtonBase>
           )}
         </Box>
 
@@ -1172,70 +1416,43 @@ const TestPlayground = React.forwardRef(
           <>
             {/* Source tabs + Map Variables - same row */}
             <Box sx={{ display: "flex", alignItems: "center", mb: 2 }}>
-              <Tabs
+              <SegmentedTabs
                 value={activeTab}
                 onChange={(_, val) => {
                   setActiveTab(val);
                   setError(null);
                   setResult(null);
                   setInputValues({});
+                  setSearchParams(
+                    (prev) => {
+                      const next = new URLSearchParams(prev);
+                      if (val === "Dataset") {
+                        next.set(PREVIEW_SOURCE_PARAM, "dataset");
+                      } else {
+                        setUrlDatasetId("");
+                        setUrlDatasetName("");
+                        setRestoredDatasetResult(null);
+                        setDatasetResultLive(false);
+                        next.delete(PREVIEW_SOURCE_PARAM);
+                        next.delete(PREVIEW_DATASET_ID_PARAM);
+                        next.delete(PREVIEW_DATASET_NAME_PARAM);
+                      }
+                      return next;
+                    },
+                    { replace: true },
+                  );
                   onSourceTabChange?.();
                 }}
-                TabIndicatorProps={{ style: { display: "none" } }}
-                sx={{
-                  minHeight: 28,
-                  "& .MuiTab-root": {
-                    minHeight: 28,
-                    px: 1.5,
-                    py: 0,
-                    mr: "0px !important",
-                    textTransform: "none",
-                    fontSize: "12px",
-                    borderRadius: "6px",
-                  },
-                  border: "1px solid",
-                  borderColor: "divider",
-                  p: "2px",
-                  borderRadius: "8px",
-                  width: "fit-content",
-                  bgcolor: (theme) =>
-                    theme.palette.mode === "dark"
-                      ? "rgba(255,255,255,0.04)"
-                      : "background.neutral",
-                }}
+                sx={{ width: "fit-content" }}
               >
                 {SOURCE_TABS.map((tab) => (
-                  <Tab
-                    key={tab}
-                    value={tab}
-                    label={tab}
-                    sx={{
-                      bgcolor:
-                        activeTab === tab
-                          ? (theme) =>
-                              theme.palette.mode === "dark"
-                                ? "rgba(255,255,255,0.12)"
-                                : "background.paper"
-                          : "transparent",
-                      boxShadow:
-                        activeTab === tab
-                          ? (theme) =>
-                              theme.palette.mode === "dark"
-                                ? "none"
-                                : "0 1px 3px rgba(0,0,0,0.08)"
-                          : "none",
-                      borderRadius: "6px",
-                      fontWeight: activeTab === tab ? 600 : 400,
-                      color:
-                        activeTab === tab ? "text.primary" : "text.disabled",
-                    }}
-                  />
+                  <Tab key={tab} value={tab} label={tab} />
                 ))}
-              </Tabs>
+              </SegmentedTabs>
             </Box>
 
             {/* Tab content */}
-            <Box sx={{ flex: 1, overflow: "auto" }}>
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
               {activeTab === "Custom" && (
                 <>
                   <CustomJsonInput
@@ -1245,6 +1462,7 @@ const TestPlayground = React.forwardRef(
                     instructions={instructions}
                     evalName={evalName}
                     onColumnsLoaded={onColumnsLoaded}
+                    onJsonErrorChange={handleCustomJsonErrorChange}
                   />
 
                   {/* Result display */}
@@ -1304,11 +1522,11 @@ const TestPlayground = React.forwardRef(
                         p: 1.5,
                         borderRadius: "6px",
                         border: "1px solid",
-                        borderColor: "error.main",
-                        backgroundColor: "error.lighter",
+                        borderColor: "status.danger.border",
+                        backgroundColor: "status.danger.bg",
                       }}
                     >
-                      <Typography variant="caption" color="error.main">
+                      <Typography variant="caption" color="status.danger.fg">
                         {typeof error === "string"
                           ? error
                           : JSON.stringify(error)}
@@ -1359,7 +1577,6 @@ const TestPlayground = React.forwardRef(
                                   ? "error"
                                   : "default"
                             }
-                            sx={{ fontSize: "11px", height: "20px" }}
                           />
                         </Box>
                       )}
@@ -1383,10 +1600,7 @@ const TestPlayground = React.forwardRef(
                               borderRadius: "6px",
                               border: "1px solid",
                               borderColor: "divider",
-                              backgroundColor: (theme) =>
-                                theme.palette.mode === "dark"
-                                  ? "rgba(255,255,255,0.03)"
-                                  : "background.neutral",
+                              backgroundColor: "background.neutral",
                             }}
                           >
                             {typeof result.reason === "string"
@@ -1405,11 +1619,11 @@ const TestPlayground = React.forwardRef(
                         p: 1.5,
                         borderRadius: 1,
                         border: "1px solid",
-                        borderColor: "error.main",
-                        backgroundColor: "error.lighter",
+                        borderColor: "status.danger.border",
+                        backgroundColor: "status.danger.bg",
                       }}
                     >
-                      <Typography variant="caption" color="error.main">
+                      <Typography variant="caption" color="status.danger.fg">
                         {typeof error === "string"
                           ? error
                           : JSON.stringify(error)}
@@ -1420,29 +1634,94 @@ const TestPlayground = React.forwardRef(
               )}
 
               {activeTab === "Dataset" && (
-                <DatasetTestMode
-                  ref={datasetTestRef}
-                  templateId={templateId}
-                  model={model}
-                  variables={variables}
-                  codeParams={codeParams}
-                  onTestResult={onTestResult}
-                  onColumnsLoaded={onColumnsLoaded}
-                  onClearResult={onClearResult}
-                  errorLocalizerEnabled={errorLocalizerEnabled}
-                  onReadyChange={handleDatasetReady}
-                  isComposite={isComposite}
-                  compositeAdhocConfig={compositeAdhocConfig}
-                />
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+                  {urlDatasetId && (
+                    <Box
+                      data-testid="dataset-preview-restored-bar"
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        px: 1.25,
+                        py: 0.75,
+                        borderRadius: 1,
+                        border: "1px solid",
+                        borderColor: "divider",
+                        bgcolor: "background.neutral",
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Dataset:{" "}
+                        <Box
+                          component="strong"
+                          sx={{ color: "text.primary", fontWeight: 600 }}
+                        >
+                          {urlDatasetName || urlDatasetId}
+                        </Box>
+                      </Typography>
+                      <Button
+                        size="small"
+                        variant="text"
+                        data-testid="dataset-preview-change-dataset"
+                        onClick={handleResetRestoredDataset}
+                        sx={{ minWidth: 0, py: 0 }}
+                      >
+                        Change dataset
+                      </Button>
+                    </Box>
+                  )}
+                  <DatasetTestMode
+                    key={urlDatasetId || "picker"}
+                    ref={datasetTestRef}
+                    templateId={templateId}
+                    initialDatasetId={urlDatasetId || undefined}
+                    onDatasetSelect={handleDatasetSelect}
+                    model={evalType === "code" ? "" : model}
+                    variables={variables}
+                    codeParams={codeParams}
+                    runConfig={runConfig}
+                    onTestResult={handleDatasetTestResult}
+                    onColumnsLoaded={onColumnsLoaded}
+                    onClearResult={onClearResult}
+                    errorLocalizerEnabled={errorLocalizerEnabled}
+                    onReadyChange={handleDatasetReady}
+                    isComposite={isComposite}
+                    compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={useWorkingCopy}
+                  />
+                  {urlDatasetId && !datasetResultLive && restoredDatasetResult && (
+                    <Box
+                      data-testid="dataset-preview-restored-result"
+                      sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Restored preview result
+                      </Typography>
+                      <EvalResultDisplay result={restoredDatasetResult} />
+                    </Box>
+                  )}
+                  {urlDatasetId && !datasetResultLive && !restoredDatasetResult && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      data-testid="dataset-preview-recoverable-notice"
+                    >
+                      Dataset selection restored from URL. Run preview to
+                      generate a fresh result.
+                    </Typography>
+                  )}
+                </Box>
               )}
 
               {activeTab === "Tracing" && (
                 <TracingTestMode
                   ref={tracingTestRef}
                   templateId={templateId}
-                  model={model}
+                  model={evalType === "code" ? "" : model}
                   variables={variables}
                   codeParams={codeParams}
+                  runConfig={runConfig}
                   onTestResult={onTestResult}
                   onColumnsLoaded={onColumnsLoaded}
                   onClearResult={onClearResult}
@@ -1450,6 +1729,9 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleTracingReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
+                  evalType={evalType}
+                  evalTypeId={evalTypeId}
                   hostsFilter
                 />
               )}
@@ -1458,9 +1740,10 @@ const TestPlayground = React.forwardRef(
                 <SimulationTestMode
                   ref={simulationTestRef}
                   templateId={templateId}
-                  model={model}
+                  model={evalType === "code" ? "" : model}
                   variables={variables}
                   codeParams={codeParams}
+                  runConfig={runConfig}
                   onTestResult={onTestResult}
                   onColumnsLoaded={onColumnsLoaded}
                   onClearResult={onClearResult}
@@ -1468,6 +1751,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleSimulationReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1555,7 +1839,7 @@ const TestPlayground = React.forwardRef(
           </>
         ) : (
           /* =================== VERSIONS TAB =================== */
-          <Box sx={{ flex: 1, overflow: "auto" }}>
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
             {!templateId ? (
               <Typography
                 variant="body2"
@@ -1613,26 +1897,15 @@ const TestPlayground = React.forwardRef(
                             ? "primary.main"
                             : "transparent",
                           backgroundColor: isSelected
-                            ? (theme) =>
-                                theme.palette.mode === "dark"
-                                  ? "rgba(124,77,255,0.08)"
-                                  : "rgba(124,77,255,0.04)"
+                            ? "status.discovery.bg"
                             : isHovered
-                              ? (theme) =>
-                                  theme.palette.mode === "dark"
-                                    ? "rgba(255,255,255,0.05)"
-                                    : "rgba(0,0,0,0.025)"
+                              ? "action.hover"
                               : "transparent",
                           transition: "all 0.15s",
                           "&:hover": {
-                            backgroundColor: (theme) =>
-                              isSelected
-                                ? theme.palette.mode === "dark"
-                                  ? "rgba(124,77,255,0.12)"
-                                  : "rgba(124,77,255,0.06)"
-                                : theme.palette.mode === "dark"
-                                  ? "rgba(255,255,255,0.05)"
-                                  : "rgba(0,0,0,0.025)",
+                            backgroundColor: isSelected
+                              ? "status.discovery.bg"
+                              : "action.hover",
                           },
                           mb: isLast ? 0 : 0.25,
                         }}
@@ -1662,21 +1935,17 @@ const TestPlayground = React.forwardRef(
                               backgroundColor: isSelected
                                 ? "primary.main"
                                 : isDefault
-                                  ? "rgba(52,138,239,0.12)"
-                                  : (theme) =>
-                                      theme.palette.mode === "dark"
-                                        ? "rgba(255,255,255,0.08)"
-                                        : "action.hover",
+                                  ? "status.info.bg"
+                                  : "action.hover",
                               border:
-                                isDefault && !isSelected
-                                  ? "1.5px solid rgba(52,138,239,0.3)"
-                                  : "none",
+                                isDefault && !isSelected ? "1px solid" : "none",
+                              borderColor: "status.info.border",
                               flexShrink: 0,
                             }}
                           >
                             <Typography
                               sx={{
-                                fontSize: "11px",
+                                fontSize: "12px",
                                 fontWeight: 600,
                                 fontFamily: "'IBM Plex Sans', sans-serif",
                                 color: isSelected
@@ -1728,11 +1997,11 @@ const TestPlayground = React.forwardRef(
                                   px: 0.75,
                                   py: 0.125,
                                   borderRadius: "4px",
-                                  fontSize: "10px",
+                                  fontSize: "12px",
                                   fontWeight: 600,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
-                                  backgroundColor: "rgba(0,162,81,0.1)",
-                                  color: "success.main",
+                                  backgroundColor: "status.success.bg",
+                                  color: "status.success.fg",
                                   lineHeight: 1.4,
                                 }}
                               >
@@ -1745,11 +2014,11 @@ const TestPlayground = React.forwardRef(
                                   px: 0.75,
                                   py: 0.125,
                                   borderRadius: "4px",
-                                  fontSize: "10px",
+                                  fontSize: "12px",
                                   fontWeight: 600,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
-                                  backgroundColor: "rgba(124,77,255,0.1)",
-                                  color: "primary.main",
+                                  backgroundColor: "status.discovery.bg",
+                                  color: "status.discovery.fg",
                                   lineHeight: 1.4,
                                 }}
                               >
@@ -1771,10 +2040,7 @@ const TestPlayground = React.forwardRef(
                                   width: 16,
                                   height: 16,
                                   borderRadius: "50%",
-                                  backgroundColor: (t) =>
-                                    t.palette.mode === "dark"
-                                      ? "rgba(124,77,255,0.15)"
-                                      : "rgba(124,77,255,0.08)",
+                                  backgroundColor: "status.discovery.bg",
                                   display: "flex",
                                   alignItems: "center",
                                   justifyContent: "center",
@@ -1783,7 +2049,7 @@ const TestPlayground = React.forwardRef(
                               >
                                 <Typography
                                   sx={{
-                                    fontSize: "9px",
+                                    fontSize: "12px",
                                     fontWeight: 600,
                                     color: "primary.main",
                                   }}
@@ -1793,7 +2059,7 @@ const TestPlayground = React.forwardRef(
                               </Box>
                               <Typography
                                 sx={{
-                                  fontSize: "11px",
+                                  fontSize: "12px",
                                   fontWeight: 400,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   color: "text.secondary",
@@ -1816,17 +2082,12 @@ const TestPlayground = React.forwardRef(
                               handleVersionMenuOpen(e, v);
                             }}
                             sx={{
-                              width: 28,
-                              height: 28,
                               flexShrink: 0,
                               mt: 0.25,
                               opacity: isHovered || versionMenuAnchor ? 1 : 0.4,
                               transition: "opacity 0.15s",
                               "&:hover": {
-                                backgroundColor: (theme) =>
-                                  theme.palette.mode === "dark"
-                                    ? "rgba(255,255,255,0.1)"
-                                    : "rgba(0,0,0,0.06)",
+                                backgroundColor: "border.default",
                               },
                             }}
                           >
@@ -1852,8 +2113,7 @@ const TestPlayground = React.forwardRef(
                   slotProps={{
                     paper: {
                       sx: {
-                        minWidth: 180,
-                        boxShadow: 3,
+                        minWidth: 200,
                         borderRadius: "8px",
                         py: 0.5,
                       },
@@ -1863,20 +2123,32 @@ const TestPlayground = React.forwardRef(
                   {!menuVersion?.is_default && (
                     <MenuItem
                       onClick={handleSetDefault}
-                      sx={{ fontSize: "13px", gap: 1, py: 1 }}
+                      disabled={setDefaultBlocked || setDefaultPending}
+                      sx={{ gap: 1, py: 1 }}
                     >
                       <Iconify
                         icon="solar:star-bold"
                         width={16}
-                        sx={{ color: "warning.main" }}
+                        sx={{ color: "status.warning.fg" }}
                       />
-                      Set as Default
+                      <Box>
+                        Set as Default
+                        {setDefaultBlocked && (
+                          <Typography
+                            component="span"
+                            sx={{
+                              display: "block",
+                              typography: "s3",
+                              color: "text.secondary",
+                            }}
+                          >
+                            Save or discard your changes first
+                          </Typography>
+                        )}
+                      </Box>
                     </MenuItem>
                   )}
-                  <MenuItem
-                    onClick={handleRestore}
-                    sx={{ fontSize: "13px", gap: 1, py: 1 }}
-                  >
+                  <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
                     <Iconify
                       icon="solar:restart-bold"
                       width={16}
@@ -1901,11 +2173,13 @@ TestPlayground.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
   requiredKeys: PropTypes.array,
   showVersions: PropTypes.bool,
   onTestResult: PropTypes.func,
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
+  unsavedChanges: PropTypes.bool,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
@@ -1916,11 +2190,13 @@ TestPlayground.propTypes = {
   functionParamsSchema: PropTypes.object,
   configParamsDesc: PropTypes.object,
   codeParams: PropTypes.object,
+  runConfig: PropTypes.object,
   onCodeParamsChange: PropTypes.func,
   code: PropTypes.string,
   codeLanguage: PropTypes.string,
   onReadyChange: PropTypes.func,
   isSystemEval: PropTypes.bool,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default TestPlayground;

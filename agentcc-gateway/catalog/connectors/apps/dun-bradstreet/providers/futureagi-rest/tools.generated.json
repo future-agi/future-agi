@@ -1,0 +1,597 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://directplus.documentation.dnb.com/",
+    "sha256": "3a4c116ab933d5d8fc0545ef2cb4621a30661f81e8111963ae6d4977fd37c436"
+  },
+  "tools": [
+    {
+      "name": "list_dnb_entities",
+      "title": "List Dun & Bradstreet Direct+ dnb entities",
+      "description": "Retrieve a paginated list of dnb entities from Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/duns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "cmpelk/cmptcs/cmpbos"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnb entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnb_entity",
+      "title": "Get Dun & Bradstreet Direct+ dnb entity",
+      "description": "Fetch full details for one Dun & Bradstreet Direct+ dnb entity by dnb_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/duns/{dnb_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "cmpelk/cmptcs/cmpbos"
+          },
+          "dnb_entity_id": {
+            "type": "string",
+            "description": "Dun & Bradstreet Direct+ dnb entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "dnb_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dnb_entities",
+      "title": "Search Dun & Bradstreet Direct+ dnb entities",
+      "description": "Search and filter Dun & Bradstreet Direct+ dnb entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/duns/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "cmpelk/cmptcs/cmpbos"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dnb entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dnb_monitor_regs",
+      "title": "List Dun & Bradstreet Direct+ dnb monitor regs",
+      "description": "Retrieve a paginated list of dnb monitor regs from Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitoring/registrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnb monitor regs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnb_monitor_reg",
+      "title": "Get Dun & Bradstreet Direct+ dnb monitor reg",
+      "description": "Fetch full details for one Dun & Bradstreet Direct+ dnb monitor reg by dnb_monitor_reg_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitoring/registrations/{dnb_monitor_reg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED"
+          },
+          "dnb_monitor_reg_id": {
+            "type": "string",
+            "description": "Dun & Bradstreet Direct+ dnb monitor reg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "dnb_monitor_reg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dnb_monitor_reg",
+      "title": "Create Dun & Bradstreet Direct+ dnb monitor reg",
+      "description": "Create a new dnb monitor reg record in Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/monitoring/registrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Registration label"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "D&B data block ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "reference",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dnb_monitor_reg",
+      "title": "Delete Dun & Bradstreet Direct+ dnb monitor reg",
+      "description": "Permanently delete a dnb monitor reg from Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/monitoring/registrations/{dnb_monitor_reg_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/SUSPENDED"
+          },
+          "dnb_monitor_reg_id": {
+            "type": "string",
+            "description": "Dun & Bradstreet Direct+ dnb monitor reg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "dnb_monitor_reg_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dnb_subjects",
+      "title": "List Dun & Bradstreet Direct+ dnb subjects",
+      "description": "Retrieve a paginated list of dnb subjects from Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitoring/registrations/subjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnb subjects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnb_subject",
+      "title": "Get Dun & Bradstreet Direct+ dnb subject",
+      "description": "Fetch full details for one Dun & Bradstreet Direct+ dnb subject by dnb_subject_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitoring/registrations/subjects/{dnb_subject_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dnb_subject_id": {
+            "type": "string",
+            "description": "Dun & Bradstreet Direct+ dnb subject identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "dnb_subject_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dnb_subject",
+      "title": "Create Dun & Bradstreet Direct+ dnb subject",
+      "description": "Create a new dnb subject record in Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/monitoring/registrations/subjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "registration_ref": {
+            "type": "string",
+            "description": "Registration reference"
+          },
+          "duns": {
+            "type": "string",
+            "description": "9-digit D-U-N-S number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "registration_ref",
+          "duns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dnb_subject",
+      "title": "Delete Dun & Bradstreet Direct+ dnb subject",
+      "description": "Permanently delete a dnb subject from Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/monitoring/registrations/subjects/{dnb_subject_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dnb_subject_id": {
+            "type": "string",
+            "description": "Dun & Bradstreet Direct+ dnb subject identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "dnb_subject_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dnb_family_trees",
+      "title": "List Dun & Bradstreet Direct+ dnb family trees",
+      "description": "Retrieve a paginated list of dnb family trees from Dun & Bradstreet Direct+.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/familyTree"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclusion_criteria": {
+            "type": "string",
+            "description": "Include branches/subsidiaries"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dnb family trees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dnb_family_tree",
+      "title": "Get Dun & Bradstreet Direct+ dnb family tree",
+      "description": "Fetch full details for one Dun & Bradstreet Direct+ dnb family tree by dnb_family_tree_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/familyTree/{dnb_family_tree_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclusion_criteria": {
+            "type": "string",
+            "description": "Include branches/subsidiaries"
+          },
+          "dnb_family_tree_id": {
+            "type": "string",
+            "description": "Dun & Bradstreet Direct+ dnb family tree identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "dnb_family_tree_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dnb_family_trees",
+      "title": "Search Dun & Bradstreet Direct+ dnb family trees",
+      "description": "Search and filter Dun & Bradstreet Direct+ dnb family trees by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/familyTree/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclusion_criteria": {
+            "type": "string",
+            "description": "Include branches/subsidiaries"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dnb family trees"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "match_dnb_duns",
+      "title": "Match Business to D&B D-U-N-S",
+      "description": "Resolve company name and address into canonical 9-digit D-U-N-S ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/match/cleanseMatch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Business legal name"
+          },
+          "country_iso_alpha2": {
+            "type": "string",
+            "description": "2-letter country"
+          },
+          "street_address": {
+            "type": "string",
+            "description": "Street line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "name",
+          "country_iso_alpha2"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dnb_paydex",
+      "title": "Fetch D&B PAYDEX & Failure Score",
+      "description": "Retrieve D&B PAYDEX payment promptness and financial stress rating.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/data/duns/{duns}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "duns": {
+            "type": "string",
+            "description": "9-digit D-U-N-S number"
+          },
+          "block_ids": {
+            "type": "string",
+            "description": "companyinfo_L2_v1,financialstrengthinsights_L2_v1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plus.dnb.com",
+        "required": [
+          "duns",
+          "block_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

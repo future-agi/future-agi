@@ -1,0 +1,38 @@
+{
+  "agent": {
+    "config": {
+      "agent_name": "lk-agent",
+      "target_system_prompt": "You are LiveKit support."
+    },
+    "connector": "livekit",
+    "mode": "connect_only"
+  },
+  "metadata": {
+    "available_evals": [
+      {
+        "charges_judge_tokens": false,
+        "credits_per_run": 1,
+        "description": "task_completion check",
+        "modality": "any",
+        "name": "task_completion",
+        "required_keys": [],
+        "source": "platform",
+        "tags": []
+      },
+      {
+        "charges_judge_tokens": false,
+        "credits_per_run": 1,
+        "description": "tone check",
+        "modality": "voice",
+        "name": "tone",
+        "required_keys": [],
+        "source": "platform",
+        "tags": []
+      }
+    ],
+    "generic_harness_v1": true
+  },
+  "source": {
+    "kind": "provider"
+  }
+}

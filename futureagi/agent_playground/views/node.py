@@ -1,8 +1,9 @@
 import structlog
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -23,9 +24,11 @@ from agent_playground.services.dataset_bridge import sync_dataset_columns
 from agent_playground.services.node_crud import (
     cascade_soft_delete_node,
     create_node,
+    lock_owner_for_granular_write,
     update_node,
 )
 from agent_playground.utils.graph import get_graph_and_version, require_draft
+from tfc.utils.db_deadlock import DEADLOCK_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -80,14 +83,14 @@ class NodeCrudViewSet(ModelViewSet):
             organization = request.organization
             workspace = request.workspace
 
-            with transaction.atomic():
-                node, nc = create_node(
-                    version=version,
-                    data=serializer.validated_data,
-                    user=user,
-                    organization=organization,
-                    workspace=workspace,
-                )
+            node, nc = create_node(
+                version=version,
+                data=serializer.validated_data,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+                require_draft_version=True,
+            )
 
             try:
                 sync_dataset_columns(graph, version)
@@ -104,8 +107,16 @@ class NodeCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
         except GraphVersion.DoesNotExist:
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
-        except (ValidationError, IntegrityError) as e:
-            return self._gm.bad_request(str(e))
+        except Node.DoesNotExist:
+            return self._gm.not_found(get_error_message("NODE_NOT_FOUND"))
+        except ValidationError as e:
+            return self._gm.bad_request(
+                " ".join(e.messages)
+                if e.messages
+                else get_error_message("FAILED_TO_CREATE_NODE")
+            )
+        except IntegrityError:
+            return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_NODE"))
         except Exception as e:
             logger.exception("Error creating node", error=str(e))
             return self._gm.internal_server_error_response(
@@ -152,14 +163,14 @@ class NodeCrudViewSet(ModelViewSet):
             organization = request.organization
             workspace = request.workspace
 
-            with transaction.atomic():
-                node = update_node(
-                    node=node,
-                    data=serializer.validated_data,
-                    user=user,
-                    organization=organization,
-                    workspace=workspace,
-                )
+            node = update_node(
+                node=node,
+                data=serializer.validated_data,
+                user=user,
+                organization=organization,
+                workspace=workspace,
+                require_draft_version=True,
+            )
 
             try:
                 sync_dataset_columns(graph, version)
@@ -176,8 +187,14 @@ class NodeCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except Node.DoesNotExist:
             return self._gm.not_found(get_error_message("NODE_NOT_FOUND"))
-        except (ValidationError, IntegrityError) as e:
-            return self._gm.bad_request(str(e))
+        except ValidationError as e:
+            return self._gm.bad_request(
+                " ".join(e.messages)
+                if e.messages
+                else get_error_message("FAILED_TO_UPDATE_NODE")
+            )
+        except IntegrityError:
+            return self._gm.bad_request(get_error_message("FAILED_TO_UPDATE_NODE"))
         except Exception as e:
             logger.exception("Error updating node", error=str(e))
             return self._gm.internal_server_error_response(
@@ -196,6 +213,15 @@ class NodeCrudViewSet(ModelViewSet):
             node = Node.no_workspace_objects.get(id=node_id, graph_version=version)
 
             with transaction.atomic():
+                _, locked_version = lock_owner_for_granular_write(
+                    version,
+                    request.organization,
+                    request.workspace,
+                    require_draft_version=True,
+                )
+                node = Node.no_workspace_objects.using("default").get(
+                    id=node_id, graph_version=locked_version
+                )
                 cascade_soft_delete_node(node)
 
             try:
@@ -211,6 +237,20 @@ class NodeCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("VERSION_NOT_FOUND"))
         except Node.DoesNotExist:
             return self._gm.not_found(get_error_message("NODE_NOT_FOUND"))
+        except OperationalError as e:
+            # A deadlock aborted the cascade and rolled its transaction back:
+            # nothing was deleted, and the same request can be retried. Other
+            # database errors go to the API's database-unavailable handler.
+            if not is_deadlock(e):
+                raise
+            logger.warning("node_delete_deadlock", node_id=str(node_id))
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, DEADLOCK_RETRY_MESSAGE
+            )
+        except ValidationError:
+            return self._gm.bad_request(
+                get_error_message("ONLY_DRAFT_VERSIONS_UPDATABLE")
+            )
         except Exception as e:
             logger.exception("Error deleting node", error=str(e))
             return self._gm.internal_server_error_response(

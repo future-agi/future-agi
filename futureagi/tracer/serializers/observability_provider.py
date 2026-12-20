@@ -1,9 +1,14 @@
+from django.db import transaction
 from rest_framework import serializers
 
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 
 # Providers whose api-key / assistant verification is actually implemented.
-VERIFIABLE_PROVIDERS = [ProviderChoices.VAPI.value, ProviderChoices.RETELL.value]
+VERIFIABLE_PROVIDERS = [
+    ProviderChoices.VAPI.value,
+    ProviderChoices.RETELL.value,
+    ProviderChoices.BLAND.value,
+]
 
 
 class ObservabilityProviderSerializer(serializers.ModelSerializer):
@@ -12,6 +17,7 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
         required=False,
         help_text="Name of the project. If it doesn't exist, it will be created.",
     )
+    sync_health = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ObservabilityProvider
@@ -24,10 +30,25 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             "organization",
             "workspace",
             "metadata",
+            "last_fetched_at",
+            "sync_health",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["organization", "workspace", "project"]
+        read_only_fields = [
+            "organization",
+            "workspace",
+            "project",
+            "last_fetched_at",
+            "sync_health",
+        ]
+
+    def get_sync_health(self, obj: ObservabilityProvider) -> dict | None:
+        state = obj.poll_state if isinstance(obj.poll_state, dict) else {}
+        health = state.get("sync_health")
+        if not isinstance(health, dict):
+            return None
+        return {k: v for k, v in health.items() if k != "credential_fingerprint"}
 
     def create(self, validated_data):
         """
@@ -44,7 +65,22 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"project": "Project cannot be changed after creation."}
             )
-        return super().update(instance, validated_data)
+        # Use the current enabled flag and checkpoint, not the snapshot used
+        # for validation. An ordinary settings save must not renew poll grace.
+        with transaction.atomic():
+            row = (
+                ObservabilityProvider.objects.using("default")
+                .select_for_update(of=("self",), no_key=True)
+                .get(pk=instance.pk, organization_id=instance.organization_id)
+            )
+            was_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
+            row.provider = validated_data.get("provider", row.provider)
+            row.enabled = validated_data.get("enabled", row.enabled)
+            is_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
+            if is_polling_retell and not was_polling_retell:
+                row.mark_poll_start()
+            row.clear_sync_backoff()
+            return super().update(row, validated_data)
 
 
 class VerifyApiKeyRequestSerializer(serializers.Serializer):

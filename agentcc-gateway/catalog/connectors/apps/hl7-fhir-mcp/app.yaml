@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hl7-fhir-mcp"
+version: "1.0.0"
+name: "HL7 FHIR Validator MCP"
+description: "Validate local HL7v2 messages and FHIR R4 JSON bundles against US Core profiles locally."
+vendor:
+  name: "HL7 International"
+  domains:
+    - "hl7.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "healthcare"
+  - "fhir"
+  - "mcp-local"
+tags:
+  - "hl7"
+  - "us-core"
+  - "validation"
+  - "stdio"
+docsUrl: "https://hl7.org/fhir/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://hl7.org/fhir/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,741 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.soundcloud.com/docs/api/explorer/open-api",
+    "sha256": "64ab60a7876ac8073186468e75f0fa83c8138b23835e5adb8c6a57b4b7fca69d"
+  },
+  "tools": [
+    {
+      "name": "list_sc_tracks",
+      "title": "List SoundCloud sc tracks",
+      "description": "Retrieve a paginated list of sc tracks from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc tracks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_track",
+      "title": "Get SoundCloud sc track",
+      "description": "Fetch full details for one SoundCloud sc track by track_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracks/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud sc track identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_track",
+      "title": "Create SoundCloud sc track",
+      "description": "Create a new sc track record in SoundCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tracks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Audio track title"
+          },
+          "sharing": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "tag_list": {
+            "type": "string",
+            "description": "Space-separated genre tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sc_track",
+      "title": "Update SoundCloud sc track",
+      "description": "Update fields on an existing SoundCloud sc track.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/tracks/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud sc track identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Audio track title"
+          },
+          "sharing": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "tag_list": {
+            "type": "string",
+            "description": "Space-separated genre tags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_track",
+      "title": "Delete SoundCloud sc track",
+      "description": "Permanently delete a sc track from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tracks/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud sc track identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sc_playlists",
+      "title": "List SoundCloud sc playlists",
+      "description": "Retrieve a paginated list of sc playlists from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc playlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_playlist",
+      "title": "Get SoundCloud sc playlist",
+      "description": "Fetch full details for one SoundCloud sc playlist by playlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "SoundCloud sc playlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_playlist",
+      "title": "Create SoundCloud sc playlist",
+      "description": "Create a new sc playlist record in SoundCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/playlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Playlist or album title"
+          },
+          "sharing": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Track ID objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sc_playlist",
+      "title": "Update SoundCloud sc playlist",
+      "description": "Update fields on an existing SoundCloud sc playlist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "SoundCloud sc playlist identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Playlist or album title"
+          },
+          "sharing": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "tracks": {
+            "type": "array",
+            "description": "Track ID objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_playlist",
+      "title": "Delete SoundCloud sc playlist",
+      "description": "Permanently delete a sc playlist from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/playlists/{playlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "description": "SoundCloud sc playlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "playlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_track_comments",
+      "title": "List SoundCloud track comments",
+      "description": "Retrieve a paginated list of track comments from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracks/{track_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud track id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum track comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_track_comment",
+      "title": "Get SoundCloud track comment",
+      "description": "Fetch full details for one SoundCloud track comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracks/{track_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud track id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "SoundCloud track comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_track_comment",
+      "title": "Create SoundCloud track comment",
+      "description": "Create a new track comment record in SoundCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/tracks/{track_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud track id parameter"
+          },
+          "body": {
+            "type": "string",
+            "description": "Timed waveform comment"
+          },
+          "timestamp": {
+            "type": "integer",
+            "description": "Audio position ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_track_comment",
+      "title": "Delete SoundCloud track comment",
+      "description": "Permanently delete a track comment from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/tracks/{track_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "string",
+            "description": "SoundCloud track id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "SoundCloud track comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sc_users",
+      "title": "List SoundCloud sc users",
+      "description": "Retrieve a paginated list of sc users from SoundCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_user",
+      "title": "Get SoundCloud sc user",
+      "description": "Fetch full details for one SoundCloud sc user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "SoundCloud sc user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sc_users",
+      "title": "Search SoundCloud sc users",
+      "description": "Search and filter SoundCloud sc users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sc users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sc_user",
+      "title": "Update SoundCloud sc user",
+      "description": "Update fields on an existing SoundCloud sc user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "SoundCloud sc user identifier"
+          },
+          "username": {
+            "type": "string",
+            "description": "Creator display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_soundcloud_url",
+      "title": "Resolve SoundCloud permalink URL",
+      "description": "Convert a public SoundCloud track or artist URL into its API resource object.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "SoundCloud public URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "like_soundcloud_track",
+      "title": "Favorite SoundCloud track",
+      "description": "Add an audio track to the authenticated listener's favorites collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/likes/tracks/{track_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "track_id": {
+            "type": "integer",
+            "description": "Track ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.soundcloud.com",
+        "required": [
+          "track_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
