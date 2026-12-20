@@ -193,7 +193,6 @@ export default function BuilderConsole({
   onCollapse,
   collapseRef,
   scrollRef,
-  onOpenLogs,
   active = true,
 }) {
   const [state, dispatch] = useReducer(composerReducer, INITIAL, (initial) => ({
@@ -578,7 +577,7 @@ export default function BuilderConsole({
                     {turn.kind === "gap" && <GapLine />}
                   </Fragment>
                 ) : (
-                  <Turn key={turn.id} turn={turn} onOpenLogs={onOpenLogs} />
+                  <Turn key={turn.id} turn={turn} />
                 ),
               )
             )}
@@ -1045,6 +1044,5 @@ BuilderConsole.propTypes = {
   ]),
   // Gets `show(messageId)`, which scrolls that message's top into view.
   scrollRef: PropTypes.shape({ current: PropTypes.any }),
-  onOpenLogs: PropTypes.func,
   active: PropTypes.bool,
 };

@@ -175,21 +175,35 @@ export function summarizeStepGroup(steps) {
   const stepWord = count === 1 ? "step" : "steps";
   const runningSteps = list.filter((step) => step?.state === "running");
   const failedSteps = list.filter((step) => step?.state === "failed");
+  const interruptedSteps = list.filter((step) => step?.state === "interrupted");
   const currentStep = runningSteps[runningSteps.length - 1] || null;
   const failedStep = failedSteps[failedSteps.length - 1] || null;
   const stage = extractStageContext(list);
 
   if (runningSteps.length > 0) {
     const activeLabel = stepDisplayName(currentStep);
+    const hasFailed = failedSteps.length > 0;
+    const failedLabel = hasFailed ? stepDisplayName(failedStep) : "";
+    const rawDetail = hasFailed
+      ? failedStep?.result || failedStep?.note || ""
+      : "";
+    const failedDetail = hasFailed
+      ? rawDetail
+        ? `${failedLabel}: ${rawDetail}`
+        : failedLabel
+      : "";
     return {
       count,
       status: "running",
       currentStep,
       failedStep,
       failedCount: failedSteps.length,
+      interruptedCount: interruptedSteps.length,
       stage,
-      summary: `Running ${count} ${stepWord} · ${activeLabel}`,
-      failedDetail: "",
+      summary: hasFailed
+        ? `Running ${count} ${stepWord} · ${failedSteps.length} failed · ${activeLabel}`
+        : `Running ${count} ${stepWord} · ${activeLabel}`,
+      failedDetail,
     };
   }
 
@@ -201,9 +215,24 @@ export function summarizeStepGroup(steps) {
       currentStep: null,
       failedStep,
       failedCount: failedSteps.length,
+      interruptedCount: interruptedSteps.length,
       stage,
       summary: `Ran ${count} ${stepWord} · ${failedSteps.length} failed · ${failedLabel}`,
       failedDetail: failedStep?.result || failedStep?.note || "",
+    };
+  }
+
+  if (interruptedSteps.length > 0) {
+    return {
+      count,
+      status: "interrupted",
+      currentStep: null,
+      failedStep: null,
+      failedCount: 0,
+      interruptedCount: interruptedSteps.length,
+      stage,
+      summary: `Ran ${count} ${stepWord} · ${interruptedSteps.length} didn't finish`,
+      failedDetail: "",
     };
   }
 
@@ -213,6 +242,7 @@ export function summarizeStepGroup(steps) {
     currentStep: null,
     failedStep: null,
     failedCount: 0,
+    interruptedCount: 0,
     stage,
     summary: stage
       ? `Ran ${count} ${stepWord} · ${stage}`
