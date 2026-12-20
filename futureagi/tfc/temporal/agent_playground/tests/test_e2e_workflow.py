@@ -39,6 +39,7 @@ from agent_playground.services.engine.output_sink import get_sink
 from agent_playground.utils.graph_validation import REFERENCE_NOT_FOUND_MESSAGE
 from tfc.temporal.agent_playground.activities import ALL_ACTIVITIES
 from tfc.temporal.agent_playground.types import (
+    DEFAULT_MAX_CONCURRENT_NODES,
     ExecuteGraphInput,
     ExecuteNodeStandaloneInput,
     OutputSinkConfig,
@@ -112,7 +113,12 @@ def _move_to_other_org(graph_id, user):
 # =============================================================================
 
 
-async def run_workflow(env, graph_version, input_payload=None, max_concurrent_nodes=10):
+async def run_workflow(
+    env,
+    graph_version,
+    input_payload=None,
+    max_concurrent_nodes=DEFAULT_MAX_CONCURRENT_NODES,
+):
     """Helper to run the GraphExecutionWorkflow and return its result."""
     if input_payload is None:
         input_payload = {}
@@ -644,7 +650,7 @@ async def run_workflow_with_sinks(
     primary_output_sink=None,
     output_sinks=None,
     node_sink_overrides=None,
-    max_concurrent_nodes=10,
+    max_concurrent_nodes=DEFAULT_MAX_CONCURRENT_NODES,
 ):
     """Helper to run the GraphExecutionWorkflow with output sink configs."""
     if input_payload is None:

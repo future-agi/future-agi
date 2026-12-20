@@ -43,14 +43,16 @@ VARIANCE_SORT = re.compile(r"variance:(?P<metric>.{1,200}):(?P<run>[^:]{1,36})")
 # flakiness:<run id> orders by how evenly the run's tries of a row split
 # between passing and failing.
 RUN_SORT = re.compile(r"(?P<kind>latency|cost|flakiness):(?P<run>[^:]{1,36})")
-# The aggregates a column's Aggregate menu can name: the mean, the median and
-# the per-try aggregates of a run that plays more than one try per row (Most
-# common, Best, pass@k, pass^k and at least n of the row's tries passing, n
-# from 1 to AT_LEAST_MAX). Each one is listed, so the published contract names
+# The aggregates a column's Aggregate menu can name: the mean, the median, the
+# lowest and highest row value, and the per-try aggregates of a run that plays
+# more than one try per row (Most common, Best, pass@k, pass^k and at least n
+# of the row's tries passing, n from 1 to AT_LEAST_MAX). Each one is listed, so the published contract names
 # every value the read answers.
 AGGS = (
     "mean",
     "median",
+    "lowest",
+    "highest",
     "na_rate",
     "mode",
     "max",
@@ -156,8 +158,8 @@ class DatasetResultsQuerySerializer(StrictQuerySerializer):
     )
     search = serializers.CharField(default="", allow_blank=True, max_length=200)
     sort = serializers.CharField(default="order", max_length=256)
-    # Every summary carries each run's mean, median and per-try aggregates;
-    # agg names the one the page shows.
+    # Every summary carries each run's mean, median, lowest, highest and
+    # per-try aggregates; agg names the one the page shows.
     agg = serializers.ChoiceField(choices=list(AGGS), default="mean")
     mix_versions = serializers.BooleanField(default=False)
     shape = serializers.ChoiceField(choices=["grid", "matrix"], default="grid")

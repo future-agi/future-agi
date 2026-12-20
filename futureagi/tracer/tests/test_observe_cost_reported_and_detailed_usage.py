@@ -299,3 +299,27 @@ def test_bulk_create_rejects_nonfinite_and_bool_top_level_cost(
     )
     assert response.status_code == 400
     assert not ObservationSpan.objects.filter(trace=trace).exists()
+
+
+def test_detailed_usage_keys_match_collector_converter():
+    import re
+    from pathlib import Path
+
+    from tracer.utils.otel import _DETAILED_USAGE_LOOKUP_KEYS
+
+    converter_path = (
+        Path(__file__).resolve().parents[3]
+        / "fi-collector"
+        / "exporter"
+        / "clickhouse25exporter"
+        / "converter.go"
+    )
+    converter_src = converter_path.read_text(encoding="utf-8")
+    match = re.search(
+        r"var detailedUsageKeys = \[\]string\{(.*?)\}",
+        converter_src,
+        re.DOTALL,
+    )
+    assert match is not None
+    collector_keys = tuple(re.findall(r'"([^"]+)"', match.group(1)))
+    assert collector_keys == _DETAILED_USAGE_LOOKUP_KEYS
