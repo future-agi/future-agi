@@ -555,9 +555,7 @@ def notify_issue_epoch_ended(
     )
     try:
         credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
-        SlackService().post_message(
-            credentials, channel_id, text, thread_ts=thread_ts
-        )
+        SlackService().post_message(credentials, channel_id, text, thread_ts=thread_ts)
         return True
     except SlackApiError as exc:
         logger.warning(
