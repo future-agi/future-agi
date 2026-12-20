@@ -809,13 +809,30 @@ describe("Retired legacy /dashboard/prompt routes", () => {
     expect(route.element.props.replace).toBe(true);
   });
 
-  it("matches /dashboard/prompt/add/:id for workbench redirect", () => {
+  it("redirects /dashboard/prompt/add/:id to /dashboard/workbench/create/:id", () => {
     const routes = [
       ...dashboardRoutes(WITHOUT_FLAG, null, { isCloud: true }),
       CATCH_ALL,
     ];
     const matches = matchRoutes(routes, "/dashboard/prompt/add/prompt-123");
-    expect(matches.at(-1).route.path).toBe("add/:id");
-    expect(matches.at(-1).params.id).toBe("prompt-123");
+    const addRoute = matches.at(-1).route;
+    let currentPathname = null;
+
+    function LocationProbe() {
+      const location = useLocation();
+      currentPathname = location.pathname;
+      return null;
+    }
+
+    render(
+      <MemoryRouter initialEntries={["/dashboard/prompt/add/prompt-123"]}>
+        <Routes>
+          <Route path="/dashboard/prompt/add/:id" element={addRoute.element} />
+          <Route path="*" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(currentPathname).toBe("/dashboard/workbench/create/prompt-123");
   });
 });
