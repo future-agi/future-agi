@@ -24,6 +24,11 @@ RHYTHM_SHARE = 0.5
 # it moved the points by at least this many of their own spreads around
 # their slots, so the best of many splits of noise is never one.
 RESIDUAL_EFFECT = 2.0
+# A point just after a break that reads as its own weekday did before it,
+# within this share of the move, is rhythm, not the change (``_refined``);
+# the onset moves past such points for up to a week.
+REFINE_SHARE = 0.25
+REFINE_SPAN = timedelta(weeks=1)
 NO_BAND = {"lo": None, "hi": None, "method": "none"}
 
 
@@ -256,6 +261,47 @@ def _prune(values, breaks: list[int], min_effect, times=None) -> list[int]:
     return breaks
 
 
+def _refined(values, lo, k, hi, times=None) -> int:
+    """The onset of the break at ``k`` moved past the points just after it
+    that are only the weekly rhythm: a split can land on the low weekend
+    before a step down (or the high one before a step up), since those days
+    already look like the step. Each such point reads as its own weekday and
+    hour did before ``k``, within REFINE_SHARE of the move the points after
+    ``k`` show against their own slots, and its slot sits in the direction
+    of that move by RHYTHM_SHARE of it at least. The first point that is not
+    so is the onset, up to a week on, always leaving MIN_SEGMENT points
+    after it. ``k`` when there is no weekly history to read."""
+    times = _times(times)
+    if times is None or k - lo < MIN_SEGMENT:
+        return k
+    earlier: dict = {}
+    for j in range(lo, k):
+        earlier.setdefault(_week_slot(times[j]), []).append(values[j])
+    means = {key: float(np.mean(items)) for key, items in earlier.items()}
+    residuals = [
+        float(values[j] - means[_week_slot(times[j])])
+        for j in range(k, hi)
+        if _week_slot(times[j]) in means
+    ]
+    if len(residuals) < MIN_SEGMENT:
+        return k
+    shift = float(np.mean(residuals))
+    usual = float(np.mean(values[lo:k]))
+    if shift == 0:
+        return k
+    onset = k
+    for j in range(k, hi - MIN_SEGMENT):
+        slot = _week_slot(times[j])
+        if slot not in means or times[j] - times[k] >= REFINE_SPAN:
+            break
+        own = abs(values[j] - means[slot]) <= REFINE_SHARE * abs(shift)
+        rhythm = (means[slot] - usual) * shift >= RHYTHM_SHARE * shift * shift
+        if not (own and rhythm):
+            break
+        onset = j + 1
+    return onset
+
+
 def _breaks(values, min_effect, max_breaks, times=None) -> list[int]:
     """Split the segment whose best split is most significant, until no split
     passes or ``max_breaks`` are found."""
@@ -329,6 +375,13 @@ def detect(points, min_effect=0.0, max_breaks=3, same_weekday=True) -> dict:
     # not a break.
     times = [p["t"] for p in points]
     breaks = _breaks(values, min_effect, max_breaks, times)
+    if breaks:
+        # A first break that landed on the weekend before a step starts at
+        # the step, when the break still passes there.
+        hi = breaks[1] if len(breaks) > 1 else len(values)
+        k = _refined(values, 0, breaks[0], hi, times)
+        if k != breaks[0] and _test(values, 0, k, hi, min_effect, times)[2]:
+            breaks = [k, *breaks[1:]]
     bounds = [0, *breaks, len(values)]
     segments = [_segment(points, values, lo, hi) for lo, hi in pairwise(bounds)]
     onset = None

@@ -1384,6 +1384,37 @@ def test_compare_api_refuses_what_it_cannot_compare(
 
 
 @pytest.mark.django_db
+def test_compare_api_compares_an_agent_release_by_the_release_its_spans_name(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    asked = []
+
+    def compared(project, metric, start, end, candidate, balance_on, run=None):
+        asked.append((candidate, balance_on))
+        found = compare.summarise(metric, [], candidate["kind"], balance_on)
+        return {**found, "skipped_session_rows": 0}
+
+    monkeypatch.setattr(compare, "compare", compared)
+    request = {
+        "project_id": str(observe_project.id),
+        "metric": ERROR_RATE,
+        "start": "2026-11-24T00:00:00Z",
+        "end": "2026-12-01T00:00:00Z",
+        "candidate": {"kind": "agent", "value": "Agent 1.9"},
+    }
+    response = auth_client.post(COMPARE, request, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # The agent lane's release is read as the release its spans carry, and
+    # balanced on the model, as an explanation compares it.
+    candidate, balance_on = asked[0]
+    assert candidate == {"kind": sql.RELEASE, "value": "Agent 1.9"}
+    assert balance_on == ["day", "model"]
+    # Any other kind is still refused.
+    other = {**request, "candidate": {"kind": "tool", "value": "refund.create"}}
+    assert auth_client.post(COMPARE, other, format="json").status_code == 400
+
+
+@pytest.mark.django_db
 def test_compare_api_refuses_an_ask_answer_before_any_read(
     auth_client, observe_project, licensed, monkeypatch
 ):

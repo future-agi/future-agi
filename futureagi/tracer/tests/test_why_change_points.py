@@ -8,6 +8,7 @@ import math
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from rest_framework import status
 
@@ -197,11 +198,10 @@ def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
     week = [90, 91, 89, 90, 91, 70, 71]
     values = week * 3 + [v - 20 for v in week * 2]
     result = change_points.detect(daily(values), min_effect=5)
-    # Found, at the step or the weekend just before it, where the plain
-    # test puts the strongest split.
+    # Found at the step, not on the weekend just before it where the plain
+    # test can put the strongest split: that weekend read as weekends did.
     assert result["is_noise"] is False
-    found = result["onset"]["t"]
-    assert T0 + timedelta(days=19) <= found <= T0 + timedelta(days=21)
+    assert result["onset"]["t"] == T0 + timedelta(days=21)
     assert result["onset"]["direction"] == "down"
 
 
@@ -233,6 +233,26 @@ def test_a_step_smaller_than_the_weekly_swing_is_found_where_it_landed(step_at):
     assert result["onset"]["direction"] == "down"
     assert result["onset"]["p"] < change_points.ALPHA
     assert len(result["segments"]) == 2
+
+
+def test_a_step_after_a_weekend_starts_on_the_monday_not_the_weekend():
+    # Five weeks, a 15-point drop from the fourth Monday: the weekend before
+    # it is as low as every weekend, so it is not the change.
+    points = _weekly_step(35, 21, 15)
+    result = change_points.detect(points, min_effect=1)
+    assert result["is_noise"] is False
+    assert result["onset"]["t"] == T0 + timedelta(days=21)
+    assert result["onset"]["direction"] == "down"
+    # A split on that Saturday moves to the Monday; one on the Monday stays.
+    values = np.array([point["value"] for point in points])
+    times = [point["t"] for point in points]
+    assert change_points._refined(values, 0, 19, 35, times) == 21
+    assert change_points._refined(values, 0, 21, 35, times) == 21
+    # A step with no weekly rhythm under it is never moved.
+    flat = daily([90.0 + WIGGLE[i % 8] for i in range(19)] + [75.0] * 16)
+    flat_values = np.array([point["value"] for point in flat])
+    flat_times = [point["t"] for point in flat]
+    assert change_points._refined(flat_values, 0, 19, 35, flat_times) == 19
 
 
 def test_a_late_step_smaller_than_the_weekly_swing_is_found():
@@ -675,6 +695,29 @@ def test_change_points_api_answers_and_needs_insights(auth_client, licensed):
     licensed.clear()
     refused = auth_client.post(CHANGE_POINTS, {"points": points}, format="json")
     assert refused.status_code == status.HTTP_402_PAYMENT_REQUIRED
+
+
+@pytest.mark.django_db
+def test_change_points_api_holds_the_band_at_zero_for_a_series_never_below_it(
+    auth_client, licensed
+):
+    # Mean ± 2 sd of a near-zero series reaches below zero; a series that
+    # never reads below zero answers a band held at zero, as the page shows
+    # an explanation's band.
+    near_zero = hourly([0, 0, 4, 0, 0, 3, 0, 0, 5, 0, 0, 2])
+    assert change_points.detect(near_zero)["normal_band"]["lo"] < 0
+    body = {"points": posted(near_zero)}
+    response = auth_client.post(CHANGE_POINTS, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    band = response.json()["result"]["normal_band"]
+    raw = change_points.detect(near_zero)["normal_band"]
+    assert band["lo"] == 0.0 and band["hi"] == pytest.approx(raw["hi"])
+    # A series that does read below zero keeps the band its spread gives.
+    signed = hourly([-1, 1, -2, 2, -1, 1, -2, 2])
+    response = auth_client.post(
+        CHANGE_POINTS, {"points": posted(signed)}, format="json"
+    )
+    assert response.json()["result"]["normal_band"]["lo"] < -2
 
 
 @pytest.mark.django_db

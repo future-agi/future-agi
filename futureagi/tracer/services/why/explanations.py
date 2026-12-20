@@ -698,7 +698,15 @@ def _chart_breaks(project, config_id, points, since, until, found, settings_sinc
                 versions.remove(rollout)
                 continue
         if start <= event["at"] <= end:
-            breaks.append({"at": event["at"], "version": event["diff"].get("version")})
+            # The eval's own name and version ("Tone v4"), as the chart labels
+            # the break.
+            breaks.append(
+                {
+                    "at": event["at"],
+                    "version": event["diff"].get("version"),
+                    "label": event.get("label") or "",
+                }
+            )
     return {"config_id": config_id, "points": breaks}
 
 
@@ -2112,7 +2120,11 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     result = dict(found.result or {})
     metric = found.request.get("metric") or {}
     points = (result.get("series") or {}).get("points") or []
-    if not points and metric.get("id") not in series.ZERO_WHEN_EMPTY:
+    # A window with nothing measured ("No data in this window") still reads
+    # the changes recorded in it again, so its lane rows show them; there is
+    # no verdict to decide again, and no spans to read changes off.
+    empty = not points and metric.get("id") not in series.ZERO_WHEN_EMPTY
+    if empty and spans:
         return False
     change = _change_back(result.get("change") or {})
     start, end, _ = _window(found)
@@ -2152,7 +2164,7 @@ def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
     # answer's share) keeps its words and confidence: only its lanes change.
     asked = found.request.get("compare") or metric.get("type") == series.ASK_ANSWER
     parts: tuple[str, ...] = ()
-    if not asked:
+    if not asked and not empty:
         parts = LANE_PARTS if same else LANE_PARTS + VERDICT_PARTS
     for part in parts:
         fresh[part] = answer[part]

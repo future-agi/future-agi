@@ -28,6 +28,10 @@ MIN_CALLS = 5
 SLOWER_SHARE = 0.5
 MIN_SLOWER_MS = 100.0
 MIN_ERROR_STEP = 0.05
+# A step needs at least this many calls read on each side of it: a few
+# dozen calls at the edge of the data (the first hours of a tool, or the
+# last) are too few to tell a step from the tool's usual errors.
+MIN_SIDE_CALLS = 200
 # The event carries the tool's hours this long either side of its step.
 SERIES_SPAN = timedelta(days=3)
 HOUR = timedelta(hours=1)
@@ -217,9 +221,11 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
             hours, bucket = days_of(hours), BY_DAY
         for metric in (LATENCY, ERRORS):
             for at, before, after in _steps(hours, metric, start):
-                events.append(
-                    _event(name, metric, hours, at, before, after, bucket=bucket)
-                )
+                found = _event(name, metric, hours, at, before, after, bucket=bucket)
+                sides = (found["diff"]["before"]["n"], found["diff"]["after"]["n"])
+                if min(sides) < MIN_SIDE_CALLS:
+                    continue
+                events.append(found)
                 if len(events) > lanes.MAX_NEW_KEYS:
                     raise lanes.TooManyKeys(f"over {lanes.MAX_NEW_KEYS} tool changes")
     return FROM_SPANS, events

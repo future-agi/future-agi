@@ -134,6 +134,37 @@ def test_a_topic_whose_share_stepped_is_a_change_in_the_kinds_of_requests(
     }
 
 
+@pytest.mark.django_db
+def test_a_repeat_read_keeps_the_day_counts_and_reads_names_fresh(
+    observe_project,
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    live(observe_project, enabled_at=ENABLED)
+    refund = topic(observe_project, "Refund status", first_seen_at=ENABLED)
+    per_day = {}
+    for k in range(21):
+        day = ENABLED + timedelta(days=1 + k)
+        refunds = 6 if day >= NEW_DAY else 2
+        per_day[day] = [(refund, refunds), (None, 15 - refunds)]
+    sessions(observe_project, per_day)
+    first = collect(observe_project)
+    # A rename shows at once; the sessions' day counts, the lane's slowest
+    # read, come from the first read.
+    refund.name = "Refund timing"
+    refund.save(update_fields=["name"])
+    with CaptureQueriesContext(connection) as seen:
+        again = collect(observe_project)
+    assert not [q for q in seen.captured_queries if "topic_assignment" in q["sql"]]
+    assert [event["label"] for event in first[1]] == ["Refund status share 13% → 40%"]
+    assert [event["label"] for event in again[1]] == ["Refund timing share 13% → 40%"]
+    # Another window reads its own counts.
+    with CaptureQueriesContext(connection) as seen:
+        traffic.collect(observe_project, START, END + timedelta(hours=1), run=None)
+    assert [q for q in seen.captured_queries if "topic_assignment" in q["sql"]]
+
+
 def stepped(project, refunds_before, refunds_after, total):
     """``total`` sessions a day from Nov 11, Refund status ``refunds_before``
     of them until Nov 25 and ``refunds_after`` from then."""

@@ -599,16 +599,31 @@ class WhyChangePointsView(InsightsLicenseRequired, APIView):
         result = change_points.detect(
             data["points"], data["min_effect"], data["max_breaks"]
         )
+        # A series that never reads below zero (a rate, a cost, a latency)
+        # has no normal range below zero either. The band is held at zero
+        # where it is shown, as explanations show theirs (``explain.bounded``).
+        band = result["normal_band"]
+        never_negative = all(float(p["value"]) >= 0 for p in data["points"])
+        if never_negative and band.get("lo") is not None and band["lo"] < 0:
+            result = {**result, "normal_band": {**band, "lo": 0.0}}
         return self._gm.success_response(result)
 
 
+# The agent lane's name for a release: a candidate of this kind is compared
+# as the release its spans name, as explanations compare one.
+AGENT_RELEASE = "agent"
+
+
 class WhyCandidateSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=why_compare.KINDS)
-    # A prompt version id, or a model as the model lane names it
-    # ("provider/model").
+    kind = serializers.ChoiceField(choices=(*why_compare.KINDS, AGENT_RELEASE))
+    # A prompt version id, a model as the model lane names it
+    # ("provider/model"), or a release by the name its spans carry
+    # ("service.version").
     value = serializers.CharField(max_length=200)
 
     def validate(self, data):
+        if data["kind"] == AGENT_RELEASE:
+            data["kind"] = why_compare.RELEASE
         if data["kind"] == why_compare.PROMPT:
             version = serializers.UUIDField().to_internal_value(data["value"])
             data["value"] = str(version)

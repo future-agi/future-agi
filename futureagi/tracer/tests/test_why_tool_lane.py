@@ -180,31 +180,64 @@ def test_noise_a_step_before_the_window_and_a_faster_tool_give_no_event(tool_on)
 
 def test_a_step_seen_only_in_hours_with_few_calls_is_not_read(tool_on):
     after = STEP_AT.replace(tzinfo=None)
+    # Three days after the step, so the readable hours after it hold the
+    # calls a side needs (MIN_SIDE_CALLS).
+    end = START + 4 * DAY
 
     def slower(calls):
         """A well-sampled tool that gets slower, with ``calls`` an hour after."""
-        rows = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0))
+        rows = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0), end=end)
         return [{**row, "n": calls} if row["hour"] >= after else row for row in rows]
 
-    _, found = tool.collect(Project(), START, END, Reads(slower(tool.MIN_CALLS - 1)))
+    _, found = tool.collect(Project(), START, end, Reads(slower(tool.MIN_CALLS - 1)))
     assert found == []
     # The same hours with enough calls show the step.
-    _, found = tool.collect(Project(), START, END, Reads(slower(tool.MIN_CALLS)))
+    _, found = tool.collect(Project(), START, end, Reads(slower(tool.MIN_CALLS)))
     assert [(e["label"], e["at"]) for e in found] == [("search slower", STEP_AT)]
+
+
+def test_a_step_with_too_few_calls_on_one_side_is_not_an_event(tool_on):
+    # A tool first seen seven hours before a step, 5 calls an hour failing
+    # none, then 20 an hour failing a fifth: 35 calls before the step, too
+    # few to tell it from the tool's usual errors.
+    rows = []
+    for i in range(-7, 24):
+        hour = STEP_AT + i * HOUR
+        calls, failed = (tool.MIN_CALLS, 0) if i < 0 else (20, 4)
+        rows.append(trow(hour, "search", calls, failed, 1200.0))
+    _, found = tool.collect(Project(), START, END, Reads(rows))
+    assert found == []
+    # A step at the end of the data is held to the same: 30 calls after it.
+    late = END - 6 * HOUR
+    rows = []
+    for row in tool_rows():
+        if row["hour"] >= late.replace(tzinfo=None):
+            row = {**row, "n": tool.MIN_CALLS, "errors": 2}
+        rows.append(row)
+    _, found = tool.collect(Project(), START, END, Reads(rows))
+    assert found == []
+    # With enough calls on both sides the same step is read.
+    _, found = tool.collect(
+        Project(), START, END, Reads(tool_rows(errors=step_up(STEP_AT, 0, 4)))
+    )
+    assert [e["label"] for e in found] == ["search errors up"]
+    sides = found[0]["diff"]["before"]["n"], found[0]["diff"]["after"]["n"]
+    assert min(sides) >= tool.MIN_SIDE_CALLS
 
 
 def test_a_tool_called_too_rarely_to_read_by_the_hour_is_read_by_day(tool_on):
     end = START + 4 * DAY
     slower = tool_rows(latency=step_up(STEP_AT, 1200.0, 3100.0), end=end)
-    # Two calls an hour: no hour can be read, every day can.
-    rows = [{**row, "n": 2} for row in slower]
+    # Three calls an hour: no hour can be read, every day can, and the three
+    # days after the step hold the calls a side needs.
+    rows = [{**row, "n": 3} for row in slower]
     _, found = tool.collect(Project(), START, end, Reads(rows))
     assert [(e["label"], e["at"]) for e in found] == [("search slower", STEP_AT)]
     diff = found[0]["diff"]
     assert diff["bucket"] == tool.BY_DAY
     assert diff["before"]["p95_ms"] == pytest.approx(1200.0, abs=25)
     assert diff["after"]["p95_ms"] == pytest.approx(3100.0, abs=25)
-    assert {point["n"] for point in diff["series"]} == {48}
+    assert {point["n"] for point in diff["series"]} == {72}
     # A tool read by the hour says so.
     _, hourly = tool.collect(Project(), START, end, Reads(slower))
     assert hourly[0]["diff"]["bucket"] == tool.BY_HOUR
