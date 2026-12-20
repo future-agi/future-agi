@@ -16,6 +16,7 @@ The grouping is stored as a list lens whose labels are the values, with
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from typing import Any
 
 from tracer.services.topics import split, store
 
@@ -123,7 +124,7 @@ def groups(
         name = folded.get(text.casefold(), OTHER) if text else OTHER
         members.setdefault(name, []).append((str(unit_id), str(outcome or "")))
     named = label or split.property_label(key)
-    topics = []
+    topics: list[dict[str, Any]] = []
     for name in [*kept, OTHER]:
         found = members.get(name)
         if not found:
