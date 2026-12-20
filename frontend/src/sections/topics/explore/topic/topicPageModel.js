@@ -171,9 +171,32 @@ const WORDS = {
     `back under ${Math.round(t ?? 0).toLocaleString("en-US")} ${units} a day`,
 };
 
+// The built-in measures the alert names read as lower-is-better beyond the
+// ones the Measure menu lists (measures.py BUILTIN), so the When line and
+// the alert's name agree.
+const LOWER_BUILTIN = new Set([
+  "unresolved_rate",
+  "thumbs_down_rate",
+  "signal_reasked",
+  "signal_corrected",
+  "signal_left_mid",
+  "signal_asked_human",
+  "frustrated_share",
+  "confused_share",
+]);
+// An attribute measure is lower-is-better when its key names an error, a
+// cost or a wait, as the backend reads it (measures.higher_is_better).
+const LOWER_ATTR =
+  /(error|fail|latency|cost|thumbs.?down|escalat|retry|timeout|abandon)/i;
+
 // Whether a higher value of the measure is worse (Ended badly, error share).
-const higherIsWorse = (measureId) =>
-  MEASURES.find((m) => m.id === measureId)?.higher_is_better === false;
+export function higherIsWorse(measureId) {
+  const id = String(measureId ?? "");
+  if (id.startsWith("attr:")) return LOWER_ATTR.test(id.slice(5));
+  if (id.startsWith("eval:")) return false;
+  if (LOWER_BUILTIN.has(id)) return true;
+  return MEASURES.find((m) => m.id === id)?.higher_is_better === false;
+}
 
 /** A measure's name from its id, for an alert that watches another one. */
 export function alertMeasureLabel(measureId) {

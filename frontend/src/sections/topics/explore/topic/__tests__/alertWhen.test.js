@@ -33,6 +33,41 @@ describe("alertWhen", () => {
     ).toBe("Ended badly back below 20%");
   });
 
+  it("reads an attribute measure's direction as the alert's name does", () => {
+    // measures.higher_is_better: an attr: key naming a wait, a cost or an
+    // error is lower-is-better, so crossing above it is bad news.
+    expect(
+      alertWhen(
+        { kind: "measure_above", measure: "attr:latency_ms", threshold: 0.5 },
+        "Latency ms",
+      ),
+    ).toBe("Latency ms rises above 50%");
+    expect(
+      alertWhen(
+        { kind: "measure_below", measure: "attr:latency_ms", threshold: 0.2 },
+        "Latency ms",
+      ),
+    ).toBe("Latency ms back below 20%");
+    expect(
+      alertWhen(
+        { kind: "measure_above", measure: "attr:plan_score", threshold: 0.8 },
+        "Plan score",
+      ),
+    ).toBe("Plan score back above 80%");
+    expect(
+      alertWhen(
+        { kind: "measure_above", measure: "signal_reasked", threshold: 0.3 },
+        "Re-asked",
+      ),
+    ).toBe("Re-asked rises above 30%");
+    expect(
+      alertWhen(
+        { kind: "measure_above", measure: "eval:abc", threshold: 0.9 },
+        "Eval",
+      ),
+    ).toBe("Eval back above 90%");
+  });
+
   it("words a count goal alert in units a day", () => {
     expect(
       alertWhen(
