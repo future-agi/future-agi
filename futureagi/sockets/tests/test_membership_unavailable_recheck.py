@@ -116,5 +116,5 @@ def test_subscribe_after_unavailable_membership_read_waits_for_fresh_read():
         finally:
             await socket.disconnect()
 
-    with clock.patch("sockets.membership.time.monotonic"), membership:
+    with patch("sockets.membership.time.monotonic", clock.monotonic), membership:
         asyncio.run(run())
