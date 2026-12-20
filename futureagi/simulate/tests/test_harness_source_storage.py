@@ -110,16 +110,20 @@ def test_presigned_private_url_requires_private_prefix(settings, monkeypatch):
 
 
 def test_harness_releases_upload_enforces_private_prefix(settings, monkeypatch):
+    from tfc.utils import storage_client
+
     settings.UPLOAD_BUCKET_NAME = "uploads"
+    settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
     client = Mock()
     monkeypatch.setattr(harness_storage, "get_storage_client", lambda: client)
-    monkeypatch.setattr(harness_storage, "ensure_bucket", Mock())
+    monkeypatch.setattr(storage_client, "ensure_private_bucket", Mock())
 
     key = harness_releases._parked_checkpoint_key(
         SimpleNamespace(organization_id="org", id="job"), "0" * 64
     )
     harness_releases._upload(key, b"checkpoint")
-    assert client.put_object.call_args.args[:2] == ("uploads", key)
+    assert client.put_object.call_args.kwargs["bucket_name"] == "uploads-private"
+    assert client.put_object.call_args.kwargs["object_name"] == key
 
     with pytest.raises(ValueError):
         harness_releases._upload("uploads/not-private.tar.gz", b"checkpoint")

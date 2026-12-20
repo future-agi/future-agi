@@ -601,7 +601,7 @@ class TestAuditFixesAndOssBoundary:
         self, settings, monkeypatch
     ):
         from simulate.models import HostedHarnessConversation, HostedHarnessJob
-        from simulate.services import harness_releases
+        from simulate.services import harness_releases, harness_storage
 
         settings.UPLOAD_BUCKET_NAME = "uploads"
         settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
@@ -619,6 +619,7 @@ class TestAuditFixesAndOssBoundary:
         client = MagicMock()
         client.bucket_exists.return_value = True
         monkeypatch.setattr(harness_releases, "get_storage_client", lambda: client)
+        monkeypatch.setattr(harness_storage, "get_storage_client", lambda: client)
         monkeypatch.setattr(
             harness_releases,
             "transaction",
