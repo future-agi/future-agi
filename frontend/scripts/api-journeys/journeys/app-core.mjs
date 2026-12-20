@@ -19,15 +19,6 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-let appCoreRequestCounter = 0;
-
-function nextAppCoreClientIp() {
-  appCoreRequestCounter += 1;
-  const third = 80 + (appCoreRequestCounter % 40);
-  const fourth = 20 + (appCoreRequestCounter % 200);
-  return `198.${third}.13.${fourth}`;
-}
-
 function isPositiveIntegerId(value) {
   if (typeof value === "number") {
     return Number.isSafeInteger(value) && value > 0;
@@ -3691,9 +3682,7 @@ export const appCoreJourneys = [
       );
 
       const loginClient = createApiClient({ apiBase });
-      const loginRequestOptions = {
-        headers: { "X-Forwarded-For": nextAppCoreClientIp() },
-      };
+      const loginRequestOptions = {};
       let tokenAudit = await loadLegacyTeamMemberAudit({
         email,
         organizationId,
@@ -4951,6 +4940,9 @@ export const appCoreJourneys = [
         "Workspace usage summary did not isolate the seeded calendar month.",
       );
 
+      // The summary reads the boundary workspace, not the context one. The
+      // request names that workspace in its own header, which takes the
+      // place of the context workspace, so the two agree.
       const boundaryEvalSummary = await client.get(
         apiPath("/usage/workspace-eval-summary/"),
         {
@@ -4959,6 +4951,7 @@ export const appCoreJourneys = [
             month: boundary.target_month,
             year: boundary.target_year,
           },
+          headers: { "X-Workspace-Id": boundary.workspace_id },
         },
       );
       assertEvalSummaryPayload(
@@ -10722,18 +10715,68 @@ export const appCoreJourneys = [
       const beforeAudit = await loadSystemOrgKeyDbAudit({
         organizationId,
       });
+      const hasDisabledSystemKey =
+        Number(beforeAudit.enabled_system_key_count) === 0 &&
+        Number(beforeAudit.disabled_system_key_count) > 0;
       if (
         Number(beforeAudit.enabled_system_key_count) === 0 &&
+        !hasDisabledSystemKey &&
         !envFlag("API_JOURNEY_MUTATIONS")
       ) {
         skip(
-          "No existing enabled system org key; set API_JOURNEY_MUTATIONS=1 to allow /accounts/keys/ to create the bootstrap key.",
+          "No existing system org key; set API_JOURNEY_MUTATIONS=1 to allow /accounts/keys/ to create the bootstrap key.",
         );
       }
 
-      const payload = await client.get(apiPath("/accounts/keys/"), {
-        unwrap: false,
-      });
+      let payload;
+      try {
+        payload = await client.get(apiPath("/accounts/keys/"), {
+          unwrap: false,
+        });
+      } catch (err) {
+        if (hasDisabledSystemKey && err?.status === 403) {
+          evidence.push({
+            unauth_status: unauthError.status,
+            system_key_status: "disabled",
+            disabled_response_status: err.status,
+            enabled_system_key_count: Number(
+              beforeAudit.enabled_system_key_count,
+            ),
+            disabled_system_key_count: Number(
+              beforeAudit.disabled_system_key_count,
+            ),
+          });
+          return;
+        }
+        throw err;
+      }
+
+      if (payload?.status === "disabled") {
+        assert(
+          payload.data === null,
+          "Disabled system-key bootstrap response must return data=null.",
+        );
+        const disabledAudit = await loadSystemOrgKeyDbAudit({
+          organizationId,
+        });
+        assert(
+          Number(disabledAudit.enabled_system_key_count) === 0,
+          `Expected zero enabled system keys for status=disabled: ${JSON.stringify(disabledAudit)}`,
+        );
+        evidence.push({
+          unauth_status: unauthError.status,
+          system_key_status: "disabled",
+          data_is_null: true,
+          enabled_system_key_count: Number(
+            disabledAudit.enabled_system_key_count,
+          ),
+          disabled_system_key_count: Number(
+            disabledAudit.disabled_system_key_count,
+          ),
+        });
+        return;
+      }
+
       assert(
         payload?.status === "success",
         "System-key bootstrap endpoint did not return status=success.",
@@ -13711,6 +13754,14 @@ WITH system_keys AS (
     AND enabled = true
     AND deleted = false
 ),
+disabled_system_keys AS (
+  SELECT *
+  FROM accounts_orgapikey
+  WHERE organization_id = ${sqlUuid(organizationId)}
+    AND type = 'system'
+    AND enabled = false
+    AND deleted = false
+),
 matching_key AS (
   SELECT *
   FROM system_keys
@@ -13718,6 +13769,7 @@ matching_key AS (
 )
 SELECT json_build_object(
   'enabled_system_key_count', (SELECT count(*) FROM system_keys),
+  'disabled_system_key_count', (SELECT count(*) FROM disabled_system_keys),
   'matching_key_count', (SELECT count(*) FROM matching_key),
   'matching_key_id', (SELECT id::text FROM matching_key LIMIT 1),
   'type', (SELECT type FROM matching_key LIMIT 1),
@@ -17744,7 +17796,7 @@ tool_config_rows AS (
   WHERE cfg.deleted = false
 ),
 session_rows AS (
-  SELECT session.id, session.status
+  SELECT session.id, session.status, session.last_activity_at
   FROM mcp_server_mcpsession session
   JOIN requested r ON session.organization_id = r.organization_id
 ),
@@ -17765,7 +17817,8 @@ SELECT json_build_object(
   'enabled_groups', COALESCE((SELECT enabled_groups FROM tool_config_rows LIMIT 1), '[]'::jsonb),
   'disabled_tools', COALESCE((SELECT disabled_tools FROM tool_config_rows LIMIT 1), '[]'::jsonb),
   'session_count', (SELECT count(*) FROM session_rows),
-  'active_session_count', (SELECT count(*) FROM session_rows WHERE status = 'active'),
+  'active_session_count', (SELECT count(*) FROM session_rows
+    WHERE status = 'active' AND last_activity_at >= now() - interval '24 hours'),
   'revoked_session_count', (SELECT count(*) FROM session_rows WHERE status = 'revoked'),
   'usage_count', (SELECT count(*) FROM usage_rows),
   'distinct_usage_tool_count', (SELECT count(DISTINCT tool_name) FROM usage_rows),
@@ -19998,7 +20051,6 @@ async function unauthenticatedApiRequest(
   const response = await fetch(new URL(pathName, apiBase), {
     method,
     headers: {
-      "X-Forwarded-For": nextAppCoreClientIp(),
       ...(body ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),
     },

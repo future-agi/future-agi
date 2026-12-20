@@ -25,9 +25,9 @@ export default function GeneratePromptForm({
             backgroundColor: "action.hover",
             borderRadius: `${theme.spacing(0.5)} !important`,
             padding: "0px",
+            "& .MuiOutlinedInput-input": { padding: theme.spacing(2) },
             "& .MuiOutlinedInput-root": {
               borderRadius: `${theme.spacing(0.5)} !important`,
-              padding: theme.spacing(2),
               typography: "s1",
               color: "text.primary",
               fontWeight: "fontWeightRegular",

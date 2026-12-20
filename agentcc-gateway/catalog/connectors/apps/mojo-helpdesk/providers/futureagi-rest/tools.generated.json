@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api-docs.mojohelpdesk.com/",
+    "sha256": "7c26e4e1b1132695db4b87978d82d6d54a0daf525def76898cfad4599a6d8c70"
+  },
+  "tools": [
+    {
+      "name": "list_mojo_tickets",
+      "title": "List Mojo Helpdesk mojo tickets",
+      "description": "Retrieve a paginated list of mojo tickets from Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mojo tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mojo_ticket",
+      "title": "Get Mojo Helpdesk mojo ticket",
+      "description": "Fetch full details for one Mojo Helpdesk mojo ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mojo_ticket",
+      "title": "Create Mojo Helpdesk mojo ticket",
+      "description": "Create a new mojo ticket record in Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "description": {
+            "type": "string",
+            "description": "Issue description"
+          },
+          "ticket_queue_id": {
+            "type": "integer",
+            "description": "Queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "title",
+          "description",
+          "ticket_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mojo_ticket",
+      "title": "Update Mojo Helpdesk mojo ticket",
+      "description": "Update fields on an existing Mojo Helpdesk mojo ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo ticket identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "description": {
+            "type": "string",
+            "description": "Issue description"
+          },
+          "ticket_queue_id": {
+            "type": "integer",
+            "description": "Queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mojo_ticket",
+      "title": "Delete Mojo Helpdesk mojo ticket",
+      "description": "Permanently delete a mojo ticket from Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mojo_queues",
+      "title": "List Mojo Helpdesk mojo queues",
+      "description": "Retrieve a paginated list of mojo queues from Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/ticket_queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mojo queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mojo_queue",
+      "title": "Get Mojo Helpdesk mojo queue",
+      "description": "Fetch full details for one Mojo Helpdesk mojo queue by queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/ticket_queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mojo_queue",
+      "title": "Create Mojo Helpdesk mojo queue",
+      "description": "Create a new mojo queue record in Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/ticket_queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Helpdesk queue title"
+          },
+          "email": {
+            "type": "string",
+            "description": "Queue inbound email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mojo_queue",
+      "title": "Update Mojo Helpdesk mojo queue",
+      "description": "Update fields on an existing Mojo Helpdesk mojo queue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/ticket_queues/{queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo queue identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Helpdesk queue title"
+          },
+          "email": {
+            "type": "string",
+            "description": "Queue inbound email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ticket_forms",
+      "title": "List Mojo Helpdesk ticket forms",
+      "description": "Retrieve a paginated list of ticket forms from Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/ticket_forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ticket forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ticket_form",
+      "title": "Get Mojo Helpdesk ticket form",
+      "description": "Fetch full details for one Mojo Helpdesk ticket form by form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/ticket_forms/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk ticket form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ticket_form",
+      "title": "Create Mojo Helpdesk ticket form",
+      "description": "Create a new ticket form record in Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/ticket_forms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Intake form title"
+          },
+          "queue_id": {
+            "type": "integer",
+            "description": "Default queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ticket_form",
+      "title": "Update Mojo Helpdesk ticket form",
+      "description": "Update fields on an existing Mojo Helpdesk ticket form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/ticket_forms/{form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "form_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk ticket form identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Intake form title"
+          },
+          "queue_id": {
+            "type": "integer",
+            "description": "Default queue ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mojo_comments",
+      "title": "List Mojo Helpdesk mojo comments",
+      "description": "Retrieve a paginated list of mojo comments from Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets/{ticket_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk ticket id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mojo comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mojo_comment",
+      "title": "Get Mojo Helpdesk mojo comment",
+      "description": "Fetch full details for one Mojo Helpdesk mojo comment by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets/{ticket_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk ticket id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mojo_comment",
+      "title": "Create Mojo Helpdesk mojo comment",
+      "description": "Create a new mojo comment record in Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tickets/{ticket_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk ticket id parameter"
+          },
+          "body": {
+            "type": "string",
+            "description": "Reply or staff note body"
+          },
+          "is_staff_only": {
+            "type": "boolean",
+            "description": "Internal note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mojo_comment",
+      "title": "Delete Mojo Helpdesk mojo comment",
+      "description": "Permanently delete a mojo comment from Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tickets/{ticket_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk ticket id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "Mojo Helpdesk mojo comment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mojo_tickets",
+      "title": "Search Mojo Helpdesk tickets",
+      "description": "Query Mojo Helpdesk tickets by status, assignee, priority, and keyword.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "assign_mojo_ticket",
+      "title": "Assign Mojo Helpdesk ticket",
+      "description": "Assign an open support ticket to a staff member in Mojo Helpdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v2/tickets/{ticket_id}/assign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "assigned_to_id": {
+            "type": "integer",
+            "description": "Agent user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.mojohelpdesk.com",
+        "required": [
+          "ticket_id",
+          "assigned_to_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

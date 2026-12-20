@@ -117,6 +117,44 @@ describe("mapDebugAnalysis", () => {
     expect(mapDebugAnalysis({ status: "running" }).isWorking).toBe(true);
     expect(mapDebugAnalysis({ status: "completed" }).isWorking).toBe(false);
   });
+
+  it("maps read-only cost and heuristic scoring_warning fields", () => {
+    const analysis = mapDebugAnalysis({
+      ...RAW,
+      cost: {
+        status: "estimated",
+        credits: 12,
+        credits_max: 36,
+        calls_count: 20,
+        already_run: false,
+      },
+      scoring_warning: {
+        kind: "tool_evaluation_disabled",
+        affected_call_ids: ["c1", "c2"],
+        affected_call_count: 2,
+        affected_goals: ["issue_refund"],
+        message: "2 calls passed their checks, but may not have done the work.",
+        estimated_regrade_credits: 10,
+        regrade_call_count: 20,
+      },
+    });
+    expect(analysis.cost).toEqual({
+      status: "estimated",
+      credits: 12,
+      creditsMax: 36,
+      callsCount: 20,
+      alreadyRun: false,
+    });
+    expect(analysis.scoringWarning).toEqual({
+      kind: "tool_evaluation_disabled",
+      affectedCallIds: ["c1", "c2"],
+      affectedCallCount: 2,
+      affectedGoals: ["issue_refund"],
+      message: "2 calls passed their checks, but may not have done the work.",
+      estimatedRegradeCredits: 10,
+      regradeCallCount: 20,
+    });
+  });
 });
 
 describe("withCallContext", () => {
@@ -265,5 +303,55 @@ describe("useDebugAnalysis", () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
     });
     expect(result.current.analysis.status).toBe("running");
+  });
+
+  it("does not poll while poll is false even when diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: false }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls every 3s while poll is true and diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: true }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

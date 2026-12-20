@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.cortex.io/docs/api",
+    "sha256": "0958931f703197a5df7412a302f922efb1f6beddb1763f2be0a038d2ed3c2c04"
+  },
+  "tools": [
+    {
+      "name": "list_ctx_entities",
+      "title": "List Cortex ctx entities",
+      "description": "Retrieve a paginated list of ctx entities from Cortex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/catalog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctx entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctx_entity",
+      "title": "Get Cortex ctx entity",
+      "description": "Fetch full details for one Cortex ctx entity by entity_tag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/catalog/{entity_tag}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_tag": {
+            "type": "string",
+            "description": "Cortex ctx entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "entity_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctx_entity",
+      "title": "Create Cortex ctx entity",
+      "description": "Create a new ctx entity record in Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/catalog"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "x-cortex-tag": {
+            "type": "string",
+            "description": "Unique catalog entity tag"
+          },
+          "title": {
+            "type": "string",
+            "description": "Entity title"
+          },
+          "x-cortex-type": {
+            "type": "string",
+            "description": "service or domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "x-cortex-tag",
+          "title",
+          "x-cortex-type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctx_entity",
+      "title": "Delete Cortex ctx entity",
+      "description": "Permanently delete a ctx entity from Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/catalog/{entity_tag}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_tag": {
+            "type": "string",
+            "description": "Cortex ctx entity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "entity_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ctx_scorecards",
+      "title": "List Cortex ctx scorecards",
+      "description": "Retrieve a paginated list of ctx scorecards from Cortex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctx scorecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctx_scorecard",
+      "title": "Get Cortex ctx scorecard",
+      "description": "Fetch full details for one Cortex ctx scorecard by scorecard_tag.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scorecards/{scorecard_tag}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_tag": {
+            "type": "string",
+            "description": "Cortex ctx scorecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "scorecard_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctx_scorecard",
+      "title": "Create Cortex ctx scorecard",
+      "description": "Create a new ctx scorecard record in Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "description": "Scorecard tag"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scorecard name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "CQL readiness rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "tag",
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctx_scorecard",
+      "title": "Delete Cortex ctx scorecard",
+      "description": "Permanently delete a ctx scorecard from Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/scorecards/{scorecard_tag}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_tag": {
+            "type": "string",
+            "description": "Cortex ctx scorecard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "scorecard_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ctx_initiatives",
+      "title": "List Cortex ctx initiatives",
+      "description": "Retrieve a paginated list of ctx initiatives from Cortex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/initiatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctx initiatives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ctx_initiative",
+      "title": "Get Cortex ctx initiative",
+      "description": "Fetch full details for one Cortex ctx initiative by initiative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/initiatives/{initiative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "initiative_id": {
+            "type": "string",
+            "description": "Cortex ctx initiative identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "initiative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctx_initiative",
+      "title": "Create Cortex ctx initiative",
+      "description": "Create a new ctx initiative record in Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/initiatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Engineering migration initiative name"
+          },
+          "scorecardTag": {
+            "type": "string",
+            "description": "Source scorecard tag"
+          },
+          "targetDate": {
+            "type": "string",
+            "description": "ISO target date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "name",
+          "scorecardTag",
+          "targetDate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ctx_initiative",
+      "title": "Update Cortex ctx initiative",
+      "description": "Update fields on an existing Cortex ctx initiative.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/initiatives/{initiative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "initiative_id": {
+            "type": "string",
+            "description": "Cortex ctx initiative identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Engineering migration initiative name"
+          },
+          "scorecardTag": {
+            "type": "string",
+            "description": "Source scorecard tag"
+          },
+          "targetDate": {
+            "type": "string",
+            "description": "ISO target date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "initiative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctx_initiative",
+      "title": "Delete Cortex ctx initiative",
+      "description": "Permanently delete a ctx initiative from Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/initiatives/{initiative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "initiative_id": {
+            "type": "string",
+            "description": "Cortex ctx initiative identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "initiative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ctx_deploys",
+      "title": "List Cortex ctx deploys",
+      "description": "Retrieve a paginated list of ctx deploys from Cortex.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/catalog/{entity_tag}/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_tag": {
+            "type": "string",
+            "description": "Catalog entity tag"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ctx deploys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "entity_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ctx_deploy",
+      "title": "Create Cortex ctx deploy",
+      "description": "Create a new ctx deploy record in Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/catalog/{entity_tag}/deploys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_tag": {
+            "type": "string",
+            "description": "Catalog entity tag"
+          },
+          "title": {
+            "type": "string",
+            "description": "Deploy title"
+          },
+          "environment": {
+            "type": "string",
+            "description": "production or staging"
+          },
+          "sha": {
+            "type": "string",
+            "description": "Git commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "entity_tag",
+          "title",
+          "environment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ctx_deploy",
+      "title": "Delete Cortex ctx deploy",
+      "description": "Permanently delete a ctx deploy from Cortex.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/catalog/{entity_tag}/deploys/{deploy_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_tag": {
+            "type": "string",
+            "description": "Catalog entity tag"
+          },
+          "deploy_uuid": {
+            "type": "string",
+            "description": "Cortex ctx deploy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "entity_tag",
+          "deploy_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_ctx_scorecard",
+      "title": "Evaluate Cortex scorecard scores",
+      "description": "Retrieve current bronze/silver/gold maturity scores across services.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scorecards/{scorecard_tag}/scores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scorecard_tag": {
+            "type": "string",
+            "description": "Scorecard tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "scorecard_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_ctx_cql",
+      "title": "Run Cortex Query Language (CQL)",
+      "description": "Evaluate a live CQL expression against an engineering catalog entity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "CQL expression"
+          },
+          "entityTag": {
+            "type": "string",
+            "description": "Target entity tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getcortexapp.com",
+        "required": [
+          "query",
+          "entityTag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

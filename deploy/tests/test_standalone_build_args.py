@@ -23,7 +23,16 @@ class BuildArgTests(unittest.TestCase):
             self.assertEqual(set(images), set(guard.DOCKERFILES))
             self.assertEqual(images["future-agi"], ["IMAGE_VARIANT"])
             if not powershell:
-                self.assertEqual(images["frontend"], ["VITE_SKILL_TRACES"])
+                self.assertEqual(
+                    images["frontend"],
+                    [
+                        "VITE_SKILL_TRACES",
+                        "VITE_INSIGHTS_HUB",
+                        "VITE_TOPICS_TAB",
+                        "VITE_TOPICS_EXPLORE",
+                        "VITE_WHY_EXPLAINER",
+                    ],
+                )
             self.assertEqual(
                 set(images["standalone"]),
                 {
@@ -46,7 +55,14 @@ class BuildArgTests(unittest.TestCase):
                     "--",
                     topology,
                 ],
-                env={**os.environ, "VITE_SKILL_TRACES": "on"},
+                env={
+                    **os.environ,
+                    "VITE_SKILL_TRACES": "on",
+                    "VITE_INSIGHTS_HUB": "on",
+                    "VITE_TOPICS_TAB": "on",
+                    "VITE_TOPICS_EXPLORE": "on",
+                    "VITE_WHY_EXPLAINER": "on",
+                },
                 cwd=ROOT,
                 text=True,
             ).splitlines()
@@ -57,6 +73,14 @@ class BuildArgTests(unittest.TestCase):
                         "futureagi/frontend:guard",
                         "--build-arg",
                         "VITE_SKILL_TRACES=on",
+                        "--build-arg",
+                        "VITE_INSIGHTS_HUB=on",
+                        "--build-arg",
+                        "VITE_TOPICS_TAB=on",
+                        "--build-arg",
+                        "VITE_TOPICS_EXPLORE=on",
+                        "--build-arg",
+                        "VITE_WHY_EXPLAINER=on",
                         "frontend",
                     ]
                 ],

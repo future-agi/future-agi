@@ -108,6 +108,61 @@ function formatLocalInstant(value, { timeZone } = {}) {
   };
 }
 
+// "MMM dd, yyyy HH:mm:ss GMT+5:30" in the viewer's zone. The Traces table and
+// the trace/span detail drawer both use this one format; the digits and the
+// zone name come from one Intl call so they always agree.
+export function formatTraceTimestamp(date, timeZone = getDisplayTimeZone()) {
+  const { day, clock } = formatTraceTimestampParts(date, timeZone);
+  return `${day} ${clock}`;
+}
+
+// formatTraceTimestamp split into its date ("MMM dd, yyyy") and its time with
+// the zone ("HH:mm:ss GMT+5:30"), for a narrow cell that stacks the two.
+export function formatTraceTimestampParts(
+  date,
+  timeZone = getDisplayTimeZone(),
+) {
+  const parts = {};
+  new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  })
+    .formatToParts(date)
+    .forEach(({ type, value }) => {
+      parts[type] = value;
+    });
+  const day = `${parts.month} ${parts.day}, ${parts.year}`;
+  const time = `${parts.hour}:${parts.minute}:${parts.second}`;
+  return { day, clock: `${time} ${parts.timeZoneName}` };
+}
+
+// "MMM dd, HH:mm:ss" in the viewer's zone: formatTraceTimestamp without the
+// year and zone, for a narrow cell whose tooltip shows the full form.
+export function formatTraceTimeShort(date, timeZone = getDisplayTimeZone()) {
+  const parts = {};
+  new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  })
+    .formatToParts(date)
+    .forEach(({ type, value }) => {
+      parts[type] = value;
+    });
+  return `${parts.month} ${parts.day}, ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
 export function fDateLocal(value, options) {
   return formatLocalInstant(value, options)?.date ?? "";
 }
@@ -200,17 +255,32 @@ export const formatDuration = (seconds) => {
 export function fDateTimeUTC(value) {
   const parsed = toInstant(value);
   if (!parsed) return "Time not reported";
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-    timeZone: "UTC", day: "2-digit", month: "short", year: "numeric",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  }).formatToParts(parsed).map(({ type, value: part }) => [type, part]));
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "UTC",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(parsed)
+      .map(({ type, value: part }) => [type, part]),
+  );
   return `${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute} UTC`;
 }
 
 // The API age is relative to its snapshot, not the viewer's clock.
 export function fObservationAge(seconds) {
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "Time not reported";
-  const [amount, unit] = seconds < 60 ? [Math.floor(seconds), "s"]
-    : seconds < 3600 ? [Math.floor(seconds / 60), "min"] : [Math.floor(seconds / 3600), "h"];
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
+    return "Time not reported";
+  }
+  const [amount, unit] =
+    seconds < 60
+      ? [Math.floor(seconds), "s"]
+      : seconds < 3600
+        ? [Math.floor(seconds / 60), "min"]
+        : [Math.floor(seconds / 3600), "h"];
   return `Updated ${amount}${unit} ago`;
 }

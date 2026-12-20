@@ -2,18 +2,16 @@
 test split on a locked default pair, and verify an agent version on them in a run the
 user's reads never show."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID, uuid4
 
 import structlog
-from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
 
 from simulate.authentication import CodingAgentNeedsSuiteVersion
-from simulate.models import HarnessSuiteMember, HostedHarnessJob, TestExecution
+from simulate.models import HarnessSuiteMember, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_SHARE
 from simulate.selectors.held_back import (
     HELD_BACK_METADATA_KEY,
@@ -21,6 +19,7 @@ from simulate.selectors.held_back import (
     VERIFY_READ_LEFT_OUT_KEY,
     HeldBack,
     held_back,
+    verify_result,
     version_verify,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -35,7 +34,10 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    fail_unscheduled_run,
+    max_executions_per_run,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
 logger = structlog.get_logger(__name__)
@@ -75,21 +77,13 @@ def _stored(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=environment.id
         )
-        before = chosen = held_back(locked)
-        lock = _pair_lock(locked)
-        if _behind(chosen, locked.suite_version_id, lock):
-            chosen = (
-                _carried(locked, chosen, shown)
-                if lock is None
-                else _test_split(chosen, lock, shown)
-            )
-        elif chosen is not None:
-            seen = set(chosen.seen_keys).union(shown - set(chosen.scenario_keys))
-            chosen = replace(chosen, seen_keys=tuple(sorted(seen)))
-        if read and chosen is not None:
-            chosen = replace(chosen, read_keys=chosen.seen_keys)
+        before = held_back(locked)
+        chosen = _next(locked, before, _pair_lock(locked), shown, read=read)
         if chosen is not None and chosen != before:
-            metadata = dict(locked.payload.get("metadata") or {})
+            raw_payload = locked.payload
+            base_payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
+            raw_metadata = base_payload.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
             metadata[HELD_BACK_METADATA_KEY] = {
                 "suite_version_id": str(chosen.suite_version_id),
                 "scenario_keys": list(chosen.scenario_keys),
@@ -99,9 +93,35 @@ def _stored(
                     str(chosen.locked_version_id) if chosen.locked_version_id else None
                 ),
             }
-            locked.payload = {**locked.payload, "metadata": metadata}
+            locked.payload = {**base_payload, "metadata": metadata}
             locked.save(update_fields=["payload", "updated_at"])
     environment.payload = locked.payload
+    return chosen
+
+
+def _next(
+    environment: HostedHarnessJob,
+    chosen: HeldBack | None,
+    lock: LockedVersionSplits | None,
+    shown: frozenset[str],
+    *,
+    read: bool,
+) -> HeldBack | None:
+    """The set ``_stored`` stores in place of ``chosen``: carried to the environment's
+    default suite or its pair's ``lock`` when behind, with ``shown`` among its seen
+    cases, and on a coding agent's call (``read``) every seen case marked read. Reads
+    the database only; stores nothing."""
+    if _behind(chosen, environment.suite_version_id, lock):
+        chosen = (
+            _carried(environment, chosen, shown)
+            if lock is None
+            else _test_split(chosen, lock, shown)
+        )
+    elif chosen is not None:
+        seen = set(chosen.seen_keys).union(shown - set(chosen.scenario_keys))
+        chosen = replace(chosen, seen_keys=tuple(sorted(seen)))
+    if read and chosen is not None:
+        chosen = replace(chosen, read_keys=chosen.seen_keys)
     return chosen
 
 
@@ -223,6 +243,26 @@ def read_held_back(
     return _stored(environment, keys, read=True)
 
 
+def preview_held_back(environment: HostedHarnessJob) -> HeldBack | None:
+    """What ``read_held_back`` of ``environment`` with nothing ``shown`` would return
+    now, read from ``environment`` as given, without marking or storing anything: a
+    call that may still be refused reads the cases it may show from it first.
+    ``None`` without a suite version."""
+    chosen = held_back(environment)
+    if chosen is None and environment.suite_version_id is None:
+        return None
+    return _next(environment, chosen, _pair_lock(environment), frozenset(), read=True)
+
+
+def preview_required_held_back(environment: HostedHarnessJob) -> HeldBack:
+    """``preview_held_back`` for a call ``require_held_back`` would refuse without a
+    suite version: refused the same way, before anything is marked."""
+    chosen = preview_held_back(environment)
+    if chosen is None:
+        raise no_held_back()
+    return chosen
+
+
 def require_default_suite(
     environment: HostedHarnessJob, suite_version_id: UUID | None
 ) -> HeldBack:
@@ -246,20 +286,81 @@ def no_held_back() -> HostedHarnessError:
     )
 
 
+_MAX_UNMEASURED_VERIFY_RETRIES = 1
+
+
+def _all_verify_executions_sealed(run: HostedHarnessJob) -> bool:
+    """Return True when every execution on ``run`` has a sealed receipt."""
+    from simulate.models import HostedHarnessExecution
+    from simulate.services.hosted_harness_ingestion import graded_call_receipt
+
+    executions = list(
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("call_execution")
+        .only("call_execution", "call_execution__call_metadata")
+    )
+    if not executions:
+        return False
+    for execution in executions:
+        call = getattr(execution, "call_execution", None)
+        call_metadata = getattr(call, "call_metadata", None) or {}
+        if not isinstance(graded_call_receipt(call_metadata), Mapping):
+            return False
+    return True
+
+
+def _unmeasured_verify_retry_count(
+    environment: HostedHarnessJob, agent_version_id: UUID
+) -> int:
+    return int(
+        HostedHarnessJob.no_workspace_objects.filter(
+            verify_of=environment,
+            agent_version_id=agent_version_id,
+            state=HostedHarnessJob.State.FAILED,
+            failure__code="nothing_measured",
+        ).count()
+    )
+
+
+def _is_unmeasured_completed_verify(
+    run: HostedHarnessJob,
+    *,
+    environment: HostedHarnessJob,
+    agent_version_id: UUID,
+) -> bool:
+    """Return True when a completed verify truly finished with every execution
+    sealed, decided zero trials, and has not reached the unmeasured retry cap."""
+    if run.state != HostedHarnessJob.State.COMPLETED:
+        return False
+    if not _all_verify_executions_sealed(run):
+        return False
+    result = verify_result(run)
+    if not (result["total"] > 0 and (result["passed"] + result["failed"]) == 0):
+        return False
+    return (
+        _unmeasured_verify_retry_count(environment, agent_version_id)
+        < _MAX_UNMEASURED_VERIFY_RETRIES
+    )
+
+
 def start_verify(
     environment: HostedHarnessJob, *, agent_version_id: UUID, trials: int
 ) -> HostedHarnessJob:
     """Run ``agent_version_id`` on the held-back cases of the default suite, pinned to
-    that suite. A live or completed verify is final: asking again returns it, whatever
-    its trials, so the held-back cases cannot be sampled twice. After one that failed
-    or was canceled, asking again starts a new one.
+    that suite. A live verify or a completed verify with at least one measured execution
+    is final: asking again returns it, whatever its trials, so the held-back cases cannot
+    be sampled twice. After one that failed, was canceled, or completed with zero
+    measured executions (up to the retry cap), asking again starts a new one.
 
     The advisory lock and ``version_verify`` keep a repeated request to one verify;
     the idempotency key is unique per verify, so no run a caller names can stand in
     for one."""
     chosen = ensure_held_back(environment)
     if (existing := version_verify(environment, agent_version_id)) is not None:
-        return existing
+        if not _is_unmeasured_completed_verify(
+            existing, environment=environment, agent_version_id=agent_version_id
+        ):
+            return existing
     # A case its suite dropped stays held back but can no longer run. Without a suite
     # version nothing was held back, so there is nothing to run either.
     cases = (
@@ -277,7 +378,7 @@ def start_verify(
         )
     # Fewer trials keep every held-back case inside a run's execution cap; the
     # result reports the trials that ran.
-    cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    cap = max_executions_per_run()
     trials = max(1, min(trials, cap // len(cases)))
     # Outside the transaction: the check may call the usage service.
     require_harness_call_usage(environment)
@@ -285,7 +386,17 @@ def start_verify(
         # Same-version verifies take turns, so a concurrent one finds the first.
         advisory_xact_lock(f"harness-verify:{environment.id}:{agent_version_id}")
         if (existing := version_verify(environment, agent_version_id)) is not None:
-            return existing
+            if not _is_unmeasured_completed_verify(
+                existing, environment=environment, agent_version_id=agent_version_id
+            ):
+                return existing
+            existing.state = HostedHarnessJob.State.FAILED
+            existing.failure = {
+                **(existing.failure or {}),
+                "code": "nothing_measured",
+                "message": "Verify finished without deciding any held-back trial.",
+            }
+            existing.save(update_fields=["state", "failure", "updated_at"])
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=cases,
@@ -296,6 +407,7 @@ def start_verify(
                 suite_version_id=chosen.suite_version_id,
             ),
             verify=True,
+            apply_policy=False,
         )
         if created:
             if chosen.locked_version_id is not None:
@@ -316,40 +428,18 @@ def start_verify(
 def _dispatch(run: HostedHarnessJob) -> None:
     """Start the verify run's workflow; if it cannot start, the run fails at once instead
     of waiting queued for a workflow that will never come."""
+
     retry = run.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("harness_verify_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the verify run could not be scheduled"
-    now = timezone.now()
-    with transaction.atomic():
-        marked = HostedHarnessJob.no_workspace_objects.filter(
-            id=run.id, state=HostedHarnessJob.State.QUEUED
-        ).update(
-            state=HostedHarnessJob.State.FAILED,
-            current_stage="failed",
-            terminal_at=now,
-            failure={
-                "domain": "infrastructure",
-                "stage": "queued",
-                "code": "scheduler_unavailable",
-                "message": message,
-            },
-        )
-        if marked:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the verify run could not be scheduled")

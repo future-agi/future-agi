@@ -28,6 +28,10 @@ from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.query_builders.span_list import (
+    _ENVIRONMENT_RELEASE_COLUMNS,
+    _TRAJECTORY_POINTER_COLUMNS,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -442,7 +446,10 @@ def test_stored_projection_matches_the_column_set_the_winner_packs(ch_client):
     ``SELECT spans.*`` used to publish every ordinary column. The packed winner
     is built from ``CH_INSERT_COLUMNS``; if the deployed table grows an ordinary
     column that constant does not list, the replay source would silently stop
-    publishing it. Fail here rather than at a customer's widget.
+    publishing it. Fail here rather than at a customer's widget. The 028
+    environment and release columns and the 040 trajectory pointer columns
+    exist only where those files were applied, and span inserts do not name
+    them, so they may be present or not.
     """
 
     stored = {
@@ -456,4 +463,5 @@ def test_stored_projection_matches_the_column_set_the_winner_packs(ch_client):
     }
     if not stored:  # pragma: no cover - environment probe
         pytest.skip("no spans table on this instance")
-    assert stored == set(CH_INSERT_COLUMNS) | {"_version"}
+    optional = set(_ENVIRONMENT_RELEASE_COLUMNS) | set(_TRAJECTORY_POINTER_COLUMNS)
+    assert stored - optional == set(CH_INSERT_COLUMNS) | {"_version"}

@@ -80,9 +80,10 @@ def is_instant_task(task_id) -> bool:
 
 
 def _lock_retained_run(task_id) -> bool:
+    from tracer.models.eval_task import EvalTask
     from tracer.models.instant_eval import InstantEvalRun
 
-    return (
+    locked = (
         InstantEvalRun.objects.select_for_update(of=("self",))
         .filter(
             eval_task_id=task_id,
@@ -90,6 +91,16 @@ def _lock_retained_run(task_id) -> bool:
         )
         .first()
         is not None
+    )
+    if not locked:
+        return False
+    # READ COMMITTED: after a lock wait only the locked run row is re-read; the
+    # joined task keeps its pre-wait version. Re-read the task in a statement of
+    # its own so a retirement that committed during the wait is seen.
+    return (
+        EvalTask._base_manager.using("default")
+        .filter(pk=task_id, deleted=False)
+        .exists()
     )
 
 

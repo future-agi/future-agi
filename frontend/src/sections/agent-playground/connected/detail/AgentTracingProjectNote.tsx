@@ -52,9 +52,10 @@ export interface AgentTracingProjectNoteProps {
 }
 
 /**
- * Inline tracing-project gate inside BuildEnvironmentDialog and ReadyEnvironmentPanel:
- * - Unlinked agent (Flow C): shows "<name> has no tracing project" with 1-click
- *   "Create <slug>" or "Pick existing" (grouped picker + 409 move / active_poller handling).
+ * Optional inline tracing-project prompt inside BuildEnvironmentDialog and ReadyEnvironmentPanel:
+ * - Unlinked agent: shows "<name> has no tracing project" with 1-click
+ *   "Create <slug>" or "Pick existing" (grouped picker + 409 move / active_poller handling),
+ *   without blocking environment creation or adaptation.
  * - Linked right here: shows a quiet confirmation line so the note doesn't abruptly vanish.
  * - Hosted Vapi/Retell agent with observability off (Flow E #4): optional switch to pull calls.
  */
@@ -125,7 +126,7 @@ export default function AgentTracingProjectNote({
             onError: (err) => {
               setObsOverride(null);
               setErrorText(
-                errorMessage(err) || "Couldn't turn observability on.",
+                errorMessage(err, "Couldn't turn observability on."),
               );
             },
           },
@@ -262,9 +263,7 @@ export default function AgentTracingProjectNote({
           onLinked?.(next);
         },
         onError: (err) => {
-          setErrorText(
-            errorMessage(err) || "Couldn't create a tracing project.",
-          );
+          setErrorText(errorMessage(err, "Couldn't create a tracing project."));
         },
       },
     );
@@ -294,7 +293,7 @@ export default function AgentTracingProjectNote({
             return;
           }
           setErrorText(
-            errorMessage(err) || "Couldn't link that tracing project.",
+            errorMessage(err, "Couldn't link that tracing project."),
           );
         },
       },
@@ -327,14 +326,14 @@ export default function AgentTracingProjectNote({
             {`${agent.name} has no tracing project`}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Link one first: it ties the agent, its real calls and its
-            environments together. It does not need traces yet.
+            Optional: link one to tie this agent, its real calls, and its
+            environments together. You can still build without one.
           </Typography>
           {!picking && (
             <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
               <Button
-                variant="contained"
-                color="primary"
+                variant="outlined"
+                color="inherit"
                 size="small"
                 disabled={!canEdit || link.isPending}
                 onClick={handleCreate}

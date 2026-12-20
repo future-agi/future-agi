@@ -21,6 +21,7 @@ import (
 // entire document, not just a hand-built GuardrailCheck. Cloud qualification can
 // additionally supply the exact HTTPX request bytes via GUARDRAIL_R5_PAYLOAD_PATH.
 const r5ProjectedOrgJSON = `{
+  "metadata_schema": {"properties": []},
   "providers": {},
   "guardrails": {
     "pipeline_mode": "parallel",
@@ -56,7 +57,8 @@ const r5ProjectedOrgJSON = `{
       }
     }]
   },
-  "cache": {"enabled": false, "default_ttl": 300, "max_entries": 10000}
+  "cache": {"enabled": false, "default_ttl": 300, "max_entries": 10000, "semantic": {"enabled": false}},
+  "privacy": {"gateway_log_storage_mode": "off"}
 }`
 
 func r5SubmitOrgConfig(h *OrgConfigHandlers, body []byte, bulk bool) *httptest.ResponseRecorder {

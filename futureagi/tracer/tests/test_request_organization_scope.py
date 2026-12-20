@@ -5,14 +5,18 @@ be written into, linked to, or read through the caller's own records.
 """
 
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
+from unittest import mock
 
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from model_hub.models.annotation_queues import QueueItemNote
@@ -185,6 +189,22 @@ def add_member(user, organization, workspace):
             "organization_membership": org_membership,
         },
     )
+
+
+@contextmanager
+def bound_without_workspace(organization):
+    """Bind ``organization`` and no workspace to each request, as
+    authentication does for a request that selects no workspace;
+    ``force_authenticate`` binds neither."""
+    original = APIView.initial
+
+    def initial(view, request, *args, **kwargs):
+        request.organization = organization
+        request.workspace = None
+        return original(view, request, *args, **kwargs)
+
+    with mock.patch.object(APIView, "initial", initial):
+        yield
 
 
 class TestProjectVersionAddAnnotations:
@@ -951,9 +971,39 @@ class TestUserCodeExampleWithoutWorkspace:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert other.project.name not in response.content.decode()
 
-    def test_own_project_is_returned(self, api_client, user, observe_project):
+    def test_own_project_is_returned(
+        self, api_client, user, organization, observe_project
+    ):
         api_client.force_authenticate(user=user)
-        response = api_client.get(self.URL, {"project_id": str(observe_project.id)})
+        with bound_without_workspace(organization):
+            response = api_client.get(self.URL, {"project_id": str(observe_project.id)})
 
         assert response.status_code == status.HTTP_200_OK
         assert observe_project.name in response.content.decode()
+
+    def test_member_without_a_workspace_is_not_shown_the_project(
+        self, api_client, organization, observe_project
+    ):
+        member = User.objects.create_user(
+            email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Synthetic Member",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=member,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.MEMBER,
+                "level": Level.MEMBER,
+                "is_active": True,
+            },
+        )
+
+        api_client.force_authenticate(user=member)
+        with bound_without_workspace(organization):
+            response = api_client.get(self.URL, {"project_id": str(observe_project.id)})
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert observe_project.name not in response.content.decode()

@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: capsule-crm
+version: 1.0.0
+name: Capsule CRM
+description: "Search and manage contacts, opportunities, projects, tasks and notes in Capsule CRM."
+vendor:
+  name: Capsule
+  domains: [capsulecrm.com]
+eeCategory: data
+group: other
+categories: [crm, sales]
+tags: [contacts, opportunities, pipeline]
+docsUrl: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19
+  - fact: description
+    url: https://developer.capsulecrm.com/v2/overview/custom-mcp-connections
+    fetchedAt: 2026-11-19

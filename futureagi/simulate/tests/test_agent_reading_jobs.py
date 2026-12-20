@@ -10,7 +10,12 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from django.utils import timezone
 
-from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentScan,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+)
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
@@ -32,12 +37,15 @@ from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _connect, _runtime
 from simulate.tests.test_reading_charge_ledger import (
-    CREDITS_PER_USD,
     _cost_file,
+    _credits,
     _died_early,
     _drain,
     _expected_usd,
     requires_cloud_billing,
+)
+from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
+    catalog_rl_rate as catalog_rl_rate,
 )
 from simulate.tests.test_reading_charge_ledger import ledger as ledger  # noqa: F401
 from simulate.tests.test_reading_charge_ledger import (  # noqa: F401
@@ -53,11 +61,25 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 EVALS = "simulate.services.harness_evals.briefing_evals"
 MATERIAL = {
     "ALK_HARNESS": "vertex-gemini",
+    "ALK_HARNESS_MODEL": "gemini-3.7-flash",
     "AGENTCC_API_KEY": "harness-virtual-key",
     "LIVEKIT_URL": "wss://lk.example.test",
     "LIVEKIT_API_KEY": "lk-key",
     "LIVEKIT_API_SECRET": "lk-secret",
 }
+# A reading's model calls go to the platform's endpoint on a token of its own.
+ORG = "7d1f6c1e-0000-4000-8000-000000000002"
+ENDPOINT = "https://platform.example.test/simulate/api/agent-reading-model"
+
+
+def _model_route(token: str) -> dict[str, str]:
+    return {
+        "ALK_CLAUDE_GATEWAY_URL": ENDPOINT,
+        "ALK_CLAUDE_GATEWAY_API_KEY": token,
+        "AGENTCC_BASE_URL": ENDPOINT,
+        "AGENTCC_API_KEY": token,
+    }
+
 
 ALK_REQUIRED_JOB_FIELDS = {"job_id", "run_id", "execution", "source", "agent"}
 ALK_ARTIFACT_LEVELS = {
@@ -170,9 +192,12 @@ def no_evals():
 
 
 @pytest.fixture
-def simulator(monkeypatch):
+def simulator(monkeypatch, settings):
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setattr(
-        agent_reading_sandbox, "_platform_simulator_material", lambda: dict(MATERIAL)
+        agent_reading_sandbox,
+        "_platform_simulator_material",
+        lambda *_args, **_kwargs: dict(MATERIAL),
     )
     monkeypatch.setattr(
         agent_reading_sandbox,
@@ -295,6 +320,55 @@ class TestReadingJobSource:
 
         assert "installation_id" not in document
 
+    def test_an_upload_reading_names_the_entry_picked(self):
+        artifact = str(uuid4())
+
+        document = _source_document(
+            HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            {"archive_artifact_id": artifact},
+            {},
+            "src/server.ts",
+        )
+
+        assert document == {
+            "kind": "archive",
+            "archive_artifact_id": artifact,
+            "entry": "src/server.ts",
+        }
+
+    def test_a_source_with_no_entry_names_none(self):
+        document = _source_document(
+            HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            {"archive_artifact_id": str(uuid4())},
+            {},
+        )
+
+        assert "entry" not in document
+
+    def test_a_reading_carries_the_entry_the_agent_was_connected_with(
+        self, agent, no_evals
+    ):
+        runtime = _runtime(_connect(agent))
+        runtime.agent_payload = {**runtime.agent_payload, "entry": "agents/app.py"}
+        runtime.save(update_fields=["agent_payload"])
+
+        document = reading_job_document(agent, runtime)
+
+        assert document["source"]["entry"] == "agents/app.py"
+        assert document["source"]["kind"] == "github"
+
+    @pytest.mark.parametrize("entry", ["../server.ts", "/src/server.ts", "a b.ts"])
+    def test_a_reading_drops_an_entry_that_is_not_a_relative_path(
+        self, agent, no_evals, entry
+    ):
+        runtime = _runtime(_connect(agent))
+        runtime.agent_payload = {**runtime.agent_payload, "entry": entry}
+        runtime.save(update_fields=["agent_payload"])
+
+        document = reading_job_document(agent, runtime)
+
+        assert "entry" not in document["source"]
+
 
 class TestReadingJobEvals:
     def test_a_reading_is_offered_the_evals_a_build_would_be(self, agent):
@@ -314,6 +388,110 @@ class TestReadingJobEvals:
             document = reading_job_document(agent, _runtime(_connect(agent)))
 
         assert "available_evals" not in document["metadata"]
+
+
+def _connected_with_entry(agent, entry):
+    from simulate.services.harness_agent_versions import create_agent_version
+
+    return create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={
+            "kind": "github",
+            "repository": "acme/agent",
+            "ref": "main",
+            "commit_sha": "a" * 40,
+            "visibility": "public",
+        },
+        prompt="You help.",
+        agent_payload={"connector": "auto", "config": {}, "entry": entry},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+    )
+
+
+class TestBuildJobSource:
+    def test_a_build_of_the_agent_names_its_entry(self, agent):
+        from simulate.services.harness_agent_versions import apply_agent_version
+
+        runtime = _runtime(_connected_with_entry(agent, "agents/server.py"))
+        payload = {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+
+        apply_agent_version(payload, runtime)
+
+        assert payload["source"]["entry"] == "agents/server.py"
+        assert payload["source"]["repository"] == "acme/agent"
+
+    def test_a_build_of_an_agent_with_no_entry_names_none(self, agent):
+        from simulate.services.harness_agent_versions import apply_agent_version
+
+        runtime = _runtime(_connect(agent))
+        payload = {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        }
+
+        apply_agent_version(payload, runtime)
+
+        assert "entry" not in payload["source"]
+
+    def test_a_new_version_of_the_agent_keeps_its_entry(self, agent):
+        from simulate.services.harness_agent_versions import create_agent_version
+
+        parent = _connected_with_entry(agent, "agents/server.py")
+        child = create_agent_version(
+            agent,
+            parent=parent,
+            env=None,
+            secret_values={"API_KEY": "fresh"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CREDENTIALS,
+        )
+
+        assert child.id != parent.id
+        assert _runtime(child).agent_payload["entry"] == "agents/server.py"
+
+    def test_a_build_of_a_connected_upload_names_the_agents_entry(self):
+        from simulate.services.harness_provider import _connected_build_source
+
+        artifact = str(uuid4())
+        runtime = SimpleNamespace(
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            source={"archive_artifact_id": artifact},
+            agent_payload={"entry": "src/server.ts"},
+        )
+        payload = {
+            "source": {"kind": "archive", "archive_artifact_id": artifact},
+            "metadata": {"agent_entry": "src/main.ts"},
+        }
+
+        source = _connected_build_source(runtime, payload)
+
+        assert source == {
+            "kind": "archive",
+            "archive_artifact_id": artifact,
+            "entry": "src/server.ts",
+        }
+
+    def test_a_build_names_the_entry_it_asks_for_when_the_agent_has_none(self):
+        from simulate.services.harness_provider import _connected_build_source
+
+        artifact = str(uuid4())
+        runtime = SimpleNamespace(
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            source={"archive_artifact_id": artifact},
+            agent_payload={},
+        )
+        payload = {
+            "source": {"kind": "archive", "archive_artifact_id": artifact},
+            "metadata": {"agent_entry": "../outside.ts"},
+        }
+
+        assert "entry" not in _connected_build_source(runtime, payload)
+        payload["metadata"]["agent_entry"] = "src/server.ts"
+        assert _connected_build_source(runtime, payload)["entry"] == "src/server.ts"
 
 
 class TestScanJobName:
@@ -382,7 +560,7 @@ class TestReadingSandbox:
     ):
         settings.ALK_HOSTED_READING_TIMEOUT = configured
 
-        spec, env, _material, got = _launch_spec(_Provider(), {})
+        spec, env, _material, got, _token = _launch_spec(_Provider(), {}, ORG)
 
         assert got == timeout
         assert env["ALK_READING_MAX_DURATION_SECONDS"] == str(timeout - 420)
@@ -391,14 +569,14 @@ class TestReadingSandbox:
     def test_a_short_reading_still_gets_a_minute(self, settings, simulator):
         settings.ALK_HOSTED_READING_TIMEOUT = 300
 
-        _spec, env, _material, _timeout = _launch_spec(_Provider(), {})
+        _spec, env, _material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
 
         assert env["ALK_READING_MAX_DURATION_SECONDS"] == "60"
 
     def test_a_reading_is_given_the_platforms_call_limit(self, settings, simulator):
         settings.ALK_HOSTED_READING_MAX_MODEL_CALLS = 7
 
-        _spec, env, material, _timeout = _launch_spec(_Provider(), {})
+        _spec, env, material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
 
         assert env["ALK_READING_MAX_MODEL_CALLS"] == "7"
         assert "ALK_READING_MAX_MODEL_CALLS" not in material
@@ -406,7 +584,7 @@ class TestReadingSandbox:
     def test_the_call_limit_is_60_unless_set(self, settings, simulator):
         del settings.ALK_HOSTED_READING_MAX_MODEL_CALLS
 
-        _spec, env, _material, _timeout = _launch_spec(_Provider(), {})
+        _spec, env, _material, _timeout, _token = _launch_spec(_Provider(), {}, ORG)
 
         assert env["ALK_READING_MAX_MODEL_CALLS"] == "60"
 
@@ -416,13 +594,16 @@ class TestReadingSandbox:
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}):
+        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG):
             pass
 
         uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
+        token = uploaded["AGENTCC_API_KEY"]
+        assert token.startswith("fagi_ep_rd_")
         assert uploaded == {
             "ALK_HARNESS": "vertex-gemini",
-            "AGENTCC_API_KEY": "harness-virtual-key",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+            **_model_route(token),
             "HARNESS_OBSERVABILITY": "off",
         }
         [prepare] = provider.sandbox.commands
@@ -447,6 +628,10 @@ class TestReadingSandbox:
             "FI_API_KEY": "fi-key",
             "FI_SECRET_KEY": "fi-secret",
             "FI_BASE_URL": "https://collector.example.test",
+            "HARNESS_OBSERVABILITY_API_KEY": "obs-key",
+            "HARNESS_OBSERVABILITY_SECRET_KEY": "obs-secret",
+            "HARNESS_OBSERVABILITY_URL": "https://obs.example.test",
+            "HARNESS_OBSERVABILITY_PROJECT": "hosted-harness",
             "SIP_OUTBOUND_TRUNK_ID": "trunk-1",
             "SIP_OUTBOUND_FROM_NUMBER": "+15550100",
             "SIMULATOR_STT_PROVIDER": "deepgram",
@@ -456,21 +641,28 @@ class TestReadingSandbox:
         monkeypatch.setattr(
             agent_reading_sandbox,
             "_platform_simulator_material",
-            lambda: {**gateway, **withheld},
+            lambda *_args, **_kwargs: {**gateway, **withheld},
         )
         provider = _Provider()
         monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
 
-        with _sandbox(b"source", {"job_id": "job-1"}, {}) as (_box, env, _timeout):
+        with _sandbox(b"source", {"job_id": "job-1"}, {}, organization_id=ORG) as (
+            _box,
+            env,
+            _timeout,
+        ):
             pass
 
         uploaded = json.loads(provider.sandbox.uploads[SIMULATOR_SECRETS_PATH])
         secret_names = set(withheld) - {"HARNESS_OBSERVABILITY"}
         assert secret_names.isdisjoint(env)
         assert secret_names.isdisjoint(uploaded)
-        assert uploaded == {**gateway, "HARNESS_OBSERVABILITY": "off"}
+        # The gateway's URL and key are replaced by the run's endpoint and token.
+        expected = {**gateway, **_model_route(uploaded["AGENTCC_API_KEY"])}
+        assert "harness-virtual-key" not in json.dumps([env, uploaded])
+        assert uploaded == {**expected, "HARNESS_OBSERVABILITY": "off"}
         assert env["HARNESS_OBSERVABILITY"] == "off"
-        assert {name: env[name] for name in gateway} == gateway
+        assert {name: env[name] for name in gateway} == expected
 
     def test_a_reading_on_e2b_runs_with_handler_isolation(self, simulator, monkeypatch):
         # The reading passes on this weaker setting, so it reaches the adapter.
@@ -482,7 +674,7 @@ class TestReadingSandbox:
         monkeypatch.setattr(
             agent_reading_sandbox,
             "_platform_simulator_material",
-            lambda: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
+            lambda *_args, **_kwargs: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
         )
         provider = _Provider()
         provider.name = "e2b"
@@ -496,6 +688,7 @@ class TestReadingSandbox:
             args=agent_reading_sandbox.READ_ARGS,
             labels={},
             collect=lambda run: run,
+            organization_id=ORG,
         )
 
         assert run.exit_code == 0
@@ -676,7 +869,7 @@ class TestReadingBill:
         row = UsageEventLog.objects.get(organization=agent.organization)
         assert row.properties["reading_check_id"] == check_id
         assert row.amount_raw == pytest.approx(
-            _expected_usd(spend["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(spend["stages"][0])), abs=Decimal("0.001")
         )
 
     @pytest.mark.requires_ee
@@ -712,7 +905,7 @@ class TestReadingBill:
         second = rows["second-check"]
         assert second.properties["reading_run_id"] == sent["run_id"]
         assert second.amount_raw == pytest.approx(
-            _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
         )
 
     @pytest.mark.requires_ee
@@ -789,11 +982,11 @@ class TestReadingBill:
         }
         assert set(rows) == {"doc-run-1", "doc-run-2"}
         assert rows["doc-run-1"].amount_raw == pytest.approx(
-            _expected_usd(early["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(early["stages"][0])), abs=Decimal("0.001")
         )
         assert rows["doc-run-2"].properties["reading_run_id"] == sent["run_id"]
         assert rows["doc-run-2"].amount_raw == pytest.approx(
-            _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
         )
 
 
@@ -868,13 +1061,19 @@ class TestDocumentOnlyReading:
         assert (outcome.status, outcome.code) == ("skipped", "already_stored")
 
     @pytest.mark.usefixtures("storage", "no_evals")
-    def test_the_document_is_stored_and_the_version_and_agent_left_alone(
+    def test_the_document_is_stored_and_an_environments_agent_left_alone(
         self, agent, monkeypatch
     ):
         version = _connect(agent)
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version=version
-        ).update(preflight_status=Status.PASSED)
+        ).update(
+            preflight_status=Status.PASSED,
+            agent_payload={
+                **_runtime(version).agent_payload,
+                "definition_owner": "environment",
+            },
+        )
         _reading(
             monkeypatch,
             (
@@ -897,9 +1096,64 @@ class TestDocumentOnlyReading:
         assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
         assert _runtime(version).preflight_status == Status.PASSED
 
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_no_document_or_calls_takes_the_readings_type(
+        self, agent, monkeypatch
+    ):
+        version = _connect(agent)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        assert _runtime(version).agent_payload["definition_owner"] == "connected"
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        snapshot = AgentVersion._base_manager.get(id=version.id).configuration_snapshot
+        assert snapshot["agent_type"] == AgentDefinition.AgentTypeChoices.VOICE
+        assert _runtime(version).preflight_status == Status.PASSED
+
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_a_chat_document_keeps_its_type(
+        self, agent, monkeypatch
+    ):
+        read = _connect(agent)
+        store_agent(agent_version_id=read.id, agent=source_agent(), sdk_version="0.2.3")
+        version = _connect(agent, parent=read, commit="b")
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+
     def test_a_credentials_change_on_the_same_code_takes_its_parents_document(
         self, agent, monkeypatch
     ):
+        from simulate.services import agent_version_steps
         from simulate.tasks.harness_agent_versions import (
             read_harness_agent_version_document,
         )
@@ -916,6 +1170,23 @@ class TestDocumentOnlyReading:
         )
         assert child.id != parent.id
         monkeypatch.setattr(agent_reading_sandbox, "run_reading", _never)
+        monkeypatch.setattr(
+            agent_version_steps,
+            "stored_read_contract",
+            lambda version_id: (
+                {
+                    "agent": {"name": "support"},
+                    "reading_inputs": {"commit_sha": "a" * 40},
+                }
+                if str(version_id) == str(parent.id)
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            agent_version_steps,
+            "store_version_contract",
+            lambda **kwargs: True,
+        )
         monkeypatch.setattr(
             "simulate.tasks.harness_agent_versions.close_old_connections", lambda: None
         )

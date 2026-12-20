@@ -1,0 +1,722 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.envoy.com/",
+    "sha256": "7efd2c9357d6f20883f763e6b556fb30b1436a75d0233df2906b942da9b55849"
+  },
+  "tools": [
+    {
+      "name": "list_visitor_entries",
+      "title": "List Envoy Workplace visitor entries",
+      "description": "Retrieve a paginated list of visitor entries from Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visitor entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visitor_entry",
+      "title": "Get Envoy Workplace visitor entry",
+      "description": "Fetch full details for one Envoy Workplace visitor entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Envoy Workplace visitor entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_visitor_entries",
+      "title": "Search Envoy Workplace visitor entries",
+      "description": "Search and filter Envoy Workplace visitor entries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entries/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for visitor entries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visitor_entry",
+      "title": "Create Envoy Workplace visitor entry",
+      "description": "Create a new visitor entry record in Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "description": "Guest full legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Guest email"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Office location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "full_name",
+          "email",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_visitor_entry",
+      "title": "Update Envoy Workplace visitor entry",
+      "description": "Update fields on an existing Envoy Workplace visitor entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/entries/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Envoy Workplace visitor entry identifier"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Guest full legal name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Guest email"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Office location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_visitor_invites",
+      "title": "List Envoy Workplace visitor invites",
+      "description": "Retrieve a paginated list of visitor invites from Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visitor invites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visitor_invite",
+      "title": "Get Envoy Workplace visitor invite",
+      "description": "Fetch full details for one Envoy Workplace visitor invite by invite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/invites/{invite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "description": "Envoy Workplace visitor invite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "invite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visitor_invite",
+      "title": "Create Envoy Workplace visitor invite",
+      "description": "Create a new visitor invite record in Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/invites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invitee_email": {
+            "type": "string",
+            "description": "Pre-registered guest email"
+          },
+          "expected_arrival_at": {
+            "type": "string",
+            "description": "ISO arrival timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "invitee_email",
+          "expected_arrival_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_visitor_invite",
+      "title": "Update Envoy Workplace visitor invite",
+      "description": "Update fields on an existing Envoy Workplace visitor invite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/invites/{invite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "description": "Envoy Workplace visitor invite identifier"
+          },
+          "invitee_email": {
+            "type": "string",
+            "description": "Pre-registered guest email"
+          },
+          "expected_arrival_at": {
+            "type": "string",
+            "description": "ISO arrival timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "invite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_visitor_invite",
+      "title": "Delete Envoy Workplace visitor invite",
+      "description": "Permanently delete a visitor invite from Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/invites/{invite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "description": "Envoy Workplace visitor invite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "invite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_desk_reservations",
+      "title": "List Envoy Workplace desk reservations",
+      "description": "Retrieve a paginated list of desk reservations from Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum desk reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_desk_reservation",
+      "title": "Get Envoy Workplace desk reservation",
+      "description": "Fetch full details for one Envoy Workplace desk reservation by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Envoy Workplace desk reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_desk_reservation",
+      "title": "Create Envoy Workplace desk reservation",
+      "description": "Create a new desk reservation record in Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/reservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "desk_id": {
+            "type": "string",
+            "description": "Hot-desk UUID"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD reservation date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "desk_id",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_desk_reservation",
+      "title": "Delete Envoy Workplace desk reservation",
+      "description": "Permanently delete a desk reservation from Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/reservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Envoy Workplace desk reservation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mailroom_deliveries",
+      "title": "List Envoy Workplace mailroom deliveries",
+      "description": "Retrieve a paginated list of mailroom deliveries from Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deliveries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mailroom deliveries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mailroom_delivery",
+      "title": "Get Envoy Workplace mailroom delivery",
+      "description": "Fetch full details for one Envoy Workplace mailroom delivery by delivery_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "description": "Envoy Workplace mailroom delivery identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mailroom_delivery",
+      "title": "Create Envoy Workplace mailroom delivery",
+      "description": "Create a new mailroom delivery record in Envoy Workplace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/deliveries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "description": "Employee recipient ID"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "UPS, FedEx, or courier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "recipient_id",
+          "carrier"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mailroom_delivery",
+      "title": "Update Envoy Workplace mailroom delivery",
+      "description": "Update fields on an existing Envoy Workplace mailroom delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "description": "Envoy Workplace mailroom delivery identifier"
+          },
+          "recipient_id": {
+            "type": "string",
+            "description": "Employee recipient ID"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "UPS, FedEx, or courier name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "screen_visitor_blocklist",
+      "title": "Check Envoy visitor blocklist",
+      "description": "Verify a pre-registered guest against corporate physical security watchlists.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/blocklist/check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "full_name": {
+            "type": "string",
+            "description": "Visitor full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Visitor email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "full_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sign_out_office_guest",
+      "title": "Sign out Envoy office visitor",
+      "description": "Record physical departure timestamp and revoke temporary visitor badge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entries/{entry_id}/sign-out"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "description": "Envoy entry ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.envoy.com",
+        "required": [
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

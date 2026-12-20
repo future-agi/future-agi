@@ -21,6 +21,13 @@ describe("OpenAPI runtime contract", () => {
     ).toMatchObject({ type: "boolean", default: false });
   });
 
+  it("keeps the voice provider import capability typed and default-OFF", () => {
+    expect(
+      OPENAPI_CONTRACT.definitions.CapabilitiesResponse.properties
+        .voice_provider_import_enabled,
+    ).toMatchObject({ type: "boolean", default: false });
+  });
+
   it("does not expose the retired comparison route while keeping saved-run reads", () => {
     const runId = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
     expect(
@@ -874,7 +881,6 @@ describe("OpenAPI runtime contract", () => {
           result: {
             error: "Invalid credentials",
             error_code: "LOGIN_INVALID_CREDENTIALS",
-            remaining_attempts: 4,
           },
         },
       }),
@@ -906,6 +912,71 @@ describe("OpenAPI runtime contract", () => {
             session_config: [],
             tags: [],
             sampling_rate: 0.1,
+          },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse({
+        status: 200,
+        config: {
+          url: "/tracer/project/0cc2c8c8-58ee-4369-8f79-547c71de25cb/",
+          method: "get",
+        },
+        data: {
+          status: true,
+          result: {
+            id: "0cc2c8c8-58ee-4369-8f79-547c71de25cb",
+            model_type: "GenerativeLLM",
+            name: "Observe project",
+            trace_type: "observe",
+            metadata: {},
+            organization: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            workspace: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            created_at: "2026-05-19T00:00:00Z",
+            updated_at: "2026-05-19T00:00:00Z",
+            config: [],
+            source: "prototype",
+            session_config: [],
+            tags: [],
+            sampling_rate: 0.1,
+            linked_agent: null,
+            has_traces: null,
+          },
+        },
+      }),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse({
+        status: 200,
+        config: {
+          url: "/tracer/project/0cc2c8c8-58ee-4369-8f79-547c71de25cb/",
+          method: "get",
+        },
+        data: {
+          status: true,
+          result: {
+            id: "0cc2c8c8-58ee-4369-8f79-547c71de25cb",
+            model_type: "GenerativeLLM",
+            name: "Observe project",
+            trace_type: "observe",
+            metadata: {},
+            organization: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            workspace: "f7f5533e-44a1-438b-9e6d-6f4747f1eb16",
+            created_at: "2026-05-19T00:00:00Z",
+            updated_at: "2026-05-19T00:00:00Z",
+            config: [],
+            source: "prototype",
+            session_config: [],
+            tags: [],
+            sampling_rate: 0.1,
+            linked_agent: {
+              id: "1cc2c8c8-58ee-4369-8f79-547c71de25cb",
+              name: "Billing Agent",
+            },
+            has_traces: true,
           },
         },
       }),
@@ -1260,6 +1331,36 @@ describe("OpenAPI runtime contract", () => {
       ),
     ).toMatchObject({ ok: false });
   });
+
+  it("matches attachment 204 endpoints and rejects a body on their empty 204", () => {
+    const project = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
+    const noContentEndpoints = [
+      { url: "/tracer/v1/attachment-media-sessions", method: "post" },
+      {
+        url: `/tracer/v1/projects/${project}/attachments/occurrences/${project}`,
+        method: "delete",
+      },
+      {
+        url: `/tracer/v1/projects/${project}/attachments/recordings/${project}/manifest`,
+        method: "put",
+      },
+    ];
+    for (const config of noContentEndpoints) {
+      // A bodyless 204 is skipped as a matched endpoint, so the result names
+      // the endpoint; an unknown route would be skipped without one.
+      const empty = validateContractedResponse({
+        config,
+        status: 204,
+        data: "",
+      });
+      expect(empty).toMatchObject({ ok: true, skipped: true });
+      expect(empty.endpoint).toBeDefined();
+      // A 204 that does carry a body still breaks the empty-body contract.
+      expect(
+        validateContractedResponse({ config, status: 204, data: "unexpected" }),
+      ).toMatchObject({ ok: false });
+    }
+  });
 });
 
 describe("scenario list query contract", () => {
@@ -1286,5 +1387,122 @@ describe("scenario list query contract", () => {
 
   it("still refuses a key the list does not filter on", () => {
     expect(list({ "persona.shoe_size": ["9"] })).toMatchObject({ ok: false });
+  });
+});
+
+describe("generated OpenAPI contract metadata stripping", () => {
+  it("preserves properties literally named title and description while stripping schema doc metadata", () => {
+    const createLinearIssueProperties =
+      OPENAPI_CONTRACT.definitions.CreateLinearIssue.properties;
+    expect(createLinearIssueProperties).toHaveProperty("title");
+    expect(createLinearIssueProperties).toHaveProperty("description");
+    expect(createLinearIssueProperties.title).toEqual({ type: "string" });
+    expect(createLinearIssueProperties.description).toEqual({ type: "string" });
+
+    const schemaArrayKeys = [
+      "allOf",
+      "anyOf",
+      "oneOf",
+      "x-anyOf",
+      "x-oneOf",
+      "x-one-of",
+    ];
+    const collectMetadataViolations = (schema, schemaPath, violations) => {
+      if (!schema || typeof schema !== "object") return;
+      if (Array.isArray(schema)) {
+        schema.forEach((item, index) =>
+          collectMetadataViolations(
+            item,
+            `${schemaPath}[${index}]`,
+            violations,
+          ),
+        );
+        return;
+      }
+      if ("title" in schema) violations.push(`${schemaPath}.title`);
+      if ("description" in schema) violations.push(`${schemaPath}.description`);
+
+      if (
+        schema.properties &&
+        typeof schema.properties === "object" &&
+        !Array.isArray(schema.properties)
+      ) {
+        for (const [propertyName, propertySchema] of Object.entries(
+          schema.properties,
+        )) {
+          collectMetadataViolations(
+            propertySchema,
+            `${schemaPath}.properties.${propertyName}`,
+            violations,
+          );
+        }
+      }
+      if ("items" in schema) {
+        collectMetadataViolations(
+          schema.items,
+          `${schemaPath}.items`,
+          violations,
+        );
+      }
+      if (
+        schema.additionalProperties &&
+        typeof schema.additionalProperties === "object"
+      ) {
+        collectMetadataViolations(
+          schema.additionalProperties,
+          `${schemaPath}.additionalProperties`,
+          violations,
+        );
+      }
+      for (const arrayKey of schemaArrayKeys) {
+        if (Array.isArray(schema[arrayKey])) {
+          schema[arrayKey].forEach((subSchema, index) =>
+            collectMetadataViolations(
+              subSchema,
+              `${schemaPath}.${arrayKey}[${index}]`,
+              violations,
+            ),
+          );
+        }
+      }
+    };
+
+    const violations = [];
+    for (const [name, definition] of Object.entries(
+      OPENAPI_CONTRACT.definitions,
+    )) {
+      collectMetadataViolations(definition, `definitions.${name}`, violations);
+    }
+    for (const [route, methods] of Object.entries(OPENAPI_CONTRACT.endpoints)) {
+      for (const [method, operation] of Object.entries(methods)) {
+        if (operation.requestBody) {
+          collectMetadataViolations(
+            operation.requestBody,
+            `endpoints.${route}.${method}.requestBody`,
+            violations,
+          );
+        }
+        for (const [parameterName, parameter] of Object.entries(
+          operation.queryParameters || {},
+        )) {
+          collectMetadataViolations(
+            parameter.schema,
+            `endpoints.${route}.${method}.queryParameters.${parameterName}.schema`,
+            violations,
+          );
+        }
+        for (const [statusCode, responseSchema] of Object.entries(
+          operation.responses || {},
+        )) {
+          collectMetadataViolations(
+            responseSchema,
+            `endpoints.${route}.${method}.responses.${statusCode}`,
+            violations,
+          );
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

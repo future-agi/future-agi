@@ -89,6 +89,9 @@ const CustomViewTab = ({
             bgcolor: isActive ? "action.selected" : "background.neutral",
           },
           "&:hover .close-btn": { opacity: 1 },
+          // A keyboard user sees the x of an inactive tab once the tab (or
+          // the x itself, below) has focus.
+          "&:focus-visible .close-btn": { opacity: 1 },
         }}
       >
         <Iconify
@@ -134,17 +137,47 @@ const CustomViewTab = ({
             className="close-btn"
             icon="solar:close-linear"
             width={12}
+            // Reachable without a mouse: in the tab order, named, and Enter
+            // or Space close the view without also opening it.
+            role="button"
+            tabIndex={0}
+            aria-hidden={false}
+            aria-label={`Close view ${view.name}`}
             onClick={(e) => {
               e.stopPropagation();
               onClose(view.id);
             }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!e.repeat) onClose(view.id);
+              }
+            }}
+            onKeyUp={(e) => {
+              // The tab is a <button>: Space on keyup would click it.
+              if (e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
             sx={{
-              opacity: 0,
+              // Shown on the active tab without a hover, so a phone can tap
+              // it; it always takes its room, so the tab's width is the same.
+              opacity: isActive ? 1 : 0,
               color: "text.disabled",
               cursor: "pointer",
               flexShrink: 0,
               transition: "opacity 100ms",
               "&:hover": { color: "text.primary" },
+              // An outline takes no room, so the tab keeps its size.
+              "&:focus-visible": {
+                opacity: 1,
+                color: "text.primary",
+                outline: "1px solid",
+                outlineColor: "primary.main",
+                outlineOffset: "1px",
+              },
             }}
           />
         )}

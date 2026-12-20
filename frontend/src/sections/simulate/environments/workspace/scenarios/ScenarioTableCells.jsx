@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
 
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import Iconify from "src/components/iconify";
@@ -117,8 +117,10 @@ export function UnsavedMark({ row }) {
     <Stack
       direction="row"
       alignItems="center"
-      spacing={0.75}
-      sx={{ flexShrink: 0 }}
+      flexWrap="wrap"
+      columnGap={0.75}
+      rowGap={0.25}
+      sx={{ minWidth: 0, maxWidth: "100%" }}
     >
       <StatusBadge
         status="unsaved"
@@ -142,8 +144,50 @@ UnsavedMark.propTypes = {
   row: PropTypes.shape({ id: PropTypes.string, draftChange: PropTypes.string }),
 };
 
-export function SourceChip({ label }) {
+export function SourceChip({ label, href = null, evidence = false }) {
   if (!label) return null;
+  if (evidence) {
+    const chipSx = {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 0.375,
+      px: 0.75,
+      py: 0.125,
+      borderRadius: "4px",
+      border: "1px solid",
+      borderColor: "divider",
+      bgcolor: "action.hover",
+      typography: "s3",
+      color: "text.secondary",
+      flexShrink: 0,
+      whiteSpace: "nowrap",
+    };
+    if (href) {
+      return (
+        <Link
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          underline="none"
+          onClick={(event) => event.stopPropagation()}
+          sx={{
+            ...chipSx,
+            "&:hover": {
+              borderColor: "text.secondary",
+              color: "text.primary",
+            },
+          }}
+        >
+          {`${label} ↗`}
+        </Link>
+      );
+    }
+    return (
+      <Typography component="span" noWrap sx={chipSx}>
+        {label}
+      </Typography>
+    );
+  }
   return (
     <Typography
       component="span"
@@ -154,7 +198,11 @@ export function SourceChip({ label }) {
     </Typography>
   );
 }
-SourceChip.propTypes = { label: PropTypes.string };
+SourceChip.propTypes = {
+  label: PropTypes.string,
+  href: PropTypes.string,
+  evidence: PropTypes.bool,
+};
 
 // Attach a tooltip to a truncated line so hovering reveals the full value. Kept
 // thin — the tooltip lives at the row level, not per-Typography, so the same
@@ -166,7 +214,14 @@ export function TruncTooltip({ title, children }) {
       arrow
       enterDelay={300}
       title={
-        <Box sx={{ typography: "s3", whiteSpace: "pre-wrap", wordBreak: "break-word", maxWidth: 460 }}>
+        <Box
+          sx={{
+            typography: "s3",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            maxWidth: 460,
+          }}
+        >
           {title}
         </Box>
       }
@@ -204,41 +259,117 @@ export function ClampCell({ text, lines = 3 }) {
 }
 ClampCell.propTypes = { text: PropTypes.string, lines: PropTypes.number };
 
-// Sub-tasks column body: up to `limit` inline (from the row height), anything
-// past that summarised as "+ N more". Hovering the row reveals the full list.
-export function SubTasksCell({ subTasks, limit = 3 }) {
+// Sub-goals cell: renders up to `limit` numbered items inline by default (used
+// by TraceTable), or a compact tabular "passed/N" / "–/N" count when `compact`
+// is set (used by ScenarioTable). Full list is always available on hover.
+export function SubTasksCell({ subTasks, limit = 3, compact = false }) {
   const list = normaliseSubTasks(subTasks);
   if (!list.length) {
-    return <Typography sx={{ typography: "s1", color: "text.subtitle" }}>-</Typography>;
+    return (
+      <Typography
+        sx={{
+          typography: compact ? "s3" : "s1",
+          color: "text.subtitle",
+        }}
+      >
+        {compact ? "—" : "-"}
+      </Typography>
+    );
   }
-  const fullList = list.map((st, i) => `${i + 1}. ${st.label}`).join("\n");
+  const fullList = list
+    .map((subTask, index) => `${index + 1}. ${subTask.label}`)
+    .join("\n");
+
+  if (!compact) {
+    return (
+      <TruncTooltip title={fullList}>
+        <Stack spacing={0.375}>
+          {list.slice(0, limit).map((subTask, index) => (
+            <Stack
+              key={subTask.id}
+              direction="row"
+              spacing={0.75}
+              alignItems="flex-start"
+            >
+              <Typography
+                sx={{
+                  typography: "s1",
+                  color: "text.subtitle",
+                  fontVariantNumeric: "tabular-nums",
+                  flexShrink: 0,
+                }}
+              >
+                {index + 1}.
+              </Typography>
+              <Typography
+                noWrap
+                sx={{
+                  typography: "s1",
+                  color: "text.secondary",
+                  minWidth: 0,
+                }}
+              >
+                {subTask.label}
+              </Typography>
+            </Stack>
+          ))}
+          {list.length > limit && (
+            <Typography
+              sx={{ typography: "s3", color: "text.subtitle", pl: 1.75 }}
+            >
+              + {list.length - limit} more
+            </Typography>
+          )}
+        </Stack>
+      </TruncTooltip>
+    );
+  }
+
+  const rawItems = Array.isArray(subTasks) ? subTasks : [];
+  const gradedItems = rawItems.filter(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof item.held === "boolean",
+  );
+  const hasGraded = gradedItems.length > 0;
+  const passedCount = gradedItems.filter((item) => item.held).length;
+  const isPartial = hasGraded && passedCount < list.length;
+
   return (
     <TruncTooltip title={fullList}>
-      <Stack spacing={0.375}>
-        {list.slice(0, limit).map((st, i) => (
-          <Stack key={st.id} direction="row" spacing={0.75} alignItems="flex-start">
-            <Typography
+      <Typography
+        sx={{
+          typography: "s3",
+          color: "text.secondary",
+          fontVariantNumeric: "tabular-nums",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {hasGraded ? (
+          <>
+            <Box
+              component="span"
               sx={{
-                typography: "s1",
-                color: "text.subtitle",
-                fontVariantNumeric: "tabular-nums",
-                flexShrink: 0,
+                fontWeight: isPartial
+                  ? "fontWeightSemiBold"
+                  : "fontWeightRegular",
+                color: isPartial ? "text.primary" : "text.secondary",
               }}
             >
-              {i + 1}.
-            </Typography>
-            <Typography noWrap sx={{ typography: "s1", color: "text.secondary", minWidth: 0 }}>
-              {st.label}
-            </Typography>
-          </Stack>
-        ))}
-        {list.length > limit && (
-          <Typography sx={{ typography: "s3", color: "text.subtitle", pl: 1.75 }}>
-            + {list.length - limit} more
-          </Typography>
+              {passedCount}
+            </Box>
+            {`/${list.length}`}
+          </>
+        ) : (
+          `–/${list.length}`
         )}
-      </Stack>
+      </Typography>
     </TruncTooltip>
   );
 }
-SubTasksCell.propTypes = { subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE), limit: PropTypes.number };
+SubTasksCell.propTypes = {
+  subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE),
+  limit: PropTypes.number,
+  compact: PropTypes.bool,
+};

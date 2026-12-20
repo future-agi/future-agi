@@ -17,19 +17,24 @@ vi.mock("../../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, sa
 // The Archived skills page reads through the shared Skills query scope. A scope that is not ready yet keeps
 // every read disabled, so the page wrapper is exercised without a signed-in session.
 vi.mock("src/api/skills/testing", async (load) => ({ ...(await load()), useSkillV11Scope: () => ({ scope: {}, identity: "not-ready", current: { current: "not-ready" }, queryIdentity: { current: "not-ready" }, enabled: false, headers: {} }) }));
+// The server's configured Skills bounds; undefined keeps every LIMITS default.
+const limits = vi.hoisted(() => ({ data: undefined }));
+vi.mock("src/api/skills", async (load) => ({ ...(await load()), useSkillsLimits: () => ({ data: limits.data }) }));
 
 const scopeKey = "org:workspace:author:context";
 const query = { scopeKey, data: { results: [{ id: "context", name: "support-agent", description: "Policy", latestVersion: 6, labels: [{ name: "production", version: 3 }], hasDraft: true }], count: 1, page: 1, pageSize: 25 } };
 const detail = { scopeKey, query: { scopeKey, data: { context: query.data.results[0] } }, versionQuery: { scopeKey, data: { version: { id: "version-four", number: 4, digest: "sha256:four" }, descriptor: { description: "Purpose from viewed v4", links: [{ skillId: "child", mount: "skills/refunds/", version: 8, requested: { label: "production" }, digest: "sha256:child" }] }, files: [{ path: "AGENTS.md", origin: { kind: "owned" } }, { path: "skills/refunds/SKILL.md", origin: { kind: "linked", versionId: "child-version" } }, { path: ".futureagi/context.json", origin: { kind: "generated" } }] } }, fileQuery: { scopeKey, data: { path: "AGENTS.md", versionId: "version-four", text: "---\nnot: frontmatter\n---\n# Standing policy" } }, versions: [{ id: "version-four", number: 4 }], onEditViewed: vi.fn(), onSelectPath: vi.fn() };
-afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); localStorage.clear(); limits.data = undefined; });
 const renderDetail = (ui) => {
   const view = render(<MemoryRouter>{ui}</MemoryRouter>);
   return { ...view, rerender: (next) => view.rerender(<MemoryRouter>{next}</MemoryRouter>) };
 };
+// The library's Filter button mounts Tracing's filter panel, which runs React Query hooks even while it is closed.
+const withQueryClient = (ui) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>;
 
 describe("scope-safe context library", () => {
   it("shows independent production/latest/draft and leaves unobserved delivery unknown", () => {
-    render(<ContextLibraryView scopeKey={scopeKey} query={query} />);
+    render(withQueryClient(<ContextLibraryView scopeKey={scopeKey} query={query} />));
     // The Production and Latest columns carry their names; cells show the bare version.
     expect(screen.getByText("v3")).toBeVisible(); expect(screen.getByText("v6")).toBeVisible(); expect(screen.getByText("Your draft")).toBeVisible(); expect(screen.queryByText(/Delivered/)).not.toBeInTheDocument();
   });
@@ -39,12 +44,12 @@ describe("scope-safe context library", () => {
     expect(screen.queryByText(/1–1/)).not.toBeInTheDocument();
   });
   it("resets pagination on a new search without storing private data in the browser", () => {
-    const change = vi.fn(); render(<ContextLibraryView scopeKey={scopeKey} query={query} filters={{ page: 4, tag: "policy" }} onFilterChange={change} />);
+    const change = vi.fn(); render(withQueryClient(<ContextLibraryView scopeKey={scopeKey} query={query} filters={{ page: 4, tag: "policy" }} onFilterChange={change} />));
     fireEvent.change(screen.getByLabelText("Search agent contexts"), { target: { value: "refund" } });
     expect(change).toHaveBeenCalledWith({ page: 1, tag: "policy", search: "refund" });
   });
   it.each(["loading", "error", "empty"])("supports the %s review fixture", (state) => {
-    render(<ContextLibraryView scopeKey={scopeKey} query={query} state={state} />);
+    render(withQueryClient(<ContextLibraryView scopeKey={scopeKey} query={query} state={state} />));
     expect(screen.queryByText("support-agent")).not.toBeInTheDocument();
     if (state === "error") expect(screen.getByText("Couldn't load agent contexts.")).toBeVisible();
     if (state === "empty") expect(screen.getByText("Create your first agent context")).toBeVisible();
@@ -92,9 +97,16 @@ describe("immutable detail and recovery", () => {
     expect(screen.getByText(/201\/200 files/)).toBeVisible();
     expect(screen.getByRole("checkbox")).toBeDisabled();
   });
+  it("states the compiled-tree capacity from the server's configured bounds", () => {
+    limits.data = { MAX_FILES: 500, MAX_VERSION_BYTES: 4 * 1024 * 1024 };
+    render(<CompatibilityInventory items={[]} closure={{ fileCount: 201, totalBytes: 500, linkCount: 1 }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Import limits and details" }));
+    expect(screen.getByText(/201\/500 files · 500\/4194304 UTF-8 bytes/)).toBeVisible();
+    expect(screen.queryByText(/\/200 files/)).not.toBeInTheDocument();
+  });
   it("does not present restore on an unauthorized archive list error", () => {
     render(<ArchivedSkillsView scopeKey={scopeKey} query={{ scopeKey, error: { status: 403 } }} />);
-    expect(screen.getByText("Only workspace admins can see archived skills.")).toBeVisible();
+    expect(screen.getByText("Only workspace or organization admins can see archived skills.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Restore/ })).not.toBeInTheDocument();
   });
 });
@@ -111,9 +123,10 @@ describe("page wrappers require scoped integration", () => {
     expect(screen.getByText("Context editor unavailable")).toBeVisible();
   });
   it("composes a scoped query and remounts private state when the principal changes", () => {
-    const view = render(<HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey={scopeKey} bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider>);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey={scopeKey} bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider></QueryClientProvider>);
     expect(screen.getByText("support-agent")).toBeVisible();
-    view.rerender(<HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey="new-principal" bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider>);
+    view.rerender(<QueryClientProvider client={client}><HelmetProvider><MemoryRouter><ContextAuthoringProvider scopeKey="new-principal" bindings={{ library: { query } }}><ContextLibraryPage /></ContextAuthoringProvider></MemoryRouter></HelmetProvider></QueryClientProvider>);
     expect(screen.queryByText("support-agent")).not.toBeInTheDocument();
   });
 });

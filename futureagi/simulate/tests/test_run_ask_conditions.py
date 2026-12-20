@@ -61,10 +61,29 @@ ANSWER_COLUMNS = {
 }
 
 
-def test_the_answer_table_has_only_the_columns_the_ask_code_writes_or_reads():
+# The other origin's own columns: a run's verdict that grading again replaced.
+# Each column, the code that writes it and the code that reads it.
+REPLACED_VERDICT_COLUMNS = {
+    "replacement_id": (
+        "eval_result_store.replaced_verdict_rows",
+        "a person: the rows one request kept",
+    ),
+    "replaced_verdict": ("eval_result_store.replaced_verdict_rows", "person"),
+    "replaced_at": ("eval_result_store.replaced_verdict_rows", "person"),
+    "replaced_by": ("eval_result_store.replaced_verdict_rows", "person"),
+}
+
+
+def test_the_answer_table_has_only_the_columns_its_two_origins_write_or_read():
     columns = {field.name for field in SimulateEvalResult._meta.concrete_fields}
 
-    assert columns - BASE_COLUMNS == set(ANSWER_COLUMNS)
+    assert columns - BASE_COLUMNS == set(ANSWER_COLUMNS) | set(REPLACED_VERDICT_COLUMNS)
+
+
+def test_every_replaced_verdict_column_is_named_by_its_code():
+    source = (SIMULATE / "services/eval_result_store.py").read_text()
+    for column in REPLACED_VERDICT_COLUMNS:
+        assert column in source, column
 
 
 # The ask table: each column, the code that writes it and what reads it. A column
@@ -76,12 +95,18 @@ ASK_COLUMNS = {
     "workspace": ("ask_engine.launch_ask", "selectors, views"),
     "selection": ("ask_engine.launch_ask", "ask_engine, selectors.asks_of_run"),
     "questions": ("ask_engine.launch_ask", "ask_engine, serializers"),
-    "shown": ("ask_engine.launch_ask", "person: the check behind a charge"),
+    "shown": (
+        "ask_engine.launch_ask, _job_started (the job's first start)",
+        "person: the check behind a charge; ask_engine.settle_ask",
+    ),
     "credits_estimate": ("ask_engine.launch_ask", "serializers"),
     "asked_by": ("ask_engine.launch_ask", "serializers"),
     "status": ("ask_engine._finish, _stop_ask", "ask_engine, selectors"),
     "stop_cause": ("ask_engine._stop_ask", "serializers"),
-    "engine_run_id": ("ask_engine._queue", "person: the ask's link to its job"),
+    "engine_run_id": (
+        "ask_engine._queue, _queue_again",
+        "person: the ask's link to its job",
+    ),
     "launch_key": ("ask_engine.launch_ask", "views (a repeated launch)"),
 }
 
@@ -184,10 +209,11 @@ def test_each_question_has_its_own_deadline_read_in_one_place():
         )
         assert ask_selection.grading_deadline_seconds(CONFIGURED) == 600.0
     with _agent_deadline(None):
-        # Where the agent evaluator is absent nothing configured runs.
-        assert ask_selection.grading_deadline_seconds(CONFIGURED) == (
-            ask_selection.TYPED_GRADING_DEADLINE_SECONDS
-        )
+        # Where the agent evaluator is absent nothing configured runs: it is refused,
+        # never held to the typed time.
+        with pytest.raises(LaunchRefused) as refused:
+            ask_selection.grading_deadline_seconds(CONFIGURED)
+        assert refused.value.code == ask_selection.AGENT_EVALUATOR_UNAVAILABLE
 
 
 @pytest.mark.parametrize(

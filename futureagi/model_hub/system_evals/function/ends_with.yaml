@@ -1,5 +1,6 @@
 eval_id: 24
 name: ends_with
+display_name: "Ends With"
 description: Checks if text ends with specific substring
 eval_tags:
 - Output Validation

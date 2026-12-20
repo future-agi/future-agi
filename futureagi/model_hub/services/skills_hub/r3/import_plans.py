@@ -35,6 +35,7 @@ from model_hub.services.skills_hub.limits import (
     MAX_LOOSE_FILES,
     MAX_UNZIPPED_BYTES,
     MAX_ZIP_ENTRIES,
+    format_bytes,
 )
 from model_hub.services.skills_hub.packages import (
     _bundles,
@@ -152,7 +153,9 @@ def retained_plan(
     """Persist a bounded trusted parser result. The caller already holds the workspace lock."""
     if len(items) > MAX_IMPORT_SKILLS:
         raise SkillsHubError(
-            "payload_too_large", "Select at most 50 packages.", status=413
+            "payload_too_large",
+            f"Select at most {MAX_IMPORT_SKILLS} packages.",
+            status=413,
         )
     rows = HubSkillIntakePlan.objects.filter(
         organization_id=principal.scope.organization_id,
@@ -173,7 +176,9 @@ def retained_plan(
     )
     if total > MAX_UNZIPPED_BYTES:
         raise SkillsHubError(
-            "payload_too_large", "Keep retained input within 20 MiB.", status=413
+            "payload_too_large",
+            f"Keep retained input within {format_bytes(MAX_UNZIPPED_BYTES)}.",
+            status=413,
         )
     payload = {"schema": 1, "items": items, "upload_digest": upload_digest}
     inventory = {
@@ -207,15 +212,21 @@ def retained_plan(
     )
 
 
-def get_import_plan(*, principal: SkillPrincipal, plan_id: UUID) -> HubSkillIntakePlan:
+def get_import_plan(
+    *, principal: SkillPrincipal, plan_id: UUID, kind: str | None = None
+) -> HubSkillIntakePlan:
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=False)
-    row = HubSkillIntakePlan.objects.filter(
+    rows = HubSkillIntakePlan.objects.filter(
         pk=plan_id,
         owner_id=principal.user_id,
         organization_id=principal.scope.organization_id,
         workspace_id=principal.scope.workspace_id,
-    ).first()
+    )
+    if kind is not None:
+        # A plan of another kind is not found, so its serializer never sees it.
+        rows = rows.filter(kind=kind)
+    row = rows.first()
     if row is None:
         raise SkillsHubError("resource_not_found", "Intake plan not found.", status=404)
     if row.expires_at <= timezone.now() or row.payload is None:
@@ -294,8 +305,14 @@ def require_plan_head(skill: HubSkill, item: dict) -> None:
 
 def read_upload_groups(
     uploads: list[tuple[str, bytes]],
+    *,
+    server_built: bool = False,
 ) -> tuple[list[dict], list[dict], list]:
-    """Bounded shared extraction, before kind-specific root discovery; never executes files."""
+    """Bounded shared extraction, before kind-specific root discovery; never executes files.
+
+    ``server_built`` marks ZIPs the server packed from already bounded content
+    (see packages.parse_upload).
+    """
     if len(uploads) > MAX_ZIP_ENTRIES:
         raise SkillsHubError(
             "payload_too_large", "Use at most 1000 upload parts.", status=413
@@ -317,7 +334,14 @@ def read_upload_groups(
             source = f"{index}:{filename}"
             groups.append(
                 {
-                    "files": _zip_files(filename, raw, rejected, skipped, budget),
+                    "files": _zip_files(
+                        filename,
+                        raw,
+                        rejected,
+                        skipped,
+                        budget,
+                        server_built=server_built,
+                    ),
                     "source": source,
                     "filename": filename,
                 }
@@ -392,8 +416,10 @@ def rejection_blocks(finding: dict, item: dict, items: list[dict]) -> bool:
 
 def _upload_items(
     uploads: list[tuple[str, bytes]],
+    *,
+    server_built: bool = False,
 ) -> tuple[list[dict], list[dict], list]:
-    groups, rejected, skipped = read_upload_groups(uploads)
+    groups, rejected, skipped = read_upload_groups(uploads, server_built=server_built)
     items: list[dict] = []
     for group in groups:
         start = len(rejected)
@@ -433,8 +459,13 @@ def preview_import(
     principal: SkillPrincipal,
     uploads: list[tuple[str, bytes]],
     source_identities: dict[str, dict] | None = None,
+    server_built: bool = False,
 ) -> HubSkillIntakePlan:
-    """Local-folder/ZIP preview. Source identities are versioned, client-reported receipts."""
+    """Local-folder/ZIP preview. Source identities are versioned, client-reported receipts.
+
+    ``server_built`` marks ZIPs the server packed from already bounded content
+    (see packages.parse_upload).
+    """
     from model_hub.services.skills_hub.r3.migration_receipts import (
         migration_comparison,
         source_destination,
@@ -442,7 +473,7 @@ def preview_import(
     )
 
     lock_intake_workspace(principal)
-    items, rejected, skipped = _upload_items(uploads)
+    items, rejected, skipped = _upload_items(uploads, server_built=server_built)
     identities = source_identities or {}
     unknown = set(identities) - {item["key"] for item in items}
     if unknown:
@@ -856,7 +887,12 @@ def accept_retained_item(
 
 
 def list_import_receipts(
-    *, principal: SkillPrincipal, plan_id: UUID, page: int = 1, page_size: int = 25
+    *,
+    principal: SkillPrincipal,
+    plan_id: UUID,
+    page: int = 1,
+    page_size: int = 25,
+    kind: str | None = None,
 ) -> dict:
     """Recover per-item outcomes even when retained upload text has expired."""
     require_private_principal(principal=principal)
@@ -870,16 +906,15 @@ def list_import_receipts(
         raise SkillsHubError(
             "invalid_selector", "Use a valid bounded page.", status=400
         )
-    plan = (
-        HubSkillIntakePlan.objects.filter(
-            pk=plan_id,
-            owner_id=principal.user_id,
-            organization_id=principal.scope.organization_id,
-            workspace_id=principal.scope.workspace_id,
-        )
-        .only("id")
-        .first()
+    plans = HubSkillIntakePlan.objects.filter(
+        pk=plan_id,
+        owner_id=principal.user_id,
+        organization_id=principal.scope.organization_id,
+        workspace_id=principal.scope.workspace_id,
     )
+    if kind is not None:
+        plans = plans.filter(kind=kind)
+    plan = plans.only("id").first()
     if plan is None:
         raise SkillsHubError("resource_not_found", "Intake plan not found.", status=404)
     rows = HubSkillIntakeReceipt.objects.filter(

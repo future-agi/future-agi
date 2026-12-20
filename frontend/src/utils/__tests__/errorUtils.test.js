@@ -112,6 +112,17 @@ describe("getSafeActionErrorMessage for typed user-facing refusals", () => {
     ).toBe(reason);
   });
 
+  it("shows a plan limit's upgrade message without retry advice", () => {
+    const reason =
+      "Row limit reached. Please upgrade to a higher tier to avail more rows.";
+    const message = getSafeActionErrorMessage(
+      { statusCode: 403, code: "plan_limit", result: reason },
+      fallback,
+    );
+    expect(message).toBe(reason);
+    expect(message).not.toContain("few minutes");
+  });
+
   it("still hides an ordinary 403", () => {
     expect(
       getSafeActionErrorMessage(

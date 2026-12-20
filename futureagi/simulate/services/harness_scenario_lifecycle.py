@@ -9,9 +9,9 @@ Active: no proof showed its checks hold. A case with no negative control is Draf
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 
 import structlog
 from django.db.models import F
@@ -38,6 +38,9 @@ from simulate.services.harness_versioning.versions import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.types import LifecycleState
+
+if TYPE_CHECKING:
+    from simulate.selectors.harness_scenario_runs import ScenarioRecentRun
 
 logger = structlog.get_logger(__name__)
 # The states a run may pick: Active, and Kept as written, which runs labelled as not proved so a
@@ -161,7 +164,8 @@ WARNING_TEXTS = {
         "own check can fail."
     ),
     "evidence_not_captured": (
-        "{check} reads {evidence}, which this agent does not share with the test; it will read Not measured."
+        "{check} reads {evidence}, which this agent does not share with the test; it will read Not measured"
+        "{unless}."
     ),
     # A model judged the expected outcome may contradict a cited rule; ALK keeps the case running, as written.
     "policy_conflict": (
@@ -431,6 +435,55 @@ def runnable(view: LifecycleView | None) -> bool:
     )
 
 
+class MustPassSummary(TypedDict):
+    total: int
+    not_protected: int
+    failing_now: int
+    not_proved: int
+    unrun: int
+
+
+def must_pass_summary(
+    views: Mapping[str, LifecycleView],
+    latest_runs: Mapping[str, Sequence[ScenarioRecentRun]],
+) -> MustPassSummary:
+    """Rollup over non-archived must-pass scenarios: total, not_protected, failing_now, not_proved, unrun."""
+    from simulate.selectors.harness_scenario_runs import ScenarioRunOutcome
+
+    total = 0
+    not_protected = 0
+    failing_now = 0
+    not_proved = 0
+    unrun = 0
+    for key, view in views.items():
+        if view["state"] == "archived" or not view.get("must_pass"):
+            continue
+        total += 1
+        if view["state"] == "draft":
+            not_proved += 1
+        runs = latest_runs.get(key) or ()
+        latest_run = runs[0] if runs else None
+        latest_outcome = latest_run["outcome"] if latest_run is not None else None
+        latest_fresh_pass = (
+            latest_run is not None
+            and latest_outcome == ScenarioRunOutcome.PASSED
+            and not latest_run.get("stale", False)
+        )
+        if view["state"] != "active" or not latest_fresh_pass:
+            not_protected += 1
+        if not runs:
+            unrun += 1
+        elif latest_outcome in (ScenarioRunOutcome.FAILED, ScenarioRunOutcome.FLAKY):
+            failing_now += 1
+    return MustPassSummary(
+        total=total,
+        not_protected=not_protected,
+        failing_now=failing_now,
+        not_proved=not_proved,
+        unrun=unrun,
+    )
+
+
 def lifecycle_counts(views: Iterable[LifecycleView]) -> dict[str, int]:
     """Cases per state, and proved / kept as written / not proved over every case not archived.
     `kept_as_written` is both a state and the proof bucket, counted once. `legacy_without_control` counts the cases
@@ -567,11 +620,8 @@ def scenario_lifecycle(
 
     if suite_version is None or environment_version is None:
         return {}
-    contents = {
-        key: content
-        for key, _, content in suite_cases(suite_version)
-        if keys is None or key in keys
-    }
+    # Only the asked-for cases are read: one case's lifecycle never loads the whole suite.
+    contents = {key: content for key, _, content in suite_cases(suite_version, keys)}
     proofs, proved_with, proved_by = (
         HarnessSuiteValidation.no_workspace_objects.filter(
             suite_version=suite_version, environment_version=environment_version
@@ -639,9 +689,19 @@ def scenario_lifecycle(
         else {}
     )
     unread: set[str] = set()
-    changed = changed_refs(environment_version, contents, unread=unread)
-    current_rules = rules_of(environment_version.documents or {})
+    # Read once and handed to changed_refs, which would otherwise read the same parent again.
     parent_documents = parent_version_documents(environment_version)
+    changed = (
+        changed_refs(
+            environment_version,
+            contents,
+            parent_documents=parent_documents,
+            unread=unread,
+        )
+        if parent_documents is not None
+        else {}
+    )
+    current_rules = rules_of(environment_version.documents or {})
     proofs_lost = _proofs_unread(
         environment, suite_version, environment_version, agent, contents
     )
@@ -866,13 +926,19 @@ def scenario_lifecycle(
                     environment, suite_version, environment_version, proofs
                 )
             missing = _uncaptured_check(entry, not_captured)
-            if missing is not None:
+            if missing is not None and entry is not None:
                 view["warning"] = "evidence_not_captured"
                 view["warning_text"] = warning_text(
                     "evidence_not_captured",
                     entry,
                     check=missing[0],
                     evidence=EVIDENCE_LABELS[missing[1]],
+                    # The run's grading scores a check that reads the calls alone on a call that captured some.
+                    unless=(
+                        " unless the run captures the agent's tool calls"
+                        if set(entry["evidence"][missing[0]]) == {"tool_calls"}
+                        else ""
+                    ),
                 )
         recorded = [str(one) for one in (entry or {}).get("recorded") or []]
         if (

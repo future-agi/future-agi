@@ -63,6 +63,9 @@ class IssueLaunch(BaseModel):
     cost_margin_pct: int | None = Field(default=None, ge=0, le=MARGIN_PCT_MAX)
     cost_limit_usd: float | None = Field(default=None, gt=0)
     diagnosis_override: str | None = Field(default=None, max_length=4000)
+    notify_user_ids: list[str] = Field(default_factory=list)
+    # Left out, the engine picks its own models.
+    proposer_model: str | None = Field(default=None, max_length=200)
 
 
 class IssueJobPhase(StrEnum):

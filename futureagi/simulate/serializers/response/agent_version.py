@@ -1,11 +1,17 @@
+from typing import Any, cast
+
 import structlog
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
+from simulate.constants.agent_reading import GatewayFailureKind
 from simulate.models import AgentVersion
 from simulate.serializers.harness_environment import HarnessEnvironmentWorkerSerializer
-from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_definition import (
+    has_vapi_public_key,
+    resolve_api_key_for_version,
+)
 from simulate.services.agent_setup import agent_summary
 from tfc.permissions.utils import cached_is_read_only_user
 from tracer.services.observability_switch import snapshot_as_shown
@@ -15,6 +21,12 @@ logger = structlog.get_logger(__name__)
 # The non-secret facts a code version's source carries; anything else the
 # runtime recorded (installation ids, access hints) stays server-side.
 SOURCE_FACTS = ("repository", "ref", "commit_sha", "subfolder", "archive_artifact_id")
+
+
+def _is_latest(obj, context):
+    if "latest_version_id" not in context:
+        return obj.is_latest
+    return obj.id == context["latest_version_id"]
 
 
 class AgentVersionSourceSerializer(serializers.Serializer):
@@ -31,6 +43,46 @@ class AgentVersionCheckFailureSerializer(serializers.Serializer):
     message = serializers.CharField(allow_blank=True)
     retryable = serializers.BooleanField()
     missing = serializers.ListField(child=serializers.CharField(), required=False)
+    invalid = serializers.ListField(child=serializers.CharField(), required=False)
+    files = serializers.ListField(child=serializers.CharField(), required=False)
+    calls = serializers.IntegerField(required=False)
+    limit = serializers.IntegerField(required=False)
+    provider_failure = serializers.ChoiceField(
+        choices=(
+            GatewayFailureKind.PROVIDER_BUSY.value,
+            GatewayFailureKind.PROVIDER_REFUSED.value,
+            GatewayFailureKind.GATEWAY_DENIED.value,
+        ),
+        required=False,
+    )
+
+
+class AgentVersionSkillSelectorResponseSerializer(serializers.Serializer):
+    label = serializers.CharField(required=False, read_only=True)  # type: ignore[assignment]
+    version_id = serializers.UUIDField(required=False, read_only=True)
+
+
+class AgentVersionLibrarySkillSerializer(serializers.Serializer):
+    """One resolved library skill attached to an agent version."""
+
+    id = serializers.UUIDField(read_only=True)
+    skill_id = serializers.UUIDField(read_only=True)
+    skill_name = serializers.CharField(read_only=True)
+    skill_description = serializers.CharField(read_only=True, allow_blank=True)
+    selector = AgentVersionSkillSelectorResponseSerializer(read_only=True)
+    selector_kind = serializers.ChoiceField(
+        choices=("label", "version"), read_only=True
+    )
+    label = serializers.CharField(read_only=True, allow_null=True)  # type: ignore[assignment]
+    resolved_version_id = serializers.UUIDField(read_only=True, allow_null=True)
+    resolved_version_number = serializers.IntegerField(read_only=True, allow_null=True)
+    display = serializers.CharField(read_only=True)
+    attached_at = serializers.DateTimeField(read_only=True)
+
+
+class AgentVersionReadingEnvironmentSerializer(serializers.Serializer):
+    id = serializers.CharField(read_only=True, allow_null=True)
+    name = serializers.CharField(read_only=True, allow_null=True)
 
 
 class VersionCheckFields(serializers.Serializer):
@@ -43,6 +95,8 @@ class VersionCheckFields(serializers.Serializer):
     check_failure = serializers.SerializerMethodField()
     check_started_at = serializers.SerializerMethodField()
     environments_count = serializers.SerializerMethodField()
+    reading_environment = serializers.SerializerMethodField()
+    no_code_changes_from = serializers.SerializerMethodField()
 
     def _runtime(self, obj):
         return (self.context.get("runtimes") or {}).get(obj.id)
@@ -89,8 +143,31 @@ class VersionCheckFields(serializers.Serializer):
 
         return check_failure(self._runtime(obj))
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_no_code_changes_from(self, obj) -> int | None:
+        runtime = self._runtime(obj)
+        found = (
+            (runtime.agent_payload or {}).get("no_code_changes_from")
+            if runtime
+            else None
+        )
+        return (
+            int(found)
+            if isinstance(found, int) and not isinstance(found, bool)
+            else None
+        )
+
     def get_environments_count(self, obj) -> int:
         return int((self.context.get("environments_count") or {}).get(obj.id, 0))
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentVersionReadingEnvironmentSerializer(allow_null=True)
+    )
+    def get_reading_environment(self, obj) -> dict | None:
+        """The environment still reading this version; nothing is built from it until the read finishes."""
+        return (self.context.get("reading_environments") or {}).get(str(obj.id))
 
 
 class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerializer):
@@ -101,12 +178,13 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
     """
 
     is_active = serializers.ReadOnlyField()
-    is_latest = serializers.ReadOnlyField()
+    is_latest = serializers.SerializerMethodField()
     version_name_display = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     agent_kind = serializers.SerializerMethodField()
     api_key = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    library_skills = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentVersion
@@ -131,12 +209,15 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             "agent_kind",
             "api_key",
             "source",
+            "library_skills",
             "origin",
             "preflight_status",
             "check_step",
             "check_failure",
             "check_started_at",
             "environments_count",
+            "reading_environment",
+            "no_code_changes_from",
             "created_at",
             "updated_at",
         ]
@@ -169,9 +250,19 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
                 )
                 snapshot["livekit_api_secret"] = creds.get_masked_api_secret()
                 data["configuration_snapshot"] = snapshot
+            # Display-only, never persisted: whether a Vapi public key is saved.
+            # The key itself is never returned.
+            if isinstance(snapshot, dict) and creds.provider_type == "vapi":
+                snapshot = {**snapshot}
+                snapshot["has_vapi_public_key"] = has_vapi_public_key(creds)
+                data["configuration_snapshot"] = snapshot
         except AgentVersion.credentials.RelatedObjectDoesNotExist:
             pass
         return data
+
+    @swagger_serializer_method(serializer_or_field=serializers.ReadOnlyField())
+    def get_is_latest(self, obj):
+        return _is_latest(obj, self.context)
 
     def get_version_name_display(self, obj):
         """Get formatted version name for display."""
@@ -217,6 +308,27 @@ class AgentVersionResponseSerializer(VersionCheckFields, serializers.ModelSerial
             **{name: facts[name] for name in SOURCE_FACTS if facts.get(name)},
         }
 
+    @swagger_serializer_method(
+        serializer_or_field=AgentVersionLibrarySkillSerializer(many=True)
+    )
+    def get_library_skills(self, obj) -> list[dict[str, Any]]:
+        by_version = self.context.get("library_skills")
+        if by_version is not None:
+            return cast(
+                list[dict[str, Any]],
+                AgentVersionLibrarySkillSerializer(
+                    by_version.get(obj.id, []), many=True
+                ).data,
+            )
+        from simulate.services.agent_skills import resolve_version_skills
+
+        return cast(
+            list[dict[str, Any]],
+            AgentVersionLibrarySkillSerializer(
+                resolve_version_skills([obj]).get(obj.id, []), many=True
+            ).data,
+        )
+
 
 class AgentVersionListResponseSerializer(
     VersionCheckFields, serializers.ModelSerializer
@@ -229,9 +341,10 @@ class AgentVersionListResponseSerializer(
     version_name_display = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     is_active = serializers.ReadOnlyField()
-    is_latest = serializers.ReadOnlyField()
+    is_latest = serializers.SerializerMethodField()
     in_production = serializers.BooleanField(source="is_active", read_only=True)
     source = serializers.SerializerMethodField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    library_skills = serializers.SerializerMethodField()
 
     class Meta:
         model = AgentVersion
@@ -256,10 +369,17 @@ class AgentVersionListResponseSerializer(
             "check_failure",
             "check_started_at",
             "environments_count",
+            "reading_environment",
+            "no_code_changes_from",
             "source",
+            "library_skills",
             "created_at",
         ]
         read_only_fields = fields
+
+    @swagger_serializer_method(serializer_or_field=serializers.ReadOnlyField())
+    def get_is_latest(self, obj):
+        return _is_latest(obj, self.context)
 
     def get_version_name_display(self, obj):
         """Get formatted version name for display."""
@@ -280,6 +400,27 @@ class AgentVersionListResponseSerializer(
             if name in SOURCE_FACTS and value
         }
         return {"kind": str(runtime.source_kind), **facts}
+
+    @swagger_serializer_method(
+        serializer_or_field=AgentVersionLibrarySkillSerializer(many=True)
+    )
+    def get_library_skills(self, obj) -> list[dict[str, Any]]:
+        by_version = self.context.get("library_skills")
+        if by_version is not None:
+            return cast(
+                list[dict[str, Any]],
+                AgentVersionLibrarySkillSerializer(
+                    by_version.get(obj.id, []), many=True
+                ).data,
+            )
+        from simulate.services.agent_skills import resolve_version_skills
+
+        return cast(
+            list[dict[str, Any]],
+            AgentVersionLibrarySkillSerializer(
+                resolve_version_skills([obj]).get(obj.id, []), many=True
+            ).data,
+        )
 
 
 class AgentVersionCreateResponseSerializer(serializers.Serializer):
@@ -343,6 +484,9 @@ class AgentVersionChangeResponseSerializer(serializers.Serializer):
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
     )
+    missing_required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
+    )
     # For a values change: how many environments that follow production keep their
     # values until they are rebuilt, because nothing can be prepared for them here.
     followers_to_rebuild = serializers.IntegerField(read_only=True)
@@ -364,6 +508,12 @@ class AgentVersionValuesResponseSerializer(serializers.Serializer):
     names = AgentValueNameSerializer(many=True, read_only=True)
     missing_required_names = serializers.ListField(
         child=serializers.CharField(), read_only=True
+    )
+    required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
+    )
+    missing_required_choices = serializers.ListField(
+        child=serializers.ListField(child=serializers.CharField()), read_only=True
     )
     made_by_environment = serializers.ListField(
         child=serializers.CharField(), read_only=True
@@ -433,7 +583,8 @@ class AgentVersionCompatibilityResponseSerializer(serializers.Serializer):
 class AgentBuildPreflightCheckSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     status = serializers.ChoiceField(
-        choices=("ok", "warning", "blocked"), read_only=True
+        choices=("ok", "warning", "pending", "in_progress", "blocked"),
+        read_only=True,
     )
     message = serializers.CharField(read_only=True)
 
@@ -444,6 +595,15 @@ class AgentBuildPreflightResponseSerializer(serializers.Serializer):
     ok = serializers.BooleanField(read_only=True)
     version_id = serializers.CharField(read_only=True, allow_null=True)
     checks = AgentBuildPreflightCheckSerializer(many=True, read_only=True)
+    invalid = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
+    missing = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
+    credential_files = serializers.ListField(
+        child=serializers.CharField(), read_only=True, required=False
+    )
 
 
 class AgentCodeEntrySerializer(serializers.Serializer):

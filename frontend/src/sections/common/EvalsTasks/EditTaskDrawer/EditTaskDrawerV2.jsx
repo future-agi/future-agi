@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   Chip,
-  Drawer,
   FormHelperText,
   IconButton,
   Tab,
@@ -47,13 +46,15 @@ import {
 } from "../NewTaskDrawer/validation";
 import TaskFilterBar from "src/sections/tasks/components/TaskFilterBar";
 import ScheduledRuns from "../NewTaskDrawer/ScheduledRuns";
+import TaskExecutionFields, { executionPayload } from "../TaskExecutionFields";
+import TaskWebhookFields, { webhookPayload } from "../TaskWebhookFields";
 import { getDefaultTaskValues, useGetTaskData } from "../common";
 import TaskConfirmDialog from "./TaskConfirmBox";
 import TaskLogsView from "../TaskLogsView";
 import { EvalPickerDrawer, serializeEvalConfig } from "../../EvalPicker";
 import { useTaskEvalAttributeInventory } from "../use_task_eval_attribute_inventory";
-import { getSafeActionErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
+import SideDrawer from "src/components/side-drawer";
 import ContentSkeleton from "src/components/content-skeleton";
 
 // ── Configured Eval Card ──
@@ -274,6 +275,8 @@ const EditTaskDrawerV2Content = ({
         // row_type intentionally omitted — immutable after task creation.
         // The BE serializer rejects it on PATCH; the picker is also
         // locked on edit (see TaskConfigPanel rowTypeLocked).
+        ...executionPayload(data),
+        ...webhookPayload(data),
         sampling_rate: data.samplingRate,
         spans_limit: String(data.spansLimit),
         edit_type: editType,
@@ -519,6 +522,8 @@ const EditTaskDrawerV2Content = ({
                 <AccordionSummary>Scheduled Run</AccordionSummary>
                 <AccordionDetails>
                   <ScheduledRuns control={control} dayLimit="Custom" isEdit />
+                  <TaskExecutionFields control={control} disabled={!isEditing} />
+                  <TaskWebhookFields control={control} disabled={!isEditing} />
                 </AccordionDetails>
               </Accordion>
 
@@ -626,6 +631,7 @@ const EditTaskDrawerV2Content = ({
       <TaskConfirmDialog
         title="Update Task"
         content="Select one of the options"
+        confirmText="Update and run task"
         onConfirm={onUpdateSubmit}
         open={confirmOpen}
         isLoading={isPending}
@@ -682,25 +688,20 @@ const EditTaskDrawerV2 = ({
     enabled: !!taskId && open,
   });
 
-  const covered = useDrawerCovered(open);
   if (!open) return null;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
-          width: { xs: "100%", sm: "100%", md: "640px" },
           height: "100vh",
           position: "fixed",
           zIndex: 10,
           boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-          borderRadius: "0px !important",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -734,7 +735,7 @@ const EditTaskDrawerV2 = ({
           }
           sx={{ m: 2, flexShrink: 0 }}
         >
-          {getSafeActionErrorMessage(
+          {getInlineLoadErrorMessage(
             error,
             "Task details could not be loaded.",
           )}
@@ -751,7 +752,7 @@ const EditTaskDrawerV2 = ({
           observeId={taskDetails?.project_id || observeId}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

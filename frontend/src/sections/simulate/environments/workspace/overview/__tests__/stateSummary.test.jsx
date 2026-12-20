@@ -21,6 +21,20 @@ describe("StateSummary", () => {
     expect(screen.queryByText("2")).toBeNull();
   });
 
+  it("says how many scenarios wait unsaved after the saved count", () => {
+    render(
+      <StateSummary
+        env={{ rules: [] }}
+        envState={{ scenarios: [], evals: [], runs: [] }}
+        counts={{ scenarios: 1, unsavedScenarios: 5 }}
+        onGo={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "1 scenario · 5 unsaved" }),
+    ).toBeInTheDocument();
+  });
+
   it("falls back to the client store when no counts are passed", () => {
     render(
       <StateSummary

@@ -222,6 +222,9 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 		td       ptrace.Traces
 		wantType string
 		wantCost float64
+		// routed is the model that must be priced as OpenRouter traffic;
+		// direct is one that must not be.
+		routed, direct string
 	}{
 		{
 			name:     "no kind, another sender: unknown",
@@ -229,7 +232,7 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 			wantType: "unknown",
 		},
 		{
-			name: "OpenRouter-style slug without an OpenRouter signal: unpriced as before",
+			name: "direct Anthropic slug: priced at the provider rate",
 			td: app(func(m pcommon.Map) {
 				m.PutStr("fi.span.kind", "LLM")
 				m.PutStr("gen_ai.provider.name", "anthropic")
@@ -237,7 +240,7 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 				m.PutInt("gen_ai.usage.input_tokens", 14)
 				m.PutInt("gen_ai.usage.output_tokens", 9)
 			}),
-			wantType: "llm",
+			wantType: "llm", wantCost: 14*1e-6 + 9*5e-6, direct: "anthropic/claude-haiku-4.5",
 		},
 		{
 			name: "plain gpt-4o-mini: priced as before",
@@ -259,7 +262,7 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 				m.PutInt("llm.token_count.prompt", 14)
 				m.PutInt("llm.token_count.completion", 9)
 			}),
-			wantType: "llm", wantCost: 14*1e-6 + 9*5e-6,
+			wantType: "llm", wantCost: 14*1e-6 + 9*5e-6, routed: "anthropic/claude-haiku-4.5",
 		},
 		{
 			name: "openrouter provider does not retype a kindless traceAI span",
@@ -270,7 +273,10 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, _, err := ConvertWithIdentities(context.Background(), tc.td, pr)
+			// The direct and router rates for the Claude slug are equal, so the
+			// stored cost alone cannot tell which method the converter chose.
+			rec := &recordingPricer{table: tbl, inner: pr}
+			rows, _, err := ConvertWithIdentities(context.Background(), tc.td, rec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -280,6 +286,12 @@ func TestNonOpenRouterSpansUnchanged(t *testing.T) {
 			}
 			if got := r["cost"].(float64); !near(got, tc.wantCost) {
 				t.Errorf("cost = %v, want %v", got, tc.wantCost)
+			}
+			if tc.routed != "" && !rec.askedAsOpenRouter(tc.routed) {
+				t.Errorf("%s was not priced as OpenRouter traffic", tc.routed)
+			}
+			if tc.direct != "" && (!rec.asked(tc.direct) || rec.askedAsOpenRouter(tc.direct)) {
+				t.Errorf("%s was not priced as direct traffic", tc.direct)
 			}
 		})
 	}

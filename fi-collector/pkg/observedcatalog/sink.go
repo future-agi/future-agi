@@ -23,6 +23,12 @@ type ClickHouseConfig struct {
 
 const maxClickHouseRequestTimeout = 30 * time.Second
 
+type insufficientQuorumBudget struct{ deadline time.Time }
+
+func (insufficientQuorumBudget) Error() string {
+	return "observedcatalog: insufficient ClickHouse quorum deadline"
+}
+
 type ClickHouseSink struct {
 	cfg    ClickHouseConfig
 	origin *url.URL
@@ -149,13 +155,10 @@ func (s *ClickHouseSink) insert(ctx context.Context, table string, rows any) err
 	q.Set("insert_quorum", quorum)
 	// Leave response/transport headroom inside both the HTTP timeout and the
 	// caller's remaining batch deadline. Quorum timeout is milliseconds.
-	budget := s.cfg.Timeout
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < budget {
-		budget = time.Until(deadline)
-	}
-	quorumMillis := (budget / 2).Milliseconds()
+	deadline, _ := ctx.Deadline() // set by the per-table timeout or its parent
+	quorumMillis := (time.Until(deadline) / 2).Milliseconds()
 	if quorumMillis < 1 {
-		return transientFailure{errors.New("observedcatalog: insufficient ClickHouse quorum deadline")}
+		return transientFailure{insufficientQuorumBudget{deadline}}
 	}
 	q.Set("insert_quorum_timeout", strconv.FormatInt(quorumMillis, 10))
 	u.RawQuery = q.Encode()

@@ -959,8 +959,9 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 
 | Route | Request | Response |
 |---|---|---|
-| `GET harness-releases/` | | `{results: [{id, digest, name, system, parent: {digest, name} or null, derived_from: {digest, name or null} or null (a designed release's template, §7.9), provenance: [{target, document, part, sha256, rows?, replaced}] (§7.9), tools: [{name, description, mutates_state}], policy: {parameters: [{name, type, default, allowed}], agent_rules: [{id, text}]}, suites: [{id, digest, name, scenario_count, origins: {base, specialized, custom}, policy_profile}], catalogue}]}`; system releases and the organization's own, the newest of each name; an earlier one stays usable by what was made from it. `catalogue` is `{title, summary, channel, records, apps, example_requests}` or `null` |
-| `POST harness-releases/fit/` | `{suite_id, agent_version_id, pairing?}`; `pairing` (environment tool to agent tool or `null`) is the person's edits over the suggestion, 400 `pairing_invalid` when one names no real pair | `{agent: {name, version}, agent_tools, rows: [{world, agent, kind: "matched", "mapped" or "missing"}], platform_actions, total, unmeasured: [{key, title}]}`; nothing is built, but a Viewer is refused as on any other `POST`; 409 `agent_tools_unavailable` |
+| `GET harness-releases/` | | `{results: [{id, digest, name, system, parent: {digest, name} or null, derived_from: {digest, name or null} or null (a designed release's template, §7.9), provenance: [{target, document, part, sha256, rows?, replaced}] (§7.9), tools: [{name, description, mutates_state}], policy: {parameters: [{name, type, default, allowed}], agent_rules: [{id, text}]}, suites: [{id, digest, name, scenario_count, origins: {base, specialized, custom}, policy_profile}], catalogue}]}`; system releases, the caller workspace's own releases, and organization-wide releases (those with `workspace = null`, and those published to the organization with their suites sealed in the same workspace), the newest of each name; an earlier one stays usable by what was made from it. `catalogue` is `{title, summary, channel, records, apps, example_requests}` or `null` |
+| `POST harness-releases/fit/` | `{suite_id, agent_version_id, pairing?, progress_id?}`; `progress_id` (an id the page makes: a UUID, else up to 64 letters, digits, `-` or `_`) lets the page read the fit's steps while it runs; `pairing` (environment tool to agent tool or `null`) is the person's edits over the suggestion, 400 `pairing_invalid` when one names no real pair | `{agent: {name, version}, agent_tools, rows: [{world, agent, kind: "matched", "mapped" or "missing"}], platform_actions, total, unmeasured: [{key, title}]}`; nothing is built, but a Viewer is refused as on any other `POST`; 409 `agent_tools_unavailable` |
+| `GET harness-releases/fit/progress/{progress_id}/` | the `progress_id` a fit was asked with | `{steps: [{key: "agent", "map" or "count", label, state: "pending", "running", "done", "skipped" or "failed", detail}], done, total, current, failed}`: where that fit has got, `detail` saying what a step found or why it failed; every step is pending until the fit starts, and the steps are kept 10 minutes |
 | `POST harness-adaptations/` | `{suite_id, agent_version_id, agent?, name, idempotency_key, parallelism?, pairing?, mode?}` (the key in the body; `parallelism` is the composition's, §7.3; `pairing` as in `fit/`; `mode` `review` or `run`, §7.5); `agent` as in a hosted job (`connector` `retell_chat`, `retell` or `vapi`, `mode: "provider_import"`, `config`, `secret_refs`), reaching the version's own provider agent (409 `agent_connection_mismatch`), and the version's own connection when left out; a code agent takes none and is reached through its own code (§7.5, Code agents); the agent definition's type must match the connector's modality (400 `agent_modality_mismatch`) | 202, the job (`HarnessJobReadSerializer`); the UI follows it like any harness job |
 | `GET harness-adaptations/{id}/design/` | | `{state: "checking", "awaiting_approval", "building", "ready" or "failed", failure, composition_id, agent, world, suite, scenarios, fit, conflicts: {checked, conflicts}, check}`; `check` is the approval question's `data` while it is open |
 | `POST harness-adaptations/{id}/approve/` | | 202 `{id}`; answers the open approval question yes; 409 `adaptation_not_awaiting_approval` or `conversation_closed` |
@@ -979,7 +980,7 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
  "comparability": {"baseline_run_id", "baseline_trials": 3, "comparable": false, "differing": ["simulator"]},
  "coverage": {"runnable": 7, "suite_scenarios": 7, "base_scenarios": 8,
               "unscorable": ["intake-forms-fallback-to-email"], "extension_tools": []},
- "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67}],
+ "use_cases": [{"use_case", "scenarios": 3, "trials": 3, "pass_1": 0.78, "pass_k": 0.67, "pass_k_excluded": 0}],
  "scenarios": [{"scenario_key", "name", "use_case", "origin": "base",
                 "trials": ["passed", "failed", "passed"], "pass_1": 0.67, "passed_all": false}],
  "environment_faults": 1}
@@ -1088,8 +1089,8 @@ authored environments.
 A design is a hosted job in which the environment's builder designs a new
 environment from a person's requirements, optionally starting from a root
 release (a template) and their uploaded documents, and seals it into an
-environment release and base suite that belong to the organization. Both are
-registered like any release (§7.2) with `organization` set, never as system
+environment release and base suite scoped to the design's workspace (or organization-wide when `workspace` is `null`). Both are
+registered like any release (§7.2) with `organization` and `workspace` set, never as system
 releases. A sealed design is then used like a prebuilt environment: adaptation
 (§7.5), our hosted agent (§6.4) or another design. A design never writes or
 changes an agent, and it is never adapted automatically.
@@ -1150,17 +1151,115 @@ suite's `metadata.template_suite` names the template's suite. Every imported
 table and attached file records its source document and sha256 in the
 environment's `metadata.provenance`.
 
+**Sources when customizing a ready environment.** `POST
+/simulate/api/harness-releases/customize/` accepts `source_selection` with the
+same `document_ids`, `document_purposes` and `knowledge_base` shape as a new
+design. `change` may be empty when sources are supplied; an empty request is
+rejected. Uploads and KB files are checked against the current organization
+and workspace. Sources put the copy in `awaiting_source_review`: no authoring
+attempt starts until the person approves the source review, including policy
+proposals and personal-data decisions. Text-only customization starts directly.
+
+Approval pins the reviewed snapshot and dispatches the copy through the existing
+source-review scheduler. The controller receives the private snapshot and its
+receipt; the builder does not receive raw uploads or private source identifiers.
+Retries retain the approved snapshot. Completion checks that both sealed releases
+carry its digest before registering the private copy. Source approval is separate
+from the subsequent design approval. The original ready release is unchanged;
+the copy starts unlocked.
+
 **Billing.** The builder's model spend is journaled to
 `/work/authoring/cost.json` and billed as authoring when the attempt is cleaned
 up, like any authoring job.
 
 
 **Publishing a design as a prebuilt environment.** A design's releases belong to its
-organization. To offer one to every organization, an operator runs
+workspace (or organization-wide when `workspace` is `null`). To offer one to every organization, an operator runs
 `register_harness_release --from-design <job id>`, which takes the archives the design
 registered, recomputes both digests, checks every file and registers them again as system
 releases. A design never publishes itself. The release list (§7.6) shows only the newest
 release of each name per owner; an older one stays usable by the compositions bound to it.
+
+**Organization release publishing and side-by-side workspace installs.** A workspace admin may
+publish an organization-owned release (`POST /simulate/api/harness-releases/publishing/publish/`),
+setting `visibility="org"` and freezing its manifest, tools, policy, and visibility against edits.
+Versions under `(organization, name)` are numbered `1, 2, ...` in sealing order
+(`GET /simulate/api/harness-releases/publishing/versions/?name=...`). Teammates in any workspace of
+the organization may install any published version (`POST /simulate/api/harness-releases/publishing/install/`)
+and switch between or run installed versions side by side from
+`GET /simulate/api/harness-releases/publishing/installs/`.
+
+### 7.10 Published ready-release locks
+
+`HarnessReleaseLock` publishes a system suite as an immutable benchmark. Its
+content-addressed document (`futureagi.ready-release-lock.v1`) records the exact
+environment and suite digests, scenario-key train/test assignments, counts, sealed
+suite scorer/policy identity, and the proof-file checksum. It owns no agent or
+credentials. The suite includes the scoring checks; runtime and additional evaluator
+versions remain frozen separately in each run manifest and still affect comparability.
+
+Publication rechecks both stored archives against their manifests. Every scenario
+must have a matching PostgreSQL proof and a complete reference proof, with ready,
+solvable and non-vacuous gates passing and no assumed, broken or weak checks.
+Expected permission-denied steps in an otherwise passing reference are valid.
+Missing, mismatched or failed proofs cannot produce a lock. At least four test tasks
+and one train task are required. New ALK packages seal `suite/splits.json`
+(`futureagi.ready-splits.v1`): the reviewed current roster plus an append-only
+assignment history. FutureAGI verifies and uses that roster, without resplitting it.
+Older unmarked packages use the deterministic legacy planner or their existing cached
+baseline. Historical assignments cannot change when a later release is published.
+Publication and the first legacy workspace split read are serialized.
+
+Both installation bootstrap paths run the following after migrations, automatically
+publishing/backfilling the pinned catalogue. Operators can also rerun it:
+
+```sh
+python manage.py seed_ready_environments --lock
+```
+
+This is idempotent: already registered packages use their stored archives, and already
+locked suites keep their original lock. Failures are reported per environment and the
+command exits unsuccessfully; the UI never labels a failed publication as locked.
+The command publishes locks by default, including when called by installation
+bootstrap. Operators can explicitly use `--register-only` to defer publication;
+`--lock` remains an explicit alias for the default.
+For a new sealed package, use `register_harness_release --environment DIR/environment
+--suite DIR/suite --lock`, or `register_harness_release --from-design JOB_ID --lock`.
+Only system releases can be published this way.
+Direct `register_harness_release --lock` requires a canonical ALK split declaration.
+Pin entries carrying `split_schema: futureagi.ready-splits.v1` also require it; a
+missing, malformed or inconsistent declaration is reported as a publication failure.
+
+To add a ready environment, define it and register its name in ALK's `READY_ENVIRONMENTS`,
+run `python -m fi.alk.environments.splits --write --world NAME`, and commit its
+`suite/splits.json`. ALK CI checks the roster against the scenarios and prevents
+assignment changes relative to the PR base. Its release workflow seals/proves the
+package and opens the FutureAGI pin PR. Merging and deploying that pin registers
+the package and publishes its verified lock; no environment-specific platform code
+or manual UI counts are required.
+
+The release-list API adds nullable `suites[].lock`, exposing only the lock ID/digest,
+publication timestamp, train/test counts, scorer digest and `rl_access: false`.
+It does not return split rosters, proofs, reference solutions or hidden answers.
+The catalogue displays these real counts and **Locked**; publication alone does not
+implement the separate RL endpoints.
+
+An unchanged adoption inherits the published assignments into its workspace lock,
+linked through `source_release_lock`. Existing split execution and test-answer
+protection apply. Explicitly unlocking that workspace lock does not change the source
+and is not silently reversed on subsequent reads. Run records retain their workspace
+lock/split, whose source link identifies the published benchmark.
+
+**Customize** creates an organization-private release with changed digests. It gets
+no catalogue lock or inherited benchmark status. The original release and split remain
+unchanged. Once used with an agent, the copy can be validated and locked through the
+workspace locking flow, establishing a separate baseline. Its scores are not directly
+comparable with the original published benchmark.
+Retained source scenarios keep their published assignments, added scenarios are
+Train, and the copy must still have at least four scorable Test cases and one Train
+case to lock. Relocking preserves existing assignments; unchanged relocks retain
+the source-publication link. Environment changes, suite changes, or older differing
+assignments never acquire the ready-comparable badge.
 
 ## 8. Pinned later
 

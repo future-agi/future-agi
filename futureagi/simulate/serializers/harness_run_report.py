@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from simulate.serializers.harness_benchmark import (
+    HarnessOfficialBenchmarkScoreSerializer,
+)
+
 
 class HarnessRunReportQuerySerializer(serializers.Serializer):
     baseline = serializers.UUIDField(required=False)
@@ -45,6 +49,7 @@ class HarnessRunReportUseCaseSerializer(serializers.Serializer):
     trials = serializers.IntegerField()
     pass_1 = serializers.FloatField(allow_null=True)
     pass_k = serializers.FloatField(allow_null=True)
+    pass_k_excluded = serializers.IntegerField()
 
 
 class HarnessRunReportScenarioSerializer(serializers.Serializer):
@@ -73,3 +78,6 @@ class HarnessRunReportSerializer(serializers.Serializer):
     use_cases = HarnessRunReportUseCaseSerializer(many=True)
     scenarios = HarnessRunReportScenarioSerializer(many=True)
     environment_faults = serializers.IntegerField()
+    official_benchmark_score = HarnessOfficialBenchmarkScoreSerializer(
+        allow_null=True, required=False
+    )

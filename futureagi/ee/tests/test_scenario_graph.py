@@ -5,8 +5,10 @@ Tests the EnhancedScenariosAgent and ConversationGraphGenerator classes,
 focusing on mode determination logic and AgentTypeChoices usage.
 """
 
+from unittest.mock import Mock, patch
+
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+
 from simulate.models.agent_definition import AgentTypeChoices
 
 

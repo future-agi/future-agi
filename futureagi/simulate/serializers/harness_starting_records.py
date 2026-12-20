@@ -21,6 +21,11 @@ class HarnessSeededRowChoiceSerializer(serializers.Serializer):
 
 
 class HarnessStartingRecordSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(
+        choices=("row", "file"),
+        default="row",
+        help_text="row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+    )
     path = serializers.ListField(
         child=serializers.CharField(),
         help_text="Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
@@ -28,24 +33,29 @@ class HarnessStartingRecordSerializer(serializers.Serializer):
     label = serializers.CharField(  # type: ignore[assignment]  # the API field is named label, as Field's own
         help_text="The path as one name."
     )
-    table = serializers.CharField()
-    key_field = serializers.CharField()
-    key = serializers.CharField(help_text="The fact's value, as text.")
+    table = serializers.CharField(allow_blank=True)
+    key_field = serializers.CharField(allow_blank=True)
+    key = serializers.CharField(
+        allow_blank=True, help_text="The fact's value, as text."
+    )
     status = serializers.ChoiceField(
         choices=("seeded", "missing"),
         help_text="seeded: the world's seed holds the row. missing: it does not, and note says so.",
     )
     summary = serializers.CharField(
         allow_null=True,
+        allow_blank=True,
         help_text=f"The row in one line: its key, then up to {SUMMARY_VALUES} of its other values; null when missing.",
     )
     fields = serializers.DictField(  # type: ignore[assignment]  # the API field is named fields, as Serializer's own
-        child=serializers.JSONField(),
+        child=serializers.JSONField(allow_null=True),
         allow_null=True,
         help_text="The row as the world is seeded with it.",
     )
     note = serializers.CharField(
-        allow_null=True, help_text="Why the record is missing, in words to show."
+        allow_null=True,
+        allow_blank=True,
+        help_text="Why the record is missing, in words to show.",
     )
     choices = HarnessSeededRowChoiceSerializer(
         many=True,

@@ -10,8 +10,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
+
+func TestResponsesPromptCacheCostMatchesChatBridge(t *testing.T) {
+	const raw = `{"input_tokens":1000,"output_tokens":0,"input_tokens_details":{"cached_tokens":800}}`
+	var native models.Usage // same parser used by applyResponsesUsage
+	var bridge responsesUsage
+	if err := json.Unmarshal([]byte(raw), &native); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(raw), &bridge); err != nil {
+		t.Fatal(err)
+	}
+	const model = "priced-model"
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, CachedInputPerToken: 0.25e-6}}}, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, u := range []*models.Usage{&native, bridge.toChat()} {
+		rc := &models.RequestContext{Model: model, Response: &models.ChatCompletionResponse{Usage: u}, Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if rc.Metadata["cost"] != "0.000400" {
+			t.Errorf("cost=%s, want 200 ordinary and 800 cached tokens", rc.Metadata["cost"])
+		}
+	}
+}
 
 // A tool-using request as the /v1/messages translator builds it: a system
 // prompt, a user turn with an image, an assistant tool call, its result, and a
@@ -630,21 +654,21 @@ func TestToResponsesRequestRefusesWhatItCannotCarry(t *testing.T) {
 		{"file without data or id", `"file" content part`, func(r *models.ChatCompletionRequest) {
 			r.Messages[1].Content = json.RawMessage(`[{"type":"file","file":{"filename":"empty.pdf"}}]`)
 		}},
-		{"custom tool beside a function tool", `"custom" tool`, func(r *models.ChatCompletionRequest) {
+		{"custom tool beside a function tool", `a non-function tool`, func(r *models.ChatCompletionRequest) {
 			r.Tools = append(r.Tools, custom)
 		}},
-		{"custom tool_choice", `"custom" tool_choice`, func(r *models.ChatCompletionRequest) {
+		{"custom tool_choice", `this tool_choice`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`{"type":"custom","custom":{"name":"run_sql"}}`)
 		}},
-		{"allowed_tools with a custom tool", `"custom" tool in allowed_tools`, func(r *models.ChatCompletionRequest) {
+		{"allowed_tools with a custom tool", `a non-function tool in allowed_tools`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"get_weather"}},{"type":"custom","custom":{"name":"run_sql"}}]}}`)
 		}},
 		// Decision B: n > 1 now drops with a note; covered by
 		// TestChatOnlyParametersOverResponses instead of this refusal table.
-		{"unknown tool_choice mode", `tool_choice "sometimes"`, func(r *models.ChatCompletionRequest) {
+		{"unknown tool_choice mode", `this tool_choice mode`, func(r *models.ChatCompletionRequest) {
 			r.ToolChoice = json.RawMessage(`"sometimes"`)
 		}},
-		{"custom tool call in history", `"custom" tool call`, func(r *models.ChatCompletionRequest) {
+		{"custom tool call in history", `a non-function tool call`, func(r *models.ChatCompletionRequest) {
 			r.Messages[2].ToolCalls[0].Type = "custom"
 		}},
 		{"image in a tool result", `"image_url" content part in a tool message`, func(r *models.ChatCompletionRequest) {

@@ -32,7 +32,8 @@ function _buildBlocksFromLegacy(msg) {
   return blocks;
 }
 
-const useFalconStore = create((set, _get) => ({
+export function createFalconStore() {
+  return create((set, get) => ({
   // Sidebar state
   isSidebarOpen: false,
   openSidebar: () => set({ isSidebarOpen: true }),
@@ -81,17 +82,33 @@ const useFalconStore = create((set, _get) => ({
   setPendingPrompt: (prompt) => set({ pendingPrompt: prompt }),
   clearPendingPrompt: () => set({ pendingPrompt: null }),
 
+  // Epochs invalidate in-flight work even when the same ID is selected again.
+  resetGeneration: 0,
+  conversationGeneration: 0,
+  // Shared HTTP-create/socket submission; recovery requires its matching ID.
+  pendingDraft: null,
+
   // Chat state
   conversations: [],
   currentConversationId: null,
+  selectionToken: null,
   messages: [],
   isStreaming: false,
   streamingMessageId: null,
 
   // Conversation actions
   setConversations: (conversations) => set({ conversations }),
-  setCurrentConversation: (id) =>
-    set({ currentConversationId: id, messages: [] }),
+  setCurrentConversation: (id) => {
+    // Each opening owns its responses, even when the same chat is reopened.
+    const selectionToken = Symbol();
+    set((s) => ({
+      currentConversationId: id,
+      selectionToken,
+      messages: [],
+      conversationGeneration: s.conversationGeneration + 1,
+    }));
+    return () => get().selectionToken === selectionToken;
+  },
 
   // Message actions
   setMessages: (messages) =>
@@ -212,28 +229,38 @@ const useFalconStore = create((set, _get) => ({
 
   // Reset
   resetChat: () =>
-    set({
+    set((s) => ({
+      conversationGeneration: s.conversationGeneration + 1,
       messages: [],
       isStreaming: false,
       streamingMessageId: null,
       attachedFiles: [],
-    }),
-  resetAll: () =>
-    set({
+    })),
+  resetAll: ({ draft = null } = {}) =>
+    set((s) => ({
+      resetGeneration: s.resetGeneration + 1,
+      conversationGeneration: s.conversationGeneration + 1,
+      pendingDraft: null,
       isSidebarOpen: false,
       conversations: [],
       currentConversationId: null,
+      selectionToken: null,
       messages: [],
       isStreaming: false,
       streamingMessageId: null,
       selectedContext: "auto",
       activeSkill: null,
-      attachedFiles: [],
+      skills: [],
+      connectors: [],
+      attachedFiles: draft?.files || [],
       pendingNavigation: null,
       showCustomize: false,
-      pendingPrompt: null,
-    }),
-}));
+      pendingPrompt: draft?.text || null,
+    })),
+  }));
+}
+
+const useFalconStore = createFalconStore();
 
 export default useFalconStore;
 export const useShallowFalcon = (fn) => useFalconStore(useShallow(fn));

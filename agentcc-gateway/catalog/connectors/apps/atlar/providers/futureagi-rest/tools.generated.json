@@ -1,0 +1,659 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.atlar.com/reference/introduction",
+    "sha256": "08d6b3bf638d4f8d5b99c7c3b4bed23c1a00e137f5ffd93f504d209dd5037d44"
+  },
+  "tools": [
+    {
+      "name": "list_atlar_accounts",
+      "title": "List Atlar atlar accounts",
+      "description": "Retrieve a paginated list of atlar accounts from Atlar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank_id": {
+            "type": "string",
+            "description": "Partner bank UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlar accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlar_account",
+      "title": "Get Atlar atlar account",
+      "description": "Fetch full details for one Atlar atlar account by atlar_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/{atlar_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank_id": {
+            "type": "string",
+            "description": "Partner bank UUID"
+          },
+          "atlar_account_id": {
+            "type": "string",
+            "description": "Atlar atlar account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_atlar_accounts",
+      "title": "Search Atlar atlar accounts",
+      "description": "Search and filter Atlar atlar accounts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/accounts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank_id": {
+            "type": "string",
+            "description": "Partner bank UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for atlar accounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_atlar_credit_txfrs",
+      "title": "List Atlar atlar credit txfrs",
+      "description": "Retrieve a paginated list of atlar credit txfrs from Atlar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credit-transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CREATED/APPROVED/SENT/EXECUTED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlar credit txfrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlar_credit_txfr",
+      "title": "Get Atlar atlar credit txfr",
+      "description": "Fetch full details for one Atlar atlar credit txfr by atlar_credit_txfr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credit-transfers/{atlar_credit_txfr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CREATED/APPROVED/SENT/EXECUTED"
+          },
+          "atlar_credit_txfr_id": {
+            "type": "string",
+            "description": "Atlar atlar credit txfr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_credit_txfr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlar_credit_txfr",
+      "title": "Create Atlar atlar credit txfr",
+      "description": "Create a new atlar credit txfr record in Atlar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credit-transfers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CREATED/APPROVED/SENT/EXECUTED"
+          },
+          "source_account_id": {
+            "type": "string",
+            "description": "Atlar bank account UUID"
+          },
+          "destination_iban": {
+            "type": "string",
+            "description": "Recipient IBAN"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Minor unit amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "source_account_id",
+          "destination_iban",
+          "amount_value",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_atlar_credit_txfr",
+      "title": "Update Atlar atlar credit txfr",
+      "description": "Update fields on an existing Atlar atlar credit txfr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/credit-transfers/{atlar_credit_txfr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CREATED/APPROVED/SENT/EXECUTED"
+          },
+          "atlar_credit_txfr_id": {
+            "type": "string",
+            "description": "Atlar atlar credit txfr identifier"
+          },
+          "source_account_id": {
+            "type": "string",
+            "description": "Atlar bank account UUID"
+          },
+          "destination_iban": {
+            "type": "string",
+            "description": "Recipient IBAN"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Minor unit amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_credit_txfr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_atlar_direct_debits",
+      "title": "List Atlar atlar direct debits",
+      "description": "Retrieve a paginated list of atlar direct debits from Atlar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/direct-debits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COLLECTED/RETURNED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlar direct debits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlar_direct_debit",
+      "title": "Get Atlar atlar direct debit",
+      "description": "Fetch full details for one Atlar atlar direct debit by atlar_direct_debit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/direct-debits/{atlar_direct_debit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COLLECTED/RETURNED"
+          },
+          "atlar_direct_debit_id": {
+            "type": "string",
+            "description": "Atlar atlar direct debit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_direct_debit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlar_direct_debit",
+      "title": "Create Atlar atlar direct debit",
+      "description": "Create a new atlar direct debit record in Atlar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/direct-debits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COLLECTED/RETURNED"
+          },
+          "mandate_id": {
+            "type": "string",
+            "description": "SEPA/Bacs mandate UUID"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Minor unit amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "mandate_id",
+          "amount_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_atlar_direct_debit",
+      "title": "Update Atlar atlar direct debit",
+      "description": "Update fields on an existing Atlar atlar direct debit.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/direct-debits/{atlar_direct_debit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "PENDING/COLLECTED/RETURNED"
+          },
+          "atlar_direct_debit_id": {
+            "type": "string",
+            "description": "Atlar atlar direct debit identifier"
+          },
+          "mandate_id": {
+            "type": "string",
+            "description": "SEPA/Bacs mandate UUID"
+          },
+          "amount_value": {
+            "type": "integer",
+            "description": "Minor unit amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_direct_debit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_atlar_counterparties",
+      "title": "List Atlar atlar counterparties",
+      "description": "Retrieve a paginated list of atlar counterparties from Atlar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/counterparties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlar counterparties per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlar_counterparty",
+      "title": "Get Atlar atlar counterparty",
+      "description": "Fetch full details for one Atlar atlar counterparty by atlar_counterparty_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/counterparties/{atlar_counterparty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "atlar_counterparty_id": {
+            "type": "string",
+            "description": "Atlar atlar counterparty identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlar_counterparty",
+      "title": "Create Atlar atlar counterparty",
+      "description": "Create a new atlar counterparty record in Atlar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/counterparties"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Counterparty legal name"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "name",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_atlar_counterparty",
+      "title": "Delete Atlar atlar counterparty",
+      "description": "Permanently delete a atlar counterparty from Atlar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/counterparties/{atlar_counterparty_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "atlar_counterparty_id": {
+            "type": "string",
+            "description": "Atlar atlar counterparty identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "atlar_counterparty_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_atlar_transfer",
+      "title": "Approve Atlar Credit Transfer",
+      "description": "Grant treasury approval on an Atlar SEPA or SWIFT credit transfer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credit-transfers/{transfer_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Credit transfer UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_atlar_transfer",
+      "title": "Cancel Atlar Credit Transfer",
+      "description": "Cancel an unexecuted Atlar bank transfer before bank cutoff.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/credit-transfers/{transfer_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "transfer_id": {
+            "type": "string",
+            "description": "Credit transfer UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlar.com",
+        "required": [
+          "transfer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

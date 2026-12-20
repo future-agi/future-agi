@@ -12,10 +12,13 @@ from simulate.services.harness_actor_drafts import draft_read, written_cast
 from simulate.services.harness_actor_fields import knowledge_of
 from simulate.services.harness_actor_reads import Cast
 from simulate.services.harness_actor_rules import (
+    KNOWLEDGE_ROLE_KEYS,
     KNOWLEDGE_ROLES,
     FileRole,
     cast_records,
     file_roles,
+    knowledge_role_key,
+    knowledge_roles_rule,
 )
 from simulate.services.harness_seed_joins import seed_records_problem
 from simulate.services.hosted_harness import HostedHarnessError
@@ -24,13 +27,28 @@ if TYPE_CHECKING:
     from accounts.models.user import User
 
 
+def roles_file(environment_files: dict[str, bytes]) -> str:
+    """The roles file the sealed rule reads: `knowledge/roles.json` unless the release sealed another name."""
+    sealed = knowledge_roles_rule(environment_files)
+    return str({**KNOWLEDGE_ROLE_KEYS, **(sealed or {})}["file"])
+
+
 def with_role(
     environment_files: dict[str, bytes], path: str, role: FileRole
 ) -> dict[str, bytes]:
-    """The environment's files with ``path`` given ``role`` in `knowledge/roles.json`."""
-    roles = {**file_roles(environment_files), path: role}
+    """The environment's files with ``path`` given ``role`` in the roles file the sealed rule reads, the other keys
+    read by that rule, as the harness reads them. Refuses `file_role_unreadable` (409) when the sealed rule would
+    not read a role for ``path``."""
+    sealed = knowledge_roles_rule(environment_files)
+    if knowledge_role_key(path, sealed) != path:
+        raise HostedHarnessError(
+            "file_role_unreadable",
+            "This environment's sealed rules read no role for that file",
+            status_code=409,
+        )
+    roles = {**file_roles(environment_files, sealed), path: role}
     body = json.dumps(dict(sorted(roles.items())), indent=2) + "\n"
-    return {**environment_files, KNOWLEDGE_ROLES: body.encode("utf-8")}
+    return {**environment_files, roles_file(environment_files): body.encode("utf-8")}
 
 
 def set_file_role(
@@ -49,7 +67,7 @@ def set_file_role(
     refs, environment_files, suite_files = draft_read(environment, expected_revision)
     if (
         not path.startswith("knowledge/")
-        or path == KNOWLEDGE_ROLES
+        or path in {KNOWLEDGE_ROLES, roles_file(environment_files)}
         or path not in environment_files
     ):
         raise HostedHarnessError(

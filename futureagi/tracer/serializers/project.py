@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from tracer.models.project import Project
+from tracer.models.project import Project, ProjectSourceChoices
 from tracer.serializers.filters import (
     OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES,
     JsonValueField,
@@ -11,8 +11,22 @@ from tracer.serializers.filters import (
     skill_filter_list_field,
 )
 from tracer.serializers.usage_coverage import CostCoverageBucketSerializer
+from tracer.services.project_kind import PROJECT_KINDS
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 from tracer.utils.project_tags import TAGS_TOO_DEEP, tag_validation_error
+
+
+def validate_project_move(instance, destination):
+    """Do not carry previously stored span or trace fields into a redacting project."""
+    if instance is None or destination is None or instance.project_id == destination.pk:
+        return
+
+    from tracer.utils.create_otel_span import project_pii_redaction_enabled
+
+    if project_pii_redaction_enabled(destination):
+        raise serializers.ValidationError(
+            {"project": "Existing records cannot be moved into a redacting project."}
+        )
 
 
 class ProjectTagsField(JsonValueField):
@@ -34,6 +48,18 @@ class ProjectTagsField(JsonValueField):
         if error:
             raise serializers.ValidationError(error)
         return data
+
+
+class ProjectTagsUpdateSerializer(serializers.Serializer):
+    """Request body for PATCH /tracer/project/{id}/tags/."""
+
+    tags = ProjectTagsField(required=False, allow_null=True)
+    add = serializers.ListField(
+        child=ProjectTagsField(), required=False, allow_null=True
+    )
+    remove = serializers.ListField(
+        child=ProjectTagsField(), required=False, allow_null=True
+    )
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -62,11 +88,28 @@ class ProjectSerializer(serializers.ModelSerializer):
         read_only_fields = ["organization", "workspace"]
 
 
+class LinkedAgentRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class ProjectDetailResultSerializer(ProjectSerializer):
     sampling_rate = serializers.FloatField()
+    linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
+    has_traces = serializers.BooleanField(required=False, allow_null=True)
 
     class Meta(ProjectSerializer.Meta):
-        fields = ProjectSerializer.Meta.fields + ["sampling_rate"]
+        fields = ProjectSerializer.Meta.fields + [
+            "sampling_rate",
+            "linked_agent",
+            "has_traces",
+        ]
+
+
+class ProjectDetailQuerySerializer(StrictInputSerializer):
+    """Query contract for ``GET /tracer/project/{id}/``."""
+
+    include_has_traces = serializers.BooleanField(required=False, default=False)
 
 
 class ProjectDetailResponseSerializer(serializers.Serializer):
@@ -113,6 +156,16 @@ class ProjectListItemSerializer(serializers.Serializer):
     run_count = serializers.IntegerField(min_value=0)
     issues = serializers.IntegerField(min_value=0)
     tags = serializers.ListField(child=serializers.CharField())
+    linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
+    # "simulator" marks a voice project.
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # the API field is named source, as Field's own
+        choices=[choice.value for choice in ProjectSourceChoices], required=False
+    )
+    # Chat, agent or voice, as the Insights hub tags a project; null where
+    # neither the source nor the Topics unit says (tracer.services.project_kind).
+    kind = serializers.ChoiceField(
+        choices=PROJECT_KINDS, required=False, allow_null=True
+    )
 
 
 class ProjectListResultSerializer(serializers.Serializer):
@@ -247,6 +300,10 @@ class ProjectUserMetricsRequestSerializer(StrictInputSerializer):
         return validate_users_filter_capabilities(value)
 
 
+class UsersAggregateGraphMetricConfigField(ObserveGraphMetricConfigField):
+    swagger_omit_input_default = True
+
+
 class ProjectUsersAggregateGraphDataRequestSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
     interval = serializers.CharField(required=False, default="day", allow_blank=False)
@@ -254,7 +311,13 @@ class ProjectUsersAggregateGraphDataRequestSerializer(StrictInputSerializer):
     property = serializers.CharField(
         required=False, default="average", allow_blank=False
     )
-    req_data_config = ObserveGraphMetricConfigField(required=False, default=dict)
+    req_data_config = UsersAggregateGraphMetricConfigField(
+        required=False,
+        default=dict,
+        help_text=(
+            "Omit to use the active_users system metric. If provided, include id and type."
+        ),
+    )
 
     def validate_filters(self, value):
         return validate_users_filter_capabilities(value)

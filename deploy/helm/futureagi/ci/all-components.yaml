@@ -13,6 +13,7 @@ secrets:
   eeLicenseKey: ee-ci
   mailgunApiKey: key-ci
   agentccWebhookSecret: webhook-ci
+  gatewayPoolMasterKey: pool-vault-ci
   extra:
     SENTRY_DSN: https://public@sentry.example.com/1
 config:

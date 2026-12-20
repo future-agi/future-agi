@@ -1,0 +1,1913 @@
+"""
+Split by: each topic's units grouped by the values of one property, every
+value set against the rest of the same topic (E14), and the properties whose
+values explain the biggest gaps (E15).
+
+Both read the facts Topics stored (live) or the sessions a report run kept
+(the Phase 1 bridge). Nothing here calls a model and every result is
+deterministic.
+
+- A value is clearly worse when it is WORSE_POINTS (rates) or WORSE_RELATIVE
+  (other measures) worse than the other values of the same topic, on MIN_CELL
+  or more units. "Other" (the values past the top TOP_VALUES) and "Not set"
+  are drawn but never called out.
+- Numbers split at the quartiles of the whole split population, so every
+  topic shares the same ranges.
+- On the bridge a split needs FLOOR_SESSIONS units in the (filtered) sample.
+- A filter on the split key keeps only the value groups it matches.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import uuid
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any
+
+import structlog
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    nonspan_attributes,
+    reserved_value_key,
+    stored_attribute_value,
+)
+
+logger = structlog.get_logger(__name__)
+
+# ── Frozen constants (CONTRACT §2.2.5) ──────────────────────────────────────
+FLOOR_SESSIONS = 100  # D6, applies to source "insights_report"
+WORSE_POINTS = 0.08  # rates; non-rates use WORSE_RELATIVE
+MIN_CELL = 30
+TOP_VALUES = 10
+
+# ── Internal limits ─────────────────────────────────────────────────────────
+WORSE_RELATIVE = 0.12
+SPLIT_MAX_UNITS = 200_000
+SUGGEST_MAX_UNITS = 20_000
+SUGGEST_MAX_KEYS = 40
+SUGGEST_LIMIT = 3
+FACT_CHUNK = 5_000
+UNIT_DATA_CHUNK = 500
+UNIT_VALUES_DAYS = 30
+VALUE_MAX_CHARS = 200
+EPS = 1e-9
+
+OTHER = "__other__"
+UNSET = "__unset__"
+OTHER_LABEL = "Other"
+UNSET_LABEL = "Not set"
+LIVE = "live"
+BRIDGE = "insights_report"
+
+SYSTEM_DIMS = frozenset(
+    {
+        "model",
+        "provider",
+        "prompt_version",
+        "service_version",
+        "environment",
+        "user_id",
+        "tool_name",
+    }
+)
+SYSTEM_LABELS = {
+    "model": "Model",
+    "provider": "Provider",
+    "prompt_version": "Prompt version",
+    "service_version": "Service version",
+    "environment": "Environment",
+    "user_id": "User",
+    "tool_name": "Tool",
+}
+# The key a property is stored under in facts.attrs.
+READ_ALIASES = {
+    "user": "user_id",
+    "tool.name": "tool_name",
+    "gen_ai.tool.name": "tool_name",
+}
+# Keys that hold the same thing under two names: a filter on one narrows the
+# other (Provider for Model).
+SPLIT_ALIASES = {
+    "model": frozenset({"provider"}),
+    "provider": frozenset({"model"}),
+    "prompt_version": frozenset({"llm.prompt_template.version"}),
+    "llm.prompt_template.version": frozenset({"prompt_version"}),
+}
+ID_KEYS = frozenset(
+    {
+        "trace_id",
+        "span_id",
+        "session_id",
+        "session",
+        "session.id",
+        "conversation_id",
+        "gen_ai.conversation.id",
+        "gen_ai.response.id",
+        "gen_ai.tool.call.id",
+        "call_id",
+    }
+)
+ID_RE = re.compile(
+    r"(^|[._])(trace|span|session|call|response|tool\.call|conversation)[._]?id$",
+    re.IGNORECASE,
+)
+# Outcomes, not groups of users: never suggested.
+NOT_GROUPS = frozenset({"status", "error_rate"})
+
+ID_REASON = "Per-session ID: can’t be split"
+LIST_REASON = "List: can’t be split"
+DATE_REASON = "Date: can’t be split"
+TEXT_REASON = "Free text: can’t be split"
+METRIC_REASON = "Metric: can’t be split"
+NO_KEY_REASON = "Choose a property to split by."
+FLOOR_MESSAGE = "Needs 100 sessions in the sample"
+
+_LIST_TYPES = frozenset({"array", "list", "map", "json", "annotator"})
+_DATE_TYPES = frozenset({"date", "datetime"})
+_METRIC_TYPES = frozenset(
+    {"number", "score", "numeric", "star", "float", "integer", "int"}
+)
+_SCORED_KINDS = frozenset({"system", "eval", "annotation"})
+_RANGE_START = ("<", ">", "≤", "≥")
+
+# ── Measures ────────────────────────────────────────────────────────────────
+# Fact outcomes and API buckets both map to the API bucket (CONTRACT §2.2).
+_OUTCOME_BUCKET = {
+    "resolved": "resolved",
+    "partially_resolved": "partial",
+    "partial": "partial",
+    "escalated": "escalated",
+    "unresolved": "unresolved",
+    "abandoned": "unresolved",
+    "unclear": "unclear",
+}
+_RATE_OUTCOMES = {
+    "resolution_rate": frozenset({"resolved"}),
+    "ended_badly": frozenset({"escalated", "unresolved"}),
+    "escalation_rate": frozenset({"escalated"}),
+    "unresolved_rate": frozenset({"unresolved"}),
+}
+_SIGNALS = {
+    "signal_reasked": "reasked",
+    "signal_corrected": "corrected",
+    "signal_left_mid": "left_mid",
+    "signal_asked_human": "asked_human",
+}
+_FEELINGS = {
+    "frustrated_share": "frustrated",
+    "satisfied_share": "satisfied",
+    "confused_share": "confused",
+}
+# Unit and direction when measures.py can't say (CONTRACT §2.2.3 ids).
+_LOCAL_META = {
+    "resolution_rate": ("pct", True),
+    "ended_badly": ("pct", False),
+    "escalation_rate": ("pct", False),
+    "unresolved_rate": ("pct", False),
+    "error_share": ("pct", False),
+    "cost_per_session": ("usd", False),
+    "latency_p50": ("ms", False),
+    "latency_p95": ("ms", False),
+    "sentiment_avg": ("score", True),
+    "thumbs_down_rate": ("pct", False),
+    "signal_reasked": ("pct", False),
+    "signal_corrected": ("pct", False),
+    "signal_left_mid": ("pct", False),
+    "signal_asked_human": ("pct", False),
+    "frustrated_share": ("pct", False),
+    "satisfied_share": ("pct", True),
+    "confused_share": ("pct", False),
+}
+_LOWER_IS_BETTER_ATTR = re.compile(
+    r"(error|fail|latency|cost|thumbs.?down|escalat|retry|timeout|abandon)",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class _Measure:
+    id: str
+    unit: str
+    hib: bool
+    agg: str = "mean"  # mean | p50 | p95 | eval
+    per_unit: Any = None  # fact -> reading; _measure() always passes one
+    needs: tuple | None = None  # ("attrs" | "evals", key) read per unit
+    fallback: bool = False  # only measures.value() can compute it
+
+    @property
+    def clear(self) -> float:
+        return WORSE_POINTS if self.unit == "pct" else WORSE_RELATIVE
+
+
+@dataclass
+class _Read:
+    source: str  # attrs | evals
+    keys: tuple = ()
+    rule: str = "last_root_span"
+
+
+@dataclass
+class _Loaded:
+    units: list = field(default_factory=list)
+    truncated: bool = False
+
+
+def _number(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _bucket(fact: dict) -> str | None:
+    return _OUTCOME_BUCKET.get(str(fact.get("outcome") or "").strip().lower())
+
+
+def _metric(fact: dict, name: str) -> float | None:
+    metrics = fact.get("metrics")
+    return _number(metrics.get(name)) if isinstance(metrics, dict) else None
+
+
+def _error_share(fact: dict) -> float:
+    errors = _metric(fact, "error_count")
+    if errors is not None:
+        return 1.0 if errors > 0 else 0.0
+    return 1.0 if fact.get("failure_present") else 0.0
+
+
+def _eval_measure(fact: dict) -> tuple:
+    entry = fact.get("mraw")
+    if not isinstance(entry, dict):
+        return (None, None)
+    passed = entry.get("passed")
+    flag = 1.0 if passed is True else 0.0 if passed is False else None
+    return (flag, _number(entry.get("score")))
+
+
+def _attr_measure(fact: dict) -> float | None:
+    value = fact.get("mraw")
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, int | float):
+        return _number(value)
+    return None
+
+
+def _meta(measure_id: str) -> tuple[str, bool]:
+    """The measure's unit and direction, from measures.py when it knows the
+    id, else from the built-in table."""
+    unit, hib = _LOCAL_META.get(measure_id, (None, None))
+    if unit is None and measure_id.startswith("eval:"):
+        unit, hib = "pct", True
+    if unit is None and measure_id.startswith("attr:"):
+        unit = "pct"
+        hib = not _LOWER_IS_BETTER_ATTR.search(measure_id[5:])
+    try:
+        from tracer.services.topics import measures as topic_measures
+
+        unit = topic_measures.unit_of(measure_id) or unit
+        hib = bool(topic_measures.higher_is_better(measure_id))
+    except (ImportError, AttributeError, KeyError, ValueError):
+        pass
+    return unit or "pct", True if hib is None else bool(hib)
+
+
+def _measure(measure_id: str, source: str) -> _Measure:
+    """The per-unit reading of a measure and how a group of units adds up,
+    kept in step with measures.value() (the parity test checks it)."""
+    unit, hib = _meta(measure_id)
+    bridge = source == BRIDGE
+    if measure_id in _RATE_OUTCOMES:
+        wanted = _RATE_OUTCOMES[measure_id]
+
+        def outcome_rate(fact):
+            return 1.0 if _bucket(fact) in wanted else 0.0
+
+        return _Measure(measure_id, unit, hib, per_unit=outcome_rate)
+    if measure_id == "error_share":
+        return _Measure(measure_id, unit, hib, per_unit=_error_share)
+    if measure_id == "cost_per_session":
+        return _Measure(
+            measure_id, unit, hib, per_unit=lambda fact: _metric(fact, "cost_usd")
+        )
+    if measure_id in ("latency_p50", "latency_p95"):
+        return _Measure(
+            measure_id,
+            unit,
+            hib,
+            agg="p50" if measure_id == "latency_p50" else "p95",
+            per_unit=lambda fact: _metric(fact, "latency_ms"),
+        )
+    if measure_id == "sentiment_avg":
+        return _Measure(
+            measure_id, unit, hib, per_unit=lambda fact: _number(fact.get("sentiment"))
+        )
+    if measure_id in _SIGNALS:
+        name = _SIGNALS[measure_id]
+
+        def signal(fact):
+            # The bridge reads no behaviour signals: no value, never a zero.
+            if bridge:
+                return None
+            signals = fact.get("signals")
+            hit = isinstance(signals, dict) and signals.get(name) in (1, True, "1")
+            return 1.0 if hit else 0.0
+
+        return _Measure(measure_id, unit, hib, per_unit=signal)
+    if measure_id in _FEELINGS:
+        wanted_feeling = _FEELINGS[measure_id]
+
+        def feeling(fact):
+            felt = str(fact.get("feeling") or "").strip().lower()
+            if not felt:
+                return None
+            return 1.0 if felt == wanted_feeling else 0.0
+
+        return _Measure(measure_id, unit, hib, per_unit=feeling)
+    if measure_id.startswith("eval:") and len(measure_id) > 5:
+        return _Measure(
+            measure_id,
+            unit,
+            hib,
+            agg="eval",
+            per_unit=_eval_measure,
+            needs=("evals", measure_id[5:]),
+        )
+    # An attribute whose values are never read back (reserved_value_key) has
+    # no reading here: it is the fallback measure, as an unknown id is, and
+    # measures.value() refuses it (parse_id).
+    if (
+        measure_id.startswith("attr:")
+        and len(measure_id) > 5
+        and not reserved_value_key(measure_id[5:])
+    ):
+        return _Measure(
+            measure_id,
+            unit,
+            hib,
+            per_unit=_attr_measure,
+            needs=("attrs", measure_id[5:]),
+        )
+    return _Measure(measure_id, unit, hib, per_unit=lambda fact: None, fallback=True)
+
+
+def _percentile(values: list[float], q: float) -> float:
+    import numpy as np
+
+    return float(np.percentile(np.asarray(values, dtype=float), q))
+
+
+def _aggregate(measure: _Measure, values: list) -> float | None:
+    if measure.agg == "eval":
+        passed = [v[0] for v in values if v and v[0] is not None]
+        if passed:
+            return math.fsum(passed) / len(passed)
+        scores = [v[1] for v in values if v and v[1] is not None]
+        return math.fsum(scores) / len(scores) if scores else None
+    numbers = [v for v in values if v is not None]
+    if not numbers:
+        return None
+    if measure.agg == "p50":
+        return _percentile(numbers, 50)
+    if measure.agg == "p95":
+        return _percentile(numbers, 95)
+    return math.fsum(numbers) / len(numbers)
+
+
+def _value_fn(measure: _Measure, fallback=None):
+    """How one group of units becomes one number."""
+    if measure.fallback:
+        return fallback or (lambda members: None)
+    return lambda members: _aggregate(measure, [u["m"] for u in members])
+
+
+def _live_fallback(project, unit: str, window, measure_id: str):
+    """measures.value() over a group's facts, for measures only it knows."""
+
+    def value(members):
+        ids = [u["fact_id"] for u in members if u.get("fact_id")]
+        if not ids:
+            return None
+        try:
+            from tracer.services.topics import measures as topic_measures
+            from tracer.services.topics import store
+
+            facts = store.facts(project, unit=unit, window=window).filter(id__in=ids)
+            return _number(topic_measures.value(measure_id, facts))
+        except (ImportError, AttributeError, KeyError, ValueError):
+            logger.warning("topics_split_measure_unavailable", measure=measure_id)
+            return None
+
+    return value
+
+
+# ── Eligibility (F131) ──────────────────────────────────────────────────────
+def eligible(prop: dict) -> tuple[bool, str | None]:
+    """Whether a property can split topics, and the reason when it can't.
+
+    Checked in order: keys whose stored values are never read back (skill
+    file-read evidence and its containers), per-session IDs, lists (and the
+    Annotator), dates, free text, then metrics (System numbers, eval scores,
+    numeric annotations). Everything else splits: strings, booleans,
+    attribute numbers, eval pass/fail and choices, categorical and thumbs
+    annotations.
+    """
+    prop = prop or {}
+    key = str(prop.get("key") or "")
+    kind = str(prop.get("type") or "attribute").lower()
+    value_type = str(prop.get("value_type") or "string").lower()
+    if not key:
+        return False, NO_KEY_REASON
+    if kind != "eval" and not _read_spec(prop).keys:
+        return False, RESERVED_KEY_MESSAGE
+    if key.lower() in ID_KEYS or ID_RE.search(key):
+        return False, ID_REASON
+    if (
+        value_type in _LIST_TYPES
+        or kind == "annotator"
+        or (kind == "annotation" and key == "annotator")
+    ):
+        return False, LIST_REASON
+    if value_type in _DATE_TYPES:
+        return False, DATE_REASON
+    if value_type == "text":
+        return False, TEXT_REASON
+    if kind in _SCORED_KINDS and value_type in _METRIC_TYPES:
+        return False, METRIC_REASON
+    return True, None
+
+
+# ── Reading values (F133) ───────────────────────────────────────────────────
+def _canon(value) -> str:
+    """A unit id as the store keys it: a dashed lower-case UUID when it
+    parses, else the trimmed text."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    try:
+        return str(uuid.UUID(text))
+    except ValueError:
+        return text
+
+
+def _norm(value):
+    """A stored value as a split reads it: bools and finite numbers as they
+    are, anything else as trimmed text of at most 200 characters. Empty is
+    not set."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int | float):
+        return value if math.isfinite(value) else None
+    text = str(value)[:VALUE_MAX_CHARS].strip()
+    return text or None
+
+
+def _eval_value(entry):
+    """An eval result as a group: its label, else Passed or Failed."""
+    if not isinstance(entry, dict):
+        return None
+    label = entry.get("label")
+    if isinstance(label, str) and label.strip():
+        return label.strip()[:VALUE_MAX_CHARS]
+    passed = entry.get("passed")
+    if passed is True:
+        return "Passed"
+    if passed is False:
+        return "Failed"
+    return None
+
+
+def _readable(keys) -> tuple:
+    """``keys`` in order and without repeats, less those whose stored values
+    are never read back (``reserved_value_key``: skill file-read evidence and
+    its containers)."""
+    return tuple(key for key in dict.fromkeys(keys) if not reserved_value_key(key))
+
+
+def _read_spec(prop: dict) -> _Read:
+    """How a property's values are read. Its attrs keys are ``_readable``
+    ones: a property stored only under reserved keys reads no key."""
+    key = str(prop.get("key") or "")
+    kind = str(prop.get("type") or "attribute").lower()
+    if kind == "eval":
+        return _Read("evals", (key,), "session")
+    if kind == "annotation":
+        keys = []
+        label = str(prop.get("label") or "").strip()
+        if label:
+            keys.append(f"annotation.{label}")
+        keys.append(key if key.startswith("annotation.") else f"annotation.{key}")
+        return _Read("attrs", _readable(keys), "session")
+    read_key = READ_ALIASES.get(key, key)
+    rule = "most_called" if read_key == "tool_name" else "last_root_span"
+    return _Read("attrs", _readable((read_key,)), rule)
+
+
+def _read_value(read: _Read, entries: list):
+    """The first stored value among a unit's entries, one per read key in
+    order. An attrs entry is read as the value of its key without skill
+    file-read evidence (``stored_attribute_value``)."""
+    for key, entry in zip(read.keys, entries, strict=True):
+        if read.source == "evals":
+            value = _eval_value(entry)
+        else:
+            value = _norm(stored_attribute_value(entry, key=key))
+        if value is not None:
+            return value
+    return None
+
+
+def property_label(key: str) -> str:
+    """A property's name in a menu: the product's name for a system field,
+    else the last dotted part of the key in sentence case, so ``language``
+    reads Language and ``metadata.plan_tier`` Plan tier (as Explore names
+    them)."""
+    if key in SYSTEM_LABELS:
+        return SYSTEM_LABELS[key]
+    last = str(key).split(".")[-1].replace("_", " ")
+    text = re.sub(r"\s+", " ", last).strip()
+    return text[:1].upper() + text[1:] if text else str(key)
+
+
+def _text(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+# ── Value groups ────────────────────────────────────────────────────────────
+def _fmt_num(value: float) -> str:
+    """1.2M, 12.3k, 1,250, 3.14; no unit."""
+    size = abs(value)
+    sign = "-" if value < 0 else ""
+    if size >= 1e6:
+        text = f"{size / 1e6:.1f}".rstrip("0").rstrip(".") + "M"
+    elif size >= 1e4:
+        text = f"{size / 1e3:.1f}".rstrip("0").rstrip(".") + "k"
+    elif size >= 100:
+        text = f"{int(math.floor(size + 0.5)):,}"
+    else:
+        text = f"{size:.2f}".rstrip("0").rstrip(".")
+    return sign + (text or "0")
+
+
+def _quartiles(numbers: list[float]) -> list[float]:
+    import numpy as np
+
+    cuts = np.percentile(np.asarray(numbers, dtype=float), [0, 25, 50, 75, 100])
+    return [float(c) for c in cuts]
+
+
+def _segments(cuts: list[float]) -> list[dict]:
+    """Quartile ranges. A lower quartile at the minimum is a point mass: one
+    group for exactly the minimum ("None" for zero), and zero-width quartiles
+    merge into the next range, so no group reads "< 0" or "0–0". Ids name
+    the quartile a range ends at (q1…q4; q0 is the minimum)."""
+    segments = []
+    k0 = 0
+    while k0 < 4 and cuts[k0 + 1] <= cuts[0]:
+        k0 += 1
+    if k0 > 0:
+        segments.append(
+            {
+                "v": "q0",
+                "label": "None" if cuts[0] == 0 else _fmt_num(cuts[0]),
+                "lo": cuts[0],
+                "hi": cuts[0],
+                "point": True,
+                "last": False,
+            }
+        )
+    if k0 >= 4:
+        return segments
+    ends = [k0]
+    for j in range(k0 + 1, 5):
+        if cuts[j] > cuts[ends[-1]]:
+            ends.append(j)
+        elif j == 4:
+            ends[-1] = 4
+    count = len(ends) - 1
+    for i in range(count):
+        a, b = ends[i], ends[i + 1]
+        lo, hi = cuts[a], cuts[b]
+        last = i == count - 1
+        segment = {"v": f"q{b}", "point": False, "last": last}
+        if i == 0 and segments:
+            # Just above the minimum, which the point-mass group holds.
+            step = 1.0 if float(lo).is_integer() and float(hi).is_integer() else 0.01
+            shown = lo + step if lo + step < hi else (lo + hi) / 2
+            if last:
+                segment.update(label=f"≥ {_fmt_num(shown)}", lo=lo, hi=None)
+            else:
+                segment.update(label=f"{_fmt_num(shown)}–{_fmt_num(hi)}", lo=lo, hi=hi)
+        elif i == 0:
+            if last:
+                segment.update(label="All", lo=None, hi=None)
+            else:
+                segment.update(label=f"< {_fmt_num(hi)}", lo=None, hi=hi)
+        elif last:
+            segment.update(label=f"≥ {_fmt_num(lo)}", lo=lo, hi=None)
+        else:
+            segment.update(label=f"{_fmt_num(lo)}–{_fmt_num(hi)}", lo=lo, hi=hi)
+        segments.append(segment)
+    return segments
+
+
+def _segment_of(segments: list[dict], number: float) -> str:
+    for segment in segments:
+        if segment["point"]:
+            if number == segment["lo"]:
+                return str(segment["v"])
+            continue
+        lo, hi = segment["lo"], segment["hi"]
+        if lo is not None and number < lo:
+            continue
+        if hi is not None and not segment["last"] and number >= hi:
+            continue
+        return str(segment["v"])
+    return str(segments[-1]["v"])
+
+
+def _observe(raws: list) -> tuple[str, str]:
+    """The kind of split and the observed value type, from the values seen."""
+    seen = [r for r in raws if r is not None]
+    if seen and all(isinstance(r, bool) for r in seen):
+        return "enum", "bool"
+    if seen and all(
+        isinstance(r, int | float) and not isinstance(r, bool) for r in seen
+    ):
+        return "buckets", "number"
+    return "enum", "string"
+
+
+def _value_groups(units: list[dict]) -> dict:
+    """Assigns each unit its group (``u["g"]``) and returns the groups in
+    population order: the top TOP_VALUES named values (or the quartile
+    ranges), then Other, then Not set."""
+    raws = [u["raw"] for u in units]
+    kind, value_type = _observe(raws)
+    has_unset = any(r is None for r in raws)
+    values: list[dict] = []
+    note = None
+    if kind == "buckets":
+        numbers = [float(r) for r in raws if r is not None]
+        segments = _segments(_quartiles(numbers))
+        for u in units:
+            u["g"] = (
+                UNSET if u["raw"] is None else _segment_of(segments, float(u["raw"]))
+            )
+        values = [
+            {
+                "v": s["v"],
+                "label": s["label"],
+                "is_other": False,
+                "is_unset": False,
+                "cut": {"lo": s["lo"], "hi": s["hi"]},
+            }
+            for s in segments
+        ]
+        distinct = len(set(numbers))
+    else:
+        texts = [_text(r) for r in raws]
+        counts = Counter(t for t in texts if t is not None)
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        distinct = len(ranked)
+        top = ranked[:TOP_VALUES]
+        keep = {v for v, _ in top}
+        folded = distinct > TOP_VALUES
+        if folded:
+            kind = "topN"
+            note = f"Top {TOP_VALUES} of {distinct:,} values · rest in Other"
+        for u, text in zip(units, texts, strict=True):
+            u["g"] = UNSET if text is None else (text if text in keep else OTHER)
+        values = [
+            {"v": v, "label": v, "is_other": False, "is_unset": False, "cut": None}
+            for v, _ in top
+        ]
+        if folded:
+            values.append(
+                {
+                    "v": OTHER,
+                    "label": OTHER_LABEL,
+                    "is_other": True,
+                    "is_unset": False,
+                    "cut": None,
+                }
+            )
+    if has_unset:
+        values.append(
+            {
+                "v": UNSET,
+                "label": UNSET_LABEL,
+                "is_other": False,
+                "is_unset": True,
+                "cut": None,
+            }
+        )
+    return {
+        "kind": kind,
+        "value_type": value_type,
+        "distinct": distinct,
+        "values": values,
+        "note": note,
+    }
+
+
+def _special(value: dict) -> bool:
+    return bool(value.get("is_other") or value.get("is_unset"))
+
+
+# ── Filters on the split key (F136, F138) ───────────────────────────────────
+def _wire(filters) -> list[dict]:
+    """Observe wire filters as {column_id, op, values, raw, display_name}."""
+    out = []
+    for item in filters or []:
+        if not isinstance(item, dict):
+            continue
+        column = item.get("column_id") or item.get("columnId")
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        if not column or not isinstance(config, dict):
+            continue
+        op = str(config.get("filter_op") or config.get("filterOp") or "").lower()
+        raw = config.get("filter_value", config.get("filterValue"))
+        raw = (
+            list(raw)
+            if isinstance(raw, list | tuple)
+            else ([] if raw is None else [raw])
+        )
+        out.append(
+            {
+                "column_id": str(column),
+                "op": op,
+                "values": [str(x).strip().lower() for x in raw],
+                "raw": raw,
+                "display_name": item.get("display_name") or "",
+            }
+        )
+    return out
+
+
+def _related(column_id: str, key: str) -> bool:
+    return column_id == key or column_id in SPLIT_ALIASES.get(key, ())
+
+
+def _matches(flt: dict, value: dict, named: set) -> bool:
+    """Whether a filter keeps a value group (port of the prototype's sbMatch)."""
+    op, wanted = flt["op"], flt["values"]
+    is_other, is_unset = bool(value.get("is_other")), bool(value.get("is_unset"))
+    cut = value.get("cut")
+    label = str(value.get("label")).lower()
+    hit = str(value.get("v")).lower() in wanted or label in wanted
+    first = _number(flt["raw"][0]) if flt["raw"] else None
+    if op == "is_null":
+        return is_unset
+    if op == "is_not_null":
+        return not is_unset
+    if is_unset:
+        return False
+    if op == "in" or (op == "equals" and (cut is None or first is None)):
+        if is_other:
+            return any(w not in named for w in wanted)
+        return hit
+    if op in ("not_in", "not_equals"):
+        return True if is_other else not hit
+    needle = wanted[0] if wanted else ""
+    if op == "contains":
+        return is_other or needle in label
+    if op == "not_contains":
+        return is_other or needle not in label
+    if cut is None:
+        return True
+    lo = -math.inf if cut.get("lo") is None else cut["lo"]
+    hi = math.inf if cut.get("hi") is None else cut["hi"]
+    if op == "equals":
+        # The equals branch above already returned when first is None.
+        assert first is not None
+        return lo <= first <= hi
+    if op in ("greater_than", "greater_than_or_equal"):
+        return first is None or hi >= first
+    if op in ("less_than", "less_than_or_equal"):
+        return first is None or lo <= first
+    if op in ("between", "not_between"):
+        bounds = [_number(x) for x in flt["raw"][:2]]
+        if len(bounds) < 2 or None in bounds:
+            return True
+        numbers = [x for x in bounds if x is not None]
+        a, b = min(numbers), max(numbers)
+        if op == "between":
+            return hi >= a and lo <= b
+        return lo < a or hi > b
+    return True
+
+
+def _narrow(units, values, key, filters, label):
+    """Keeps only the value groups a filter on the split key matches."""
+    own = [f for f in _wire(filters) if f["column_id"] == key]
+    if not own:
+        return units, values, None
+    named = set()
+    for value in values:
+        if not _special(value):
+            named.add(str(value["v"]).lower())
+            named.add(str(value["label"]).lower())
+    keep = [v for v in values if all(_matches(f, v, named) for f in own)]
+    if not keep or len(keep) == len(values):
+        return units, values, None
+    kept = {v["v"] for v in keep}
+    count = sum(1 for v in keep if not _special(v))
+    note = f"Filtered to {count} value{'' if count == 1 else 's'} of {label}"
+    return [u for u in units if u["g"] in kept], keep, note
+
+
+# ── Cells and rows (F134) ───────────────────────────────────────────────────
+def _round_half_up(value: float) -> int:
+    return int(math.floor(value + 0.5))
+
+
+def _r4(value):
+    return None if value is None else round(float(value), 4)
+
+
+def _oriented(
+    value: float | None, rest: float | None, measure: _Measure
+) -> float | None:
+    """How far a value sits from the rest of its topic, negative = worse:
+    points for rates, a relative change otherwise."""
+    if value is None or rest is None:
+        return None
+    if measure.unit == "pct":
+        raw = value - rest
+    else:
+        raw = (value - rest) / abs(rest) if rest else 0.0
+    return raw if measure.hib else -raw
+
+
+def _fmt_measure(value: float, unit: str) -> str:
+    if unit == "pct":
+        return f"{_round_half_up(value * 100)}%"
+    if unit == "usd":
+        return f"${value:.3f}" if abs(value) < 1 else f"${value:,.2f}"
+    if unit == "ms":
+        if abs(value) < 1000:
+            return f"{_round_half_up(value)} ms"
+        return f"{value / 1000:.1f} s"
+    if unit == "score":
+        return f"{value:.1f}"
+    return f"{_round_half_up(value):,}"
+
+
+def _spread(cells: list[dict], unit: str) -> str:
+    valued = [c["value"] for c in cells if c["value"] is not None]
+    if not valued:
+        return ""
+    if len(valued) == 1:
+        return "one value only"
+    low, high = min(valued), max(valued)
+    if unit == "pct":
+        points = _round_half_up((high - low) * 100)
+        return "no spread" if points < 1 else f"{points}-point spread"
+    low_text, high_text = _fmt_measure(low, unit), _fmt_measure(high, unit)
+    return "no spread" if low_text == high_text else f"{low_text} to {high_text}"
+
+
+def _gap_label(gap: float, measure: _Measure, arrow: str = "↓") -> str:
+    points = _round_half_up(abs(gap) * 100)
+    return f"{arrow}{points}{'' if measure.unit == 'pct' else '%'}"
+
+
+def _rest(cells: list[dict], cell: dict, overall):
+    count = 0
+    total = 0.0
+    for other in cells:
+        if other is cell or other["value"] is None:
+            continue
+        count += other["sessions"]
+        total += other["value"] * other["sessions"]
+    return total / count if count else overall
+
+
+def _better(cell, cells, measure, named_count) -> bool:
+    clear = measure.clear
+    if (
+        not cell["trusted"]
+        or cell["worse"]
+        or named_count <= 2
+        or cell["gap"] is None
+        or cell["gap"] < clear - EPS
+    ):
+        return False
+    # Green only when it still beats the others once the worse ones are out.
+    count = 0
+    total = 0.0
+    for other in cells:
+        if other is cell or other["worse"] or other["value"] is None:
+            continue
+        count += other["sessions"]
+        total += other["value"] * other["sessions"]
+    if not count:
+        return False
+    gap = _oriented(cell["value"], total / count, measure)
+    return gap is not None and gap >= clear - EPS
+
+
+def _topic_rows(units, values, measure: _Measure, value_of) -> list[dict]:
+    """One row per topic: a cell per value present in it, each against the
+    rest of the topic. Clear rows first (worst gap first), then quiet rows
+    by size."""
+    order = [v["v"] for v in values]
+    special = {v["v"] for v in values if _special(v)}
+    by_topic: dict[str, list] = defaultdict(list)
+    for u in units:
+        by_topic[u["topic_id"]].append(u)
+    clear = measure.clear
+    rows = []
+    for topic_id, members in by_topic.items():
+        groups: dict[str, list] = defaultdict(list)
+        for u in members:
+            groups[u["g"]].append(u)
+        cells = []
+        for v in order:
+            group = groups.get(v)
+            if not group:
+                continue
+            cells.append(
+                {
+                    "v": v,
+                    "sessions": len(group),
+                    "value": value_of(group),
+                    "special": v in special,
+                }
+            )
+        overall = value_of(members)
+        named_count = sum(1 for c in cells if not c["special"])
+        for cell in cells:
+            cell["rest"] = _rest(cells, cell, overall)
+            cell["gap"] = _oriented(cell["value"], cell["rest"], measure)
+            cell["too_few"] = cell["sessions"] < MIN_CELL
+            cell["trusted"] = not cell["too_few"] and not cell["special"]
+            cell["worse"] = (
+                cell["trusted"]
+                and cell["gap"] is not None
+                and cell["gap"] <= -clear + EPS
+            )
+        for cell in cells:
+            cell["better"] = _better(cell, cells, measure, named_count)
+        worse = [c for c in cells if c["worse"]]
+        worst = min(worse, key=lambda c: (c["gap"], str(c["v"]))) if worse else None
+        rows.append(
+            {
+                "topic_id": str(topic_id),
+                "sessions": len(members),
+                "value": overall,
+                "gap": worst["gap"] if worst else None,
+                "gap_label": _gap_label(worst["gap"], measure)
+                if worst
+                else _spread(cells, measure.unit),
+                "quiet": worst is None,
+                "worst": worst,
+                "cells": cells,
+            }
+        )
+    hot = sorted(
+        (r for r in rows if not r["quiet"]),
+        key=lambda r: (r["gap"], -r["sessions"], r["topic_id"]),
+    )
+    quiet = sorted(
+        (r for r in rows if r["quiet"]), key=lambda r: (-r["sessions"], r["topic_id"])
+    )
+    return hot + quiet
+
+
+def _row_out(row: dict) -> dict:
+    return {
+        "topic_id": row["topic_id"],
+        "sessions": row["sessions"],
+        "value": _r4(row["value"]),
+        "gap": _r4(row["gap"]),
+        "gap_label": row["gap_label"],
+        "quiet": row["quiet"],
+        "cells": [
+            {
+                "v": c["v"],
+                "sessions": c["sessions"],
+                "value": _r4(c["value"]),
+                "worse": bool(c["worse"]),
+                "better": bool(c["better"]),
+                "too_few": bool(c["too_few"]),
+            }
+            for c in row["cells"]
+        ],
+    }
+
+
+def _ordered_values(values: list[dict], units: list[dict], kind: str) -> list[dict]:
+    """values[] with their unit counts: named by units (ranges in order),
+    then Other, then Not set; groups left empty are dropped."""
+    counts = Counter(u["g"] for u in units)
+    out = []
+    for value in values:
+        sessions = counts.get(value["v"], 0)
+        if sessions:
+            out.append({**value, "sessions": sessions})
+    named = [v for v in out if not _special(v)]
+    if kind != "buckets":
+        named.sort(key=lambda v: (-v["sessions"], str(v["v"])))
+    other = [v for v in out if v.get("is_other")]
+    unset = [v for v in out if v.get("is_unset")]
+    return named + other + unset
+
+
+def _value_out(value: dict) -> dict:
+    cut = value.get("cut")
+    return {
+        "v": value["v"],
+        "label": value["label"],
+        "sessions": value["sessions"],
+        "is_other": bool(value.get("is_other")),
+        "is_unset": bool(value.get("is_unset")),
+        "cut": None
+        if cut is None
+        else {"lo": _r4(cut.get("lo")), "hi": _r4(cut.get("hi"))},
+    }
+
+
+# ── Loading units ───────────────────────────────────────────────────────────
+def _chunks(items: list, size: int):
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+def _run(project, run_id):
+    if not run_id:
+        return None
+    from tracer.models.insights import InsightRun
+
+    try:
+        return InsightRun.objects.filter(
+            id=run_id, project=project, deleted=False
+        ).first()
+    except (ValueError, ValidationError):
+        return None
+
+
+def _config_unit(project) -> str:
+    from tracer.models.topics import TopicConfig
+
+    config = TopicConfig.objects.filter(project=project).first()
+    unit = getattr(config, "unit", None) if config is not None else None
+    return unit if unit in ("sessions", "traces") else "sessions"
+
+
+def _unit_many(project, unit: str, source: str) -> str:
+    if source == BRIDGE or unit != "traces":
+        return "sessions"
+    return "calls" if getattr(project, "source", "") == "simulator" else "runs"
+
+
+def _live_topics(project, ids) -> dict[str, str]:
+    """{stored topic id: the live topic it counts under}; hidden and deleted
+    topics are left out, merged ones follow their target."""
+    from tracer.models.topics import Topic
+    from tracer.services.topics import store
+
+    clean = sorted({str(i) for i in ids if i})
+    if not clean:
+        return {}
+    out = {}
+    for topic in Topic.objects.filter(project=project, id__in=clean):
+        target = topic
+        if str(getattr(topic, "status", "")) == "merged":
+            target = store.resolve_topic(topic)
+        if target is None or getattr(target, "deleted", False):
+            continue
+        if str(getattr(target, "status", "")) == "hidden":
+            continue
+        out[str(topic.id)] = str(target.id)
+    return out
+
+
+def _fact_topics(
+    project, *, lens: str, window, unit_ids, topic_ids, limit: int
+) -> tuple[dict, bool]:
+    """{fact id: the live topic it counts under} for the newest ``limit``
+    assignments of the scope, and whether older ones were left out."""
+    from tracer.services.topics import store
+
+    assignments = store.assignments(
+        project,
+        lens,
+        window=window,
+        topic_ids=topic_ids,
+        unit_ids=unit_ids,
+        include_other=False,
+    )
+    rows = list(
+        assignments.order_by("-started_at").values_list(
+            "fact_id", "topic_id", "sub_topic_id"
+        )[: limit + 1]
+    )
+    truncated = len(rows) > limit
+    rows = rows[:limit]
+    wanted = {str(t) for t in topic_ids or []}
+    topic_of = _live_topics(
+        project, [r[1] for r in rows] + [r[2] for r in rows if r[2]]
+    )
+    fact_topic = {}
+    for fact_id, topic_id, sub_topic_id in rows:
+        target = topic_of.get(str(topic_id))
+        if wanted and target not in wanted:
+            sub_target = topic_of.get(str(sub_topic_id)) if sub_topic_id else None
+            target = sub_target if sub_target in wanted else None
+        if target is not None:
+            fact_topic[fact_id] = target
+    return fact_topic, truncated
+
+
+# The fact fields every live split reads (the measure's per-unit reading).
+FACT_FIELDS = (
+    "id",
+    "unit_id",
+    "outcome",
+    "sentiment",
+    "feeling",
+    "failure_present",
+    "signals",
+    "metrics",
+)
+
+
+def _load_live(
+    project,
+    *,
+    lens: str,
+    unit: str,
+    window,
+    unit_ids,
+    topic_ids,
+    read: _Read,
+    measure: _Measure,
+    limit: int,
+    with_attrs: bool = False,
+) -> _Loaded:
+    from django.db.models.fields.json import KeyTransform
+
+    from tracer.services.topics import store
+
+    fact_topic, truncated = _fact_topics(
+        project,
+        lens=lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=limit,
+    )
+
+    fields = list(FACT_FIELDS)
+    if with_attrs:
+        fields.append("attrs")
+    expressions = {
+        f"raw{i}": KeyTransform(key, read.source) for i, key in enumerate(read.keys)
+    }
+    if measure.needs:
+        expressions["mraw"] = KeyTransform(measure.needs[1], measure.needs[0])
+
+    units = []
+    for chunk in _chunks(list(fact_topic), FACT_CHUNK):
+        facts = store.facts(project, unit=unit, window=window).filter(id__in=chunk)
+        for row in facts.values(*fields, **expressions):
+            entries = [row.get(f"raw{i}") for i in range(len(read.keys))]
+            units.append(
+                {
+                    "fact_id": row["id"],
+                    "unit_id": _canon(row["unit_id"]),
+                    "topic_id": fact_topic[row["id"]],
+                    "raw": _read_value(read, entries) if read.keys else None,
+                    "m": measure.per_unit(row),
+                    # Without skill file-read evidence (nonspan_attributes).
+                    "attrs": nonspan_attributes(row.get("attrs"))
+                    if with_attrs
+                    else None,
+                }
+            )
+    return _Loaded(units, truncated)
+
+
+def _bridge_unit_data(project, ids: list[str], window, reader: str) -> dict:
+    """unit_data reads for the bridge's sessions, 500 at a time, keyed by
+    canonical id; empty when the reader is not installed."""
+    try:
+        from tracer.services.topics import unit_data
+    except ImportError:
+        return {}
+    read = getattr(unit_data, reader, None)
+    if read is None:
+        return {}
+    out = {}
+    for chunk in _chunks(ids, UNIT_DATA_CHUNK):
+        for unit_id, data in (
+            read(str(project.id), "sessions", chunk, window) or {}
+        ).items():
+            out[_canon(unit_id)] = data if isinstance(data, dict) else {}
+    return out
+
+
+def _load_bridge(
+    project,
+    run,
+    *,
+    lens: str,
+    window,
+    unit_ids,
+    topic_ids,
+    read: _Read,
+    measure: _Measure,
+    with_attrs: bool = False,
+) -> _Loaded:
+    from tracer.services.topics import store
+
+    allowed = {_canon(i) for i in unit_ids} if unit_ids is not None else None
+    wanted = {str(t) for t in topic_ids or []}
+    kept = []
+    for fact in store.report_facts(run, lens) or []:
+        unit_id = _canon(fact.get("unit_id"))
+        if not unit_id or (allowed is not None and unit_id not in allowed):
+            continue
+        topic_id = fact.get("topic_id")
+        topic_id = str(topic_id) if topic_id not in (None, "") else None
+        if wanted and topic_id not in wanted:
+            sub_topic_id = fact.get("sub_topic_id")
+            topic_id = (
+                str(sub_topic_id)
+                if sub_topic_id and str(sub_topic_id) in wanted
+                else None
+            )
+        if topic_id is None:
+            continue
+        kept.append((unit_id, topic_id, fact))
+
+    ids = [unit_id for unit_id, _, _ in kept]
+    measure_reads = measure.needs[0] if measure.needs else None
+    need_attrs = bool(
+        with_attrs or (read.source == "attrs" and read.keys) or measure_reads == "attrs"
+    )
+    need_evals = bool(
+        (read.source == "evals" and read.keys) or measure_reads == "evals"
+    )
+    attrs = (
+        _bridge_unit_data(project, ids, window, "attrs_for_units")
+        if need_attrs and ids
+        else {}
+    )
+    evals = (
+        _bridge_unit_data(project, ids, window, "evals_for_units")
+        if need_evals and ids
+        else {}
+    )
+
+    units = []
+    for unit_id, topic_id, fact in kept:
+        # Without skill file-read evidence (nonspan_attributes).
+        unit_attrs = nonspan_attributes(attrs.get(unit_id) or {})
+        unit_evals = evals.get(unit_id) or {}
+        stored = unit_evals if read.source == "evals" else unit_attrs
+        row = dict(fact)
+        if measure.needs:
+            source = unit_evals if measure.needs[0] == "evals" else unit_attrs
+            row["mraw"] = source.get(measure.needs[1])
+        units.append(
+            {
+                "fact_id": None,
+                "unit_id": unit_id,
+                "topic_id": topic_id,
+                "raw": _read_value(read, [stored.get(k) for k in read.keys])
+                if read.keys
+                else None,
+                "m": measure.per_unit(row),
+                "attrs": unit_attrs if with_attrs else None,
+            }
+        )
+    return _Loaded(units, False)
+
+
+def _topic_names(project, run, topic_ids: set) -> dict[str, str]:
+    if run is not None:
+        categories = (run.result or {}).get("categories") or []
+        return {
+            str(c.get("id")): str(c.get("name") or c.get("id"))
+            for c in categories
+            if isinstance(c, dict) and c.get("id") is not None
+        }
+    from tracer.models.topics import Topic
+
+    clean = [t for t in topic_ids if t]
+    return {
+        str(topic_id): name
+        for topic_id, name in Topic.objects.filter(
+            project=project, id__in=clean
+        ).values_list("id", "name")
+    }
+
+
+# ── Suggested splits (F130) ─────────────────────────────────────────────────
+def _observed_type(values: set) -> str:
+    if values == {"bool"}:
+        return "bool"
+    if values == {"number"}:
+        return "number"
+    return "string"
+
+
+def _type_name(value) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int | float):
+        return "number"
+    return "string"
+
+
+def _group_text(name: str, value: dict) -> str:
+    label = str(value["label"])
+    if value.get("cut") is not None or label.startswith(_RANGE_START):
+        return f"{name} {label}"
+    return f"{name} = {label}"
+
+
+def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list[dict]:
+    """The keys whose values explain the biggest gaps, best first (≤3)."""
+    coverage: Counter = Counter()
+    observed: dict[str, set] = defaultdict(set)
+    for u in units:
+        for key, value in (u.get("attrs") or {}).items():
+            value = _norm(value)
+            if value is None:
+                continue
+            coverage[key] += 1
+            observed[key].add(_type_name(value))
+    candidates = []
+    for key, count in coverage.items():
+        if key.startswith("annotation.") or key in NOT_GROUPS or key in exclude:
+            continue
+        # A key whose values are never read back is never suggested.
+        if reserved_value_key(key):
+            continue
+        value_type = _observed_type(observed[key])
+        kind = "system" if key in SYSTEM_DIMS else "attribute"
+        ok, _ = eligible({"key": key, "type": kind, "value_type": value_type})
+        if ok:
+            candidates.append((key, count, value_type, kind))
+    candidates.sort(key=lambda c: (-c[1], c[0]))
+
+    scored = []
+    for key, _, value_type, kind in candidates[:SUGGEST_MAX_KEYS]:
+        for u in units:
+            u["raw"] = _norm((u.get("attrs") or {}).get(key))
+        groups = _value_groups(units)
+        if groups["kind"] == "topN":
+            continue
+        by_v = {v["v"]: v for v in groups["values"]}
+        weighted = 0.0
+        total = 0
+        best = None
+        for row in _topic_rows(units, groups["values"], measure, value_of):
+            for cell in row["cells"]:
+                if cell["special"] or cell["value"] is None or cell["gap"] is None:
+                    continue
+                weighted += cell["sessions"] * cell["gap"] ** 2
+                total += cell["sessions"]
+                if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
+                    best = (cell["gap"], row["topic_id"], by_v[cell["v"]])
+        if best is None:
+            continue
+        scored.append(
+            {
+                "key": key,
+                "kind": kind,
+                "value_type": value_type,
+                "score": weighted / total if total else 0.0,
+                "best": best,
+            }
+        )
+    scored.sort(key=lambda s: (-round(s["score"], 12), s["key"]))
+
+    unit_word = " points " if measure.unit == "pct" else "% "
+    direction = "lower" if measure.hib else "higher"
+    arrow = "↓" if measure.hib else "↑"
+    items = []
+    for index, entry in enumerate(scored[:SUGGEST_LIMIT]):
+        gap, topic_id, value = entry["best"]
+        key = entry["key"]
+        # The reason names the key as the label does ("Plan tier").
+        name = property_label(key)
+        points = _round_half_up(abs(gap) * 100)
+        topic_name = names.get(str(topic_id)) or str(topic_id)
+        items.append(
+            {
+                "key": key,
+                "label": name,
+                "type": entry["kind"],
+                "value_type": entry["value_type"],
+                "gap": _r4(gap),
+                "gap_label": _gap_label(gap, measure, arrow),
+                "topic_id": str(topic_id),
+                "why": f"{_group_text(name, value)} is {points}{unit_word}{direction} on {topic_name}",
+                "top": index == 0,
+            }
+        )
+    return items
+
+
+def _suggest(
+    project,
+    *,
+    lens,
+    measure: _Measure,
+    window,
+    unit_ids,
+    source,
+    run,
+    topic_ids,
+    exclude: set,
+) -> list[dict]:
+    if measure.fallback:
+        # Only measures.value() reads it: one query per cell per key is too
+        # many for a picker.
+        return []
+    blank = _Read("attrs", (), "last_root_span")
+    if source == BRIDGE:
+        if run is None:
+            return []
+        loaded = _load_bridge(
+            project,
+            run,
+            lens=lens,
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=topic_ids,
+            read=blank,
+            measure=measure,
+            with_attrs=True,
+        )
+        units = loaded.units[:SUGGEST_MAX_UNITS]
+    else:
+        loaded = _load_live(
+            project,
+            lens=lens,
+            unit=_config_unit(project),
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=topic_ids,
+            read=blank,
+            measure=measure,
+            limit=SUGGEST_MAX_UNITS,
+            with_attrs=True,
+        )
+        units = loaded.units
+    if not units:
+        return []
+    names = _topic_names(project, run, {u["topic_id"] for u in units})
+    return _rank(units, measure, _value_fn(measure), names, exclude)
+
+
+def suggest(
+    project,
+    *,
+    lens: str,
+    measure_id: str,
+    window,
+    unit_ids,
+    source: str,
+    run_id,
+    topic_id,
+) -> list[dict]:
+    """The properties whose values explain the biggest gaps on the measure,
+    best first (≤3; E15 items). Deterministic; no model."""
+    run = _run(project, run_id) if source == BRIDGE else None
+    return _suggest(
+        project,
+        lens=lens,
+        measure=_measure(measure_id, source),
+        window=window,
+        unit_ids=unit_ids,
+        source=source,
+        run=run,
+        topic_ids=[str(topic_id)] if topic_id else None,
+        exclude=set(),
+    )
+
+
+# ── The split (E14) ─────────────────────────────────────────────────────────
+def _result(prop_out: dict, rule: str, **fields) -> dict:
+    result: dict[str, Any] = {
+        "property": prop_out,
+        "rule": rule,
+        "note": None,
+        "values": [],
+        "rows": [],
+        "quiet_count": 0,
+        "sessions_total": 0,
+        "floor": FLOOR_SESSIONS,
+        "blocked": None,
+    }
+    result.update(fields)
+    return result
+
+
+def _blocked(reason: str, message: str, suggestions=None) -> dict:
+    return {
+        "reason": reason,
+        "message": message,
+        "suggestions": [
+            {"key": s["key"], "label": s["label"]} for s in suggestions or []
+        ][:SUGGEST_LIMIT],
+    }
+
+
+def split(
+    project,
+    *,
+    lens: str,
+    prop: dict,
+    measure_id: str,
+    window,
+    unit_ids,
+    topic_ids,
+    source: str,
+    run_id,
+    filters: list,
+) -> dict:
+    """Each topic's units grouped by one property's values, every value set
+    against the rest of its topic (E14 result)."""
+    prop = dict(prop or {})
+    key, label, read, prop_out = _prop_parts(prop)
+
+    ok, reason = eligible(prop)
+    if not ok:
+        # eligible() gives a reason whenever it refuses.
+        assert reason is not None
+        return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
+
+    measure = _measure(measure_id, source)
+    run = _run(project, run_id) if source == BRIDGE else None
+    unit = "sessions" if source == BRIDGE else _config_unit(project)
+    unit_many = _unit_many(project, unit, source)
+
+    def suggestions(exclude: set) -> list[dict]:
+        return _suggest(
+            project,
+            lens=lens,
+            measure=measure,
+            window=window,
+            unit_ids=unit_ids,
+            source=source,
+            run=run,
+            topic_ids=topic_ids,
+            exclude=exclude,
+        )
+
+    if source == BRIDGE:
+        loaded = (
+            _load_bridge(
+                project,
+                run,
+                lens=lens,
+                window=window,
+                unit_ids=unit_ids,
+                topic_ids=topic_ids,
+                read=read,
+                measure=measure,
+            )
+            if run is not None
+            else _Loaded()
+        )
+        if len(loaded.units) < FLOOR_SESSIONS:
+            return _result(
+                prop_out,
+                read.rule,
+                sessions_total=len(loaded.units),
+                blocked=_blocked("below_floor", FLOOR_MESSAGE),
+            )
+        value_of = _value_fn(measure)
+    else:
+        loaded = _load_live(
+            project,
+            lens=lens,
+            unit=unit,
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=topic_ids,
+            read=read,
+            measure=measure,
+            limit=SPLIT_MAX_UNITS,
+        )
+        value_of = _value_fn(measure, _live_fallback(project, unit, window, measure.id))
+    return _finish(
+        prop_out,
+        read,
+        key=key,
+        label=label,
+        loaded=loaded,
+        measure=measure,
+        value_of=value_of,
+        filters=filters,
+        unit_many=unit_many,
+        suggestions=suggestions,
+    )
+
+
+def _prop_parts(prop: dict) -> tuple[str, str, _Read, dict]:
+    """(key, label, how it is read, the result's property) of a property."""
+    key = str(prop.get("key") or "")
+    kind = str(prop.get("type") or "attribute")
+    label = str(prop.get("label") or "").strip() or SYSTEM_LABELS.get(key) or key
+    read = _read_spec(prop)
+    prop_out = {
+        "key": key,
+        "label": label,
+        "type": kind,
+        "value_type": str(prop.get("value_type") or "string"),
+        "kind": "enum",
+        "distinct": 0,
+    }
+    return key, label, read, prop_out
+
+
+def _finish(
+    prop_out: dict,
+    read: _Read,
+    *,
+    key: str,
+    label: str,
+    loaded: _Loaded,
+    measure: _Measure,
+    value_of: Callable[[list], float | None],
+    filters: list,
+    unit_many: str,
+    suggestions: Callable[[set], list[dict]],
+) -> dict:
+    """The E14 result from the units read for one property: value groups,
+    a filter on the key, one row per topic and the notes; or the blocked
+    result when there is nothing to split."""
+    units = loaded.units
+
+    if all(u["raw"] is None for u in units):
+        return _result(
+            prop_out,
+            read.rule,
+            sessions_total=len(units),
+            blocked=_blocked(
+                "no_values",
+                f"No values of {label} are recorded on these {unit_many}.",
+                suggestions({key}),
+            ),
+        )
+
+    groups = _value_groups(units)
+    prop_out.update(
+        value_type=groups["value_type"],
+        kind=groups["kind"],
+        distinct=groups["distinct"],
+    )
+    units, values, narrowed = _narrow(units, groups["values"], key, filters, label)
+    values = _ordered_values(values, units, groups["kind"])
+    rows = _topic_rows(units, values, measure, value_of)
+
+    related = [f for f in _wire(filters) if _related(f["column_id"], key)]
+    named = [v for v in values if not _special(v) and v["sessions"] > 0]
+    if related and len(named) <= 1:
+        kept = f" ({named[0]['label']})" if named else ""
+        return _result(
+            prop_out,
+            read.rule,
+            sessions_total=len(units),
+            blocked=_blocked(
+                "single_value_filter",
+                f"Your filter keeps one {label} value{kept}, so there is nothing to split.",
+                suggestions({key} | set(SPLIT_ALIASES.get(key, ()))),
+            ),
+        )
+
+    notes = []
+    if loaded.truncated:
+        notes.append(f"Newest {SPLIT_MAX_UNITS:,} {unit_many} only")
+    if narrowed:
+        notes.append(narrowed)
+    if groups["note"]:
+        notes.append(groups["note"])
+    return _result(
+        prop_out,
+        read.rule,
+        note=". ".join(notes) if notes else None,
+        values=[_value_out(v) for v in values],
+        rows=[_row_out(r) for r in rows],
+        quiet_count=sum(1 for r in rows if r["quiet"]),
+        sessions_total=sum(r["sessions"] for r in rows),
+    )
+
+
+# ── Many properties over one read (Explore's "Who is hit hardest") ─────────
+@dataclass
+class Batch:
+    """A live scope's units, read once with the values of many properties,
+    so each property splits without reading the units again."""
+
+    project: Any
+    unit: str
+    window: Any
+    measure: _Measure
+    units: list = field(default_factory=list)
+    truncated: bool = False
+    # A property's read (source, keys) -> its value on each unit, in order.
+    raws: dict = field(default_factory=dict)
+
+
+def _read_id(read: _Read) -> tuple:
+    return (read.source, read.keys)
+
+
+def _no_suggestions(exclude: set) -> list[dict]:
+    return []
+
+
+def read_batch(
+    project,
+    *,
+    lens: str,
+    props: list,
+    measure_id: str,
+    window,
+    unit_ids,
+    topic_ids,
+) -> Batch:
+    """The units ``split`` reads for a live scope, read once with the values
+    of every property in ``props`` that can split: one pass over the
+    assignments and facts instead of one per property."""
+    from django.db.models.fields.json import KeyTransform
+
+    from tracer.services.topics import store
+
+    measure = _measure(measure_id, LIVE)
+    unit = _config_unit(project)
+    reads: list[_Read] = []
+    seen: set[tuple] = set()
+    for prop in props or []:
+        if not eligible(prop)[0]:
+            continue
+        read = _read_spec(prop)
+        if read.keys and _read_id(read) not in seen:
+            seen.add(_read_id(read))
+            reads.append(read)
+    fact_topic, truncated = _fact_topics(
+        project,
+        lens=lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=SPLIT_MAX_UNITS,
+    )
+    expressions = {
+        f"raw{j}_{i}": KeyTransform(key, read.source)
+        for j, read in enumerate(reads)
+        for i, key in enumerate(read.keys)
+    }
+    if measure.needs:
+        expressions["mraw"] = KeyTransform(measure.needs[1], measure.needs[0])
+
+    units: list[dict] = []
+    raws: dict[tuple, list] = {_read_id(read): [] for read in reads}
+    for chunk in _chunks(list(fact_topic), FACT_CHUNK):
+        facts = store.facts(project, unit=unit, window=window).filter(id__in=chunk)
+        for row in facts.values(*FACT_FIELDS, **expressions):
+            for j, read in enumerate(reads):
+                entries = [row.get(f"raw{j}_{i}") for i in range(len(read.keys))]
+                raws[_read_id(read)].append(_read_value(read, entries))
+            units.append(
+                {
+                    "fact_id": row["id"],
+                    "unit_id": _canon(row["unit_id"]),
+                    "topic_id": fact_topic[row["id"]],
+                    "raw": None,
+                    "m": measure.per_unit(row),
+                    "attrs": None,
+                }
+            )
+    return Batch(
+        project=project,
+        unit=unit,
+        window=window,
+        measure=measure,
+        units=units,
+        truncated=truncated,
+        raws=raws,
+    )
+
+
+def split_batch(batch: Batch, *, prop: dict, filters: list) -> dict:
+    """``split`` of one property over a batch's units (``read_batch``): the
+    result ``split`` gives on the batch's scope, except that a blocked split
+    suggests no other property. LookupError for a property the batch did not
+    read. Calls on one batch run one at a time: each sets the units' values
+    of its own property."""
+    prop = dict(prop or {})
+    key, label, read, prop_out = _prop_parts(prop)
+    ok, reason = eligible(prop)
+    if not ok:
+        # eligible() gives a reason whenever it refuses.
+        assert reason is not None
+        return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
+    values = batch.raws.get(_read_id(read))
+    if values is None:
+        raise LookupError(f"{key} was not read with this batch.")
+    for unit_row, raw in zip(batch.units, values, strict=True):
+        unit_row["raw"] = raw
+    measure = batch.measure
+    fallback = _live_fallback(batch.project, batch.unit, batch.window, measure.id)
+    return _finish(
+        prop_out,
+        read,
+        key=key,
+        label=label,
+        loaded=_Loaded(batch.units, batch.truncated),
+        measure=measure,
+        value_of=_value_fn(measure, fallback),
+        filters=filters,
+        unit_many=_unit_many(batch.project, batch.unit, LIVE),
+        suggestions=_no_suggestions,
+    )
+
+
+# ── One key's value per unit ────────────────────────────────────────────────
+def unit_values(project, unit: str, unit_ids: list[str], key: str) -> dict[str, object]:
+    """The value of ``key`` on each unit, None when it has none.
+
+    ``key`` is a plain attribute key (aliases such as tool.name apply),
+    ``eval:<config_id>`` (the eval's label, else Passed or Failed) or
+    ``annotation:<name>``. Facts are read first. Units without a fact (a
+    report's sessions) are read through unit_data over the last 30 days: this
+    signature carries no window, so that window is assumed. A key whose
+    values are never read back (``reserved_value_key``) has none on any unit.
+    """
+    from tracer.services.topics import store
+
+    if key.startswith("eval:"):
+        read = _Read("evals", (key[5:],), "session")
+    elif key.startswith("annotation:"):
+        read = _Read("attrs", _readable((f"annotation.{key[11:]}",)), "session")
+    else:
+        read = _Read(
+            "attrs", _readable((READ_ALIASES.get(key, key),)), "last_root_span"
+        )
+
+    requested = {_canon(i): i for i in unit_ids or [] if _canon(i)}
+    if not read.keys:
+        return dict.fromkeys(requested.values())
+    found: dict[str, object] = {}
+    if requested:
+        facts = store.facts(project, unit=unit, unit_ids=set(requested))
+        for row in facts.values("unit_id", "attrs", "evals"):
+            stored = row.get(read.source) or {}
+            found[_canon(row["unit_id"])] = _read_value(
+                read, [stored.get(k) for k in read.keys]
+            )
+    missing = [i for i in requested if i not in found]
+    if missing:
+        try:
+            from tracer.services.topics import unit_data
+        except ImportError:
+            pass
+        else:
+            now = timezone.now()
+            window = (now - timedelta(days=UNIT_VALUES_DAYS), now)
+            reader = (
+                unit_data.evals_for_units
+                if read.source == "evals"
+                else unit_data.attrs_for_units
+            )
+            for chunk in _chunks(missing, UNIT_DATA_CHUNK):
+                data = reader(str(project.id), unit, chunk, window) or {}
+                for unit_id, stored in data.items():
+                    stored = stored if isinstance(stored, dict) else {}
+                    found[_canon(unit_id)] = _read_value(
+                        read, [stored.get(k) for k in read.keys]
+                    )
+    return {original: found.get(canon) for canon, original in requested.items()}

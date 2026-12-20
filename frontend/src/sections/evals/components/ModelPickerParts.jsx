@@ -30,7 +30,7 @@ export function PickerSectionLabel({ children, count, adornment }) {
           fontSize: 11,
           lineHeight: "16px",
           fontWeight: 500,
-          color: "text.disabled",
+          color: "text.tertiary",
         }}
       >
         {children}
@@ -38,7 +38,7 @@ export function PickerSectionLabel({ children, count, adornment }) {
       {count ? (
         <Typography
           component="div"
-          sx={{ fontSize: 11, lineHeight: "16px", color: "text.disabled" }}
+          sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
         >
           {count}
         </Typography>
@@ -154,7 +154,7 @@ export function PickerRow({
                   sx={{
                     fontSize: 11,
                     lineHeight: "16px",
-                    color: "text.disabled",
+                    color: disabled ? "text.disabled" : "text.tertiary",
                     flexShrink: 0,
                   }}
                 >
@@ -168,7 +168,7 @@ export function PickerRow({
                 sx={{
                   fontSize: 11,
                   lineHeight: "16px",
-                  color: "text.disabled",
+                  color: disabled ? "text.disabled" : "text.tertiary",
                 }}
               >
                 {meta}
@@ -179,7 +179,7 @@ export function PickerRow({
                 sx={{
                   fontSize: 11,
                   lineHeight: "16px",
-                  color: "text.disabled",
+                  color: disabled ? "text.disabled" : "text.tertiary",
                 }}
               >
                 {status}

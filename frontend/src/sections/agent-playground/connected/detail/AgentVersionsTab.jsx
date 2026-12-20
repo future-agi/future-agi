@@ -8,14 +8,15 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import ErrorState from "src/components/error-state";
 import {
   useDiscardVersion,
+  useRestoreVersion,
   useRetryVersion,
   useSetProduction,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import ComingSoonCard from "./ComingSoonCard";
 import CompareCard from "./code/CompareCard";
+import ConfigCompareCard from "./ConfigCompareCard";
 import { Card, LineSkeleton, Pill } from "./bits";
 import { agentDetailPath } from "./agentDetailTabs";
 import { MONO } from "./format";
@@ -27,8 +28,10 @@ import {
   canPromote,
   canRetry,
   checkLabel,
+  noCodeChangesLabel,
   environmentsLabel,
   failureText,
+  isReadingFailure,
 } from "./versionLabels";
 
 // The row is a button too; keys pressed on an action stay with the action.
@@ -90,11 +93,13 @@ export default function AgentVersionsTab() {
   const { search } = useLocation();
   const { enqueueSnackbar } = useSnackbar();
   const activate = useSetProduction(agentId);
+  const restore = useRestoreVersion(agentId);
   const retry = useRetryVersion(agentId);
   const discard = useDiscardVersion(agentId);
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const [toActivate, setToActivate] = useState(null);
+  const [toRestore, setToRestore] = useState(null);
   const [toDiscard, setToDiscard] = useState(null);
   const {
     versions,
@@ -142,18 +147,27 @@ export default function AgentVersionsTab() {
     [versions],
   );
   const isCode = agent?.agentKind === "source" || codeVersions.length > 0;
-  const olderThan = (v) => codeVersions.find((one) => one.number < v.number);
+  const comparableVersions = useMemo(
+    () =>
+      isCode
+        ? codeVersions
+        : [...versions].sort((a, b) => b.number - a.number),
+    [isCode, codeVersions, versions],
+  );
+  const olderThan = (v) =>
+    comparableVersions.find((one) => one.number < v.number);
   const defaultPair = useMemo(() => {
     const chosen =
-      codeVersions.find((v) => v.id === versionId) ?? codeVersions[0];
+      comparableVersions.find((v) => v.id === versionId) ??
+      comparableVersions[0];
     if (!chosen) return null;
-    const older = codeVersions.find((v) => v.number < chosen.number);
+    const older = comparableVersions.find((v) => v.number < chosen.number);
     if (older) return { head: chosen.id, base: older.id };
-    const newer = [...codeVersions]
+    const newer = [...comparableVersions]
       .reverse()
       .find((v) => v.number > chosen.number);
     return newer ? { head: newer.id, base: chosen.id } : null;
-  }, [codeVersions, versionId]);
+  }, [comparableVersions, versionId]);
   const shownPair = pair ?? defaultPair;
   const compareWithPrevious = (v) => {
     const base = olderThan(v);
@@ -208,6 +222,33 @@ export default function AgentVersionsTab() {
         onSuccess: () => {
           setToDiscard(null);
           enqueueSnackbar(`${v.label} discarded`, { variant: "success" });
+        },
+        onError: (e) =>
+          enqueueSnackbar(errorMessage(e), {
+            variant: "error",
+          }),
+      },
+    );
+  };
+
+  const restoreVersion = () => {
+    const v = toRestore;
+    restore.mutate(
+      { versionId: v.id },
+      {
+        onSuccess: (data) => {
+          setToRestore(null);
+          const created = data?.version;
+          const nextLabel = created?.version_number
+            ? `v${created.version_number}`
+            : "a new version";
+          enqueueSnackbar(
+            `Rolled back to ${v.label} — saved as ${nextLabel}.`,
+            {
+              variant: "success",
+            },
+          );
+          if (created?.id) selectVersion(created.id);
         },
         onError: (e) =>
           enqueueSnackbar(errorMessage(e), {
@@ -359,8 +400,13 @@ export default function AgentVersionsTab() {
                       <Pill>Draft</Pill>
                     )}
                     {checkLabel(v) && <Pill>{checkLabel(v)}</Pill>}
-                    {environmentsLabel(v.environmentsCount) && (
-                      <Pill>{environmentsLabel(v.environmentsCount)}</Pill>
+                    {noCodeChangesLabel(v.noCodeChangesFrom) && (
+                      <Pill>{noCodeChangesLabel(v.noCodeChangesFrom)}</Pill>
+                    )}
+                    {environmentsLabel(v.environmentsCount, v.check) && (
+                      <Pill>
+                        {environmentsLabel(v.environmentsCount, v.check)}
+                      </Pill>
                     )}
                   </Stack>
                   {v.commitMessage && (
@@ -413,7 +459,7 @@ export default function AgentVersionsTab() {
                     <Button {...actionProps(() => viewDefinition(v))}>
                       View definition
                     </Button>
-                    {isCode && olderThan(v) && (
+                    {olderThan(v) && (
                       <Button {...actionProps(() => compareWithPrevious(v))}>
                         Compare
                       </Button>
@@ -426,9 +472,26 @@ export default function AgentVersionsTab() {
                           Set as production
                         </Button>
                       )}
+                    {canEdit &&
+                      isCode &&
+                      agent &&
+                      !agent.managedByEnvironment &&
+                      canPromote(v) && (
+                        <Button {...actionProps(() => setToRestore(v))}>
+                          Roll back
+                        </Button>
+                      )}
                     {canEdit && canRetry(v) && (
-                      <Button {...actionProps(() => retryCheck(v))}>
-                        Retry
+                      <Button
+                        {...actionProps(() => retryCheck(v))}
+                        disabled={
+                          retry.isPending && retry.variables?.versionId === v.id
+                        }
+                      >
+                        {v.check === "failed" &&
+                        isReadingFailure(v.checkFailure)
+                          ? "Retry read"
+                          : "Retry"}
                       </Button>
                     )}
                     {canEdit && canDiscard(v) && (
@@ -463,11 +526,24 @@ export default function AgentVersionsTab() {
             Make a second version of this agent to compare its code.
           </Typography>
         </Card>
+      ) : shownPair ? (
+        <Box ref={compareRef} sx={{ minWidth: 0, scrollMarginTop: 8 }}>
+          <ConfigCompareCard
+            agentId={agentId}
+            versions={comparableVersions}
+            headId={shownPair.head}
+            baseId={shownPair.base}
+            onChange={(head, base) => setPair({ head, base })}
+          />
+        </Box>
       ) : (
-        <ComingSoonCard
-          title="Compare"
-          description="Compare any two versions to see exactly what changed."
-        />
+        <Card title="Compare">
+          <Typography
+            sx={{ px: 1.5, py: 1.5, typography: "s1", color: "text.secondary" }}
+          >
+            Make a second version of this agent to compare what changed.
+          </Typography>
+        </Card>
       )}
       <ConfirmDialog
         open={!!toActivate}
@@ -490,6 +566,29 @@ export default function AgentVersionsTab() {
             onClick={makeActive}
           >
             Set as production
+          </Button>
+        }
+      />
+      <ConfirmDialog
+        open={!!toRestore}
+        onClose={() => (restore.isPending ? null : setToRestore(null))}
+        closeDisabled={restore.isPending}
+        title={toRestore ? `Roll back to ${toRestore.label}?` : ""}
+        content={
+          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
+            Saves a new version restoring {toRestore?.label} and its attached
+            library skills. Earlier versions stay intact in history.
+          </Typography>
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={restore.isPending}
+            onClick={restoreVersion}
+          >
+            {restore.isPending ? "Rolling back…" : "Roll back"}
           </Button>
         }
       />

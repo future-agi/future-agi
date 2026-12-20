@@ -8,6 +8,7 @@ GET  /tracer/imagine-analysis/  — poll for results
 import uuid
 
 import structlog
+from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -76,6 +77,11 @@ class ImagineAnalysisView(APIView):
         )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
+        # Personal views, and the widget results stored under them, are
+        # visible only to their creator; project views stay shared.
+        queryset = queryset.filter(
+            Q(created_by=request.user, visibility="personal") | Q(visibility="project")
+        )
         return queryset.get()
 
     def _trace_in_saved_view(self, request, saved_view: SavedView, trace_id) -> bool:

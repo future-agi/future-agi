@@ -4,9 +4,12 @@ import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
 
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
+import Iconify from "src/components/iconify";
 import { useStartingRecords } from "src/api/simulate-environments/startingRecords";
 import {
   STARTING_RECORDS_COPY as COPY,
+  formatFileBytes,
+  formatFilePath,
   reworkLine,
   seededValueText,
 } from "./startingRecordsUtils";
@@ -37,67 +40,144 @@ export default function StartingRecords({ envId, scenarioKey }) {
           {COPY.none}
         </Typography>
       );
-    return data.records.map((record) => (
-      <Stack
-        key={record.label}
-        spacing={1}
-        data-testid={`starting-record-${record.label}`}
-        sx={{
-          p: 1.5,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-        }}
-      >
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {`${record.label} · ${record.table}`}
-        </Typography>
-        {record.status === "missing" ? (
-          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-            {record.note}
-          </Typography>
-        ) : (
-          <>
-            <Typography sx={{ typography: "s1", color: "text.primary" }}>
-              {record.summary}
-            </Typography>
-            <Box
-              component="dl"
-              sx={{
-                m: 0,
-                display: "grid",
-                gridTemplateColumns: "max-content 1fr",
-                columnGap: 1.5,
-                rowGap: 0.25,
-              }}
+    return data.records.map((record) => {
+      if (record.kind === "file") {
+        const filePath = formatFilePath(record);
+        const sizeLabel = formatFileBytes(record.fields?.bytes);
+        return (
+          <Stack
+            key={`file:${filePath}`}
+            spacing={0.75}
+            data-testid={`starting-record-${record.label}`}
+            sx={{
+              p: 1.5,
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+            }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={1}
             >
-              {Object.entries(record.fields).map(([field, value]) => (
-                <Box key={field} sx={{ display: "contents" }}>
-                  <Typography
-                    component="dt"
-                    sx={{ typography: "s3", color: "text.tertiary" }}
-                  >
-                    {field}
-                  </Typography>
-                  <Typography
-                    component="dd"
-                    sx={{ typography: "s3", color: "text.secondary", m: 0 }}
-                  >
-                    {seededValueText(value)}
-                  </Typography>
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.75}
+                minWidth={0}
+              >
+                <Box
+                  component="span"
+                  data-testid={`starting-record-file-icon-${record.label}`}
+                  sx={{ display: "inline-flex", flexShrink: 0 }}
+                >
+                  <Iconify
+                    icon="solar:document-text-linear"
+                    width={16}
+                    sx={{ color: "text.tertiary" }}
+                  />
                 </Box>
-              ))}
-            </Box>
-          </>
-        )}
-        <StartingRecordRework
-          envId={envId}
-          scenarioKey={scenarioKey}
-          record={record}
-          disabled={!data.can_rework}
-        />
-      </Stack>
-    ));
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s1",
+                    color: "text.primary",
+                    fontFamily: "monospace",
+                  }}
+                >
+                  {filePath}
+                </Typography>
+              </Stack>
+              {sizeLabel && (
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    color: "text.tertiary",
+                    flexShrink: 0,
+                  }}
+                >
+                  {sizeLabel}
+                </Typography>
+              )}
+            </Stack>
+            {record.summary && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {record.summary}
+              </Typography>
+            )}
+            {record.status === "missing" && record.note && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {record.note}
+              </Typography>
+            )}
+          </Stack>
+        );
+      }
+
+      return (
+        <Stack
+          key={record.label}
+          spacing={1}
+          data-testid={`starting-record-${record.label}`}
+          sx={{
+            p: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+          }}
+        >
+          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+            {`${record.label} · ${record.table}`}
+          </Typography>
+          {record.status === "missing" ? (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {record.note}
+            </Typography>
+          ) : (
+            <>
+              <Typography sx={{ typography: "s1", color: "text.primary" }}>
+                {record.summary}
+              </Typography>
+              <Box
+                component="dl"
+                sx={{
+                  m: 0,
+                  display: "grid",
+                  gridTemplateColumns: "max-content 1fr",
+                  columnGap: 1.5,
+                  rowGap: 0.25,
+                }}
+              >
+                {Object.entries(record.fields).map(([field, value]) => (
+                  <Box key={field} sx={{ display: "contents" }}>
+                    <Typography
+                      component="dt"
+                      sx={{ typography: "s3", color: "text.tertiary" }}
+                    >
+                      {field}
+                    </Typography>
+                    <Typography
+                      component="dd"
+                      sx={{ typography: "s3", color: "text.secondary", m: 0 }}
+                    >
+                      {seededValueText(value)}
+                    </Typography>
+                  </Box>
+                ))}
+              </Box>
+            </>
+          )}
+          <StartingRecordRework
+            envId={envId}
+            scenarioKey={scenarioKey}
+            record={record}
+            disabled={!data.can_rework}
+          />
+        </Stack>
+      );
+    });
   };
 
   return (

@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import tarfile
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -476,6 +477,89 @@ def test_bundle_manifest_fields_are_available_to_world_and_provenance():
     assert _provenance(job, output)["built_by"] == "alk"
 
 
+def test_authoring_stage_outputs_replaces_empty_environment_draft_with_verified_bundle():
+    draft_environment = {
+        "runtime": {
+            "kind": "compose",
+            "document": "services/source/docker-compose.yml",
+        },
+        "services": [],
+        "readiness": [],
+        "configuration_names": [],
+        "capabilities": {},
+    }
+    verified_bundle = {
+        "name": "voice-agent",
+        "runtime": {"kind": "process", "control_service": "agent"},
+        "processes": [
+            {"name": "world-db"},
+            {"name": "tools-api"},
+            {"name": "agent"},
+            {"name": "tool-proxy"},
+        ],
+        "readiness": [
+            {"name": "world_db", "kind": "tcp"},
+            {"name": "tools_api", "url": "http://127.0.0.1:8080/health"},
+        ],
+        "capabilities": {
+            "livekit": {
+                "configuration_name": "LIVEKIT_URL",
+                "protocol": "wss",
+            },
+            "openai": {
+                "configuration_name": "OPENAI_API_KEY",
+                "protocol": "https",
+            },
+        },
+    }
+
+    stage_output = authoring_stage_outputs(
+        None,
+        draft_environment,
+        None,
+        bundle=verified_bundle,
+    )[0]
+    data = stage_output["data"]
+
+    assert stage_output["summary"] == "4 runtime components described"
+    assert data["runtime"] == {"kind": "process", "control_service": "agent"}
+    assert data["services"] == ["world-db", "tools-api", "agent", "tool-proxy"]
+    assert data["readiness"] == verified_bundle["readiness"]
+    assert data["capabilities"] == verified_bundle["capabilities"]
+    assert data["configuration_names"] == ["LIVEKIT_URL", "OPENAI_API_KEY"]
+    assert data["bundle_manifest"] == verified_bundle
+
+
+def test_authoring_stage_outputs_preserves_explicit_non_draft_runtime():
+    explicit_environment = {
+        "runtime": {
+            "kind": "compose",
+            "document": "services/source/docker-compose.yml",
+        },
+        "services": ["api", "worker"],
+        "readiness": [{"name": "api", "url": "http://127.0.0.1:8000/health"}],
+        "configuration_names": ["OPENAI_API_KEY"],
+        "capabilities": {"openai": {"configuration_name": "OPENAI_API_KEY"}},
+    }
+    verified_bundle = {
+        "runtime": {"kind": "process", "control_service": "agent"},
+        "processes": [{"name": "agent"}],
+    }
+
+    stage_output = authoring_stage_outputs(
+        None,
+        explicit_environment,
+        None,
+        bundle=verified_bundle,
+    )[0]
+    data = stage_output["data"]
+
+    assert data["runtime"] == explicit_environment["runtime"]
+    assert data["services"] == ["api", "worker"]
+    assert data["readiness"] == explicit_environment["readiness"]
+    assert data["configuration_names"] == ["OPENAI_API_KEY"]
+
+
 def test_empty_secret_reference_stays_empty_while_secret_value_is_redacted():
     assert _secret_safe({"password_from": ""}) == {"password_from": ""}
     assert _secret_safe({"password_from": "DATABASE_PASSWORD"}) == {
@@ -831,6 +915,93 @@ def test_historical_list_description_is_scrubbed_without_rewriting_artifacts(
     else:
         job.refresh_from_db()
         assert job.stage_outputs[0]["data"] == contract
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("normalized", [False, True])
+def test_list_row_reads_each_stored_document_shape(user, workspace, normalized):
+    from simulate.models import HostedHarnessStageOutput
+
+    contract = {
+        "one_liner": "Books rides",
+        "modality": "voice",
+        "tools": [{"name": "book"}, {"name": "cancel"}],
+        "world": {"blob": "x" * 50_000},
+    }
+    sub_goals = {"sub_goals": [{"name": "greets"}, {"name": ""}, {"id": 2}, "loose"]}
+    job = _detail_job(user, workspace, None)
+    if normalized:
+        for kind, data in (("contract", contract), ("sub_goals", sub_goals)):
+            HostedHarnessStageOutput.no_workspace_objects.create(
+                job=job, kind=kind, data=data
+            )
+        job.stage_outputs = [{"kind": "contract", "data": {"one_liner": "stale"}}]
+    else:
+        job.stage_outputs = [
+            "loose",
+            {"kind": "contract", "data": contract},
+            {"kind": "contract", "data": {"one_liner": "second"}},
+            {"kind": "sub_goals", "data": sub_goals},
+        ]
+    job.save(update_fields=["stage_outputs", "updated_at"])
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get(
+        "/simulate/api/harness-environments/",
+        {"page": 1, "limit": 25},
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == 200
+    row = next(row for row in response.json()["results"] if row["id"] == str(job.id))
+    assert (
+        row["description"],
+        row["agent_type"],
+        row["tools_count"],
+        row["sub_goals_count"],
+    ) == ("Books rides", "voice", 2, 1)
+
+
+def test_a_long_unbroken_word_is_scrubbed_in_linear_time():
+    word = "a" * 200_000
+    started = time.perf_counter()
+
+    scrubbed = _secret_safe(
+        f"{word} see postgres://admin:pw@db/x, xredis://u:p@h and postgres://db/x"
+    )
+
+    assert time.perf_counter() - started < 2
+    assert scrubbed == (
+        f"{word} see postgres://[redacted]@db/x, xredis://[redacted]@h "
+        "and postgres://db/x"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "hi x://" + "a:" * 4000,
+        "0://" + "a:" * 4000,
+    ],
+)
+def test_repeated_colons_after_scheme_are_scrubbed_in_linear_time(text):
+    started = time.perf_counter()
+
+    scrubbed = _secret_safe(text)
+
+    assert time.perf_counter() - started < 0.1
+    assert scrubbed == text
+
+
+def test_credential_password_with_colons_is_redacted():
+    assert (
+        _secret_safe("see postgres://user:p:a:s:s@db/app")
+        == "see postgres://[redacted]@db/app"
+    )
+    assert _secret_safe("0://user:p:a:s:s@db/app") == "0://[redacted]@db/app"
+    assert _secret_safe("postgres://user:p:a:s:s@db/app") == "postgres://db/app"
+    assert _secret_safe("hi https://user:secret@host/path") == "hi https://host/path"
 
 
 @pytest.mark.django_db

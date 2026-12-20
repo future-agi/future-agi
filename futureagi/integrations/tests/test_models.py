@@ -11,13 +11,13 @@ from django.db import IntegrityError, transaction
 
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
+    ORG_SCOPED_PLATFORMS,
+    PLATFORM_CATEGORY,
     ConnectionStatus,
     IntegrationCategory,
     IntegrationConnection,
     IntegrationPlatform,
-    PLATFORM_CATEGORY,
 )
-
 
 # ---------------------------------------------------------------------------
 # Platform category map
@@ -73,6 +73,10 @@ class TestPlatformCategoryMap:
         )
         assert ACTION_ONLY_PLATFORMS == expected
 
+    def test_github_is_org_scoped_and_action_only(self):
+        assert ORG_SCOPED_PLATFORMS == frozenset({IntegrationPlatform.GITHUB.value})
+        assert IntegrationPlatform.GITHUB.value in ACTION_ONLY_PLATFORMS
+
 
 # ---------------------------------------------------------------------------
 # Partial unique constraint
@@ -81,16 +85,16 @@ class TestPlatformCategoryMap:
 
 def _make_linear(organization, workspace, **overrides):
     """Helper — minimal IntegrationConnection row for Linear."""
-    defaults = dict(
-        organization=organization,
-        workspace=workspace,
-        platform=IntegrationPlatform.LINEAR.value,
-        display_name="Linear",
-        host_url="https://linear.app",
-        encrypted_credentials=b"fake",
-        external_project_name="Engineering",
-        status=ConnectionStatus.ACTIVE,
-    )
+    defaults = {
+        "organization": organization,
+        "workspace": workspace,
+        "platform": IntegrationPlatform.LINEAR.value,
+        "display_name": "Linear",
+        "host_url": "https://linear.app",
+        "encrypted_credentials": b"fake",
+        "external_project_name": "Engineering",
+        "status": ConnectionStatus.ACTIVE,
+    }
     defaults.update(overrides)
     return IntegrationConnection.no_workspace_objects.create(**defaults)
 

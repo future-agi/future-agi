@@ -6,6 +6,10 @@ import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import axios from "src/utils/axios";
 
 import { useNavData } from "../config-navigation";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import { useActiveLink } from "src/routes/hooks/use-active-link";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
 const authState = { user: null };
 
@@ -17,7 +21,10 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: null }),
 }));
 
-vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn() },
+}));
 
 let queryClient;
 afterEach(() => {
@@ -43,7 +50,7 @@ function renderNavigation(capabilities = { metrics_enabled: true }) {
 
 function simulateItems(capabilities) {
   const { result } = renderNavigation(capabilities);
-  return result.current.find((s) => s.subheader === "Simulate").items;
+  return result.current.find((s) => s.subheader === "Environments").items;
 }
 
 function simulateTitles(capabilities) {
@@ -59,6 +66,13 @@ describe("Simulate menu", () => {
   beforeEach(() => {
     authState.user = { organization_role: "Owner" };
     axios.get.mockReset();
+  });
+
+  it("labels the section Environments, not the retired Simulate name", () => {
+    const { result } = renderNavigation(WITH_EPOCHS);
+    const subheaders = result.current.map((s) => s.subheader);
+    expect(subheaders).toContain("Environments");
+    expect(subheaders).not.toContain("Simulate");
   });
 
   it("keeps Evals in Build and places Metrics directly above Dashboards in Observe", () => {
@@ -184,15 +198,16 @@ describe("Simulate menu", () => {
     await waitFor(() => expect(titles()).not.toContain("Metrics"));
   });
 
-  it("shows only Environment to an org restricted to Environments", () => {
+  it("shows only Environments and RL training to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles()).toEqual(["Environment"]);
+    expect(simulateTitles()).toEqual(["Environments", "RL training"]);
   });
 
-  it("lists Epochs right after Environment, opening the Epochs page", () => {
+  it("lists Epochs right after Environments, opening the Epochs page", () => {
     expect(simulateTitles(WITH_EPOCHS)).toEqual([
-      "Environment",
+      "Environments",
       "Epochs",
+      "RL training",
       "Scenarios",
       "Run Simulation",
     ]);
@@ -204,7 +219,11 @@ describe("Simulate menu", () => {
 
   it("shows Epochs to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environment", "Epochs"]);
+    expect(simulateTitles(WITH_EPOCHS)).toEqual([
+      "Environments",
+      "Epochs",
+      "RL training",
+    ]);
   });
 
   it.each([
@@ -219,10 +238,160 @@ describe("Simulate menu", () => {
     (flag) => {
       authState.user.restrict_simulate_to_environments = flag;
       expect(simulateTitles()).toEqual([
-        "Environment",
+        "Environments",
+        "RL training",
         "Scenarios",
         "Run Simulation",
       ]);
     },
   );
+});
+
+describe("Insights hub nav item", () => {
+  const HUB_DENIED = {
+    metrics_enabled: true,
+    features: {
+      insights: { allowed: false },
+      instant_eval: { allowed: false },
+    },
+  };
+  const HUB_ALLOWED = {
+    metrics_enabled: true,
+    features: {
+      insights: { allowed: true },
+      instant_eval: { allowed: true },
+    },
+  };
+  const observeItems = (result) =>
+    result.current.find((s) => s.subheader === "OBSERVE").items;
+  const hubItem = (result) =>
+    observeItems(result).find((item) => item.title === "Insights");
+
+  beforeEach(() => {
+    authState.user = { organization_role: "Owner" };
+    axios.get.mockReset();
+  });
+
+  afterEach(() => {
+    // Unmount first, so no mounted flag listener updates state outside act().
+    cleanup();
+    setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
+  });
+
+  it("is hidden while the insightsHub flag is off", () => {
+    const { result } = renderNavigation();
+    expect(hubItem(result)).toBeUndefined();
+  });
+
+  it("follows Error Feed and opens the hub when the flag is on", () => {
+    setInsightsHubOverride(true);
+    const { result } = renderNavigation(HUB_ALLOWED);
+    expect(observeItems(result).map((item) => item.title)).toEqual([
+      "Tracing",
+      "Error Feed",
+      "Insights",
+      "Tasks",
+      "Users",
+      "Annotations",
+      "Alerts",
+      "Metrics",
+      "Dashboards",
+    ]);
+    expect(hubItem(result).path).toBe("/dashboard/insights");
+    expect(hubItem(result).icon.props.icon).toBe("solar:chart-2-linear");
+    expect(hubItem(result).info).toBeUndefined();
+  });
+
+  it.each([
+    [false, "Ask and Reports for every project"],
+    [true, "Topics, Ask and Reports for every project"],
+  ])(
+    "says what the hub holds in a tooltip, not a caption (topicsTab %s)",
+    (topics, tooltip) => {
+      setInsightsHubOverride(true);
+      setTopicsTabOverride(topics);
+      const { result } = renderNavigation(HUB_ALLOWED);
+      expect(hubItem(result).tooltip).toBe(tooltip);
+      expect(hubItem(result).caption).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["on", true, ["Insights"]],
+    ["off", false, []],
+  ])(
+    "gives a tooltip to the hub item only (insightsHub flag %s)",
+    (_label, hubOn, expected) => {
+      setInsightsHubOverride(hubOn);
+      setTopicsTabOverride(true);
+      const { result } = renderNavigation(HUB_ALLOWED);
+      const withTooltip = result.current
+        .flatMap((section) => section.items)
+        .filter((item) => item.tooltip)
+        .map((item) => item.title);
+      expect(withTooltip).toEqual(expected);
+    },
+  );
+
+  it("lights up on hub pages only, never with Tracing", () => {
+    setInsightsHubOverride(true);
+    const { result } = renderNavigation();
+    const tracingPath = observeItems(result)[0].path;
+    const hubPath = hubItem(result).path;
+    const active = (pathname) =>
+      renderHook(() => [useActiveLink(tracingPath), useActiveLink(hubPath)], {
+        wrapper: ({ children }) => (
+          <MemoryRouter initialEntries={[pathname]}>{children}</MemoryRouter>
+        ),
+      }).result.current;
+    expect(active("/dashboard/insights/p1/reports")).toEqual([false, true]);
+    expect(active("/dashboard/observe/p1/insights")).toEqual([true, false]);
+  });
+
+  it("carries the Enterprise mark when both hub features are denied", () => {
+    setInsightsHubOverride(true);
+    const { result } = renderNavigation(HUB_DENIED);
+    expect(hubItem(result).info.type).toBe(EnterpriseMark);
+  });
+
+  it.each([
+    ["Insights", "instant_eval"],
+    ["Instant eval", "insights"],
+  ])(
+    "has no mark while one hub feature still works (only %s denied)",
+    (_denied, allowedFeature) => {
+      setInsightsHubOverride(true);
+      const { result } = renderNavigation({
+        ...HUB_DENIED,
+        features: {
+          ...HUB_DENIED.features,
+          [allowedFeature]: { allowed: true },
+        },
+      });
+      expect(hubItem(result).info).toBeUndefined();
+    },
+  );
+
+  it("has no mark while capabilities load", () => {
+    setInsightsHubOverride(true);
+    axios.get.mockReturnValue(new Promise(() => {}));
+    const { result } = renderNavigation(null);
+    expect(queryClient.getQueryState(CAPABILITIES_QUERY_KEY).status).toBe(
+      "pending",
+    );
+    expect(hubItem(result).info).toBeUndefined();
+  });
+
+  it("has no mark after a failed capability read", async () => {
+    setInsightsHubOverride(true);
+    axios.get.mockRejectedValue(new Error("Capabilities unavailable"));
+    const { result } = renderNavigation(null);
+    await waitFor(() =>
+      expect(queryClient.getQueryState(CAPABILITIES_QUERY_KEY).status).toBe(
+        "error",
+      ),
+    );
+    expect(hubItem(result).info).toBeUndefined();
+  });
 });

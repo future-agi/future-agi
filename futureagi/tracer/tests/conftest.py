@@ -3,10 +3,12 @@ Conftest for tracer app tests.
 Provides fixtures specific to tracer models and test data.
 """
 
+import importlib.util
 import json
+import os
+import sys
 import uuid
 from datetime import timedelta
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -27,27 +29,59 @@ from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    _ensure_ch_eval_logger_table,
+    _get_ch_client,
     seed_ch_span,
     seed_ch_spans,
     seed_ch_trace_sessions,
     truncate_ch_spans,
 )
 
-# The Metrics suite: the one list Backend CI's "metrics shard" legs select
-# (-m metrics) and its "pytest shard" legs exclude (-m "not metrics").
-# Its "metrics" paths filter names these modules too.
-METRICS_SUITE_MODULES = ("test_derived_metric_*.py", "test_metric_*.py")
-# Matches the patterns but predates Metrics: monitor/list filter builders.
-NOT_METRICS_SUITE_MODULES = ("test_metric_filters_comprehensive.py",)
-_TRACER_TESTS = Path(__file__).resolve().parent
+
+def _load_suite_paths():
+    if "suite_paths" in sys.modules:
+        return sys.modules["suite_paths"]
+    path = Path(__file__).resolve().parents[2] / ".ci" / "suite_paths.py"
+    spec = importlib.util.spec_from_file_location("suite_paths", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["suite_paths"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_SUITE_PATHS = _load_suite_paths()
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# Single source of truth lives in futureagi/.ci/suite_paths.py so collection
+# pruning and marker assignment cannot drift apart.
+METRICS_SUITE_MODULES = _SUITE_PATHS.METRICS_SUITE_MODULES
+NOT_METRICS_SUITE_MODULES = _SUITE_PATHS.NOT_METRICS_SUITE_MODULES
 
 
 def is_metrics_suite_module(path: Path) -> bool:
-    return (
-        path.parent == _TRACER_TESTS
-        and any(fnmatchcase(path.name, pattern) for pattern in METRICS_SUITE_MODULES)
-        and path.name not in NOT_METRICS_SUITE_MODULES
-    )
+    return _SUITE_PATHS.is_metrics_module(path, _BACKEND_ROOT)
+
+
+_TRACER_TESTS = Path(__file__).resolve().parent
+
+# Attachment modules that run only in their own Backend CI jobs, each with a
+# dedicated database. The value is the variable that job sets.
+ISOLATED_ATTACHMENT_MODULES = {
+    "test_attachment_simplify_review_schema_postgres.py": "ATT_SCHEMA_REVIEW_ISOLATED",
+    "test_attachment_completed_import_binding_postgres.py": "ATT_SCHEMA_REVIEW_ISOLATED",
+    "test_attachment_simplify_combined_review.py": "ATT_COMBINED_REVIEW",
+    "test_attachment_simplify_review_imports_db.py": "ATT_REVIEW_IMPORTS",
+}
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Collect an isolated attachment module only in the job that sets its
+    variable, instead of skipping it at collection in every shard."""
+    path = Path(collection_path)
+    gate = ISOLATED_ATTACHMENT_MODULES.get(path.name)
+    if gate is None or path.resolve().parent != _TRACER_TESTS:
+        return None
+    return None if os.environ.get(gate) == "1" else True
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -71,6 +105,21 @@ def _metric_schema_installed(monkeypatch):
     from tracer.services.derived_metrics import schema_install
 
     monkeypatch.setattr(schema_install._cache, "installed", True)
+
+
+@pytest.fixture(autouse=True)
+def _attachment_gate_trace_store(monkeypatch):
+    """The attachment reads' recording gate reads every physical row of the
+    traces it decides from the trace store (the evidence read). Here each
+    statement of that read finds no row, unless a test stands in for it with
+    spans of its own (test_attachment_recording_gate)."""
+    from tracer.services.attachments import recording_gate
+
+    monkeypatch.setattr(
+        recording_gate,
+        "execute_evidence",
+        lambda sql, params, settings, timeout_ms: [],
+    )
 
 
 @pytest.fixture
@@ -125,6 +174,26 @@ def _stub_eval_task_workflow(monkeypatch):
 
 
 @pytest.fixture
+def trace_write_client(user, workspace):
+    from rest_framework.test import APIClient
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    token = AuthToken.objects.create(
+        user=user, auth_type=AuthTokenType.ACCESS.value, last_used_at=timezone.now()
+    )
+    bearer = generate_encrypted_message({"user_id": str(user.pk), "id": str(token.pk)})
+    client = APIClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {bearer}",
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+        HTTP_X_WORKSPACE_ID=str(workspace.pk),
+    )
+    return client
+
+
+@pytest.fixture
 def enabled_metrics(settings):
     """Opt enabled-feature scenarios in without changing the test-wide default."""
     settings.METRICS_ENABLED = 1
@@ -147,6 +216,21 @@ def retained_metrics_source_policy(workspace, monkeypatch):
         defaults={"value_int": 900},
     )
     return policy
+
+
+@pytest.fixture(scope="module")
+def ch_eval_logger_table():
+    """Create the legacy CDC ``tracer_eval_logger`` table if it is absent.
+
+    The v2 schema apply does not create it, but ``CH25_EVAL_LOGGER_TABLE``
+    defaults to it. Request this fixture instead of relying on an earlier test
+    to have created it. Module scope re-checks after a test drops the table.
+    """
+    client = _get_ch_client()
+    try:
+        _ensure_ch_eval_logger_table(client)
+    finally:
+        client.close()
 
 
 @pytest.fixture
@@ -393,7 +477,7 @@ def user_alert_monitor(db, organization, workspace, observe_project):
         critical_threshold_value=0.1,
         alert_frequency=60,
         is_mute=False,
-        slack_webhook_url="https://hooks.slack.com/test",
+        slack_webhook_url="https://hooks.slack.com/services/T000/B000/fixture",
     )
 
 

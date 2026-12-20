@@ -21,6 +21,7 @@ from model_hub.selectors.skills_hub_v12 import get_resource
 from model_hub.services.skills_hub.authoring_foundation import head_review
 from model_hub.services.skills_hub.compare import compare_file_sets
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events.outbox import enqueue_label_event
 from model_hub.services.skills_hub.labels import _set_label_locked, _validate_name
 from model_hub.services.skills_hub.snapshots import version_definition
 from model_hub.services.skills_hub.types import FileInput
@@ -51,6 +52,7 @@ from model_hub.services.skills_hub.v12.authoring import (
     require_draft_revision,
     version_files,
 )
+from model_hub.services.skills_hub.v12.compiler import with_configured_bounds
 from model_hub.services.skills_hub.v12.credentials import canonical_digest
 from model_hub.services.skills_hub.v12.resolution_leases import (
     require_distribution_eligibility,
@@ -123,7 +125,7 @@ def compare_context(
         if private:
             assert revision is not None  # Validated before locking the graph.
             draft = require_draft_revision(draft, revision)
-            compiled = compile_owned_draft(context=context, draft=draft)
+            compiled = compile_owned_draft(context=context, draft=draft, stored=True)
             snapshots["draft"] = (
                 compiled.files,
                 compiled.lock["links"],
@@ -477,11 +479,13 @@ def review_context_release(
                     status=428,
                 )
             draft = require_draft_revision(draft, revision)
-            compiled = compile_owned_draft(context=context, draft=draft)
+            compiled = compile_owned_draft(context=context, draft=draft, stored=True)
+            # Review the stored draft, reporting what publish's configured
+            # bounds will reject.
             files, lock, checks, digest = (
                 compiled.files,
                 compiled.lock,
-                compiled.checks,
+                with_configured_bounds(checks=compiled.checks, files=compiled.files),
                 compiled.digest,
             )
             candidate = {"kind": "draft", "revision": revision, "digest": digest}
@@ -793,7 +797,7 @@ def remove_context_label(
             raise SkillsHubError("label_not_found", "Label not found.", status=404)
         previous = pointer.version.number
         pointer.delete()
-        HubSkillLabelEvent.objects.create(
+        event = HubSkillLabelEvent.objects.create(
             skill=context,
             label=label,
             from_version=previous,
@@ -803,6 +807,7 @@ def remove_context_label(
             release_revision=advance_release_revision_locked(skill=context),
             note=request.get("note", ""),
         )
+        enqueue_label_event(skill=context, event=event)
 
 
 def context_dependencies(

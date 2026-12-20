@@ -1,0 +1,186 @@
+import React from "react";
+import { describe, it, expect } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import ChangeJourney from "../ChangeJourney";
+import { topicWhyBody } from "../TopicWhyButton";
+
+const phase = (start, value) => ({ start, value, buckets: 6, n: 300 });
+const baseline = phase("2026-11-10T00:00:00Z", 98),
+  incident = phase("2026-11-16T00:00:00Z", 58),
+  recovered = phase("2026-11-22T00:00:00Z", 96);
+const rev = (label, misses) => ({
+  label,
+  n: 300,
+  total: 300,
+  misses,
+  measured: 300,
+});
+const step = (kind, left, right, old, next) => ({
+  kind,
+  before: left,
+  after: right,
+  at: right.start,
+  quality: "observed",
+  changes: [
+    {
+      key: "code_sha",
+      before: old,
+      after: next,
+      from_share: 0,
+      to_share: 1,
+      coverage: [300, 300],
+    },
+    {
+      key: "tool_name",
+      before: rev("booking.preview", 12),
+      after: rev("booking.update", 1),
+      from_share: 0.1,
+      to_share: 0.9,
+      coverage: [300, 300],
+    },
+  ],
+  stable: [{ key: "model", label: "unchanged-model" }],
+  symptoms: [{ key: "unresolved", before: old.misses, after: next.misses }],
+});
+const a = rev("abcdef01".repeat(5), 6),
+  b = rev("abcdef02".repeat(5), 126),
+  c = rev("abcdef03".repeat(5), 12);
+const loss = step("regression", baseline, incident, a, b),
+  gain = step("recovery", incident, recovered, b, c);
+const view = (steps, extra = {}) =>
+  render(
+    <ThemeProvider theme={createTheme({ palette: palette("light") })}>
+      <ChangeJourney
+        explanation={{
+          request: {
+            window: { bucket: "day" },
+            metric: { type: "topic_measure" },
+          },
+          result: {
+            series: { unit: "%" },
+            change_journey: { transitions: steps },
+          },
+          ...extra,
+        }}
+      />
+    </ThemeProvider>,
+  );
+describe("Failure and recovery", () => {
+  it("distinguishes the failing edit from a later recovery and retains full IDs in the evidence", () => {
+    view([loss, gain], {
+      change_context: [
+        {
+          transition: 0,
+          name: "First deploy",
+          summary: "Used the read path",
+          at: incident.start,
+          url: "http://example.org/untrusted",
+        },
+        {
+          transition: 1,
+          name: "Follow-up",
+          summary: "Restored the write",
+          at: recovered.start,
+          url: "https://example.org/pr/18",
+        },
+      ],
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).toHaveTextContent("Used the read path");
+    expect(panel).toHaveTextContent("Unresolved");
+    expect(panel).toHaveTextContent("individual effects are unresolved");
+    expect(panel).toHaveTextContent("unchanged-model");
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "What changed at recovery" }),
+    );
+    expect(panel).toHaveTextContent("Restored the write");
+    expect(panel).not.toHaveTextContent("Used the read path");
+    expect(screen.getByRole("link")).toHaveAttribute(
+      "href",
+      "https://example.org/pr/18",
+    );
+    expect(screen.getByTitle(c.label)).toHaveTextContent("abcdef03");
+    fireEvent.click(screen.getByRole("button", { name: "Evidence details" }));
+    expect(panel).toHaveTextContent(c.label);
+  });
+  it("can surface a separate recheck with a return to baseline", () => {
+    view([loss], { recovery_evidence: { transitions: [gain] } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "What changed at recovery" }),
+    );
+    expect(screen.getByText("abcdef03")).toBeVisible();
+    expect(screen.getByText(/Rechecked on later/)).toBeVisible();
+  });
+  it("reports incomplete data rather than guessing a cause", () => {
+    view([{ ...loss, changes: [], stable: [], quality: "too_large" }]);
+    expect(screen.getByText(/Too many records/)).toBeVisible();
+    expect(screen.queryByText("What changed at recovery")).toBeNull();
+  });
+  it("keeps numeric changes neutral when higher does not mean better", () => {
+    view([{ ...loss, kind: "movement" }]);
+    expect(screen.getByText("Change history")).toBeVisible();
+    expect(screen.queryByText("What failed")).toBeNull();
+  });
+  it("draws the toggles on the theme's tokens, the picked one on the selected tint", () => {
+    const theme = createTheme({ palette: palette("light") });
+    view([loss, gain]);
+    const picked = screen.getByRole("button", { name: "What failed" });
+    const other = screen.getByRole("button", {
+      name: "What changed at recovery",
+    });
+    expect(picked).toHaveAttribute("aria-pressed", "true");
+    expect(other).toHaveAttribute("aria-pressed", "false");
+    expect(picked).toHaveStyle({
+      backgroundColor: theme.palette.action.selected,
+      color: theme.palette.text.primary,
+    });
+    // Never the filled dark toggle.
+    expect(picked).not.toHaveStyle({
+      backgroundColor: theme.palette.text.primary,
+    });
+    fireEvent.click(other);
+    expect(other).toHaveAttribute("aria-pressed", "true");
+    expect(picked).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("writes the phase levels in the theme's title type, coloured by status", () => {
+    const theme = createTheme({ palette: palette("light") });
+    view([loss, gain]);
+    const title = screen.getByRole("heading", {
+      level: 3,
+      name: "Failure and recovery",
+    });
+    expect(title).toHaveClass("MuiTypography-m3");
+    const regression = screen.getByText("58%");
+    expect(regression).toHaveClass("MuiTypography-m1");
+    expect(regression).toHaveStyle({ color: theme.palette.status.danger.fg });
+    expect(screen.getByText("96%")).toHaveStyle({
+      color: theme.palette.status.success.fg,
+    });
+    expect(screen.getByText("98%")).toHaveClass("MuiTypography-m1");
+  });
+
+  it("does not invent a change in older snapshots", () => {
+    view([]);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+  it("keeps a filtered live eval in the same project without embedding the scope token", () => {
+    const opts = {
+      projectId: "p",
+      topicId: "t",
+      lens: "want",
+      measure: "eval:abc",
+      filters: [{ column_id: "channel" }],
+      cohort: "opaque",
+      start: baseline.start,
+      end: recovered.start,
+    };
+    const body = topicWhyBody(opts);
+    expect(body.topic_filters).toBe(opts.filters);
+    expect(body).not.toHaveProperty("cohort");
+    expect(body.metric.id).toBe("eval:abc");
+  });
+});

@@ -53,7 +53,9 @@ class IntakePlanView(PrivateWorkflowView):
             request,
             s.IntakePlan,
             import_plans.get_import_plan(
-                principal=request.skill_principal, plan_id=plan_id
+                principal=request.skill_principal,
+                plan_id=plan_id,
+                kind="skill_import",
             ),
         )
 
@@ -96,6 +98,7 @@ class IntakeReceiptsView(PrivateWorkflowView):
             import_plans.list_import_receipts(
                 principal=request.skill_principal,
                 plan_id=plan_id,
+                kind="skill_import",
                 **request.validated_query_data,
             ),
         )

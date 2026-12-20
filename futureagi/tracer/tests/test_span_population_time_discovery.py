@@ -83,6 +83,7 @@ def run(builder, executor=None, **kwargs):
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_uncapped_span_discovery_waits_for_empty_seed_then_skips_only_proven_tail():
     row = {"id": "span", "start_time": END - timedelta(days=2, minutes=20)}
     subject = fake([row])
@@ -99,6 +100,7 @@ def test_uncapped_span_discovery_waits_for_empty_seed_then_skips_only_proven_tai
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_active_recent_full_page_does_not_pay_for_discovery():
     subject = fake(
         [{"id": key, "start_time": END - timedelta(minutes=1)} for key in ["a", "b"]]
@@ -111,6 +113,7 @@ def test_active_recent_full_page_does_not_pay_for_discovery():
 @pytest.mark.unit
 @pytest.mark.parametrize("width_days", [1, 7])
 @pytest.mark.parametrize("caller_workers", [None, 1, 2, 4])
+@pytest.mark.usefixtures("population_clock")
 def test_key_discovery_owns_its_worker_budget_and_preserves_explicit_caps(
     monkeypatch, width_days, caller_workers
 ):
@@ -141,6 +144,7 @@ def test_key_discovery_owns_its_worker_budget_and_preserves_explicit_caps(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("fail_second_probe", [False, True])
+@pytest.mark.usefixtures("population_clock")
 def test_rearmed_gap_after_rejected_hour_keeps_older_matches(fail_second_probe):
     rejected = {"id": "rejected", "start_time": END - timedelta(days=2)}
     older = {"id": "older", "start_time": END - timedelta(days=6)}
@@ -179,6 +183,7 @@ def test_rearmed_gap_after_rejected_hour_keeps_older_matches(fail_second_probe):
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_failed_metadata_query_does_not_skip_unread_slice():
     row = {"id": "span", "start_time": END - timedelta(hours=2)}
     subject = fake([row])
@@ -192,6 +197,7 @@ def test_failed_metadata_query_does_not_skip_unread_slice():
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_raw_hit_is_still_rejected_by_exact_classifier():
     subject = fake(
         [{"id": "deleted", "start_time": END - timedelta(hours=2)}], match_rows=[]
@@ -201,6 +207,7 @@ def test_raw_hit_is_still_rejected_by_exact_classifier():
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("population_clock")
 def test_unfinished_timestamp_keyset_is_not_jumped():
     stamp = END - timedelta(hours=3)
     subject = fake([{"id": name, "start_time": stamp} for name in ["a", "b", "c"]])
@@ -446,6 +453,9 @@ def test_exact_sampled_sparse_selection_preserves_latest_membership(request):
 
 @pytest.fixture
 def population_clock(monkeypatch):
+    # The selector's request deadline (deadline_ms) is wall time. A unit read
+    # under it stops early when a loaded runner spends the budget, so every
+    # unit read here runs on this clock, which moves only when a test moves it.
     import tracer.selectors.trace_filter_reads as selector
 
     clock = [0.0]

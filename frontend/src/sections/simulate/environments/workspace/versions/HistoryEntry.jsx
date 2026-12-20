@@ -19,7 +19,7 @@ import { VERSIONS_COPY, WORKSPACE_COPY } from "../workspace.constants";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { PreflightBadge } from "../agents/PreflightStatus";
-import { named } from "../agents/agentVersionStatus";
+import { named, numbered } from "../agents/agentVersionStatus";
 import MakeDefaultConfirm from "./MakeDefaultConfirm";
 import { VersionBadge } from "./VersionBadge";
 import VersionDetail from "./VersionDetail";
@@ -55,7 +55,12 @@ export default function HistoryEntry({
   const [confirming, setConfirming] = useState(null);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { history, menu: MENU } = VERSIONS_COPY;
-  const title = `${VERSIONS_COPY.pieces[piece]} ${named(version)}`;
+  // A draft has no number yet; it reads as the changes it holds.
+  const unsaved =
+    !version.label && ["draft", "candidate"].includes(version.status);
+  const title = `${VERSIONS_COPY.pieces[piece]} ${
+    unsaved ? history.unsaved : named(version)
+  }`;
   const meta = [
     originLine,
     version.createdBy && VERSIONS_COPY.by(version.createdBy),
@@ -234,7 +239,7 @@ export default function HistoryEntry({
               }}
             >
               {rollsBack
-                ? rollBack.action(rollBack.pieces[piece], named(version))
+                ? rollBack.action(rollBack.pieces[piece], numbered(version))
                 : VERSIONS_COPY.makeDefault.action}
             </MenuItem>
           </ViewerLock>

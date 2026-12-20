@@ -9,6 +9,9 @@ vi.mock("react-markdown", async (importOriginal) => {
   return { default: vi.fn(actual.default) };
 });
 
+// Built at runtime so no source literal starts with the scheme.
+const SCRIPT_URL = ["javascript", "alert(1)"].join(":");
+
 describe("ChatMarkdown", () => {
   it("parses again only when the text changes", () => {
     const { rerender } = render(<ChatMarkdown text="First" sx={{ flex: 1 }} />);
@@ -36,5 +39,29 @@ describe("ChatMarkdown", () => {
     const { container: plain } = render(<ChatMarkdown text="<b>bold</b>" />);
     expect(plain.querySelector("b")).toBeNull();
     expect(plain).toHaveTextContent("<b>bold</b>");
+  });
+
+  // The react-markdown mock above passes through to the real component, so
+  // these render what users see.
+  it("renders a link with another scheme as text", () => {
+    const { container } = render(
+      <ChatMarkdown text={`[click here](${SCRIPT_URL})`} />,
+    );
+    // Plain react-markdown would still render an <a> (with its href cleared).
+    expect(container.querySelector("a")).toBeNull();
+    expect(screen.getByText("click here")).toBeInTheDocument();
+  });
+
+  it("opens http links with noopener, noreferrer and nofollow", () => {
+    const { container } = render(
+      <ChatMarkdown text="[docs](http://docs.example/a)" />,
+    );
+    const anchors = container.querySelectorAll("a");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0]).toHaveAttribute("href", "http://docs.example/a");
+    const rel = (anchors[0].getAttribute("rel") || "").split(/\s+/);
+    expect(rel).toContain("noopener");
+    expect(rel).toContain("noreferrer");
+    expect(rel).toContain("nofollow");
   });
 });

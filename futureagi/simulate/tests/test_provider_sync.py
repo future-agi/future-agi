@@ -692,6 +692,20 @@ class TestConnectDocument:
             )["setup_hash"]
         )
 
+    def test_a_function_tool_without_a_server_calls_the_assistants(self):
+        assistant = copy.deepcopy(VAPI)
+        assistant["server"] = {"url": "https://hooks.example.com/vapi"}
+        assistant["model"]["tools"].append({"type": "endCall"})
+        with patch(GET, return_value=provider_answer(200, assistant)):
+            document = self._connect()
+
+        tools = {tool["name"]: tool for tool in document["tools"]}
+        assert (tools["check_rooms"]["kind"], tools["check_rooms"]["endpoint"]) == (
+            "http",
+            {"url": "https://hooks.example.com/vapi"},
+        )
+        assert tools["endCall"]["kind"] == "builtin"
+
     @pytest.mark.parametrize("status", [404, 400])
     def test_an_assistant_vapi_does_not_know_is_refused(self, status):
         with patch(GET, return_value=provider_answer(status)):

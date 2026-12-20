@@ -641,6 +641,8 @@ class PromptGenerator:
                 current_activity="validate_planning",
                 ws_manager=ws_manager,
             )
+            if not change_plan.strip():
+                raise ValueError("The change plan is empty.")
 
             # Legacy stage 3 (mock): Generate Initial Draft
             if improve_id and ws_manager:
@@ -963,6 +965,8 @@ class PromptGenerator:
                 organization_id=organization_id,
                 current_activity="validate_planning",
             )
+            if not change_plan.strip():
+                raise ValueError("The change plan is empty.")
 
             # Legacy stage 3 (mock): Generate Initial Draft
             if improve_id:
@@ -1166,20 +1170,6 @@ class PromptGenerator:
         ]
 
         response = ""
-        if ws_manager:
-            result = await _get_llm_response_async(
-                self.llm,
-                messages,
-                True,
-                "improve_id",
-                improve_id,
-                organization_id,
-                current_activity,
-                ws_manager,
-            )
-            if result:
-                response = result
-
         if ws_manager:
             result = await _get_llm_response_async(
                 self.llm,

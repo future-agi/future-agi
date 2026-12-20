@@ -2,6 +2,7 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   Drawer,
@@ -21,20 +22,29 @@ import StepProjectMapping from "./AddIntegrationWizard/StepProjectMapping";
 import StepSyncSettings from "./AddIntegrationWizard/StepSyncSettings";
 import {
   DEFAULT_LANGFUSE_HOST,
+  LANGFUSE_UNSUPPORTED_NOTICE,
   SKIP_PROJECT_MAPPING_PLATFORMS,
   SKIP_SYNC_SETTINGS_PLATFORMS,
 } from "./constants";
+import useLangfuseImportCapability from "./useLangfuseImportCapability";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const FULL_STEPS = ["Platform", "Credentials", "Project", "Sync Settings"];
 const SHORT_STEPS = ["Platform", "Credentials", "Sync Settings"];
 const MINIMAL_STEPS = ["Platform", "Credentials"];
 
-function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
+function WizardContent({
+  onClose,
+  initialPlatform,
+  onSelectInstall,
+  langfuseImportSupported,
+  langfuseImportLoading,
+}) {
   const theme = useTheme();
   const navigate = useNavigate();
   const [activeStep, setActiveStep] = useState(initialPlatform ? 1 : 0);
   const [createdConnectionId, setCreatedConnectionId] = useState(null);
+  const [createdConnection, setCreatedConnection] = useState(null);
   const [wizardData, setWizardData] = useState({
     platform: initialPlatform || "",
     hostUrl: DEFAULT_LANGFUSE_HOST,
@@ -71,12 +81,16 @@ function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
     setWizardData((prev) => ({ ...prev, ...updates }));
 
   const successStep = STEPS.length; // step after the last real step
-  const handleSuccess = (connectionId) => {
+  const handleSuccess = (connectionId, connection = null) => {
     setCreatedConnectionId(connectionId);
+    setCreatedConnection(connection);
     setActiveStep(successStep);
   };
 
   const isSuccess = activeStep === successStep;
+  // The connection is saved even when its initial sync could not be started;
+  // it then comes back in the error state with a message (as on the detail page).
+  const createdWithError = createdConnection?.status === "error";
 
   return (
     <Box
@@ -126,17 +140,33 @@ function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
             onUpdate={updateData}
             onNext={handleNext}
             onSelectInstall={onSelectInstall}
+            langfuseImportSupported={langfuseImportSupported}
+            langfuseImportLoading={langfuseImportLoading}
           />
         )}
-        {activeStep === 1 && (
-          <StepCredentials
-            data={wizardData}
-            onUpdate={updateData}
-            onNext={handleNext}
-            onBack={handleBack}
-            onSuccess={skipSyncSettings ? handleSuccess : undefined}
-          />
-        )}
+        {activeStep === 1 &&
+          (wizardData.platform === "langfuse" &&
+          !langfuseImportLoading &&
+          langfuseImportSupported === false ? (
+            <Box display="flex" flexDirection="column" gap={theme.spacing(2)}>
+              <Alert severity="info" data-testid="langfuse-unsupported-notice">
+                {LANGFUSE_UNSUPPORTED_NOTICE}
+              </Alert>
+              <Box>
+                <Button size="small" variant="outlined" onClick={handleBack}>
+                  Choose another platform
+                </Button>
+              </Box>
+            </Box>
+          ) : (
+            <StepCredentials
+              data={wizardData}
+              onUpdate={updateData}
+              onNext={handleNext}
+              onBack={handleBack}
+              onSuccess={skipSyncSettings ? handleSuccess : undefined}
+            />
+          ))}
         {!skipProjectMapping && activeStep === 2 && (
           <StepProjectMapping
             data={wizardData}
@@ -170,17 +200,26 @@ function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
             >
               Integration Connected!
             </Typography>
-            <Typography
-              sx={{
-                typography: "s1",
-                color: "text.secondary",
-                mb: theme.spacing(3),
-              }}
-            >
-              {skipSyncSettings
-                ? "Your integration is now active."
-                : "Your integration is now active. Traces will begin syncing shortly."}
-            </Typography>
+            {createdWithError ? (
+              <Alert
+                severity="error"
+                sx={{ mb: theme.spacing(3), textAlign: "left" }}
+              >
+                {createdConnection.status_message}
+              </Alert>
+            ) : (
+              <Typography
+                sx={{
+                  typography: "s1",
+                  color: "text.secondary",
+                  mb: theme.spacing(3),
+                }}
+              >
+                {skipSyncSettings
+                  ? "Your integration is now active."
+                  : "Your integration is now active. Traces will begin syncing shortly."}
+              </Typography>
+            )}
             <Box display="flex" justifyContent="center" gap={theme.spacing(2)}>
               {createdConnectionId && !skipSyncSettings && (
                 <Button
@@ -223,6 +262,8 @@ WizardContent.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
   onSelectInstall: PropTypes.func.isRequired,
+  langfuseImportSupported: PropTypes.bool,
+  langfuseImportLoading: PropTypes.bool,
 };
 
 export default function AddIntegrationWizard({
@@ -230,10 +271,27 @@ export default function AddIntegrationWizard({
   onClose,
   initialPlatform,
   onSelectInstall,
+  langfuseImportSupported,
 }) {
   const theme = useTheme();
 
   const covered = useDrawerCovered(open);
+  const needsLangfuseCheck = Boolean(
+    open &&
+      typeof langfuseImportSupported !== "boolean" &&
+      (!initialPlatform || initialPlatform === "langfuse"),
+  );
+  const probedLangfuse = useLangfuseImportCapability({
+    enabled: needsLangfuseCheck,
+  });
+  const resolvedLangfuseImportSupported =
+    typeof langfuseImportSupported === "boolean"
+      ? langfuseImportSupported
+      : probedLangfuse.supported;
+  const resolvedLangfuseImportLoading =
+    typeof langfuseImportSupported === "boolean"
+      ? false
+      : probedLangfuse.isLoading;
 
   return (
     <Drawer
@@ -262,7 +320,13 @@ export default function AddIntegrationWizard({
         },
       }}
     >
-      <WizardContent onClose={onClose} initialPlatform={initialPlatform} onSelectInstall={onSelectInstall} />
+      <WizardContent
+        onClose={onClose}
+        initialPlatform={initialPlatform}
+        onSelectInstall={onSelectInstall}
+        langfuseImportSupported={resolvedLangfuseImportSupported}
+        langfuseImportLoading={resolvedLangfuseImportLoading}
+      />
     </Drawer>
   );
 }
@@ -272,4 +336,5 @@ AddIntegrationWizard.propTypes = {
   onClose: PropTypes.func.isRequired,
   initialPlatform: PropTypes.string,
   onSelectInstall: PropTypes.func.isRequired,
+  langfuseImportSupported: PropTypes.bool,
 };
