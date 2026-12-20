@@ -3042,7 +3042,7 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
       );
     }
     for (const pattern of [
-      /("(?:start_time|end_time)": zod\.string\(\)\.datetime\(\{[^}]*\}\))/g,
+      /("(?:start_time|end_time)": zod\.iso\.datetime\(\{[^}]*\}\))/g,
       /("(?:status|run_type)": zod\.string\(\))/g,
     ]) {
       zod = assertReplaceRegexInNamedBlock(
