@@ -141,6 +141,8 @@ from model_hub.utils.prompt_sandbox import (
     JsonStr,
     PromptRenderLimitError,
     PromptSandbox,
+    UnresolvedTemplateNamesError,
+    clean_unresolved_names,
     render_in_sandbox,
 )
 from model_hub.utils.utils import (
@@ -882,14 +884,46 @@ class TemplateRenderError(ValueError):
         super().__init__(f"Template rendering failed: {category}.")
 
 
-def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
-    """Mustache key lookup over data only: dict keys and list indexes.
+class UnresolvedPromptPlaceholdersError(TemplateRenderError):
+    """A prompt uses placeholders that have no value, so it is not sent.
 
-    Installed as chevron's key lookup (chevron is used only in this module).
-    Attributes of a value are never read. "." is the current scope. Each
-    scope is tried in turn, as in chevron, and a key found nowhere renders
-    as "". A callable renders as "". 0, 0.0 and False are returned as
-    themselves, and any other falsy value as "".
+    ``placeholders`` names them (column names where known), so the row's
+    error says which values are missing.
+    """
+
+    def __init__(self, placeholders):
+        self.category = "UnresolvedPlaceholder"
+        self.placeholders = clean_unresolved_names(placeholders)
+        if self.placeholders:
+            message = (
+                "The prompt was not sent because these placeholders have no "
+                "value in this row: " + ", ".join(self.placeholders) + "."
+            )
+        else:
+            message = (
+                "The prompt was not sent because it uses a value this row "
+                "does not have."
+            )
+        ValueError.__init__(self, message)
+
+
+class PromptPreparationError(ValueError):
+    """The prompt could not be prepared, so it is not sent unrendered."""
+
+    def __init__(self):
+        super().__init__(
+            "The prompt could not be prepared for this row, so it was not sent."
+        )
+
+
+_MUSTACHE_NOT_FOUND = object()
+
+
+def _mustache_lookup(key: str, scopes: list[Any]) -> Any:
+    """The value of a Mustache key over data only, or ``_MUSTACHE_NOT_FOUND``.
+
+    Dict keys and list indexes only; attributes of a value are never read.
+    "." is the current scope. Each scope is tried in turn, as in chevron.
     """
     if key == ".":
         return scopes[0]
@@ -905,12 +939,59 @@ def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
             else:
                 break
         else:
-            if callable(value):
-                return ""
-            if isinstance(value, (int, float)) and not value:
-                return value
-            return value or ""
-    return ""
+            return value
+    return _MUSTACHE_NOT_FOUND
+
+
+def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
+    """Mustache key lookup over data only: dict keys and list indexes.
+
+    Installed as chevron's key lookup (chevron is used only in this module).
+    Attributes of a value are never read. "." is the current scope. Each
+    scope is tried in turn, as in chevron, and a key found nowhere renders
+    as "". A callable renders as "". 0, 0.0 and False are returned as
+    themselves, and any other falsy value as "".
+    """
+    value = _mustache_lookup(key, scopes)
+    if value is _MUSTACHE_NOT_FOUND:
+        return ""
+    if key == ".":
+        return value
+    if callable(value):
+        return ""
+    if isinstance(value, (int, float)) and not value:
+        return value
+    return value or ""
+
+
+def _missing_mustache_names(template_str: str, context: dict) -> list[str]:
+    """Names a Mustache template prints at its top level that ``context`` lacks.
+
+    Uses chevron's own tokenizer, so delimiters, comments, partials and
+    triple braces are read as chevron reads them. Section names are not
+    checked (a missing section renders nothing, which is how optional parts
+    are written), and nor are names inside a section body: there they are
+    looked up in each item first, which is not known before rendering.
+    A template chevron cannot tokenize is left to the render.
+    """
+    try:
+        tokens = list(chevron.tokenizer.tokenize(template_str))
+    except Exception:  # noqa: BLE001 - the render reports templates it cannot read
+        return []
+    missing = []
+    depth = 0
+    for tag_type, key in tokens:
+        if tag_type in ("section", "inverted section"):
+            depth += 1
+        elif tag_type == "end":
+            depth = max(0, depth - 1)
+        elif (
+            tag_type in ("variable", "no escape")
+            and depth == 0
+            and _mustache_lookup(key, [context]) is _MUSTACHE_NOT_FOUND
+        ):
+            missing.append(key)
+    return missing
 
 
 chevron.renderer._get_key = _mustache_get_key
@@ -921,6 +1002,7 @@ def render_template(
     context: dict,
     template_format: str | None = None,
     *,
+    strict: bool = False,
     escape_mustache: bool = True,
 ) -> str:
     """
@@ -931,6 +1013,10 @@ def render_template(
         template_str: The template string
         context: Dictionary of variables to substitute
         template_format: One of 'f-string', 'mustache', 'jinja2' (default: jinja2)
+        strict: Raise ``UnresolvedPromptPlaceholdersError`` when the template
+            prints a name ``context`` does not have, instead of rendering it
+            as an empty string. f-string always does this. Only the template
+            is checked: text inside a value is never read as a placeholder.
         escape_mustache: HTML-escape Mustache variables. Experiments pass False
             so cell values (JSON, quotes, <, &) reach the model as written.
 
@@ -960,6 +1046,10 @@ def render_template(
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
+        if strict:
+            missing = _missing_mustache_names(template_str, context)
+            if missing:
+                raise UnresolvedPromptPlaceholdersError(missing)
         template: str | list = template_str
         if not escape_mustache:
             # {{name}} renders like {{{name}}}: the value is inserted raw.
@@ -1003,19 +1093,24 @@ def render_template(
             else None
         )
         try:
-            return render_jinja_bounded(
-                processed,
-                vars_dict,
-                max_render_chars=_MAX_JINJA_RENDER_CHARS,
-                timeout_seconds=timeout_override,
-            )
-        except NonSerializableContextError:
-            return render_in_sandbox(
-                processed,
-                vars_dict,
-                max_render_chars=_MAX_JINJA_RENDER_CHARS,
-                timeout_seconds=timeout_override,
-            )
+            try:
+                return render_jinja_bounded(
+                    processed,
+                    vars_dict,
+                    max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                    timeout_seconds=timeout_override,
+                    strict=strict,
+                )
+            except NonSerializableContextError:
+                return render_in_sandbox(
+                    processed,
+                    vars_dict,
+                    max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                    timeout_seconds=timeout_override,
+                    strict=strict,
+                )
+        except UnresolvedTemplateNamesError as error:
+            raise UnresolvedPromptPlaceholdersError(error.names) from None
 
     else:
         raise ValueError(
@@ -1041,6 +1136,16 @@ def _is_list_literal(value: str) -> bool:
         return False
 
 
+def _placeholder_display_names(names, dataset_id) -> list[str]:
+    """Show a column's name for a placeholder written as its (sanitized) id."""
+    try:
+        columns = Column.objects.filter(dataset_id=dataset_id).values_list("id", "name")
+        by_id = {sanitize_uuid_for_jinja(str(col_id)): name for col_id, name in columns}
+    except Exception:  # noqa: BLE001 - the names are only for the message
+        return list(names)
+    return [by_id.get(name, name) for name in names]
+
+
 def populate_placeholders(
     messages: list[dict],
     dataset_id,
@@ -1049,8 +1154,20 @@ def populate_placeholders(
     model_name,
     template_format=None,
     *,
-    escape_mustache=True,
+    strict: bool = True,
+    escape_mustache: bool = True,
 ):
+    """Fill a prompt's placeholders with this row's values.
+
+    With ``strict`` (the default), a placeholder the template prints that has
+    no value in this row (a missing or deleted column, a column whose value
+    could not be read, a missing key) raises
+    ``UnresolvedPromptPlaceholdersError`` and the prompt is not sent. Only
+    the template is checked, so text inside a value that looks like a
+    placeholder stays literal. A column the template does not use never
+    blocks the row. ``strict=False`` keeps the best-effort rendering for
+    callers that only display the prompt.
+    """
     try:
         dataset = Dataset.objects.get(id=dataset_id)
         column_ids = dataset.column_order
@@ -1150,6 +1267,7 @@ def populate_placeholders(
                     model_name,
                     template_format=template_format,
                     prepared_texts=prepared_texts,
+                    strict=strict,
                     escape_mustache=escape_mustache,
                 )
             elif isinstance(content, str):
@@ -1161,6 +1279,7 @@ def populate_placeholders(
                     model_name,
                     template_format=template_format,
                     prepared_texts=prepared_texts,
+                    strict=strict,
                     escape_mustache=escape_mustache,
                 )
 
@@ -1175,6 +1294,17 @@ def populate_placeholders(
 
         return processed_messages
 
+    except UnresolvedPromptPlaceholdersError as error:
+        logger.error(
+            "template_placeholders_unresolved",
+            count=len(error.placeholders),
+            dataset_id=str(dataset_id),
+            row_id=str(row_id),
+            column_id=str(col_id),
+        )
+        raise UnresolvedPromptPlaceholdersError(
+            _placeholder_display_names(error.placeholders, dataset_id)
+        ) from None
     except TemplateRenderError as error:
         logger.error(
             "template_render_failed",
@@ -1190,6 +1320,9 @@ def populate_placeholders(
         if template_format == TEMPLATE_FORMAT_FSTRING:
             raise
         logger.error("message_processing_failed", category=type(error).__name__)
+        if strict:
+            # The original messages still hold their placeholders; never send them.
+            raise PromptPreparationError() from None
         return messages
 
 
@@ -1202,6 +1335,7 @@ def process_list_content(
     template_format=None,
     *,
     prepared_texts=None,
+    strict=False,
     escape_mustache=True,
 ):
     """Process list-type content with proper media handling"""
@@ -1218,6 +1352,7 @@ def process_list_content(
                 model_name,
                 template_format=template_format,
                 prepared_texts=prepared_texts,
+                strict=strict,
                 escape_mustache=escape_mustache,
             )
             processed_content.extend(text_segments)
@@ -1245,6 +1380,7 @@ def process_string_content(
     template_format=None,
     *,
     prepared_texts=None,
+    strict=False,
     escape_mustache=True,
 ):
     """Process string-type content with proper media handling."""
@@ -1256,6 +1392,7 @@ def process_string_content(
         model_name,
         template_format=template_format,
         prepared_texts=prepared_texts,
+        strict=strict,
         escape_mustache=escape_mustache,
     )
 
@@ -1393,6 +1530,7 @@ def process_text_with_media(
     template_format=None,
     *,
     prepared_texts=None,
+    strict=False,
     escape_mustache=True,
 ):
     """Process text content, handling both templates and media placeholders."""
@@ -1410,6 +1548,7 @@ def process_text_with_media(
                 part.text,
                 context,
                 template_format=effective_format,
+                strict=strict,
                 escape_mustache=escape_mustache,
             )
         except PromptRenderLimitError:
@@ -1420,7 +1559,10 @@ def process_text_with_media(
                 raise
             raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
-        if re.search(uuid_pattern, processed_text, re.IGNORECASE):
+        # The template's own {{<column id>}} placeholders were sanitized before
+        # rendering, and a strict render already refused any without a value,
+        # so in strict mode such text came from a value and is kept as written.
+        if not strict and re.search(uuid_pattern, processed_text, re.IGNORECASE):
             logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
                 uuid_pattern, "", processed_text, flags=re.IGNORECASE
