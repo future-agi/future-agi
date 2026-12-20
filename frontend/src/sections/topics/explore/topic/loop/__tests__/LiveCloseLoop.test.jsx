@@ -667,6 +667,17 @@ describe("Build dataset", () => {
     expect(where()).toBe("/dashboard/develop/d1?tab=data");
   });
 
+  it("says a dataset with no rows yet is still building", async () => {
+    h.dataset = {
+      data: { id: "d1", name: DATASET, number_of_datapoints: 0 },
+      isLoading: false,
+    };
+    mount();
+    fireEvent.click(tile("Build dataset"));
+    const view = await drawer(`Dataset “${DATASET}”`);
+    expect(view).toHaveTextContent("Building… the rows appear when it finishes");
+  });
+
   it("undoes the dataset", async () => {
     h.dataset = { data: { id: "d1", name: DATASET }, isLoading: false };
     mount();

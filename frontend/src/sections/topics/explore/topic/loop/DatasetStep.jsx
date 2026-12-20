@@ -68,6 +68,9 @@ export default function DatasetStep({
   const [view, setView] = useState(false);
   const name = datasetName(topic.name, window.end);
   const saved = dataset.data;
+  const datapoints = Number(
+    saved?.number_of_datapoints ?? saved?.numberOfDatapoints,
+  );
   const readKey = loopKeys.dataset(projectId, topic.name);
   const cases = useQuery({
     queryKey: [
@@ -215,9 +218,12 @@ export default function DatasetStep({
             { label: "Name", value: saved.name },
             {
               label: "Rows",
-              value: formatCount(
-                saved.number_of_datapoints ?? saved.numberOfDatapoints,
-              ),
+              // Datasets fills the rows in the background: none yet means
+              // it is still building, not that it is empty.
+              value:
+                datapoints > 0
+                  ? formatCount(datapoints)
+                  : "Building… the rows appear when it finishes",
             },
             { label: "Columns", value: <Columns /> },
           ]}
