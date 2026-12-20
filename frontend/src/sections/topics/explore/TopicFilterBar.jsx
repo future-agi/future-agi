@@ -157,8 +157,9 @@ function Bar({ list, filtered }) {
                 ? ` · ${formatPercent(meta.share)}`
                 : ""}
               {short ? ` · showing ${formatCount(meta.listed)}` : ""}
-              {/* The list stops at its newest 10,000: the line says so. */}
-              {!short && !traces && cap && meta.matched > cap
+              {/* The list stops at its newest 10,000: the line says so. A
+                  list paged by cursor says it in its tooltip instead. */}
+              {!short && !traces && !atLeast && cap && meta.matched > cap
                 ? ` · showing newest ${formatCount(cap)}`
                 : ""}
               {traceRows ? ` · showing ${traceRows}` : ""}
