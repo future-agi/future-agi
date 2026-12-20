@@ -53,11 +53,11 @@ func TestConverterDetailedUsageOpenInferenceAliasesMarkUnknown(t *testing.T) {
 }
 func TestConverterDetailedUsageNestedMapParity(t *testing.T) {
 	cases := []struct {
-		name       string
-		path       []string
-		strVal     string
-		useInt     bool
-		wantUnk    bool
+		name    string
+		path    []string
+		strVal  string
+		useInt  bool
+		wantUnk bool
 	}{
 		{
 			name:    "nested_gen_ai_cache_read_string",
