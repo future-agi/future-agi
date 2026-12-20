@@ -2477,6 +2477,46 @@ describe("The verdict's action", () => {
     expect(action()).toHaveTextContent("Test each change");
   });
 
+  it("restores the release before an agent release that made it worse", async () => {
+    // The project's newest releases, which the button reads for a recorded
+    // rollback: none yet. Other reads stay offline.
+    const get = vi.spyOn(axios, "get").mockImplementation((path) =>
+      String(path).includes("/tracer/why/markers/")
+        ? Promise.resolve({ data: { result: { markers: [] } } })
+        : Promise.reject(new Error("offline")),
+    );
+    const base = explanation();
+    state.query = loaded(
+      explanation({
+        result: {
+          events: base.result.events.map((event) =>
+            event.id === PROMPT_EVENT
+              ? {
+                  ...event,
+                  kind: "agent",
+                  label: "Agent 1.9",
+                  origin: "from release markers",
+                  metadata: { current: "Agent 1.9", previous: "Agent 1.8" },
+                }
+              : event,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    expect(action()).toHaveAttribute("data-action", "rollback_release");
+    expect(action()).toHaveTextContent("Restore Agent 1.8");
+    fireEvent.click(action());
+    expect(
+      screen.getByRole("dialog", { name: "Restore Agent 1.8" }),
+    ).toBeInTheDocument();
+    expect(trackEvent).toHaveBeenCalledWith(
+      Events.whyActionClicked,
+      expect.objectContaining({ action: "rollback_release" }),
+    );
+    get.mockRestore();
+  });
+
   it("offers no replay to a Viewer, since a replay spends credits", () => {
     state.query = loaded(overlapExplanation());
     renderPage(URL, { role: "workspace_viewer" });
