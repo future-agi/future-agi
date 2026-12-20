@@ -920,6 +920,12 @@ class IntentionalFailures(unittest.TestCase):
             metrics_module.extract(self.bundle(3, 50))["work.failed_pct"], 0.0
         )
 
+    def test_a_run_file_that_names_no_intended_number_means_none(self):
+        b = self.bundle(failed=50, intentional=0)
+        del b["run"]["intentional_failures"]
+        self.assertEqual(status(run(b), "work.failed_pct"), "fail")
+        self.assertEqual(metrics_module.failed_unexpected(b), 50)
+
     def test_without_an_intended_number_every_failure_counts(self):
         self.assertEqual(status(run(self.bundle(50, 0)), "work.failed_pct"), "fail")
 

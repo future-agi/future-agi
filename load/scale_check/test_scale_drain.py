@@ -103,7 +103,7 @@ class SetsFile(unittest.TestCase):
 
     def test_a_value_that_could_break_out_of_a_query_is_refused_on_load(self):
         bad = json.loads(json.dumps(SETS))
-        bad["checks"]["SandboxSlot.state"]["finished"] = ["released'; DROP TABLE x; --"]
+        bad["checks"]["SandboxSlot.state"]["finished"] = ["released'; SELECT 1; --"]
         with self.assertRaises(drain.DrainError):
             drain.validate_sets(bad)
 
@@ -474,7 +474,7 @@ class Edges(unittest.TestCase):
         self,
     ):
         bad = json.loads(json.dumps(SETS))
-        bad["checks"]["SandboxSlot.state"]["where"] = "1=1; DROP TABLE x"
+        bad["checks"]["SandboxSlot.state"]["where"] = "1=1; SELECT 1"
         with self.assertRaises(drain.DrainError):
             drain.validate_sets(bad)
         bad = json.loads(json.dumps(SETS))

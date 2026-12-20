@@ -114,6 +114,23 @@ class LoadBundle(unittest.TestCase):
         self.assertEqual(caught.exception.code, "bad_value")
         self.assertIn("total_connections_peak", str(caught.exception))
 
+    def test_every_drain_count_is_required(self):
+        for field in ("in_flight", "failed_count", "reaped_count", "total_terminal"):
+            with self.subTest(field=field):
+                b = fx.bundle("j1")
+                del b["drain"][field]
+                with self.assertRaises(inputs.InputError) as caught:
+                    self.roundtrip(b)
+                self.assertEqual(caught.exception.code, "bad_value")
+                self.assertIn(field, str(caught.exception))
+
+    def test_an_old_drain_file_that_names_failed_unexpected_is_refused(self):
+        b = fx.bundle("j1")
+        b["drain"]["failed_unexpected"] = b["drain"].pop("failed_count")
+        with self.assertRaises(inputs.InputError) as caught:
+            self.roundtrip(b)
+        self.assertIn("failed_count", str(caught.exception))
+
     def test_an_interrupted_run_needs_only_the_run_file(self):
         b = fx.bundle("j1")
         b["run"]["outcome"] = "interrupted"
