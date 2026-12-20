@@ -23,9 +23,10 @@ class TestNormalizeCellValueJsonContainers:
     def test_preserves_nested_object_and_empty_containers(self):
         obj = {"nested": [1, True, None], "label": "ok"}
 
-        assert json.loads(
-            normalize_cell_value(obj, data_type=DataTypeChoices.JSON.value)
-        ) == obj
+        assert (
+            json.loads(normalize_cell_value(obj, data_type=DataTypeChoices.JSON.value))
+            == obj
+        )
         assert normalize_cell_value([], data_type=DataTypeChoices.ARRAY.value) == "[]"
         assert normalize_cell_value({}, data_type=DataTypeChoices.JSON.value) == "{}"
 
@@ -36,9 +37,7 @@ class TestNormalizeCellValueJsonContainers:
             )
 
         with pytest.raises(ValueError, match="Infinity|Out of range"):
-            normalize_cell_value(
-                [float("inf")], data_type=DataTypeChoices.ARRAY.value
-            )
+            normalize_cell_value([float("inf")], data_type=DataTypeChoices.ARRAY.value)
 
     def test_leaves_plain_strings_numbers_and_non_json_columns_unchanged(self):
         assert (
