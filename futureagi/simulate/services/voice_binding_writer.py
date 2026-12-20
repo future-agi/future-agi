@@ -643,6 +643,7 @@ def plan_write(
             require_persistent_key()
             vapi_secret = vapi_incoming
             vapi_config = deepcopy(existing_vapi_config)
+            vapi_config.pop("public_api_key", None)
             monitor_plan = vapi_config.get("monitorPlan")
             monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
             monitor_plan["controlAuthenticationEnabled"] = True

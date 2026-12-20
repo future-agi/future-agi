@@ -26,7 +26,7 @@ INSTALL_PS1 = ROOT / "bin" / "install.ps1"
 # Sourced by bin/install, bin/uninstall and bin/dev.
 INSTALL_LIB = ROOT / "bin" / "lib"
 # The code-executor base the Dockerfile pins.
-SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.3"
+SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.4"
 EXECUTOR_BUILD = "build -t futureagi/code-executor:local futureagi/code-executor"
 BACKFILL_SH = ROOT / "bin" / "property-catalog-backfill"
 BACKFILL_PS1 = ROOT / "bin" / "property-catalog-backfill.ps1"

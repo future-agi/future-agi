@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.18.0, sha256 `3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd`, built from commit `8aaa6f3a14ee3c08eb458987c3dd5ed0ce0b2bc4`.
+This generation is bundle version 2026.12.20.0, sha256 `8755f674aa007e827aeb1b8338fb6c2e148f5f72daf5dfd2da04d74863a4d2c6`, built from commit `1e33b7fc8305127332a40c9a2a36a282e3dc8b1a`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -165,7 +165,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/aiven` | `aiven/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/akamai-edge` | `akamai-edge/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/akamai-linode` | `akamai-linode/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/akeneo` | `akeneo/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/akeneo` | `akeneo/futureagi-rest@2.0.4` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/akute-health` | `akute-health/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/albato` | `albato/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/alertmedia` | `alertmedia/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -251,7 +251,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/azure-functions` | `azure-functions/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-sql-db` | `azure-sql-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/backblaze-b2` | `backblaze-b2/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/backstage-spotify` | `backstage-spotify/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/backstage-spotify` | `backstage-spotify/futureagi-rest@2.0.4` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/balena-cloud` | `balena-cloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/bamboohr` | `bamboohr/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/bandwidth` | `bandwidth/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -664,7 +664,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/guru-hq` | `guru-hq/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/hackerrank-work` | `hackerrank-work/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/happyfox` | `happyfox/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/harbor-registry` | `harbor-registry/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/harbor-registry` | `harbor-registry/futureagi-rest@2.0.4` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/harness` | `harness/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/harvest` | `harvest/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/hashicorp-vault` | `hashicorp-vault/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -879,7 +879,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/modjo` | `modjo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/moengage` | `moengage/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/mojo-helpdesk` | `mojo-helpdesk/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/moodle-lms` | `moodle-lms/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/moodle-lms` | `moodle-lms/futureagi-rest@2.0.4` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/moosend` | `moosend/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/moov-io` | `moov-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/morningstar` | `morningstar/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -956,7 +956,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/orca-security` | `orca-security/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/orcid-registry` | `orcid-registry/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/ordergroove` | `ordergroove/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/orthanc-dicom` | `orthanc-dicom/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/orthanc-dicom` | `orthanc-dicom/futureagi-rest@2.0.4` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/ortto` | `ortto/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/osano` | `osano/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/otter-ai` | `otter-ai/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1047,7 +1047,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/procore` | `procore/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/procurify` | `procurify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/project44` | `project44/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/prometheus-api` | `prometheus-api/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/prometheus-api` | `prometheus-api/futureagi-rest@2.0.4` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/promptlayer` | `promptlayer/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/proofpoint` | `proofpoint/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/proposify` | `proposify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

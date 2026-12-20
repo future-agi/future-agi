@@ -2304,6 +2304,13 @@ def evidence_document(
                     "[expected outcome]",
                     redacted[(case.source_id, "expected_outcome", 0, "text")],
                 )
+        elif is_failing_case(evidence_import):
+            lines.append(f"-- failure: {_expected(source).status}")
+            if source.expected:
+                lines += _wrapped(
+                    "[failure]",
+                    redacted[(case.source_id, "expected_outcome", 0, "text")],
+                )
     return "\n".join(lines) + "\n"
 
 

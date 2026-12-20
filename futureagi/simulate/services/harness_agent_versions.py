@@ -30,6 +30,7 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.credential_validation import (
     choice_label,
+    filter_user_environment_names,
     is_reserved_environment_name,
     user_env_choices,
 )
@@ -265,7 +266,9 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
     if runtime is None or runtime.required_variable_names is None:
         return []
     held = set(version_credential_names(runtime))
-    return sorted({str(name) for name in runtime.required_variable_names or []} - held)
+    return sorted(
+        set(filter_user_environment_names(runtime.required_variable_names or [])) - held
+    )
 
 
 def missing_required_choices(
@@ -317,7 +320,9 @@ def values_to_warn_of(
         return []
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
-        names |= set(version_credential_names(production))
+        names |= set(
+            filter_user_environment_names(version_credential_names(production))
+        )
     missing = sorted(names - set(version_credential_names(runtime))) + [
         choice_label(choice) for choice in missing_required_choices(runtime)
     ]
@@ -2146,9 +2151,16 @@ def staged_credential_files(
         from simulate.services.harness_credentials import decode_credential_file
 
         secret_file = decode_credential_file(secret_value)
+        alias = secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS
+        if is_reserved_environment_name(alias):
+            raise HostedHarnessError(
+                "credential_file_invalid",
+                f"runner-reserved environment-variable alias: {alias!r}",
+                status_code=422,
+            )
         secret_files.append(
             CredentialFile(
-                alias=secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS,
+                alias=alias,
                 content=secret_file[1] if secret_file else secret_value.encode("utf-8"),
             )
         )
@@ -4137,7 +4149,9 @@ def _still_waiting(runtime: HarnessAgentVersionRuntime, by_environment: Any) -> 
         ):
             continue
         if outcome == "validating":
-            waiting = validating(environment.id, version.id)
+            waiting = environment.state not in UNREADY_STATES and validating(
+                environment.id, version.id
+            )
         elif outcome == "environment_busy":
             # Moved by rebuild.retry_deferred_activations once it finishes.
             # A failed or canceled build is not finishing: nothing will move it.

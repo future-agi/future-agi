@@ -137,6 +137,38 @@ const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
 const NO_WORKSPACE_ACCESS_CODE = "no_workspace_access";
 export const NO_WORKSPACE_ACCESS_EVENT = "no-workspace-access";
 
+// A waitlisted account gets 403 code=waitlisted from gated endpoints. Send the
+// tab to the waitlist screen once; the hard load re-reads user-info.
+const WAITLIST_PATH = "/auth/jwt/waitlist";
+const WAITLIST_SAFE_PATHS = [WAITLIST_PATH, "/auth/jwt/setup-org"];
+const WAITLIST_REDIRECT_KEY = "fai_waitlist_redirect_at"; // loop breaker only, never a gate
+const WAITLIST_REDIRECT_COOLDOWN_MS = 10_000;
+let waitlistRedirecting = false;
+
+function sendToWaitlist() {
+  const { pathname } = window.location;
+  if (waitlistRedirecting || WAITLIST_SAFE_PATHS.includes(pathname)) return;
+  try {
+    const last = Number(sessionStorage.getItem(WAITLIST_REDIRECT_KEY) || 0);
+    if (Date.now() - last < WAITLIST_REDIRECT_COOLDOWN_MS) return;
+    sessionStorage.setItem(WAITLIST_REDIRECT_KEY, String(Date.now()));
+  } catch {
+    // Storage blocked: still redirect at most once per page load.
+  }
+  waitlistRedirecting = true;
+  window.location.replace(WAITLIST_PATH);
+}
+
+// True right after a 403 `waitlisted` sent the tab to the waitlist screen.
+export const sentToWaitlistRecently = () => {
+  try {
+    const last = Number(sessionStorage.getItem(WAITLIST_REDIRECT_KEY) || 0);
+    return Date.now() - last < WAITLIST_REDIRECT_COOLDOWN_MS;
+  } catch {
+    return false;
+  }
+};
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -213,6 +245,13 @@ axiosInstance.interceptors.response.use(
     return checkResponseContract(res);
   },
   async (error) => {
+    // Checked on the raw response, before a strict contract check can reject.
+    const waitlisted =
+      !usesContextCredential(error?.config) &&
+      error?.response?.status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === "waitlisted";
+    if (waitlisted) sendToWaitlist();
+
     if (error?.response) {
       try {
         error.response = await checkResponseContract(error.response);
@@ -374,6 +413,7 @@ axiosInstance.interceptors.response.use(
         resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
+        return Promise.reject(error);
       }
 
       originalRequest._retry = true;
@@ -477,6 +517,7 @@ axiosInstance.interceptors.response.use(
       error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE;
 
     const isAuthError =
+      !waitlisted &&
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
       !isWorkspaceUnavailable &&
@@ -682,6 +723,8 @@ export const endpoints = {
     login: apiPath("/accounts/token/"),
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
+    waitlistStatus: apiPath("/accounts/waitlist/"),
+    waitlistPost: apiPath("/accounts/waitlist/post/"),
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
     changePassword: apiPath("/accounts/change-password/"),
     passwordReset: (uidb64, token) =>
@@ -1258,6 +1301,10 @@ export const endpoints = {
           "/model-hub/develops/{dataset_id}/delete_user_eval/{eval_id}/",
           { dataset_id: datasetId, eval_id: evalId },
         ),
+      bulkDeleteEvals: (datasetId) =>
+        apiPath("/model-hub/develops/{dataset_id}/bulk_delete_user_evals/", {
+          dataset_id: datasetId,
+        }),
       editEval: (datasetId, evalId) =>
         apiPath(
           "/model-hub/develops/{dataset_id}/edit_and_run_user_eval/{eval_id}/",
@@ -1485,6 +1532,11 @@ export const endpoints = {
             { id: promptTemplate },
           ),
           { id: evalId },
+        ),
+      bulkDeleteEvalConfigs: (promptTemplate) =>
+        apiPath(
+          "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/",
+          { id: promptTemplate },
         ),
       runEvalsOnMultipleVersions: (id) =>
         apiPath(
@@ -1883,6 +1935,75 @@ export const endpoints = {
         apiPath("/model-hub/r4/runs/{run_id}/activity/", { run_id: runId }),
       runControl: (runId) =>
         apiPath("/model-hub/r4/runs/{run_id}/control/", { run_id: runId }),
+    },
+    // Dataset collaboration, review corrections, invites and public review links
+    // (api/develop/row-collab.js, api/develop/review.js, api/develop/review-links.js).
+    w4: {
+      datasetComments: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/comments/", {
+          dataset_id: datasetId,
+        }),
+      rowComments: (datasetId, rowId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/", {
+          dataset_id: datasetId,
+          row_id: rowId,
+        }),
+      rowComment: (datasetId, rowId, commentId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/rows/{row_id}/comments/{comment_id}/",
+          {
+            dataset_id: datasetId,
+            row_id: rowId,
+            comment_id: commentId,
+          },
+        ),
+      assignments: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/assignments/", {
+          dataset_id: datasetId,
+        }),
+      assignment: (datasetId, assignmentId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/",
+          {
+            dataset_id: datasetId,
+            assignment_id: assignmentId,
+          },
+        ),
+      translate: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/translate/", {
+          dataset_id: datasetId,
+        }),
+      corrections: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/corrections/", {
+          dataset_id: datasetId,
+        }),
+      correction: (datasetId, correctionId) =>
+        apiPath(
+          "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/",
+          {
+            dataset_id: datasetId,
+            correction_id: correctionId,
+          },
+        ),
+      invites: (queueId) =>
+        apiPath("/model-hub/annotation-queues/{queue_id}/invites/", {
+          queue_id: queueId,
+        }),
+      invite: (queueId, inviteId) =>
+        apiPath(
+          "/model-hub/annotation-queues/{queue_id}/invites/{invite_id}/",
+          {
+            queue_id: queueId,
+            invite_id: inviteId,
+          },
+        ),
+      reviewLink: (token) =>
+        apiPath("/model-hub/review-links/{token}/", { token }),
+      reviewLinkItem: (token, itemId) =>
+        apiPath("/model-hub/review-links/{token}/items/{item_id}/", {
+          token,
+          item_id: itemId,
+        }),
     },
     w7: {
       // Decision trees: POST create, GET · PATCH, Test on a row, a run's paths
@@ -2327,6 +2448,10 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/code/compare/patches/",
         { agent_id: id, version_id: version },
       ),
+    versionDiff: (id) =>
+      apiPath("/simulate/agent-definitions/{agent_id}/versions/diff/", {
+        agent_id: id,
+      }),
     environmentAgentPolicy: (environmentId) =>
       apiPath("/simulate/api/harness-environments/{id}/agent-policy/", {
         id: environmentId,
@@ -3337,6 +3462,7 @@ export const endpoints = {
   },
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
+    affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),

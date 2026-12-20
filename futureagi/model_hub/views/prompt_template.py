@@ -116,6 +116,10 @@ from model_hub.models.run_prompt import (
     PromptTemplate,
     PromptVersion,
 )
+from model_hub.serializers.bulk_delete_evals import (
+    BulkDeletePromptEvalConfigsRequestSerializer,
+    BulkDeleteUserEvalsResponseSerializer,
+)
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
     ColumnValuesRequestSerializer,
@@ -200,7 +204,10 @@ from tfc.utils.base_viewset import (
 from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import (
+    ExtendedPageNumberPagination,
+    StableCursorPagination,
+)
 from tfc.utils.parse_errors import parse_serialized_errors
 from tfc.utils.storage import (
     MediaToolUnavailable,
@@ -1047,6 +1054,20 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             created_by=self.request.user,
         )
 
+    @property
+    def paginator(self):
+        if not hasattr(self, "_paginator"):
+            self._paginator: StableCursorPagination | ExtendedPageNumberPagination = (
+                StableCursorPagination()
+                if (
+                    getattr(self, "action", None) == "list"
+                    and self.request is not None
+                    and "cursor" in self.request.query_params
+                )
+                else self.pagination_class()
+            )
+        return self._paginator
+
     @validated_request(query_serializer=PromptTemplateListQuerySerializer)
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
@@ -1818,6 +1839,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 }
 
             return self._gm.success_response(response)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving evaluations: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -3104,6 +3127,64 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error deleting evaluation config: {str(e)}")
             return self._gm.bad_request(
                 f"Failed to delete evaluation configuration: {str(e)}"
+            )
+
+    @action(
+        detail=True,
+        methods=["post", "delete"],
+        url_path="bulk-delete-evaluation-configs",
+    )
+    @validated_request(
+        request_serializer=BulkDeletePromptEvalConfigsRequestSerializer,
+        responses={
+            200: BulkDeleteUserEvalsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def bulk_delete_evaluation_configs(self, request, pk=None):
+        """Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction."""
+        try:
+            try:
+                template = self.get_queryset().filter(id=pk).first()
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found("Prompt template not found")
+            if not template:
+                return self._gm.not_found("Prompt template not found")
+
+            raw_ids = request.validated_data["eval_ids"]
+            unique_ids = list(dict.fromkeys(str(eid) for eid in raw_ids))
+
+            existing = list(
+                PromptEvalConfig.objects.filter(
+                    id__in=unique_ids,
+                    prompt_template=template,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+            existing_set = {str(eid) for eid in existing}
+            deleted_ids = [eid for eid in unique_ids if eid in existing_set]
+            failed = [
+                {"id": eid, "error": "Evaluation configuration not found"}
+                for eid in unique_ids
+                if eid not in existing_set
+            ]
+
+            if existing:
+                now = timezone.now()
+                with transaction.atomic():
+                    PromptEvalConfig.objects.filter(
+                        id__in=existing,
+                        prompt_template=template,
+                        deleted=False,
+                    ).update(deleted=True, deleted_at=now)
+
+            return self._gm.success_response(
+                {"deleted_ids": deleted_ids, "failed": failed}
+            )
+        except Exception as e:
+            logger.exception("Error bulk deleting evaluation configs: %s", e)
+            return self._gm.internal_server_error_response(
+                "Failed to delete evaluation configurations"
             )
 
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")

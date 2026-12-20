@@ -348,6 +348,19 @@ export const AccountsAwsMarketplaceLaunchClaimCreateResponse = zod.object({
 });
 
 /**
+ * Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.
+ */
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateBody = zod.object({
+  code: zod.string().min(1),
+});
+
+export const AccountsAwsMarketplaceOnboardingExchangeCreateResponse =
+  zod.object({
+    onboarding_attempt: zod.string().min(1),
+  });
+
+/**
  * This endpoint is called after token verification to create a new user account
 for an AWS Marketplace customer.
  * @summary Complete AWS Marketplace customer signup
@@ -683,6 +696,19 @@ export const AccountsKeysListResponse = zod.object({
   }),
 });
 
+export const AccountsKeysCreateBody = zod.object({});
+
+export const AccountsKeysCreateResponse = zod.object({
+  status: zod.string().min(1),
+  data: zod.object({
+    id: zod.guid(),
+    api_key: zod.string().min(1),
+    secret_key: zod.string().min(1),
+    previous_key_id: zod.guid(),
+    rotated_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
 export const AccountsLogoutCreateBody = zod.object({
   refresh: zod.string().optional(),
 });
@@ -778,6 +804,9 @@ export const AccountsNotificationsUnsubscribeListResponse = zod.string();
 export const AccountsOnboardingListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
+    building: zod.string().optional(),
+    stage: zod.enum(["exploring", "prototype", "production"]).optional(),
+    needed_by: zod.enum(["this_week", "this_month", "exploring"]).optional(),
     role: zod.string(),
     goals: zod.array(zod.string().min(1)),
     completed: zod.boolean(),
@@ -791,11 +820,20 @@ export const accountsOnboardingCreateBodyRoleMax = 255;
 
 export const accountsOnboardingCreateBodyGoalsItemMax = 255;
 
+export const accountsOnboardingCreateBodyBuildingMax = 200;
+
 export const AccountsOnboardingCreateBody = zod.object({
   role: zod.string().min(1).max(accountsOnboardingCreateBodyRoleMax),
-  goals: zod.array(
-    zod.string().min(1).max(accountsOnboardingCreateBodyGoalsItemMax),
-  ),
+  goals: zod
+    .array(zod.string().min(1).max(accountsOnboardingCreateBodyGoalsItemMax))
+    .optional(),
+  building: zod
+    .string()
+    .min(1)
+    .max(accountsOnboardingCreateBodyBuildingMax)
+    .optional(),
+  stage: zod.enum(["exploring", "prototype", "production"]).optional(),
+  needed_by: zod.enum(["this_week", "this_month", "exploring"]).optional(),
 });
 
 export const AccountsOnboardingCreateResponse = zod.object({
@@ -803,6 +841,9 @@ export const AccountsOnboardingCreateResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     data: zod.object({
+      building: zod.string().optional(),
+      stage: zod.enum(["exploring", "prototype", "production"]).optional(),
+      needed_by: zod.enum(["this_week", "this_month", "exploring"]).optional(),
       role: zod.string().min(1),
       goals: zod.array(zod.string().min(1)),
     }),
@@ -846,13 +887,16 @@ export const AccountsOrganization2faPolicyUpdateResponse = zod.object({
 
 /**
  * Lists the organization's usable personal API keys whose user has no second
-factor (no confirmed authenticator app and no passkey), with that user.
-Once the grace period ends these keys get ``2fa_required`` on the REST API
-and over Langfuse Basic auth; machine keys are never listed. Keys are listed
-whether or not the policy is on, so admins can preview it. Organization
-admins and owners only, from an organization-wide caller: a workspace-bound
-key and a support session cannot read it.
- * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+factor (no confirmed authenticator app and no passkey) in ``keys``, along
+with machine keys (system, coding_agent, rl_trainer) created or read
+without a second factor (or legacy system keys with no audit history) in
+``machine_keys`` and non-2FA reads of the active system key in
+``system_key_reads``. Once the grace period ends personal keys get
+``2fa_required`` on the REST API and over Langfuse Basic auth. Keys are
+listed whether or not the policy is on, so admins can preview it.
+Organization admins and owners only, from an organization-wide caller: a
+workspace-bound key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - 2FA affected keys.
  */
 
 export const AccountsOrganization2faPolicyAffectedKeysListResponse = zod.object(
@@ -875,6 +919,39 @@ export const AccountsOrganization2faPolicyAffectedKeysListResponse = zod.object(
         user_email: zod.string().min(1),
       }),
     ),
+    machine_keys: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        type: zod.enum(["system", "coding_agent", "rl_trainer"]),
+        api_key: zod.string().min(1).describe("The key's public part, masked."),
+        workspace_id: zod.guid(),
+        workspace_name: zod.string(),
+        created_at: zod.iso.datetime({ offset: true }),
+        expires_at: zod.iso.datetime({ offset: true }),
+        minted_by_id: zod.guid(),
+        minted_by_name: zod.string(),
+        minted_by_email: zod.string(),
+        reason: zod.enum([
+          "minted_without_2fa",
+          "read_without_2fa",
+          "untraced_history",
+        ]),
+        can_rotate: zod.boolean(),
+      }),
+    ),
+    system_key_reads: zod.array(
+      zod.object({
+        id: zod.guid(),
+        key_id: zod.guid(),
+        api_key: zod.string().min(1).describe("The key's public part, masked."),
+        read_at: zod.iso.datetime({ offset: true }),
+        user_id: zod.guid(),
+        user_name: zod.string(),
+        user_email: zod.string(),
+      }),
+    ),
+    has_active_system_key: zod.boolean(),
   },
 );
 
@@ -2059,6 +2136,9 @@ export const AccountsUserInfoListResponse = zod.object({
   org_2fa_required: zod.boolean().optional(),
   org_2fa_grace_ends_at: zod.iso.datetime({ offset: true }).optional(),
   restrict_simulate_to_environments: zod.boolean(),
+  waitlist_status: zod.enum(["waitlisted", "priority_review", "granted"]),
+  profiling_step: zod.enum(["role", "goals", "building", "done"]),
+  org_setup_pending: zod.boolean(),
 });
 
 /**
@@ -2214,6 +2294,41 @@ export const AccountsUserRoleUpdateCreateResponse = zod.object({
     workspace_role: zod.string().min(1).optional(),
     workspace: zod.string().min(1).optional(),
     level: zod.string().min(1),
+  }),
+});
+
+/**
+ * The caller's waitlist screen state.
+ */
+
+export const AccountsWaitlistListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.enum(["waitlisted", "priority_review", "granted"]),
+    post_url: zod.string().min(1),
+    rejection_reason: zod.enum(["post_unavailable", "off_topic", "other"]),
+    call_url: zod.string().min(1),
+    building: zod.string(),
+  }),
+});
+
+/**
+ * Share a post on X to move up to priority review. The link is never fetched.
+ */
+export const accountsWaitlistPostCreateBodyUrlMax = 512;
+
+export const AccountsWaitlistPostCreateBody = zod.object({
+  url: zod.string().min(1).max(accountsWaitlistPostCreateBodyUrlMax),
+});
+
+export const AccountsWaitlistPostCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.enum(["waitlisted", "priority_review", "granted"]),
+    post_url: zod.string().min(1),
+    rejection_reason: zod.enum(["post_unavailable", "off_topic", "other"]),
+    call_url: zod.string().min(1),
+    building: zod.string(),
   }),
 });
 
@@ -29992,6 +30107,194 @@ export const ModelHubDatasetsAddVectorDbColumnCreateResponse = zod.object({
   }),
 });
 
+export const DatasetAssignmentsListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetAssignmentsListQueryAssigneeDefault = `anyone`;
+
+export const datasetAssignmentsListQueryStatusDefault = `open`;
+export const datasetAssignmentsListQueryTimezoneDefault = `UTC`;
+export const datasetAssignmentsListQueryTimezoneMax = 100;
+
+export const DatasetAssignmentsListQueryParams = zod.object({
+  assignee: zod
+    .string()
+    .min(1)
+    .default(datasetAssignmentsListQueryAssigneeDefault),
+  status: zod.string().default(datasetAssignmentsListQueryStatusDefault),
+  run_id: zod.string().optional(),
+  timezone: zod
+    .string()
+    .min(1)
+    .max(datasetAssignmentsListQueryTimezoneMax)
+    .default(datasetAssignmentsListQueryTimezoneDefault),
+});
+
+export const DatasetAssignmentsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    assignments: zod.array(
+      zod.object({
+        id: zod.guid(),
+        dataset_id: zod.guid(),
+        row_id: zod.guid(),
+        example_id: zod.guid(),
+        run_id: zod.guid(),
+        assignee: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        assigned_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        note: zod.string(),
+        due_at: zod.iso.datetime({ offset: true }),
+        status: zod.enum(["open", "done"]),
+        batch_id: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        done_at: zod.iso.datetime({ offset: true }),
+        done_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+      }),
+    ),
+    row_ids: zod.array(zod.guid()),
+    counts: zod.object({
+      open: zod.number(),
+      overdue: zod.number(),
+      done: zod.number(),
+      unassigned: zod.number(),
+    }),
+    open_rows: zod.number(),
+    people: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        open: zod.number(),
+        rows: zod.number(),
+      }),
+    ),
+    limits: zod.object({
+      max_rows: zod.number(),
+    }),
+    members: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email().min(1),
+        can_view: zod.boolean(),
+      }),
+    ),
+    me: zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+      perms: zod.object({
+        view: zod.boolean(),
+        edit: zod.boolean(),
+      }),
+    }),
+  }),
+});
+
+export const DatasetAssignmentsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetAssignmentsCreateBodyNoteDefault = ``;
+
+export const DatasetAssignmentsCreateBody = zod.object({
+  row_ids: zod.array(zod.guid()),
+  assignee_id: zod.guid(),
+  run_id: zod.guid().optional(),
+  note: zod.string().default(datasetAssignmentsCreateBodyNoteDefault),
+  due_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const DatasetAssignmentPatchParams = zod.object({
+  dataset_id: zod.string(),
+  assignment_id: zod.string(),
+});
+
+export const DatasetAssignmentPatchBody = zod.object({
+  status: zod.enum(["open", "done"]).optional(),
+  assignee_id: zod.guid().optional(),
+  due_at: zod.iso.datetime({ offset: true }).optional(),
+  unassign: zod.boolean().optional(),
+});
+
+export const DatasetAssignmentPatchResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    assignment: zod.object({
+      id: zod.guid(),
+      dataset_id: zod.guid(),
+      row_id: zod.guid(),
+      example_id: zod.guid(),
+      run_id: zod.guid(),
+      assignee: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      assigned_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      note: zod.string(),
+      due_at: zod.iso.datetime({ offset: true }),
+      status: zod.enum(["open", "done"]),
+      batch_id: zod.string().min(1),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+      done_at: zod.iso.datetime({ offset: true }),
+      done_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+    }),
+    reassigned: zod
+      .object({
+        id: zod.guid(),
+        name: zod.string(),
+        email: zod.email().min(1),
+        can_view: zod.boolean(),
+      })
+      .optional(),
+    unassigned: zod.boolean().optional(),
+    removed: zod
+      .object({
+        id: zod.guid(),
+        dataset_id: zod.guid(),
+        row_id: zod.guid(),
+        example_id: zod.guid(),
+        run_id: zod.guid(),
+        assignee: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        assigned_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+        note: zod.string(),
+        due_at: zod.iso.datetime({ offset: true }),
+        status: zod.enum(["open", "done"]),
+        batch_id: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        done_at: zod.iso.datetime({ offset: true }),
+        done_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
+      })
+      .optional(),
+  }),
+});
+
 /**
  * Read the dataset's baseline pin: baseline_run_id, its label, pinned_by and pinned_at, all null when no run is pinned or the pinned run (or its version) was deleted. This is what futureagi run --gate baseline compares against. Readable by viewers and API keys. A dataset outside the caller's organization or workspace, or deleted, is a 404. Performs no writes.
  */
@@ -37223,6 +37526,78 @@ export const ModelHubDevelopsAddUserEvalCreateResponse = zod.object({
 });
 
 /**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const ModelHubDevelopsBulkDeleteUserEvalsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsBulkDeleteUserEvalsCreateBodyEvalIdsMax = 200;
+
+export const modelHubDevelopsBulkDeleteUserEvalsCreateBodyDeleteColumnDefault =
+  false;
+
+export const ModelHubDevelopsBulkDeleteUserEvalsCreateBody = zod.object({
+  eval_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDevelopsBulkDeleteUserEvalsCreateBodyEvalIdsMax),
+  delete_column: zod
+    .boolean()
+    .default(modelHubDevelopsBulkDeleteUserEvalsCreateBodyDeleteColumnDefault),
+  experiment_id: zod.guid().optional(),
+});
+
+export const ModelHubDevelopsBulkDeleteUserEvalsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted_ids: zod.array(zod.string().min(1)),
+    failed: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        error: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Bulk soft-delete user evaluations in a single transaction.
+ */
+export const ModelHubDevelopsBulkDeleteUserEvalsDeleteParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsBulkDeleteUserEvalsDeleteBodyEvalIdsMax = 200;
+
+export const modelHubDevelopsBulkDeleteUserEvalsDeleteBodyDeleteColumnDefault =
+  false;
+
+export const ModelHubDevelopsBulkDeleteUserEvalsDeleteBody = zod.object({
+  eval_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDevelopsBulkDeleteUserEvalsDeleteBodyEvalIdsMax),
+  delete_column: zod
+    .boolean()
+    .default(modelHubDevelopsBulkDeleteUserEvalsDeleteBodyDeleteColumnDefault),
+  experiment_id: zod.guid().optional(),
+});
+
+export const ModelHubDevelopsBulkDeleteUserEvalsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted_ids: zod.array(zod.string().min(1)),
+    failed: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        error: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+/**
  * Allows SDK/CLI clients to wait for column runs without paging dataset rows.
 Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
  * @summary Lightweight status route for dataset column runs (prompt, eval, dynamic).
@@ -38454,6 +38829,7 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
           ),
         kb_id: zod.guid().optional(),
         composite_weight_overrides: zod.looseObject({}).optional(),
+        pinned_version_id: zod.guid().optional(),
       }),
       output: zod.looseObject({}),
       output_name: zod
@@ -43336,7 +43712,87 @@ export const ModelHubExperimentsReRunCreateResponse = zod.object({
 
 export const modelHubExperimentsV2CreateBodyNameMax = 255;
 
+export const modelHubExperimentsV2CreateBodyDescriptionMax = 4000;
+
 export const modelHubExperimentsV2CreateBodyExperimentTypeDefault = `llm`;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigNameMax = 200;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigModelMax = 200;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigMcpServersMax = 64;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsMaxTurnsMax = 10000;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsTimeoutSMax = 86400;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMin = 0;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigInstructionsMax = 200000;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigSecretsMax = 64;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpUrlMax = 4096;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpMethodDefault = `POST`;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersDefault =
+  [];
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpBodyTemplateDefault = ``;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpBodyTemplateMax = 2097152;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpOutputPathDefault = `$.reply`;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpStreamingDefault =
+  false;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpAudioDefault = `text`;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemHttpTimeoutSecondsMax = 30;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemA2aCardUrlMax = 4096;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemA2aSkillIdMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemA2aDataColumnsMax = 64;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerTransportDefault = `http`;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerUrlDefault = ``;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerUrlMax = 4096;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerCommandDefault = ``;
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerCommandMax = 4096;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerNameMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerEnvSecretMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerEnvMax = 64;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolToolMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolArgumentsDefault =
+  {};
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersDefault =
+  [];
+export const modelHubExperimentsV2CreateBodyPromptConfigItemCopyOfPromptIndexMin = 0;
+
 export const modelHubExperimentsV2CreateBodyPromptConfigItemModelParamsDefault =
   {};
 export const modelHubExperimentsV2CreateBodyPromptConfigItemConfigurationDefault =
@@ -43350,10 +43806,54 @@ export const modelHubExperimentsV2CreateBodyUserEvalMetricsItemModelMax = 255;
 
 export const modelHubExperimentsV2CreateBodyUserEvalMetricsItemErrorLocalizerDefault =
   false;
+export const modelHubExperimentsV2CreateBodyRowIdsMax = 100000;
+
+export const modelHubExperimentsV2CreateBodySplitIdsMax = 100;
+
+export const modelHubExperimentsV2CreateBodySampleSizeMax = 100000;
+
+export const modelHubExperimentsV2CreateBodySampleSeedMin = 0;
+export const modelHubExperimentsV2CreateBodySampleSeedMax = 2147483647;
+
+export const modelHubExperimentsV2CreateBodyMetadataMaxOne = 1000;
+
+export const modelHubExperimentsV2CreateBodyLimitsTokensMax = 10000000;
+
+export const modelHubExperimentsV2CreateBodyLimitsMessagesMax = 100000;
+
+export const modelHubExperimentsV2CreateBodyLimitsCostUsdMin = 0.000001;
+export const modelHubExperimentsV2CreateBodyLimitsCostUsdMax = 100000;
+
+export const modelHubExperimentsV2CreateBodyLimitsMaxCostUsdMin = 0.000001;
+export const modelHubExperimentsV2CreateBodyLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2CreateBodyLimitsTimeoutSMax = 43200;
+
+export const modelHubExperimentsV2CreateBodyTrialsMax = 10;
+
+export const modelHubExperimentsV2CreateBodyMaxConcurrencyMax = 50;
 
 export const ModelHubExperimentsV2CreateBody = zod.object({
+  record: zod.boolean().optional(),
+  start_from_experiment_id: zod.guid().optional(),
+  carry_over_from_experiment_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+    ),
   name: zod.string().min(1).max(modelHubExperimentsV2CreateBodyNameMax),
+  description: zod
+    .string()
+    .max(modelHubExperimentsV2CreateBodyDescriptionMax)
+    .optional(),
   dataset_id: zod.guid(),
+  dataset_version_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
+    ),
   column_id: zod.guid().optional(),
   experiment_type: zod
     .enum(["llm", "tts", "stt", "image"])
@@ -43362,8 +43862,364 @@ export const ModelHubExperimentsV2CreateBody = zod.object({
     zod.object({
       id: zod.guid().optional(),
       name: zod.string().optional(),
+      target_type: zod
+        .enum(["prompt", "agent", "http", "a2a", "mcp_tool", "harness"])
+        .optional(),
+      harness_config: zod
+        .object({
+          name: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigNameMax,
+            )
+            .optional(),
+          model: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigModelMax,
+            )
+            .optional(),
+          sandbox: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          mcp_servers: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              ),
+            )
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigMcpServersMax,
+            )
+            .optional(),
+          user_sim: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          limits: zod
+            .object({
+              max_turns: zod
+                .number()
+                .min(1)
+                .max(
+                  modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsMaxTurnsMax,
+                )
+                .optional(),
+              timeout_s: zod
+                .number()
+                .min(1)
+                .max(
+                  modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsTimeoutSMax,
+                )
+                .optional(),
+              max_cost_usd: zod
+                .number()
+                .min(
+                  modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMin,
+                )
+                .max(
+                  modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMax,
+                )
+                .optional(),
+            })
+            .optional(),
+          instructions: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigInstructionsMax,
+            )
+            .optional(),
+          secrets: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              ),
+            )
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHarnessConfigSecretsMax,
+            )
+            .optional(),
+        })
+        .optional(),
+      http: zod
+        .object({
+          url: zod
+            .string()
+            .min(1)
+            .max(modelHubExperimentsV2CreateBodyPromptConfigItemHttpUrlMax)
+            .optional(),
+          method: zod
+            .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpMethodDefault,
+            ),
+          headers: zod
+            .array(
+              zod.object({
+                name: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemNameMax,
+                  )
+                  .regex(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemNameRegExp,
+                  ),
+                value: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemValueMax,
+                  )
+                  .optional(),
+                secret: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemSecretMax,
+                  )
+                  .optional(),
+                secret_ref: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersItemSecretRefMax,
+                  )
+                  .optional(),
+                scheme: zod
+                  .enum(["bearer"])
+                  .optional()
+                  .describe(
+                    "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                  ),
+              }),
+            )
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpHeadersDefault,
+            ),
+          body_template: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpBodyTemplateMax,
+            )
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpBodyTemplateDefault,
+            ),
+          output_path: zod
+            .string()
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpOutputPathDefault,
+            ),
+          streaming: zod
+            .boolean()
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpStreamingDefault,
+            ),
+          audio: zod
+            .enum(["text"])
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpAudioDefault,
+            ),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemHttpTimeoutSecondsMax,
+            )
+            .optional(),
+          protocol: zod
+            .enum(["a2a", "voice", "mcp_tool"])
+            .optional()
+            .describe(
+              "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+            ),
+          mcp_tool: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional()
+            .describe(
+              "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+            ),
+          agent_definition_id: zod
+            .guid()
+            .optional()
+            .describe(
+              "voice only: the voice agent definition each row's call goes to.",
+            ),
+          scenario_id: zod
+            .guid()
+            .optional()
+            .describe("voice only: the scenario the simulated caller follows."),
+        })
+        .optional(),
+      variable_mapping: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      a2a: zod
+        .object({
+          card_url: zod
+            .string()
+            .max(modelHubExperimentsV2CreateBodyPromptConfigItemA2aCardUrlMax)
+            .optional(),
+          card: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .describe(
+              "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+            ),
+          skill_id: zod
+            .string()
+            .max(modelHubExperimentsV2CreateBodyPromptConfigItemA2aSkillIdMax)
+            .optional(),
+          text_column: zod.guid(),
+          data_columns: zod
+            .array(zod.guid())
+            .max(
+              modelHubExperimentsV2CreateBodyPromptConfigItemA2aDataColumnsMax,
+            )
+            .optional(),
+          context_column: zod.guid().optional(),
+          auth: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+        })
+        .optional(),
+      mcp_tool: zod
+        .object({
+          server: zod.object({
+            transport: zod
+              .enum(["http", "stdio"])
+              .default(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerTransportDefault,
+              ),
+            url: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerUrlMax,
+              )
+              .default(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerUrlDefault,
+              ),
+            command: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerCommandMax,
+              )
+              .default(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerCommandDefault,
+              ),
+            name: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerNameMax,
+              )
+              .optional(),
+            known: zod.boolean().optional(),
+            env_secret: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerEnvSecretMax,
+              )
+              .optional(),
+            env: zod
+              .array(
+                zod.record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                ),
+              )
+              .max(
+                modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolServerEnvMax,
+              )
+              .optional(),
+          }),
+          tool: zod
+            .string()
+            .max(modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolToolMax),
+          arguments: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolArgumentsDefault,
+            ),
+          side_effects: zod.enum(["real", "stubs", "dry_run"]).optional(),
+          auth: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          headers: zod
+            .array(
+              zod.object({
+                name: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemNameMax,
+                  )
+                  .regex(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemNameRegExp,
+                  ),
+                value: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemValueMax,
+                  )
+                  .optional(),
+                secret: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemSecretMax,
+                  )
+                  .optional(),
+                secret_ref: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersItemSecretRefMax,
+                  )
+                  .optional(),
+                scheme: zod
+                  .enum(["bearer"])
+                  .optional()
+                  .describe(
+                    "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                  ),
+              }),
+            )
+            .default(
+              modelHubExperimentsV2CreateBodyPromptConfigItemMcpToolHeadersDefault,
+            ),
+        })
+        .optional(),
       prompt_id: zod.guid().optional(),
       prompt_version: zod.guid().optional(),
+      copy_of: zod
+        .object({
+          experiment_id: zod.guid(),
+          prompt_index: zod
+            .number()
+            .min(
+              modelHubExperimentsV2CreateBodyPromptConfigItemCopyOfPromptIndexMin,
+            ),
+        })
+        .optional(),
       agent_id: zod.guid().optional(),
       agent_version: zod.guid().optional(),
       model: zod
@@ -43457,8 +44313,104 @@ export const ModelHubExperimentsV2CreateBody = zod.object({
         ),
       kb_id: zod.guid().optional(),
       composite_weight_overrides: zod.looseObject({}).optional(),
+      pinned_version_id: zod.guid().optional(),
     }),
   ),
+  row_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2CreateBodyRowIdsMax)
+    .optional()
+    .describe(
+      "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+    ),
+  split_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2CreateBodySplitIdsMax)
+    .optional()
+    .describe(
+      "Union of live dataset splits, intersected with row_ids before sampling.",
+    ),
+  sample: zod
+    .object({
+      size: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CreateBodySampleSizeMax),
+      seed: zod
+        .number()
+        .min(modelHubExperimentsV2CreateBodySampleSeedMin)
+        .max(modelHubExperimentsV2CreateBodySampleSeedMax),
+    })
+    .optional()
+    .describe(
+      "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+    ),
+  metadata: zod
+    .record(
+      zod.string(),
+      zod.string().max(modelHubExperimentsV2CreateBodyMetadataMaxOne),
+    )
+    .optional()
+    .describe(
+      "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+    ),
+  error_policy: zod
+    .enum(["zero", "exclude"])
+    .optional()
+    .describe(
+      'How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).',
+    ),
+  limits: zod
+    .object({
+      tokens: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CreateBodyLimitsTokensMax)
+        .optional(),
+      messages: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CreateBodyLimitsMessagesMax)
+        .optional(),
+      cost_usd: zod
+        .number()
+        .min(modelHubExperimentsV2CreateBodyLimitsCostUsdMin)
+        .max(modelHubExperimentsV2CreateBodyLimitsCostUsdMax)
+        .optional(),
+      max_cost_usd: zod
+        .number()
+        .min(modelHubExperimentsV2CreateBodyLimitsMaxCostUsdMin)
+        .max(modelHubExperimentsV2CreateBodyLimitsMaxCostUsdMax)
+        .optional()
+        .describe(
+          "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+        ),
+      timeout_s: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CreateBodyLimitsTimeoutSMax)
+        .optional(),
+    })
+    .optional()
+    .describe(
+      "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+    ),
+  trials: zod
+    .number()
+    .min(1)
+    .max(modelHubExperimentsV2CreateBodyTrialsMax)
+    .optional()
+    .describe(
+      "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+    ),
+  max_concurrency: zod
+    .number()
+    .min(1)
+    .max(modelHubExperimentsV2CreateBodyMaxConcurrencyMax)
+    .optional()
+    .describe(
+      "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+    ),
 });
 
 export const ModelHubExperimentsV2CreateResponse = zod.object({
@@ -43482,7 +44434,87 @@ export const ModelHubExperimentsV2CreateResponse = zod.object({
  */
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyNameMax = 255;
 
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyDescriptionMax = 4000;
+
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyExperimentTypeDefault = `llm`;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigNameMax = 200;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigModelMax = 200;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigMcpServersMax = 64;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsMaxTurnsMax = 10000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsTimeoutSMax = 86400;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMin = 0;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigInstructionsMax = 200000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigSecretsMax = 64;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpUrlMax = 4096;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpMethodDefault = `POST`;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersDefault =
+  [];
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpBodyTemplateDefault = ``;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpBodyTemplateMax = 2097152;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpOutputPathDefault = `$.reply`;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpStreamingDefault =
+  false;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpAudioDefault = `text`;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpTimeoutSecondsMax = 30;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemA2aCardUrlMax = 4096;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemA2aSkillIdMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemA2aDataColumnsMax = 64;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerTransportDefault = `http`;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerUrlDefault = ``;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerUrlMax = 4096;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerCommandDefault = ``;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerCommandMax = 4096;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerNameMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerEnvSecretMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerEnvMax = 64;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolToolMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolArgumentsDefault =
+  {};
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersDefault =
+  [];
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemCopyOfPromptIndexMin = 0;
+
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemModelParamsDefault =
   {};
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemConfigurationDefault =
@@ -43498,16 +44530,54 @@ export const modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemE
   false;
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsDefault =
   [];
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyRowIdsMax = 100000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodySplitIdsMax = 100;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodySampleSizeMax = 100000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodySampleSeedMin = 0;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodySampleSeedMax = 2147483647;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyMetadataMaxOne = 1000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsTokensMax = 10000000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMessagesMax = 100000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsCostUsdMin = 0.000001;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsCostUsdMax = 100000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMaxCostUsdMin = 0.000001;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsTimeoutSMax = 43200;
+
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyTrialsMax = 10;
 
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyMaxConcurrencyMax = 50;
 
 export const ModelHubExperimentsV2CarryOverPreviewCreateBody = zod.object({
+  record: zod.boolean().optional(),
+  start_from_experiment_id: zod.guid().optional(),
+  carry_over_from_experiment_id: zod
+    .guid()
+    .describe(
+      "The earlier experiment on this dataset to carry results over from.",
+    ),
   name: zod
     .string()
     .max(modelHubExperimentsV2CarryOverPreviewCreateBodyNameMax)
     .optional(),
+  description: zod
+    .string()
+    .max(modelHubExperimentsV2CarryOverPreviewCreateBodyDescriptionMax)
+    .optional(),
   dataset_id: zod.guid(),
+  dataset_version_id: zod
+    .guid()
+    .optional()
+    .describe("Optional saved dataset version to preview carrying over onto."),
   column_id: zod.guid().optional(),
   experiment_type: zod
     .enum(["llm", "tts", "stt", "image"])
@@ -43518,8 +44588,372 @@ export const ModelHubExperimentsV2CarryOverPreviewCreateBody = zod.object({
     zod.object({
       id: zod.guid().optional(),
       name: zod.string().optional(),
+      target_type: zod
+        .enum(["prompt", "agent", "http", "a2a", "mcp_tool", "harness"])
+        .optional(),
+      harness_config: zod
+        .object({
+          name: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigNameMax,
+            )
+            .optional(),
+          model: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigModelMax,
+            )
+            .optional(),
+          sandbox: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          mcp_servers: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              ),
+            )
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigMcpServersMax,
+            )
+            .optional(),
+          user_sim: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          limits: zod
+            .object({
+              max_turns: zod
+                .number()
+                .min(1)
+                .max(
+                  modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsMaxTurnsMax,
+                )
+                .optional(),
+              timeout_s: zod
+                .number()
+                .min(1)
+                .max(
+                  modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsTimeoutSMax,
+                )
+                .optional(),
+              max_cost_usd: zod
+                .number()
+                .min(
+                  modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMin,
+                )
+                .max(
+                  modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMax,
+                )
+                .optional(),
+            })
+            .optional(),
+          instructions: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigInstructionsMax,
+            )
+            .optional(),
+          secrets: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              ),
+            )
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHarnessConfigSecretsMax,
+            )
+            .optional(),
+        })
+        .optional(),
+      http: zod
+        .object({
+          url: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpUrlMax,
+            )
+            .optional(),
+          method: zod
+            .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpMethodDefault,
+            ),
+          headers: zod
+            .array(
+              zod.object({
+                name: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemNameMax,
+                  )
+                  .regex(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemNameRegExp,
+                  ),
+                value: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemValueMax,
+                  )
+                  .optional(),
+                secret: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemSecretMax,
+                  )
+                  .optional(),
+                secret_ref: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersItemSecretRefMax,
+                  )
+                  .optional(),
+                scheme: zod
+                  .enum(["bearer"])
+                  .optional()
+                  .describe(
+                    "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                  ),
+              }),
+            )
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpHeadersDefault,
+            ),
+          body_template: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpBodyTemplateMax,
+            )
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpBodyTemplateDefault,
+            ),
+          output_path: zod
+            .string()
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpOutputPathDefault,
+            ),
+          streaming: zod
+            .boolean()
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpStreamingDefault,
+            ),
+          audio: zod
+            .enum(["text"])
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpAudioDefault,
+            ),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemHttpTimeoutSecondsMax,
+            )
+            .optional(),
+          protocol: zod
+            .enum(["a2a", "voice", "mcp_tool"])
+            .optional()
+            .describe(
+              "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+            ),
+          mcp_tool: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional()
+            .describe(
+              "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+            ),
+          agent_definition_id: zod
+            .guid()
+            .optional()
+            .describe(
+              "voice only: the voice agent definition each row's call goes to.",
+            ),
+          scenario_id: zod
+            .guid()
+            .optional()
+            .describe("voice only: the scenario the simulated caller follows."),
+        })
+        .optional(),
+      variable_mapping: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      a2a: zod
+        .object({
+          card_url: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemA2aCardUrlMax,
+            )
+            .optional(),
+          card: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .describe(
+              "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+            ),
+          skill_id: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemA2aSkillIdMax,
+            )
+            .optional(),
+          text_column: zod.guid(),
+          data_columns: zod
+            .array(zod.guid())
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemA2aDataColumnsMax,
+            )
+            .optional(),
+          context_column: zod.guid().optional(),
+          auth: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+        })
+        .optional(),
+      mcp_tool: zod
+        .object({
+          server: zod.object({
+            transport: zod
+              .enum(["http", "stdio"])
+              .default(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerTransportDefault,
+              ),
+            url: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerUrlMax,
+              )
+              .default(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerUrlDefault,
+              ),
+            command: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerCommandMax,
+              )
+              .default(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerCommandDefault,
+              ),
+            name: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerNameMax,
+              )
+              .optional(),
+            known: zod.boolean().optional(),
+            env_secret: zod
+              .string()
+              .max(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerEnvSecretMax,
+              )
+              .optional(),
+            env: zod
+              .array(
+                zod.record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                ),
+              )
+              .max(
+                modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolServerEnvMax,
+              )
+              .optional(),
+          }),
+          tool: zod
+            .string()
+            .max(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolToolMax,
+            ),
+          arguments: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolArgumentsDefault,
+            ),
+          side_effects: zod.enum(["real", "stubs", "dry_run"]).optional(),
+          auth: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          headers: zod
+            .array(
+              zod.object({
+                name: zod
+                  .string()
+                  .min(1)
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemNameMax,
+                  )
+                  .regex(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemNameRegExp,
+                  ),
+                value: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemValueMax,
+                  )
+                  .optional(),
+                secret: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemSecretMax,
+                  )
+                  .optional(),
+                secret_ref: zod
+                  .string()
+                  .max(
+                    modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersItemSecretRefMax,
+                  )
+                  .optional(),
+                scheme: zod
+                  .enum(["bearer"])
+                  .optional()
+                  .describe(
+                    "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                  ),
+              }),
+            )
+            .default(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemMcpToolHeadersDefault,
+            ),
+        })
+        .optional(),
       prompt_id: zod.guid().optional(),
       prompt_version: zod.guid().optional(),
+      copy_of: zod
+        .object({
+          experiment_id: zod.guid(),
+          prompt_index: zod
+            .number()
+            .min(
+              modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemCopyOfPromptIndexMin,
+            ),
+        })
+        .optional(),
       agent_id: zod.guid().optional(),
       agent_version: zod.guid().optional(),
       model: zod
@@ -43616,21 +45050,88 @@ export const ModelHubExperimentsV2CarryOverPreviewCreateBody = zod.object({
           ),
         kb_id: zod.guid().optional(),
         composite_weight_overrides: zod.looseObject({}).optional(),
+        pinned_version_id: zod.guid().optional(),
       }),
     )
     .default(
       modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsDefault,
     ),
-  dataset_version_id: zod
-    .guid()
+  row_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2CarryOverPreviewCreateBodyRowIdsMax)
     .optional()
-    .describe("Optional saved dataset version to preview carrying over onto."),
-  carry_over_from_experiment_id: zod
-    .guid()
     .describe(
-      "The earlier experiment on this dataset to carry results over from.",
+      "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+    ),
+  split_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2CarryOverPreviewCreateBodySplitIdsMax)
+    .optional()
+    .describe(
+      "Union of live dataset splits, intersected with row_ids before sampling.",
+    ),
+  sample: zod
+    .object({
+      size: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodySampleSizeMax),
+      seed: zod
+        .number()
+        .min(modelHubExperimentsV2CarryOverPreviewCreateBodySampleSeedMin)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodySampleSeedMax),
+    })
+    .optional()
+    .describe(
+      "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+    ),
+  metadata: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyMetadataMaxOne),
+    )
+    .optional()
+    .describe(
+      "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
     ),
   error_policy: zod.enum(["zero", "exclude"]).optional(),
+  limits: zod
+    .object({
+      tokens: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsTokensMax)
+        .optional(),
+      messages: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMessagesMax)
+        .optional(),
+      cost_usd: zod
+        .number()
+        .min(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsCostUsdMin)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsCostUsdMax)
+        .optional(),
+      max_cost_usd: zod
+        .number()
+        .min(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMaxCostUsdMin)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMaxCostUsdMax)
+        .optional()
+        .describe(
+          "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+        ),
+      timeout_s: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsTimeoutSMax)
+        .optional(),
+    })
+    .optional()
+    .describe(
+      "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+    ),
   trials: zod
     .number()
     .min(1)
@@ -43685,6 +45186,8 @@ export const ModelHubExperimentsV2ListListQueryParams = zod.object({
 
 export const modelHubExperimentsV2ListListResponseResultsItemNameMax = 255;
 
+export const modelHubExperimentsV2ListListResponseResultsItemDescriptionMax = 4000;
+
 export const ModelHubExperimentsV2ListListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -43696,6 +45199,10 @@ export const ModelHubExperimentsV2ListListResponse = zod.object({
         .string()
         .min(1)
         .max(modelHubExperimentsV2ListListResponseResultsItemNameMax),
+      description: zod
+        .string()
+        .max(modelHubExperimentsV2ListListResponseResultsItemDescriptionMax)
+        .optional(),
       status: zod
         .enum([
           "NotStarted",
@@ -43728,6 +45235,12 @@ export const ModelHubExperimentsV2ListListResponse = zod.object({
       models_count: zod.string().optional(),
       agents_count: zod.string().optional(),
       dataset: zod.guid(),
+      opens_in_full_results: zod
+        .boolean()
+        .optional()
+        .describe(
+          "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+        ),
     }),
   ),
 });
@@ -43848,6 +45361,56 @@ export const ModelHubExperimentsV2ReadQueryParams = zod.object({
 
 export const modelHubExperimentsV2ReadResponseResultNameMax = 255;
 
+export const modelHubExperimentsV2ReadResponseResultDescriptionMax = 4000;
+
+export const modelHubExperimentsV2ReadResponseResultSampleSizeMax = 100000;
+
+export const modelHubExperimentsV2ReadResponseResultSampleSeedMin = 0;
+export const modelHubExperimentsV2ReadResponseResultSampleSeedMax = 2147483647;
+
+export const modelHubExperimentsV2ReadResponseResultMetadataMaxOne = 1000;
+
+export const modelHubExperimentsV2ReadResponseResultLimitsTokensMax = 10000000;
+
+export const modelHubExperimentsV2ReadResponseResultLimitsMessagesMax = 100000;
+
+export const modelHubExperimentsV2ReadResponseResultLimitsCostUsdMin = 0.000001;
+export const modelHubExperimentsV2ReadResponseResultLimitsCostUsdMax = 100000;
+
+export const modelHubExperimentsV2ReadResponseResultLimitsMaxCostUsdMin = 0.000001;
+export const modelHubExperimentsV2ReadResponseResultLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2ReadResponseResultLimitsTimeoutSMax = 43200;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemNameMax = 2000;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpUrlMax = 4096;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpMethodDefault = `POST`;
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersDefault =
+  [];
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpBodyTemplateDefault = ``;
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpBodyTemplateMax = 2097152;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpOutputPathDefault = `$.reply`;
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpStreamingDefault =
+  false;
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpAudioDefault = `text`;
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpTimeoutSecondsMax = 30;
+
+export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemVariableMappingDefault =
+  {};
+
 export const ModelHubExperimentsV2ReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -43856,8 +45419,19 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
       .string()
       .min(1)
       .max(modelHubExperimentsV2ReadResponseResultNameMax),
+    description: zod
+      .string()
+      .max(modelHubExperimentsV2ReadResponseResultDescriptionMax)
+      .optional(),
     dataset_id: zod.guid().optional(),
     column_id: zod.guid().optional(),
+    source_column_id: zod.guid().optional(),
+    source_column_ids: zod
+      .record(zod.string(), zod.string())
+      .optional()
+      .describe(
+        "Exact snapshot-to-source identities for copied evaluator mappings.",
+      ),
     experiment_type: zod
       .enum(["llm", "tts", "stt", "image"])
       .optional()
@@ -43886,8 +45460,230 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
       ])
       .optional(),
     snapshot_dataset_id: zod.guid().optional(),
+    run_scope: zod.looseObject({}).optional(),
+    record: zod.boolean().optional(),
+    start_from_experiment_id: zod.guid().optional(),
+    row_ids: zod.array(zod.guid()).optional(),
+    sample: zod
+      .object({
+        size: zod
+          .number()
+          .min(1)
+          .max(modelHubExperimentsV2ReadResponseResultSampleSizeMax),
+        seed: zod
+          .number()
+          .min(modelHubExperimentsV2ReadResponseResultSampleSeedMin)
+          .max(modelHubExperimentsV2ReadResponseResultSampleSeedMax),
+      })
+      .optional()
+      .describe(
+        "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+      ),
+    metadata: zod
+      .record(
+        zod.string(),
+        zod.string().max(modelHubExperimentsV2ReadResponseResultMetadataMaxOne),
+      )
+      .optional(),
+    error_policy: zod.enum(["zero", "exclude"]).optional(),
+    limits: zod
+      .object({
+        tokens: zod
+          .number()
+          .min(1)
+          .max(modelHubExperimentsV2ReadResponseResultLimitsTokensMax)
+          .optional(),
+        messages: zod
+          .number()
+          .min(1)
+          .max(modelHubExperimentsV2ReadResponseResultLimitsMessagesMax)
+          .optional(),
+        cost_usd: zod
+          .number()
+          .min(modelHubExperimentsV2ReadResponseResultLimitsCostUsdMin)
+          .max(modelHubExperimentsV2ReadResponseResultLimitsCostUsdMax)
+          .optional(),
+        max_cost_usd: zod
+          .number()
+          .min(modelHubExperimentsV2ReadResponseResultLimitsMaxCostUsdMin)
+          .max(modelHubExperimentsV2ReadResponseResultLimitsMaxCostUsdMax)
+          .optional()
+          .describe(
+            "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+          ),
+        timeout_s: zod
+          .number()
+          .min(1)
+          .max(modelHubExperimentsV2ReadResponseResultLimitsTimeoutSMax)
+          .optional(),
+      })
+      .optional()
+      .describe(
+        "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+      ),
+    trials: zod.number().optional(),
+    max_concurrency: zod.number().optional(),
     prompt_configs: zod.string().optional(),
+    inline_prompt_configs: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          prompt_index: zod.number(),
+          model: zod.string().min(1),
+          model_display_name: zod.string().min(1),
+          model_params: zod.record(zod.string(), zod.string()),
+          configuration: zod.record(zod.string(), zod.string()),
+          output_format: zod.string().min(1),
+          messages: zod.array(zod.record(zod.string(), zod.string())),
+        }),
+      )
+      .optional()
+      .describe(
+        "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+      ),
     agent_configs: zod.string().optional(),
+    http_configs: zod
+      .array(
+        zod.object({
+          id: zod.guid().optional(),
+          name: zod
+            .string()
+            .max(modelHubExperimentsV2ReadResponseResultHttpConfigsItemNameMax)
+            .optional(),
+          target_type: zod.enum(["http"]),
+          http: zod.object({
+            url: zod
+              .string()
+              .min(1)
+              .max(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpUrlMax,
+              )
+              .optional(),
+            method: zod
+              .enum([
+                "GET",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE",
+                "HEAD",
+                "OPTIONS",
+              ])
+              .default(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpMethodDefault,
+              ),
+            headers: zod
+              .array(
+                zod.object({
+                  name: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemNameMax,
+                    )
+                    .regex(
+                      modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemNameRegExp,
+                    ),
+                  value: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemValueMax,
+                    )
+                    .optional(),
+                  secret: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemSecretMax,
+                    )
+                    .optional(),
+                  secret_ref: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersItemSecretRefMax,
+                    )
+                    .optional(),
+                  scheme: zod
+                    .enum(["bearer"])
+                    .optional()
+                    .describe(
+                      "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                    ),
+                }),
+              )
+              .default(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpHeadersDefault,
+              ),
+            body_template: zod
+              .string()
+              .max(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpBodyTemplateMax,
+              )
+              .default(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpBodyTemplateDefault,
+              ),
+            output_path: zod
+              .string()
+              .default(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpOutputPathDefault,
+              ),
+            streaming: zod
+              .boolean()
+              .default(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpStreamingDefault,
+              ),
+            audio: zod
+              .enum(["text"])
+              .default(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpAudioDefault,
+              ),
+            timeout_seconds: zod
+              .number()
+              .min(1)
+              .max(
+                modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpTimeoutSecondsMax,
+              )
+              .optional(),
+            protocol: zod
+              .enum(["a2a", "voice", "mcp_tool"])
+              .optional()
+              .describe(
+                "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+              ),
+            mcp_tool: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .optional()
+              .describe(
+                "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+              ),
+            agent_definition_id: zod
+              .guid()
+              .optional()
+              .describe(
+                "voice only: the voice agent definition each row's call goes to.",
+              ),
+            scenario_id: zod
+              .guid()
+              .optional()
+              .describe(
+                "voice only: the scenario the simulated caller follows.",
+              ),
+          }),
+          variable_mapping: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .default(
+              modelHubExperimentsV2ReadResponseResultHttpConfigsItemVariableMappingDefault,
+            ),
+          order: zod.number().optional(),
+        }),
+      )
+      .optional(),
+    harness_configs: zod.string().optional(),
     user_eval_metrics: zod.string().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
     runs: zod
@@ -43951,21 +45747,101 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
         reason: zod.string(),
       })
       .optional(),
+    results_availability: zod.record(zod.string(), zod.string()).optional(),
+    opens_in_full_results: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+      ),
   }),
 });
 
-/**
- * Editable fields: column_id, prompt_config, user_eval_metrics.
-Re-run triggers (determined by fingerprint diffs, not field presence):
-- prompt_config has new/modified entries → re-run those configs + ALL dependent evals
-- user_eval_metrics has new/modified entries → re-run only those evals
-- column_id changed → delete old base eval columns, re-run base evals
-- If FE sends unchanged data, diffs return empty → no re-run
- * @summary Update a V2 experiment with diff-based selective re-run.
- */
 export const ModelHubExperimentsV2UpdateParams = zod.object({
   experiment_id: zod.string(),
 });
+
+export const modelHubExperimentsV2UpdateBodyNameMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyDescriptionMax = 4000;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigNameMax = 200;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigModelMax = 200;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigMcpServersMax = 64;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsMaxTurnsMax = 10000;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsTimeoutSMax = 86400;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMin = 0;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigInstructionsMax = 200000;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigSecretsMax = 64;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpUrlMax = 4096;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpMethodDefault = `POST`;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersDefault =
+  [];
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpBodyTemplateDefault = ``;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpBodyTemplateMax = 2097152;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpOutputPathDefault = `$.reply`;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpStreamingDefault =
+  false;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpAudioDefault = `text`;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemHttpTimeoutSecondsMax = 30;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemA2aCardUrlMax = 4096;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemA2aSkillIdMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemA2aDataColumnsMax = 64;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerTransportDefault = `http`;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerUrlDefault = ``;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerUrlMax = 4096;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerCommandDefault = ``;
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerCommandMax = 4096;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerNameMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerEnvSecretMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerEnvMax = 64;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolToolMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolArgumentsDefault =
+  {};
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersDefault =
+  [];
+export const modelHubExperimentsV2UpdateBodyPromptConfigItemCopyOfPromptIndexMin = 0;
 
 export const modelHubExperimentsV2UpdateBodyPromptConfigItemModelParamsDefault =
   {};
@@ -43980,16 +45856,413 @@ export const modelHubExperimentsV2UpdateBodyUserEvalMetricsItemModelMax = 255;
 
 export const modelHubExperimentsV2UpdateBodyUserEvalMetricsItemErrorLocalizerDefault =
   false;
+export const modelHubExperimentsV2UpdateBodyHttpSelectionExampleIdsMax = 10000;
+
+export const modelHubExperimentsV2UpdateBodyPreviewDefault = false;
+export const modelHubExperimentsV2UpdateBodyRowIdsMax = 10000;
+
+export const modelHubExperimentsV2UpdateBodyMetadataMaxOne = 1000;
+
+export const modelHubExperimentsV2UpdateBodyLimitsTokensMax = 10000000;
+
+export const modelHubExperimentsV2UpdateBodyLimitsMessagesMax = 100000;
+
+export const modelHubExperimentsV2UpdateBodyLimitsCostUsdMin = 0.000001;
+export const modelHubExperimentsV2UpdateBodyLimitsCostUsdMax = 100000;
+
+export const modelHubExperimentsV2UpdateBodyLimitsMaxCostUsdMin = 0.000001;
+export const modelHubExperimentsV2UpdateBodyLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2UpdateBodyLimitsTimeoutSMax = 43200;
 
 export const ModelHubExperimentsV2UpdateBody = zod.object({
+  record: zod.boolean().optional(),
+  start_from_experiment_id: zod.guid().optional(),
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubExperimentsV2UpdateBodyNameMax)
+    .optional(),
+  description: zod
+    .string()
+    .max(modelHubExperimentsV2UpdateBodyDescriptionMax)
+    .optional(),
   column_id: zod.guid().optional(),
   prompt_config: zod
     .array(
       zod.object({
         id: zod.guid().optional(),
         name: zod.string().optional(),
+        target_type: zod
+          .enum(["prompt", "agent", "http", "a2a", "mcp_tool", "harness"])
+          .optional(),
+        harness_config: zod
+          .object({
+            name: zod
+              .string()
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigNameMax,
+              )
+              .optional(),
+            model: zod
+              .string()
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigModelMax,
+              )
+              .optional(),
+            sandbox: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .optional(),
+            mcp_servers: zod
+              .array(
+                zod.record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                ),
+              )
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigMcpServersMax,
+              )
+              .optional(),
+            user_sim: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .optional(),
+            limits: zod
+              .object({
+                max_turns: zod
+                  .number()
+                  .min(1)
+                  .max(
+                    modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsMaxTurnsMax,
+                  )
+                  .optional(),
+                timeout_s: zod
+                  .number()
+                  .min(1)
+                  .max(
+                    modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsTimeoutSMax,
+                  )
+                  .optional(),
+                max_cost_usd: zod
+                  .number()
+                  .min(
+                    modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMin,
+                  )
+                  .max(
+                    modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigLimitsMaxCostUsdMax,
+                  )
+                  .optional(),
+              })
+              .optional(),
+            instructions: zod
+              .string()
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigInstructionsMax,
+              )
+              .optional(),
+            secrets: zod
+              .array(
+                zod.record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                ),
+              )
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHarnessConfigSecretsMax,
+              )
+              .optional(),
+          })
+          .optional(),
+        http: zod
+          .object({
+            url: zod
+              .string()
+              .min(1)
+              .max(modelHubExperimentsV2UpdateBodyPromptConfigItemHttpUrlMax)
+              .optional(),
+            method: zod
+              .enum([
+                "GET",
+                "POST",
+                "PUT",
+                "PATCH",
+                "DELETE",
+                "HEAD",
+                "OPTIONS",
+              ])
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpMethodDefault,
+              ),
+            headers: zod
+              .array(
+                zod.object({
+                  name: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemNameMax,
+                    )
+                    .regex(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemNameRegExp,
+                    ),
+                  value: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemValueMax,
+                    )
+                    .optional(),
+                  secret: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemSecretMax,
+                    )
+                    .optional(),
+                  secret_ref: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersItemSecretRefMax,
+                    )
+                    .optional(),
+                  scheme: zod
+                    .enum(["bearer"])
+                    .optional()
+                    .describe(
+                      "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                    ),
+                }),
+              )
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpHeadersDefault,
+              ),
+            body_template: zod
+              .string()
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpBodyTemplateMax,
+              )
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpBodyTemplateDefault,
+              ),
+            output_path: zod
+              .string()
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpOutputPathDefault,
+              ),
+            streaming: zod
+              .boolean()
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpStreamingDefault,
+              ),
+            audio: zod
+              .enum(["text"])
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpAudioDefault,
+              ),
+            timeout_seconds: zod
+              .number()
+              .min(1)
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemHttpTimeoutSecondsMax,
+              )
+              .optional(),
+            protocol: zod
+              .enum(["a2a", "voice", "mcp_tool"])
+              .optional()
+              .describe(
+                "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+              ),
+            mcp_tool: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .optional()
+              .describe(
+                "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+              ),
+            agent_definition_id: zod
+              .guid()
+              .optional()
+              .describe(
+                "voice only: the voice agent definition each row's call goes to.",
+              ),
+            scenario_id: zod
+              .guid()
+              .optional()
+              .describe(
+                "voice only: the scenario the simulated caller follows.",
+              ),
+          })
+          .optional(),
+        variable_mapping: zod
+          .record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          )
+          .optional(),
+        a2a: zod
+          .object({
+            card_url: zod
+              .string()
+              .max(modelHubExperimentsV2UpdateBodyPromptConfigItemA2aCardUrlMax)
+              .optional(),
+            card: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .describe(
+                "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+              ),
+            skill_id: zod
+              .string()
+              .max(modelHubExperimentsV2UpdateBodyPromptConfigItemA2aSkillIdMax)
+              .optional(),
+            text_column: zod.guid(),
+            data_columns: zod
+              .array(zod.guid())
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemA2aDataColumnsMax,
+              )
+              .optional(),
+            context_column: zod.guid().optional(),
+            auth: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .optional(),
+          })
+          .optional(),
+        mcp_tool: zod
+          .object({
+            server: zod.object({
+              transport: zod
+                .enum(["http", "stdio"])
+                .default(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerTransportDefault,
+                ),
+              url: zod
+                .string()
+                .max(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerUrlMax,
+                )
+                .default(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerUrlDefault,
+                ),
+              command: zod
+                .string()
+                .max(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerCommandMax,
+                )
+                .default(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerCommandDefault,
+                ),
+              name: zod
+                .string()
+                .max(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerNameMax,
+                )
+                .optional(),
+              known: zod.boolean().optional(),
+              env_secret: zod
+                .string()
+                .max(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerEnvSecretMax,
+                )
+                .optional(),
+              env: zod
+                .array(
+                  zod.record(
+                    zod.string(),
+                    zod.looseObject({}).describe("Any valid JSON value."),
+                  ),
+                )
+                .max(
+                  modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolServerEnvMax,
+                )
+                .optional(),
+            }),
+            tool: zod
+              .string()
+              .max(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolToolMax,
+              ),
+            arguments: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolArgumentsDefault,
+              ),
+            side_effects: zod.enum(["real", "stubs", "dry_run"]).optional(),
+            auth: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .optional(),
+            headers: zod
+              .array(
+                zod.object({
+                  name: zod
+                    .string()
+                    .min(1)
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemNameMax,
+                    )
+                    .regex(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemNameRegExp,
+                    ),
+                  value: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemValueMax,
+                    )
+                    .optional(),
+                  secret: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemSecretMax,
+                    )
+                    .optional(),
+                  secret_ref: zod
+                    .string()
+                    .max(
+                      modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersItemSecretRefMax,
+                    )
+                    .optional(),
+                  scheme: zod
+                    .enum(["bearer"])
+                    .optional()
+                    .describe(
+                      "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                    ),
+                }),
+              )
+              .default(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemMcpToolHeadersDefault,
+              ),
+          })
+          .optional(),
         prompt_id: zod.guid().optional(),
         prompt_version: zod.guid().optional(),
+        copy_of: zod
+          .object({
+            experiment_id: zod.guid(),
+            prompt_index: zod
+              .number()
+              .min(
+                modelHubExperimentsV2UpdateBodyPromptConfigItemCopyOfPromptIndexMin,
+              ),
+          })
+          .optional(),
         agent_id: zod.guid().optional(),
         agent_version: zod.guid().optional(),
         model: zod
@@ -44085,117 +46358,520 @@ export const ModelHubExperimentsV2UpdateBody = zod.object({
           ),
         kb_id: zod.guid().optional(),
         composite_weight_overrides: zod.looseObject({}).optional(),
+        pinned_version_id: zod.guid().optional(),
       }),
     )
     .optional(),
+  append_only: zod.boolean().optional(),
+  http_selection: zod
+    .object({
+      parent_run_id: zod.guid(),
+      scope: zod.enum(["rows", "failed"]),
+      example_ids: zod
+        .array(zod.guid())
+        .max(modelHubExperimentsV2UpdateBodyHttpSelectionExampleIdsMax)
+        .optional(),
+    })
+    .optional(),
+  preview: zod
+    .boolean()
+    .default(modelHubExperimentsV2UpdateBodyPreviewDefault)
+    .describe(
+      "With append_only=true and row_ids, return an HTTP add-rows preview without saving or sending requests.",
+    ),
+  row_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2UpdateBodyRowIdsMax)
+    .optional()
+    .describe(
+      "HTTP append only: candidate original source-dataset row IDs. Preview returns the exact new IDs to submit; an empty candidate list is allowed only for preview.",
+    ),
+  metadata: zod
+    .record(
+      zod.string(),
+      zod.string().max(modelHubExperimentsV2UpdateBodyMetadataMaxOne),
+    )
+    .optional()
+    .describe(
+      "Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+    ),
+  error_policy: zod
+    .enum(["zero", "exclude"])
+    .optional()
+    .describe(
+      'How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400).',
+    ),
+  limits: zod
+    .object({
+      tokens: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2UpdateBodyLimitsTokensMax)
+        .optional(),
+      messages: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2UpdateBodyLimitsMessagesMax)
+        .optional(),
+      cost_usd: zod
+        .number()
+        .min(modelHubExperimentsV2UpdateBodyLimitsCostUsdMin)
+        .max(modelHubExperimentsV2UpdateBodyLimitsCostUsdMax)
+        .optional(),
+      max_cost_usd: zod
+        .number()
+        .min(modelHubExperimentsV2UpdateBodyLimitsMaxCostUsdMin)
+        .max(modelHubExperimentsV2UpdateBodyLimitsMaxCostUsdMax)
+        .optional()
+        .describe(
+          "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+        ),
+      timeout_s: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2UpdateBodyLimitsTimeoutSMax)
+        .optional(),
+    })
+    .optional()
+    .describe(
+      "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+    ),
 });
 
 export const modelHubExperimentsV2UpdateResponseResultNameMax = 255;
 
+export const modelHubExperimentsV2UpdateResponseResultDescriptionMax = 4000;
+
+export const modelHubExperimentsV2UpdateResponseResultSampleSizeMax = 100000;
+
+export const modelHubExperimentsV2UpdateResponseResultSampleSeedMin = 0;
+export const modelHubExperimentsV2UpdateResponseResultSampleSeedMax = 2147483647;
+
+export const modelHubExperimentsV2UpdateResponseResultMetadataMaxOne = 1000;
+
+export const modelHubExperimentsV2UpdateResponseResultLimitsTokensMax = 10000000;
+
+export const modelHubExperimentsV2UpdateResponseResultLimitsMessagesMax = 100000;
+
+export const modelHubExperimentsV2UpdateResponseResultLimitsCostUsdMin = 0.000001;
+export const modelHubExperimentsV2UpdateResponseResultLimitsCostUsdMax = 100000;
+
+export const modelHubExperimentsV2UpdateResponseResultLimitsMaxCostUsdMin = 0.000001;
+export const modelHubExperimentsV2UpdateResponseResultLimitsMaxCostUsdMax = 100000;
+
+export const modelHubExperimentsV2UpdateResponseResultLimitsTimeoutSMax = 43200;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemNameMax = 2000;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpUrlMax = 4096;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpMethodDefault = `POST`;
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemNameMax = 255;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemNameRegExp =
+  new RegExp("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$");
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemValueMax = 16384;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemSecretMax = 255;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemSecretRefMax = 255;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersDefault =
+  [];
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpBodyTemplateDefault = ``;
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpBodyTemplateMax = 2097152;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpOutputPathDefault = `$.reply`;
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpStreamingDefault =
+  false;
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpAudioDefault = `text`;
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpTimeoutSecondsMax = 30;
+
+export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemVariableMappingDefault =
+  {};
+
+export const modelHubExperimentsV2UpdateResponseResultNewRowIdsMax = 10000;
+
+export const modelHubExperimentsV2UpdateResponseResultRequestCountMin = 0;
+
+export const modelHubExperimentsV2UpdateResponseResultHeldCountMin = 0;
+export const modelHubExperimentsV2UpdateResponseResultHeldCountMax = 10000;
+
+export const modelHubExperimentsV2UpdateResponseResultLimitMin = 10000;
+export const modelHubExperimentsV2UpdateResponseResultLimitMax = 10000;
+
 export const ModelHubExperimentsV2UpdateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.object({
-    id: zod.guid().optional(),
-    name: zod
-      .string()
-      .min(1)
-      .max(modelHubExperimentsV2UpdateResponseResultNameMax),
-    dataset_id: zod.guid().optional(),
-    column_id: zod.guid().optional(),
-    experiment_type: zod
-      .enum(["llm", "tts", "stt", "image"])
-      .optional()
-      .describe(
-        "Determines how the experiment executes: llm, tts, stt, or image.",
-      ),
-    status: zod
-      .enum([
-        "NotStarted",
-        "Queued",
-        "Running",
-        "Completed",
-        "Editing",
-        "Inactive",
-        "Failed",
-        "PartialRun",
-        "ExperimentEvaluation",
-        "Uploading",
-        "PartialExtracted",
-        "Processing",
-        "Deleting",
-        "PartialCompleted",
-        "OptimizationEvaluation",
-        "Error",
-        "Cancelled",
-      ])
-      .optional(),
-    snapshot_dataset_id: zod.guid().optional(),
-    prompt_configs: zod.string().optional(),
-    agent_configs: zod.string().optional(),
-    user_eval_metrics: zod.string().optional(),
-    created_at: zod.iso.datetime({ offset: true }).optional(),
-    runs: zod
-      .array(
-        zod.object({
-          run_id: zod.guid(),
-          dataset_id: zod.guid(),
-          experiment_id: zod.guid(),
-          experiment_name: zod.string(),
-          experiment_description: zod.string(),
-          dataset_version_id: zod.guid(),
-          comparison_group: zod.string().min(1).optional(),
-          dataset_version: zod.looseObject({}),
-          task_kind: zod.string().min(1),
-          ordinal: zod.number(),
-          label: zod.string().min(1),
-          name: zod.string(),
-          status: zod.string().min(1),
-          final: zod.boolean(),
-          listed: zod.boolean(),
-          recorded: zod.boolean(),
-          expires_at: zod.iso.datetime({ offset: true }),
-          start_from_experiment_id: zod.guid(),
-          kind: zod.string().min(1),
-          trials: zod.number(),
-          concurrency: zod.number(),
-          trial_reducer: zod.looseObject({}),
-          error_policy: zod.looseObject({}),
-          requested_settings: zod.looseObject({}),
-          effective_settings: zod.looseObject({}),
-          availability: zod.looseObject({}),
-          counts: zod.looseObject({}),
-          progress: zod.looseObject({}),
-          first_error: zod.string().optional(),
-          success_rate: zod.looseObject({}).optional(),
-          latency_p50_ms: zod.number().optional(),
-          metrics: zod.looseObject({}),
-          eval_versions: zod.array(zod.record(zod.string(), zod.string())),
-          config: zod.looseObject({}).optional(),
-          source: zod.looseObject({}).optional(),
-          output_column_id: zod.guid().optional(),
-          prompt_config_id: zod.guid().optional(),
-          agent_config_id: zod.guid().optional(),
-          splits: zod.looseObject({}).optional(),
-          sample: zod.looseObject({}).optional(),
-          parent_run_id: zod.guid().optional(),
-          iteration: zod.looseObject({}).optional(),
-          started_at: zod.iso.datetime({ offset: true }),
-          completed_at: zod.iso.datetime({ offset: true }),
-          created_at: zod.iso.datetime({ offset: true }),
-        }),
-      )
-      .optional(),
-    runs_total: zod.number().optional(),
-    runs_has_more: zod.boolean().optional(),
-    runs_next: zod.number().optional(),
-    runs_availability: zod
-      .object({
-        available: zod.boolean(),
-        status: zod.number(),
-        reason: zod.string(),
-      })
-      .optional(),
-  }),
+  result: zod
+    .object({
+      id: zod.guid().optional(),
+      name: zod
+        .string()
+        .min(1)
+        .max(modelHubExperimentsV2UpdateResponseResultNameMax)
+        .optional(),
+      description: zod
+        .string()
+        .max(modelHubExperimentsV2UpdateResponseResultDescriptionMax)
+        .optional(),
+      dataset_id: zod.guid().optional(),
+      column_id: zod.guid().optional(),
+      source_column_id: zod.guid().optional(),
+      source_column_ids: zod
+        .record(zod.string(), zod.string())
+        .optional()
+        .describe(
+          "Exact snapshot-to-source identities for copied evaluator mappings.",
+        ),
+      experiment_type: zod
+        .enum(["llm", "tts", "stt", "image"])
+        .optional()
+        .describe(
+          "Determines how the experiment executes: llm, tts, stt, or image.",
+        ),
+      status: zod
+        .enum([
+          "NotStarted",
+          "Queued",
+          "Running",
+          "Completed",
+          "Editing",
+          "Inactive",
+          "Failed",
+          "PartialRun",
+          "ExperimentEvaluation",
+          "Uploading",
+          "PartialExtracted",
+          "Processing",
+          "Deleting",
+          "PartialCompleted",
+          "OptimizationEvaluation",
+          "Error",
+          "Cancelled",
+        ])
+        .optional(),
+      snapshot_dataset_id: zod.guid().optional(),
+      run_scope: zod.looseObject({}).optional(),
+      record: zod.boolean().optional(),
+      start_from_experiment_id: zod.guid().optional(),
+      row_ids: zod.array(zod.guid()).optional(),
+      sample: zod
+        .object({
+          size: zod
+            .number()
+            .min(1)
+            .max(modelHubExperimentsV2UpdateResponseResultSampleSizeMax),
+          seed: zod
+            .number()
+            .min(modelHubExperimentsV2UpdateResponseResultSampleSeedMin)
+            .max(modelHubExperimentsV2UpdateResponseResultSampleSeedMax),
+        })
+        .optional()
+        .describe(
+          "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+        ),
+      metadata: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .max(modelHubExperimentsV2UpdateResponseResultMetadataMaxOne),
+        )
+        .optional(),
+      error_policy: zod.enum(["zero", "exclude"]).optional(),
+      limits: zod
+        .object({
+          tokens: zod
+            .number()
+            .min(1)
+            .max(modelHubExperimentsV2UpdateResponseResultLimitsTokensMax)
+            .optional(),
+          messages: zod
+            .number()
+            .min(1)
+            .max(modelHubExperimentsV2UpdateResponseResultLimitsMessagesMax)
+            .optional(),
+          cost_usd: zod
+            .number()
+            .min(modelHubExperimentsV2UpdateResponseResultLimitsCostUsdMin)
+            .max(modelHubExperimentsV2UpdateResponseResultLimitsCostUsdMax)
+            .optional(),
+          max_cost_usd: zod
+            .number()
+            .min(modelHubExperimentsV2UpdateResponseResultLimitsMaxCostUsdMin)
+            .max(modelHubExperimentsV2UpdateResponseResultLimitsMaxCostUsdMax)
+            .optional()
+            .describe(
+              "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+            ),
+          timeout_s: zod
+            .number()
+            .min(1)
+            .max(modelHubExperimentsV2UpdateResponseResultLimitsTimeoutSMax)
+            .optional(),
+        })
+        .optional()
+        .describe(
+          "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+        ),
+      trials: zod.number().optional(),
+      max_concurrency: zod.number().optional(),
+      prompt_configs: zod.string().optional(),
+      inline_prompt_configs: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            prompt_index: zod.number(),
+            model: zod.string().min(1),
+            model_display_name: zod.string().min(1),
+            model_params: zod.record(zod.string(), zod.string()),
+            configuration: zod.record(zod.string(), zod.string()),
+            output_format: zod.string().min(1),
+            messages: zod.array(zod.record(zod.string(), zod.string())),
+          }),
+        )
+        .optional()
+        .describe(
+          "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+        ),
+      agent_configs: zod.string().optional(),
+      http_configs: zod
+        .array(
+          zod.object({
+            id: zod.guid().optional(),
+            name: zod
+              .string()
+              .max(
+                modelHubExperimentsV2UpdateResponseResultHttpConfigsItemNameMax,
+              )
+              .optional(),
+            target_type: zod.enum(["http"]),
+            http: zod.object({
+              url: zod
+                .string()
+                .min(1)
+                .max(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpUrlMax,
+                )
+                .optional(),
+              method: zod
+                .enum([
+                  "GET",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE",
+                  "HEAD",
+                  "OPTIONS",
+                ])
+                .default(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpMethodDefault,
+                ),
+              headers: zod
+                .array(
+                  zod.object({
+                    name: zod
+                      .string()
+                      .min(1)
+                      .max(
+                        modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemNameMax,
+                      )
+                      .regex(
+                        modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemNameRegExp,
+                      ),
+                    value: zod
+                      .string()
+                      .max(
+                        modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemValueMax,
+                      )
+                      .optional(),
+                    secret: zod
+                      .string()
+                      .max(
+                        modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemSecretMax,
+                      )
+                      .optional(),
+                    secret_ref: zod
+                      .string()
+                      .max(
+                        modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersItemSecretRefMax,
+                      )
+                      .optional(),
+                    scheme: zod
+                      .enum(["bearer"])
+                      .optional()
+                      .describe(
+                        "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                      ),
+                  }),
+                )
+                .default(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpHeadersDefault,
+                ),
+              body_template: zod
+                .string()
+                .max(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpBodyTemplateMax,
+                )
+                .default(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpBodyTemplateDefault,
+                ),
+              output_path: zod
+                .string()
+                .default(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpOutputPathDefault,
+                ),
+              streaming: zod
+                .boolean()
+                .default(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpStreamingDefault,
+                ),
+              audio: zod
+                .enum(["text"])
+                .default(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpAudioDefault,
+                ),
+              timeout_seconds: zod
+                .number()
+                .min(1)
+                .max(
+                  modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpTimeoutSecondsMax,
+                )
+                .optional(),
+              protocol: zod
+                .enum(["a2a", "voice", "mcp_tool"])
+                .optional()
+                .describe(
+                  "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+                ),
+              mcp_tool: zod
+                .record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                )
+                .optional()
+                .describe(
+                  "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+                ),
+              agent_definition_id: zod
+                .guid()
+                .optional()
+                .describe(
+                  "voice only: the voice agent definition each row's call goes to.",
+                ),
+              scenario_id: zod
+                .guid()
+                .optional()
+                .describe(
+                  "voice only: the scenario the simulated caller follows.",
+                ),
+            }),
+            variable_mapping: zod
+              .record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              )
+              .default(
+                modelHubExperimentsV2UpdateResponseResultHttpConfigsItemVariableMappingDefault,
+              ),
+            order: zod.number().optional(),
+          }),
+        )
+        .optional(),
+      harness_configs: zod.string().optional(),
+      user_eval_metrics: zod.string().optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+      runs: zod
+        .array(
+          zod.object({
+            run_id: zod.guid(),
+            dataset_id: zod.guid(),
+            experiment_id: zod.guid(),
+            experiment_name: zod.string(),
+            experiment_description: zod.string(),
+            dataset_version_id: zod.guid(),
+            comparison_group: zod.string().min(1).optional(),
+            dataset_version: zod.looseObject({}),
+            task_kind: zod.string().min(1),
+            ordinal: zod.number(),
+            label: zod.string().min(1),
+            name: zod.string(),
+            status: zod.string().min(1),
+            final: zod.boolean(),
+            listed: zod.boolean(),
+            recorded: zod.boolean(),
+            expires_at: zod.iso.datetime({ offset: true }),
+            start_from_experiment_id: zod.guid(),
+            kind: zod.string().min(1),
+            trials: zod.number(),
+            concurrency: zod.number(),
+            trial_reducer: zod.looseObject({}),
+            error_policy: zod.looseObject({}),
+            requested_settings: zod.looseObject({}),
+            effective_settings: zod.looseObject({}),
+            availability: zod.looseObject({}),
+            counts: zod.looseObject({}),
+            progress: zod.looseObject({}),
+            first_error: zod.string().optional(),
+            success_rate: zod.looseObject({}).optional(),
+            latency_p50_ms: zod.number().optional(),
+            metrics: zod.looseObject({}),
+            eval_versions: zod.array(zod.record(zod.string(), zod.string())),
+            config: zod.looseObject({}).optional(),
+            source: zod.looseObject({}).optional(),
+            output_column_id: zod.guid().optional(),
+            prompt_config_id: zod.guid().optional(),
+            agent_config_id: zod.guid().optional(),
+            splits: zod.looseObject({}).optional(),
+            sample: zod.looseObject({}).optional(),
+            parent_run_id: zod.guid().optional(),
+            iteration: zod.looseObject({}).optional(),
+            started_at: zod.iso.datetime({ offset: true }),
+            completed_at: zod.iso.datetime({ offset: true }),
+            created_at: zod.iso.datetime({ offset: true }),
+          }),
+        )
+        .optional(),
+      runs_total: zod.number().optional(),
+      runs_has_more: zod.boolean().optional(),
+      runs_next: zod.number().optional(),
+      runs_availability: zod
+        .object({
+          available: zod.boolean(),
+          status: zod.number(),
+          reason: zod.string(),
+        })
+        .optional(),
+      results_availability: zod.record(zod.string(), zod.string()).optional(),
+      opens_in_full_results: zod
+        .boolean()
+        .optional()
+        .describe(
+          "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+        ),
+      preview: zod.boolean().optional(),
+      new_row_ids: zod
+        .array(zod.guid())
+        .max(modelHubExperimentsV2UpdateResponseResultNewRowIdsMax)
+        .optional(),
+      request_count: zod
+        .number()
+        .min(modelHubExperimentsV2UpdateResponseResultRequestCountMin)
+        .optional(),
+      held_count: zod
+        .number()
+        .min(modelHubExperimentsV2UpdateResponseResultHeldCountMin)
+        .max(modelHubExperimentsV2UpdateResponseResultHeldCountMax)
+        .optional(),
+      limit: zod
+        .number()
+        .min(modelHubExperimentsV2UpdateResponseResultLimitMin)
+        .max(modelHubExperimentsV2UpdateResponseResultLimitMax)
+        .optional(),
+    })
+    .describe(
+      "Experiment detail, or {preview, new_row_ids, request_count, held_count, limit} for an HTTP add-rows preview.",
+    ),
 });
 
 /**
@@ -44921,6 +47597,8 @@ export const modelHubExperimentsV2RerunCellsCreateBodyUserEvalMetricIdsDefault =
 export const modelHubExperimentsV2RerunCellsCreateBodyFailedOnlyDefault = false;
 export const modelHubExperimentsV2RerunCellsCreateBodyMaxConcurrentRowsDefault = 10;
 
+export const modelHubExperimentsV2RerunCellsCreateBodyDryRunDefault = false;
+
 export const ModelHubExperimentsV2RerunCellsCreateBody = zod.object({
   source_ids: zod
     .array(zod.guid())
@@ -44929,13 +47607,27 @@ export const ModelHubExperimentsV2RerunCellsCreateBody = zod.object({
     .array(
       zod.object({
         column_id: zod.guid(),
-        row_id: zod.guid(),
+        row_id: zod.guid().optional(),
+        run_id: zod.guid().optional(),
+        example_id: zod.guid().optional(),
       }),
     )
     .default(modelHubExperimentsV2RerunCellsCreateBodyCellsDefault),
   user_eval_metric_ids: zod
     .array(zod.guid())
     .default(modelHubExperimentsV2RerunCellsCreateBodyUserEvalMetricIdsDefault),
+  evaluator_version_ids: zod
+    .record(zod.string(), zod.guid())
+    .optional()
+    .describe(
+      "Local evaluator UUID to saved version UUID for this scoring run.",
+    ),
+  acknowledge_http_side_effects: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Required true for HTTP retries: a prior attempt may have had side effects even after a timeout.",
+    ),
   failed_only: zod
     .boolean()
     .default(modelHubExperimentsV2RerunCellsCreateBodyFailedOnlyDefault),
@@ -44943,6 +47635,18 @@ export const ModelHubExperimentsV2RerunCellsCreateBody = zod.object({
     .number()
     .min(1)
     .default(modelHubExperimentsV2RerunCellsCreateBodyMaxConcurrentRowsDefault),
+  dry_run: zod
+    .boolean()
+    .default(modelHubExperimentsV2RerunCellsCreateBodyDryRunDefault)
+    .describe(
+      "Validate and return the scores that would change without writing or starting a re-score workflow.",
+    ),
+  confirm_overwrite: zod
+    .boolean()
+    .optional()
+    .describe(
+      "When false, refuse overwriting existing scores with HTTP 409 so the caller can confirm before overwriting.",
+    ),
 });
 
 export const ModelHubExperimentsV2RerunCellsCreateResponse = zod.object({
@@ -45552,17 +48256,21 @@ export const ModelHubExperimentsV2StatsListResponse = zod.object({
 });
 
 /**
- * Cancels all Temporal workflows (main + reruns). DB cleanup (marking
-RUNNING cells as ERROR, columns/EDTs as FAILED, experiment as CANCELLED)
-is handled by each workflow's CancelledError handler via the
-stop_experiment_cleanup_activity.
- * @summary Stop a running V2 experiment.
+ * Stop selected variants cooperatively without discarding completed cells.
  */
 export const ModelHubExperimentsV2StopCreateParams = zod.object({
   experiment_id: zod.string(),
 });
 
-export const ModelHubExperimentsV2StopCreateBody = zod.looseObject({});
+export const modelHubExperimentsV2StopCreateBodyRunIdsMax = 1000;
+
+export const ModelHubExperimentsV2StopCreateBody = zod.object({
+  run_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2StopCreateBodyRunIdsMax)
+    .optional()
+    .describe("Variant (experiment dataset) IDs. Omit to select all variants."),
+});
 
 export const ModelHubExperimentsV2StopCreateResponse = zod.object({
   status: zod.boolean(),
@@ -51953,6 +54661,74 @@ export const ModelHubPromptTemplatesGetAllVariablesResponse = zod.object({
   created_by: zod.guid().optional(),
 });
 
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateParams =
+  zod.object({
+    id: zod.guid().describe("A UUID string identifying this prompt template."),
+  });
+
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateBodyEvalIdsMax = 200;
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateBody =
+  zod.object({
+    eval_ids: zod
+      .array(zod.guid())
+      .min(1)
+      .max(
+        modelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateBodyEvalIdsMax,
+      ),
+  });
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsCreateResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      deleted_ids: zod.array(zod.string().min(1)),
+      failed: zod.array(
+        zod.object({
+          id: zod.string().min(1),
+          error: zod.string().min(1),
+        }),
+      ),
+    }),
+  });
+
+/**
+ * Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.
+ */
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteParams =
+  zod.object({
+    id: zod.guid().describe("A UUID string identifying this prompt template."),
+  });
+
+export const modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteBodyEvalIdsMax = 200;
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteBody =
+  zod.object({
+    eval_ids: zod
+      .array(zod.guid())
+      .min(1)
+      .max(
+        modelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteBodyEvalIdsMax,
+      ),
+  });
+
+export const ModelHubPromptTemplatesBulkDeleteEvaluationConfigsDeleteResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      deleted_ids: zod.array(zod.string().min(1)),
+      failed: zod.array(
+        zod.object({
+          id: zod.string().min(1),
+          error: zod.string().min(1),
+        }),
+      ),
+    }),
+  });
+
 export const ModelHubPromptTemplatesCommitParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this prompt template."),
 });
@@ -54845,6 +57621,10 @@ export const modelHubSkillsListQueryPageDefault = 1;
 export const modelHubSkillsListQueryPageSizeDefault = 25;
 export const modelHubSkillsListQueryPageSizeMax = 100;
 
+export const modelHubSkillsListQueryTagMax = 20;
+
+export const modelHubSkillsListQueryLabelMax = 20;
+
 export const modelHubSkillsListQuerySortDefault = `updated`;
 export const modelHubSkillsListQueryOrderDefault = `desc`;
 export const modelHubSkillsListQueryContentSearchMin = 3;
@@ -54867,8 +57647,20 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .max(modelHubSkillsListQueryPageSizeMax)
     .default(modelHubSkillsListQueryPageSizeDefault),
   search: zod.string().optional(),
-  tag: zod.string().optional(),
-  label: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsListQueryTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsListQueryLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
   sort: zod
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsListQuerySortDefault),
@@ -55754,6 +58546,10 @@ export const modelHubSkillsContextsListQueryPageDefault = 1;
 export const modelHubSkillsContextsListQueryPageSizeDefault = 25;
 export const modelHubSkillsContextsListQueryPageSizeMax = 100;
 
+export const modelHubSkillsContextsListQueryTagMax = 20;
+
+export const modelHubSkillsContextsListQueryLabelMax = 20;
+
 export const modelHubSkillsContextsListQuerySortDefault = `updated`;
 export const modelHubSkillsContextsListQueryOrderDefault = `desc`;
 
@@ -55765,8 +58561,20 @@ export const ModelHubSkillsContextsListQueryParams = zod.object({
     .max(modelHubSkillsContextsListQueryPageSizeMax)
     .default(modelHubSkillsContextsListQueryPageSizeDefault),
   search: zod.string().optional(),
-  tag: zod.string().optional(),
-  label: zod.string().optional(),
+  tag: zod
+    .array(zod.string())
+    .max(modelHubSkillsContextsListQueryTagMax)
+    .optional()
+    .describe(
+      "One tag or several (repeated query key or a list); any matches.",
+    ),
+  label: zod
+    .array(zod.string())
+    .max(modelHubSkillsContextsListQueryLabelMax)
+    .optional()
+    .describe(
+      "One label or several (repeated query key or a list); any matches.",
+    ),
   sort: zod
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsContextsListQuerySortDefault),
@@ -80041,6 +82849,7 @@ export const Saml2AuthCompleteListQueryParams = zod.object({
 export const Saml2AuthGithubCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthGithubReadParams = zod.object({
@@ -80050,6 +82859,7 @@ export const Saml2AuthGithubReadParams = zod.object({
 export const Saml2AuthGithubReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthIdpLoginListQueryParams = zod.object({
@@ -80198,6 +83008,7 @@ export const Saml2AuthReadResponse = zod.object({
 export const Saml2AuthMicrosoftCallbackListQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const Saml2AuthMicrosoftReadParams = zod.object({
@@ -80207,6 +83018,7 @@ export const Saml2AuthMicrosoftReadParams = zod.object({
 export const Saml2AuthMicrosoftReadQueryParams = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
+  error: zod.string().optional(),
 });
 
 export const sdkApiV1ConfigureEvaluationsCreateBodyEvalConfigConfigDefault = {};
@@ -85113,6 +87925,7 @@ export const SimulateAgentsScanReadResponse = zod.object({
           .default(
             simulateAgentsScanReadResponseAgentsItemInstrumentationDefault,
           ),
+        code_project: zod.string().min(1).optional(),
         connected_agent_id: zod.guid().optional(),
       }),
     )
@@ -87172,12 +89985,16 @@ export const SimulateApiAgentFixEngineSourceParams = zod.object({
   id: zod.string(),
 });
 
+export const SimulateApiAgentFixEngineSourceResponse = zod.instanceof(File);
+
 /**
  * The tree an outside attempt verifies, `source/`-rooted like ``source``.
  */
 export const SimulateApiAgentFixEngineSubmittedParams = zod.object({
   id: zod.string(),
 });
+
+export const SimulateApiAgentFixEngineSubmittedResponse = zod.instanceof(File);
 
 /**
  * The engine's model calls, at the path an OpenAI-compatible client builds from its
@@ -106036,6 +108853,18 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                         zod.string().min(1),
                         zod.null(),
                       ]),
+                      background_noise: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      background_noise_label: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      background_noise_on: zod.union([
+                        zod.boolean(),
+                        zod.null(),
+                      ]),
                       diff: zod.union([
                         zod
                           .object({
@@ -108815,7 +111644,6 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
       locked_versions: zod.array(
         zod.object({
           id: zod.guid(),
-          label: zod.string().min(1),
           environment_version_id: zod.guid(),
           environment_label: zod.union([zod.string().min(1), zod.null()]),
           suite_version_id: zod.guid(),
@@ -108858,6 +111686,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
               ),
             zod.null(),
           ]),
+          label: zod.string().min(1),
         }),
       ),
       benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -120678,7 +123507,6 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
   locked_versions: zod.array(
     zod.object({
       id: zod.guid(),
-      label: zod.string().min(1),
       environment_version_id: zod.guid(),
       environment_label: zod.union([zod.string().min(1), zod.null()]),
       suite_version_id: zod.guid(),
@@ -120718,6 +123546,7 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
           ),
         zod.null(),
       ]),
+      label: zod.string().min(1),
     }),
   ),
   benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -121180,7 +124009,6 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -121223,6 +124051,7 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -121866,7 +124695,6 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -121909,6 +124737,7 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -122443,7 +125272,6 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -122486,6 +125314,7 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -122900,7 +125729,6 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -122943,6 +125771,7 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -143964,6 +146793,9 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "trainer",
   ]),
   failure_code: zod.string().min(1),
+  background_noise: zod.string().min(1),
+  background_noise_label: zod.string().min(1),
+  background_noise_on: zod.boolean(),
 });
 
 /**
@@ -147245,6 +150077,9 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             "trainer",
           ]),
           failure_code: zod.string().min(1),
+          background_noise: zod.string().min(1),
+          background_noise_label: zod.string().min(1),
+          background_noise_on: zod.boolean(),
         })
         .describe(
           "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",
@@ -176600,6 +179435,8 @@ export const TracerObservabilityProviderListResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       metadata: zod.looseObject({}).optional(),
+      last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+      sync_health: zod.looseObject({}).optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -176696,6 +179533,8 @@ export const TracerObservabilityProviderReadResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   metadata: zod.looseObject({}).optional(),
+  last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+  sync_health: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -176747,6 +179586,8 @@ export const TracerObservabilityProviderUpdateResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   metadata: zod.looseObject({}).optional(),
+  last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+  sync_health: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -176798,6 +179639,8 @@ export const TracerObservabilityProviderPartialUpdateResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   metadata: zod.looseObject({}).optional(),
+  last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+  sync_health: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -182745,87 +185588,30 @@ export const TracerProjectDeleteParams = zod.object({
 });
 
 /**
- * Update tags for a project.
+ * Update tags for a project (full replacement or atomic add/remove ops).
  */
 export const TracerProjectUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerProjectUpdateTagsBodyNameMax = 255;
-
-export const tracerProjectUpdateTagsBodySamplingContactAttributeMax = 200;
-
 export const TracerProjectUpdateTagsBody = zod.object({
-  model_type: zod.enum([
-    "Numeric",
-    "ScoreCategorical",
-    "Ranking",
-    "BinaryClassification",
-    "Regression",
-    "ObjectDetection",
-    "Segmentation",
-    "GenerativeLLM",
-    "GenerativeImage",
-    "GenerativeVideo",
-    "TTS",
-    "STT",
-    "MultiModal",
-  ]),
-  name: zod.string().min(1).max(tracerProjectUpdateTagsBodyNameMax),
-  trace_type: zod.enum(["experiment", "observe"]),
-  metadata: zod.looseObject({}).optional(),
-  config: zod.looseObject({}).optional().describe("Any valid JSON value."),
-  source: zod.enum(["demo", "prototype", "simulator"]).optional(),
-  session_config: zod
-    .looseObject({})
-    .optional()
-    .describe("Any valid JSON value."),
-  sampling_contact_attribute: zod
-    .string()
-    .max(tracerProjectUpdateTagsBodySamplingContactAttributeMax)
-    .optional(),
   tags: zod.looseObject({}).optional().describe("Any valid JSON value."),
+  add: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  remove: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
-export const tracerProjectUpdateTagsResponseNameMax = 255;
-
-export const tracerProjectUpdateTagsResponseSamplingContactAttributeMax = 200;
-
 export const TracerProjectUpdateTagsResponse = zod.object({
-  id: zod.guid().optional(),
-  model_type: zod.enum([
-    "Numeric",
-    "ScoreCategorical",
-    "Ranking",
-    "BinaryClassification",
-    "Regression",
-    "ObjectDetection",
-    "Segmentation",
-    "GenerativeLLM",
-    "GenerativeImage",
-    "GenerativeVideo",
-    "TTS",
-    "STT",
-    "MultiModal",
-  ]),
-  name: zod.string().min(1).max(tracerProjectUpdateTagsResponseNameMax),
-  trace_type: zod.enum(["experiment", "observe"]),
-  metadata: zod.looseObject({}).optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
-  config: zod.looseObject({}).optional().describe("Any valid JSON value."),
-  source: zod.enum(["demo", "prototype", "simulator"]).optional(),
-  session_config: zod
-    .looseObject({})
-    .optional()
-    .describe("Any valid JSON value."),
-  sampling_contact_attribute: zod
-    .string()
-    .max(tracerProjectUpdateTagsResponseSamplingContactAttributeMax)
-    .optional(),
   tags: zod.looseObject({}).optional().describe("Any valid JSON value."),
+  add: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  remove: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const TracerProjectOtlpForwardingListParams = zod.object({
@@ -187232,7 +190018,13 @@ export const TracerSharedReadResponse = zod.object({
     "error_feed_issue",
     "session",
   ]),
-  resource_id: zod.string().min(1),
+  resource_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Identifier of the resolved resource; omitted for dashboard links.",
+    ),
   access_type: zod.enum(["public", "restricted"]),
   data: zod.object({
     trace: zod

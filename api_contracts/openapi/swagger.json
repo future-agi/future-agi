@@ -1000,6 +1000,49 @@
             },
             "parameters": []
         },
+        "/accounts/aws-marketplace/onboarding-exchange/": {
+            "post": {
+                "operationId": "accounts_aws-marketplace_onboarding-exchange_create",
+                "description": "Exchange a short-lived AWS onboarding redirect code for a body-only form attempt.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AWSOnboardingExchangeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AWSOnboardingExchangeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HandoffRefusedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "security": [],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/aws-marketplace/signup/": {
             "post": {
                 "operationId": "accounts_aws-marketplace_signup_create",
@@ -2098,6 +2141,69 @@
                     "accounts"
                 ]
             },
+            "post": {
+                "operationId": "accounts_keys_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AccountsEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SystemKeyRotateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "parameters": []
         },
         "/accounts/logout/": {
@@ -2719,8 +2825,8 @@
         "/accounts/organization/2fa-policy/affected-keys/": {
             "get": {
                 "operationId": "accounts_organization_2fa-policy_affected-keys_list",
-                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.",
-                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey), with that user.\nOnce the grace period ends these keys get ``2fa_required`` on the REST API\nand over Langfuse Basic auth; machine keys are never listed. Keys are listed\nwhether or not the policy is on, so admins can preview it. Organization\nadmins and owners only, from an organization-wide caller: a workspace-bound\nkey and a support session cannot read it.",
+                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - 2FA affected keys.",
+                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey) in ``keys``, along\nwith machine keys (system, coding_agent, rl_trainer) created or read\nwithout a second factor (or legacy system keys with no audit history) in\n``machine_keys`` and non-2FA reads of the active system key in\n``system_key_reads``. Once the grace period ends personal keys get\n``2fa_required`` on the REST API and over Langfuse Basic auth. Keys are\nlisted whether or not the policy is on, so admins can preview it.\nOrganization admins and owners only, from an organization-wide caller: a\nworkspace-bound key and a support session cannot read it.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -5994,6 +6100,125 @@
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/accounts/waitlist/": {
+            "get": {
+                "operationId": "accounts_waitlist_list",
+                "description": "The caller's waitlist screen state.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
+            },
+            "parameters": []
+        },
+        "/accounts/waitlist/post/": {
+            "post": {
+                "operationId": "accounts_waitlist_post_create",
+                "description": "Share a post on X to move up to priority review. The link is never fetched.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistPostRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
             },
             "parameters": []
         },
@@ -38053,6 +38278,243 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/assignments/": {
+            "get": {
+                "operationId": "dataset_assignments_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "assignee",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "anyone",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "open"
+                    },
+                    {
+                        "name": "run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "timezone",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "UTC",
+                        "maxLength": 100,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AssignmentListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_assignments_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AssignmentCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AssignmentCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/assignments/{assignment_id}/": {
+            "patch": {
+                "operationId": "dataset_assignment_patch",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AssignmentPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AssignmentPatchResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "assignment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/baseline/": {
             "get": {
                 "operationId": "dataset_baseline_read",
@@ -46650,6 +47112,142 @@
                 }
             ]
         },
+        "/model-hub/develops/{dataset_id}/bulk_delete_user_evals/": {
+            "post": {
+                "operationId": "model-hub_develops_bulk_delete_user_evals_create",
+                "description": "Bulk soft-delete user evaluations in a single transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "model-hub_develops_bulk_delete_user_evals_delete",
+                "description": "Bulk soft-delete user evaluations in a single transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/develops/{dataset_id}/column-runs/status/": {
             "get": {
                 "operationId": "model-hub_develops_column-runs_status_list",
@@ -54267,8 +54865,7 @@
             },
             "put": {
                 "operationId": "model-hub_experiments_v2_update",
-                "summary": "Update a V2 experiment with diff-based selective re-run.",
-                "description": "Editable fields: column_id, prompt_config, user_eval_metrics.\nRe-run triggers (determined by fingerprint diffs, not field presence):\n- prompt_config has new/modified entries → re-run those configs + ALL dependent evals\n- user_eval_metrics has new/modified entries → re-run only those evals\n- column_id changed → delete old base eval columns, re-run base evals\n- If FE sends unchanged data, diffs return empty → no re-run",
+                "description": "",
                 "parameters": [
                     {
                         "name": "data",
@@ -54283,7 +54880,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentV2DetailResponse"
+                            "$ref": "#/definitions/ExperimentUpdateV2Response"
                         }
                     },
                     "400": {
@@ -57990,15 +58587,14 @@
         "/model-hub/experiments/v2/{experiment_id}/stop/": {
             "post": {
                 "operationId": "model-hub_experiments_v2_stop_create",
-                "summary": "Stop a running V2 experiment.",
-                "description": "Cancels all Temporal workflows (main + reruns). DB cleanup (marking\nRUNNING cells as ERROR, columns/EDTs as FAILED, experiment as CANCELLED)\nis handled by each workflow's CancelledError handler via the\nstop_experiment_cleanup_activity.",
+                "description": "Stop selected variants cooperatively without discarding completed cells.",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/ModelHubEmptyRequest"
+                            "$ref": "#/definitions/ExperimentRunSelection"
                         }
                     }
                 ],
@@ -58007,6 +58603,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ExperimentStopResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentRunControlResponse"
                         }
                     },
                     "400": {
@@ -67118,6 +67720,144 @@
                 }
             ]
         },
+        "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/": {
+            "post": {
+                "operationId": "model-hub_prompt-templates_bulk-delete-evaluation-configs_create",
+                "description": "Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeletePromptEvalConfigsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "model-hub_prompt-templates_bulk-delete-evaluation-configs_delete",
+                "description": "Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeletePromptEvalConfigsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this prompt template.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
         "/model-hub/prompt-templates/{id}/commit/": {
             "post": {
                 "operationId": "model-hub_prompt-templates_commit",
@@ -70297,14 +71037,26 @@
                     {
                         "name": "tag",
                         "in": "query",
+                        "description": "One tag or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "label",
                         "in": "query",
+                        "description": "One label or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "sort",
@@ -71763,14 +72515,26 @@
                     {
                         "name": "tag",
                         "in": "query",
+                        "description": "One tag or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "label",
                         "in": "query",
+                        "description": "One label or several (repeated query key or a list); any matches.",
                         "required": false,
-                        "type": "string"
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "maxItems": 20,
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "sort",
@@ -97948,6 +98712,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -97988,6 +98758,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"
@@ -98491,6 +99267,12 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "error",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -98531,6 +99313,12 @@
                     },
                     {
                         "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "error",
                         "in": "query",
                         "required": false,
                         "type": "string"
@@ -102590,7 +103378,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the fix run's base source tree.",
+                        "schema": {
+                            "type": "file"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102599,6 +103390,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -102619,7 +103413,16 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the submitted candidate tree.",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102628,6 +103431,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -138031,6 +138837,18 @@
                             }
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -140882,14 +141700,14 @@
         "/tracer/project/{id}/tags/": {
             "patch": {
                 "operationId": "tracer_project_update_tags",
-                "description": "Update tags for a project.",
+                "description": "Update tags for a project (full replacement or atomic add/remove ops).",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     }
                 ],
@@ -140897,7 +141715,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     },
                     "400": {
@@ -171448,6 +172266,51 @@
                 }
             }
         },
+        "AWSOnboardingExchangeRequest": {
+            "required": [
+                "code"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "AWSOnboardingExchangeResponse": {
+            "required": [
+                "onboarding_attempt"
+            ],
+            "type": "object",
+            "properties": {
+                "onboarding_attempt": {
+                    "title": "Onboarding attempt",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HandoffRefusedResponse": {
+            "required": [
+                "error",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AWSMarketplaceSignupRequest": {
             "required": [
                 "onboarding_token",
@@ -172222,25 +173085,6 @@
                 }
             }
         },
-        "HandoffRefusedResponse": {
-            "required": [
-                "error",
-                "message"
-            ],
-            "type": "object",
-            "properties": {
-                "error": {
-                    "title": "Error",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "message": {
-                    "title": "Message",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
         "WebSocketTicketRequest": {
             "required": [
                 "path"
@@ -172609,6 +173453,60 @@
                 }
             }
         },
+        "SystemKeyRotateData": {
+            "required": [
+                "id",
+                "api_key",
+                "secret_key",
+                "previous_key_id",
+                "rotated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "secret_key": {
+                    "title": "Secret key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "previous_key_id": {
+                    "title": "Previous key id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "rotated_at": {
+                    "title": "Rotated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "SystemKeyRotateResponse": {
+            "required": [
+                "status",
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data": {
+                    "$ref": "#/definitions/SystemKeyRotateData"
+                }
+            }
+        },
         "LogoutRequest": {
             "type": "object",
             "properties": {
@@ -172707,6 +173605,31 @@
             ],
             "type": "object",
             "properties": {
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ],
+                    "x-nullable": true
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ],
+                    "x-nullable": true
+                },
                 "role": {
                     "title": "Role",
                     "type": "string"
@@ -172742,8 +173665,7 @@
         },
         "UserOnboarding": {
             "required": [
-                "role",
-                "goals"
+                "role"
             ],
             "type": "object",
             "properties": {
@@ -172760,6 +173682,30 @@
                         "maxLength": 255,
                         "minLength": 1
                     }
+                },
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ]
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ]
                 }
             }
         },
@@ -172770,6 +173716,31 @@
             ],
             "type": "object",
             "properties": {
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ],
+                    "x-nullable": true
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ],
+                    "x-nullable": true
+                },
                 "role": {
                     "title": "Role",
                     "type": "string",
@@ -172933,12 +173904,161 @@
                 }
             }
         },
+        "OrgTwoFactorAffectedMachineKey": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "api_key",
+                "workspace_id",
+                "workspace_name",
+                "created_at",
+                "expires_at",
+                "minted_by_id",
+                "minted_by_name",
+                "minted_by_email",
+                "reason",
+                "can_rotate"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "system",
+                        "coding_agent",
+                        "rl_trainer"
+                    ]
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "minted_by_id": {
+                    "title": "Minted by id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "minted_by_name": {
+                    "title": "Minted by name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "minted_by_email": {
+                    "title": "Minted by email",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "minted_without_2fa",
+                        "read_without_2fa",
+                        "untraced_history"
+                    ]
+                },
+                "can_rotate": {
+                    "title": "Can rotate",
+                    "type": "boolean"
+                }
+            }
+        },
+        "OrgTwoFactorSystemKeyRead": {
+            "required": [
+                "id",
+                "key_id",
+                "api_key",
+                "read_at",
+                "user_id",
+                "user_name",
+                "user_email"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "key_id": {
+                    "title": "Key id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "read_at": {
+                    "title": "Read at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "user_email": {
+                    "title": "User email",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "OrgTwoFactorAffectedKeysResponse": {
             "required": [
                 "require_2fa",
                 "status",
                 "grace_ends_at",
-                "keys"
+                "keys",
+                "machine_keys",
+                "system_key_reads",
+                "has_active_system_key"
             ],
             "type": "object",
             "properties": {
@@ -172966,6 +174086,22 @@
                     "items": {
                         "$ref": "#/definitions/OrgTwoFactorAffectedKey"
                     }
+                },
+                "machine_keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorAffectedMachineKey"
+                    }
+                },
+                "system_key_reads": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorSystemKeyRead"
+                    }
+                },
+                "has_active_system_key": {
+                    "title": "Has active system key",
+                    "type": "boolean"
                 }
             }
         },
@@ -175092,7 +176228,10 @@
                 "org_level",
                 "ws_level",
                 "effective_level",
-                "restrict_simulate_to_environments"
+                "restrict_simulate_to_environments",
+                "waitlist_status",
+                "profiling_step",
+                "org_setup_pending"
             ],
             "type": "object",
             "properties": {
@@ -175217,6 +176356,31 @@
                 "restrict_simulate_to_environments": {
                     "title": "Restrict simulate to environments",
                     "type": "boolean"
+                },
+                "waitlist_status": {
+                    "title": "Waitlist status",
+                    "type": "string",
+                    "enum": [
+                        "waitlisted",
+                        "priority_review",
+                        "granted"
+                    ],
+                    "x-nullable": true
+                },
+                "profiling_step": {
+                    "title": "Profiling step",
+                    "type": "string",
+                    "enum": [
+                        "role",
+                        "goals",
+                        "building",
+                        "done"
+                    ]
+                },
+                "org_setup_pending": {
+                    "title": "Org setup pending",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -175591,6 +176755,83 @@
                 },
                 "result": {
                     "$ref": "#/definitions/UserRoleUpdateResult"
+                }
+            }
+        },
+        "WaitlistState": {
+            "required": [
+                "status",
+                "post_url",
+                "rejection_reason",
+                "call_url",
+                "building"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "waitlisted",
+                        "priority_review",
+                        "granted"
+                    ]
+                },
+                "post_url": {
+                    "title": "Post url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "rejection_reason": {
+                    "title": "Rejection reason",
+                    "type": "string",
+                    "enum": [
+                        "post_unavailable",
+                        "off_topic",
+                        "other"
+                    ],
+                    "x-nullable": true
+                },
+                "call_url": {
+                    "title": "Call url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "building": {
+                    "title": "Building",
+                    "type": "string"
+                }
+            }
+        },
+        "WaitlistStateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/WaitlistState"
+                }
+            }
+        },
+        "WaitlistPostRequest": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
                 }
             }
         },
@@ -218465,6 +219706,495 @@
                 }
             }
         },
+        "AssignmentPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            }
+        },
+        "Assignment": {
+            "required": [
+                "id",
+                "dataset_id",
+                "row_id",
+                "example_id",
+                "run_id",
+                "assignee",
+                "assigned_by",
+                "note",
+                "due_at",
+                "status",
+                "batch_id",
+                "created_at",
+                "updated_at",
+                "done_at",
+                "done_by"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "example_id": {
+                    "title": "Example id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "assignee": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                },
+                "assigned_by": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string"
+                },
+                "due_at": {
+                    "title": "Due at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "done"
+                    ]
+                },
+                "batch_id": {
+                    "title": "Batch id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "done_at": {
+                    "title": "Done at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "done_by": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                }
+            }
+        },
+        "AssignmentCounts": {
+            "required": [
+                "open",
+                "overdue",
+                "done",
+                "unassigned"
+            ],
+            "type": "object",
+            "properties": {
+                "open": {
+                    "title": "Open",
+                    "type": "integer"
+                },
+                "overdue": {
+                    "title": "Overdue",
+                    "type": "integer"
+                },
+                "done": {
+                    "title": "Done",
+                    "type": "integer"
+                },
+                "unassigned": {
+                    "title": "Unassigned",
+                    "type": "integer"
+                }
+            }
+        },
+        "AssignmentPersonCount": {
+            "required": [
+                "id",
+                "name",
+                "open",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "open": {
+                    "title": "Open",
+                    "type": "integer"
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                }
+            }
+        },
+        "AssignmentLimits": {
+            "required": [
+                "max_rows"
+            ],
+            "type": "object",
+            "properties": {
+                "max_rows": {
+                    "title": "Max rows",
+                    "type": "integer"
+                }
+            }
+        },
+        "AssignmentMember": {
+            "required": [
+                "id",
+                "name",
+                "email",
+                "can_view"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "minLength": 1
+                },
+                "can_view": {
+                    "title": "Can view",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AssignmentPermissions": {
+            "required": [
+                "view",
+                "edit"
+            ],
+            "type": "object",
+            "properties": {
+                "view": {
+                    "title": "View",
+                    "type": "boolean"
+                },
+                "edit": {
+                    "title": "Edit",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AssignmentMe": {
+            "required": [
+                "id",
+                "name",
+                "perms"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "perms": {
+                    "$ref": "#/definitions/AssignmentPermissions"
+                }
+            }
+        },
+        "AssignmentListResult": {
+            "required": [
+                "assignments",
+                "row_ids",
+                "counts",
+                "open_rows",
+                "people",
+                "limits",
+                "members",
+                "me"
+            ],
+            "type": "object",
+            "properties": {
+                "assignments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Assignment"
+                    }
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "counts": {
+                    "$ref": "#/definitions/AssignmentCounts"
+                },
+                "open_rows": {
+                    "title": "Open rows",
+                    "type": "integer"
+                },
+                "people": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AssignmentPersonCount"
+                    }
+                },
+                "limits": {
+                    "$ref": "#/definitions/AssignmentLimits"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AssignmentMember"
+                    }
+                },
+                "me": {
+                    "$ref": "#/definitions/AssignmentMe"
+                }
+            }
+        },
+        "AssignmentListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AssignmentListResult"
+                }
+            }
+        },
+        "AssignmentCreate": {
+            "required": [
+                "row_ids",
+                "assignee_id"
+            ],
+            "type": "object",
+            "properties": {
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "assignee_id": {
+                    "title": "Assignee id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": ""
+                },
+                "due_at": {
+                    "title": "Due at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AssignmentMoved": {
+            "required": [
+                "row_id",
+                "from"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "from": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                }
+            }
+        },
+        "AssignmentCreateResult": {
+            "required": [
+                "created",
+                "moved",
+                "assignments",
+                "batch_id"
+            ],
+            "type": "object",
+            "properties": {
+                "created": {
+                    "title": "Created",
+                    "type": "integer"
+                },
+                "moved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AssignmentMoved"
+                    }
+                },
+                "assignments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Assignment"
+                    }
+                },
+                "batch_id": {
+                    "title": "Batch id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "AssignmentCreateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AssignmentCreateResult"
+                }
+            }
+        },
+        "AssignmentPatch": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "done"
+                    ]
+                },
+                "assignee_id": {
+                    "title": "Assignee id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "due_at": {
+                    "title": "Due at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "unassign": {
+                    "title": "Unassign",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AssignmentPatchResult": {
+            "required": [
+                "assignment"
+            ],
+            "type": "object",
+            "properties": {
+                "assignment": {
+                    "$ref": "#/definitions/Assignment"
+                },
+                "reassigned": {
+                    "$ref": "#/definitions/AssignmentMember"
+                },
+                "unassigned": {
+                    "title": "Unassigned",
+                    "type": "boolean"
+                },
+                "removed": {
+                    "$ref": "#/definitions/Assignment"
+                }
+            }
+        },
+        "AssignmentPatchResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AssignmentPatchResult"
+                }
+            }
+        },
         "DatasetBaseline": {
             "required": [
                 "baseline_run_id",
@@ -230467,6 +232197,91 @@
                 }
             }
         },
+        "BulkDeleteUserEvalsRequest": {
+            "required": [
+                "eval_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1
+                },
+                "delete_column": {
+                    "title": "Delete column",
+                    "type": "boolean",
+                    "default": false
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "BulkDeleteUserEvalsFailedItem": {
+            "required": [
+                "id",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "BulkDeleteUserEvalsResult": {
+            "required": [
+                "deleted_ids",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkDeleteUserEvalsFailedItem"
+                    }
+                }
+            }
+        },
+        "BulkDeleteUserEvalsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/BulkDeleteUserEvalsResult"
+                }
+            }
+        },
         "DatasetColumnRunItem": {
             "required": [
                 "column_id",
@@ -232132,6 +233947,12 @@
                 "composite_weight_overrides": {
                     "title": "Composite weight overrides",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "pinned_version_id": {
+                    "title": "Pinned version id",
+                    "type": "string",
+                    "format": "uuid",
                     "x-nullable": true
                 }
             }
@@ -241194,6 +243015,414 @@
                 }
             }
         },
+        "HarnessLimits": {
+            "type": "object",
+            "properties": {
+                "max_turns": {
+                    "title": "Max turns",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 1
+                },
+                "timeout_s": {
+                    "title": "Timeout s",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 1
+                },
+                "max_cost_usd": {
+                    "title": "Max cost usd",
+                    "type": "number",
+                    "maximum": 100000,
+                    "minimum": 0
+                }
+            }
+        },
+        "HarnessConfig": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 200
+                },
+                "sandbox": {
+                    "title": "Sandbox",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "mcp_servers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "maxItems": 64
+                },
+                "user_sim": {
+                    "title": "User sim",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/HarnessLimits"
+                },
+                "instructions": {
+                    "title": "Instructions",
+                    "type": "string",
+                    "maxLength": 200000
+                },
+                "secrets": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "maxItems": 64
+                }
+            }
+        },
+        "HttpExperimentHeader": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 16384
+                },
+                "secret": {
+                    "title": "Secret",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "secret_ref": {
+                    "title": "Secret ref",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "scheme": {
+                    "title": "Scheme",
+                    "description": "bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.",
+                    "type": "string",
+                    "enum": [
+                        "bearer"
+                    ]
+                }
+            }
+        },
+        "HttpExperimentSettings": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "method": {
+                    "title": "Method",
+                    "type": "string",
+                    "enum": [
+                        "GET",
+                        "POST",
+                        "PUT",
+                        "PATCH",
+                        "DELETE",
+                        "HEAD",
+                        "OPTIONS"
+                    ],
+                    "default": "POST"
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentHeader"
+                    },
+                    "default": []
+                },
+                "body_template": {
+                    "title": "Body template",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2097152
+                },
+                "output_path": {
+                    "title": "Output path",
+                    "type": "string",
+                    "default": "$.reply"
+                },
+                "streaming": {
+                    "title": "Streaming",
+                    "type": "boolean",
+                    "default": false
+                },
+                "audio": {
+                    "title": "Audio",
+                    "type": "string",
+                    "enum": [
+                        "text"
+                    ],
+                    "default": "text"
+                },
+                "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "maximum": 30,
+                    "minimum": 1
+                },
+                "protocol": {
+                    "title": "Protocol",
+                    "description": "a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.",
+                    "type": "string",
+                    "enum": [
+                        "a2a",
+                        "voice",
+                        "mcp_tool"
+                    ]
+                },
+                "mcp_tool": {
+                    "title": "Mcp tool",
+                    "description": "mcp_tool only: tool name and argument bindings for MCP tools/call.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "agent_definition_id": {
+                    "title": "Agent definition id",
+                    "description": "voice only: the voice agent definition each row's call goes to.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scenario_id": {
+                    "title": "Scenario id",
+                    "description": "voice only: the scenario the simulated caller follows.",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "A2aExperimentSettings": {
+            "required": [
+                "card",
+                "text_column"
+            ],
+            "type": "object",
+            "properties": {
+                "card_url": {
+                    "title": "Card url",
+                    "type": "string",
+                    "maxLength": 4096
+                },
+                "card": {
+                    "title": "Card",
+                    "description": "The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "skill_id": {
+                    "title": "Skill id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "text_column": {
+                    "title": "Text column",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "data_columns": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 64
+                },
+                "context_column": {
+                    "title": "Context column",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "auth": {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "McpToolServer": {
+            "type": "object",
+            "properties": {
+                "transport": {
+                    "title": "Transport",
+                    "type": "string",
+                    "enum": [
+                        "http",
+                        "stdio"
+                    ],
+                    "default": "http"
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 4096
+                },
+                "command": {
+                    "title": "Command",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 4096
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "known": {
+                    "title": "Known",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "env_secret": {
+                    "title": "Env secret",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "env": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "object",
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
+                        }
+                    },
+                    "maxItems": 64
+                }
+            }
+        },
+        "McpToolExperimentSettings": {
+            "required": [
+                "server",
+                "tool"
+            ],
+            "type": "object",
+            "properties": {
+                "server": {
+                    "$ref": "#/definitions/McpToolServer"
+                },
+                "tool": {
+                    "title": "Tool",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "arguments": {
+                    "title": "Arguments",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {}
+                },
+                "side_effects": {
+                    "title": "Side effects",
+                    "type": "string",
+                    "enum": [
+                        "real",
+                        "stubs",
+                        "dry_run"
+                    ]
+                },
+                "auth": {
+                    "title": "Auth",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "headers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentHeader"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "PromptCopyOf": {
+            "required": [
+                "experiment_id",
+                "prompt_index"
+            ],
+            "type": "object",
+            "properties": {
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "prompt_index": {
+                    "title": "Prompt index",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "PromptModelParams": {
             "type": "object",
             "properties": {
@@ -241323,6 +243552,39 @@
                     "title": "Name",
                     "type": "string"
                 },
+                "target_type": {
+                    "title": "Target type",
+                    "type": "string",
+                    "enum": [
+                        "prompt",
+                        "agent",
+                        "http",
+                        "a2a",
+                        "mcp_tool",
+                        "harness"
+                    ]
+                },
+                "harness_config": {
+                    "$ref": "#/definitions/HarnessConfig"
+                },
+                "http": {
+                    "$ref": "#/definitions/HttpExperimentSettings"
+                },
+                "variable_mapping": {
+                    "title": "Variable mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "a2a": {
+                    "$ref": "#/definitions/A2aExperimentSettings"
+                },
+                "mcp_tool": {
+                    "$ref": "#/definitions/McpToolExperimentSettings"
+                },
                 "prompt_id": {
                     "title": "Prompt id",
                     "type": "string",
@@ -241334,6 +243596,9 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "copy_of": {
+                    "$ref": "#/definitions/PromptCopyOf"
                 },
                 "agent_id": {
                     "title": "Agent id",
@@ -241379,6 +243644,65 @@
                 }
             }
         },
+        "ExperimentSample": {
+            "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "required": [
+                "size",
+                "seed"
+            ],
+            "type": "object",
+            "properties": {
+                "size": {
+                    "title": "Size",
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 1
+                },
+                "seed": {
+                    "title": "Seed",
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 0
+                }
+            }
+        },
+        "ExperimentLimits": {
+            "description": "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
+            "type": "object",
+            "properties": {
+                "tokens": {
+                    "title": "Tokens",
+                    "type": "integer",
+                    "maximum": 10000000,
+                    "minimum": 1
+                },
+                "messages": {
+                    "title": "Messages",
+                    "type": "integer",
+                    "maximum": 100000,
+                    "minimum": 1
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "maximum": 100000,
+                    "minimum": 1e-06
+                },
+                "max_cost_usd": {
+                    "title": "Max cost usd",
+                    "description": "Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.",
+                    "type": "number",
+                    "maximum": 100000,
+                    "minimum": 1e-06
+                },
+                "timeout_s": {
+                    "title": "Timeout s",
+                    "type": "integer",
+                    "maximum": 43200,
+                    "minimum": 1
+                }
+            }
+        },
         "ExperimentCreateV2": {
             "required": [
                 "name",
@@ -241388,14 +243712,42 @@
             ],
             "type": "object",
             "properties": {
+                "record": {
+                    "title": "Record",
+                    "type": "boolean"
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "carry_over_from_experiment_id": {
+                    "title": "Carry over from experiment id",
+                    "description": "An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "dataset_id": {
                     "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "description": "An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400).",
                     "type": "string",
                     "format": "uuid"
                 },
@@ -241427,6 +243779,62 @@
                     "items": {
                         "$ref": "#/definitions/EvalMetricEntry"
                     }
+                },
+                "row_ids": {
+                    "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100000
+                },
+                "split_ids": {
+                    "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "description": "How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ]
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "description": "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
+                    "type": "integer",
+                    "maximum": 10,
+                    "minimum": 1
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "description": "Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.",
+                    "type": "integer",
+                    "maximum": 50,
+                    "minimum": 1
                 }
             }
         },
@@ -241512,21 +243920,49 @@
         },
         "ExperimentCarryOverPreview": {
             "required": [
+                "carry_over_from_experiment_id",
                 "dataset_id",
-                "prompt_config",
-                "carry_over_from_experiment_id"
+                "prompt_config"
             ],
             "type": "object",
             "properties": {
+                "record": {
+                    "title": "Record",
+                    "type": "boolean"
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "carry_over_from_experiment_id": {
+                    "title": "Carry over from experiment id",
+                    "description": "The earlier experiment on this dataset to carry results over from.",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
                     "maxLength": 255
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "dataset_id": {
                     "title": "Dataset id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "description": "Optional saved dataset version to preview carrying over onto.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "column_id": {
                     "title": "Column id",
@@ -241558,18 +243994,35 @@
                     },
                     "default": []
                 },
-                "dataset_version_id": {
-                    "title": "Dataset version id",
-                    "description": "Optional saved dataset version to preview carrying over onto.",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
+                "row_ids": {
+                    "description": "Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100000
                 },
-                "carry_over_from_experiment_id": {
-                    "title": "Carry over from experiment id",
-                    "description": "The earlier experiment on this dataset to carry results over from.",
-                    "type": "string",
-                    "format": "uuid"
+                "split_ids": {
+                    "description": "Union of live dataset splits, intersected with row_ids before sampling.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
                 },
                 "error_policy": {
                     "title": "Error policy",
@@ -241578,6 +244031,9 @@
                         "zero",
                         "exclude"
                     ]
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
                 },
                 "trials": {
                     "title": "Trials",
@@ -241693,6 +244149,11 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "status": {
                     "title": "Status",
                     "type": "string",
@@ -241752,6 +244213,12 @@
                     "title": "Dataset",
                     "type": "string",
                     "format": "uuid"
+                },
+                "opens_in_full_results": {
+                    "title": "Opens in full results",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
@@ -241816,6 +244283,117 @@
                 }
             }
         },
+        "InlinePromptConfigOutput": {
+            "required": [
+                "name",
+                "prompt_index",
+                "model",
+                "model_display_name",
+                "model_params",
+                "configuration",
+                "output_format",
+                "messages"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "prompt_index": {
+                    "title": "Prompt index",
+                    "type": "integer"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "model_display_name": {
+                    "title": "Model display name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "configuration": {
+                    "title": "Configuration",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "output_format": {
+                    "title": "Output format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                }
+            }
+        },
+        "HttpExperimentConfigOutput": {
+            "required": [
+                "target_type",
+                "http"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "target_type": {
+                    "title": "Target type",
+                    "type": "string",
+                    "enum": [
+                        "http"
+                    ]
+                },
+                "http": {
+                    "$ref": "#/definitions/HttpExperimentSettings"
+                },
+                "variable_mapping": {
+                    "title": "Variable mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "default": {}
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "integer",
+                    "readOnly": true
+                }
+            }
+        },
         "RunsAvailability": {
             "required": [
                 "available",
@@ -241857,6 +244435,11 @@
                     "maxLength": 255,
                     "minLength": 1
                 },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "dataset_id": {
                     "title": "Dataset id",
                     "type": "string",
@@ -241869,6 +244452,23 @@
                     "format": "uuid",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "source_column_id": {
+                    "title": "Source column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_column_ids": {
+                    "title": "Source column ids",
+                    "description": "Exact snapshot-to-source identities for copied evaluator mappings.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
                 },
                 "experiment_type": {
                     "title": "Experiment type",
@@ -241911,13 +244511,93 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "run_scope": {
+                    "title": "Run scope",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "record": {
+                    "title": "Record",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "readOnly": true
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ],
+                    "readOnly": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "prompt_configs": {
                     "title": "Prompt configs",
                     "type": "string",
                     "readOnly": true
                 },
+                "inline_prompt_configs": {
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InlinePromptConfigOutput"
+                    },
+                    "readOnly": true
+                },
                 "agent_configs": {
                     "title": "Agent configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "http_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentConfigOutput"
+                    },
+                    "readOnly": true
+                },
+                "harness_configs": {
+                    "title": "Harness configs",
                     "type": "string",
                     "readOnly": true
                 },
@@ -241960,6 +244640,22 @@
                 },
                 "runs_availability": {
                     "$ref": "#/definitions/RunsAvailability"
+                },
+                "results_availability": {
+                    "title": "Results availability",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "opens_in_full_results": {
+                    "title": "Opens in full results",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -241979,9 +244675,60 @@
                 }
             }
         },
+        "HttpAppendSelection": {
+            "required": [
+                "parent_run_id",
+                "scope"
+            ],
+            "type": "object",
+            "properties": {
+                "parent_run_id": {
+                    "title": "Parent run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "rows",
+                        "failed"
+                    ]
+                },
+                "example_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10000
+                }
+            }
+        },
         "ExperimentUpdateV2": {
             "type": "object",
             "properties": {
+                "record": {
+                    "title": "Record",
+                    "type": "boolean"
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
                 "column_id": {
                     "title": "Column id",
                     "type": "string",
@@ -241999,6 +244746,335 @@
                     "items": {
                         "$ref": "#/definitions/EvalMetricEntry"
                     }
+                },
+                "append_only": {
+                    "title": "Append only",
+                    "type": "boolean"
+                },
+                "http_selection": {
+                    "$ref": "#/definitions/HttpAppendSelection"
+                },
+                "preview": {
+                    "title": "Preview",
+                    "description": "With append_only=true and row_ids, return an HTTP add-rows preview without saving or sending requests.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "row_ids": {
+                    "description": "HTTP append only: candidate original source-dataset row IDs. Preview returns the exact new IDs to submit; an empty candidate list is allowed only for preview.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10000
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "description": "Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "description": "How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; \"zero\" scores it 0; \"exclude\" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400).",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ],
+                    "x-nullable": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                }
+            }
+        },
+        "ExperimentUpdateV2Result": {
+            "description": "Experiment detail, or {preview, new_row_ids, request_count, held_count, limit} for an HTTP add-rows preview.",
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "maxLength": 4000
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_column_id": {
+                    "title": "Source column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "source_column_ids": {
+                    "title": "Source column ids",
+                    "description": "Exact snapshot-to-source identities for copied evaluator mappings.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "experiment_type": {
+                    "title": "Experiment type",
+                    "description": "Determines how the experiment executes: llm, tts, stt, or image.",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tts",
+                        "stt",
+                        "image"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "NotStarted",
+                        "Queued",
+                        "Running",
+                        "Completed",
+                        "Editing",
+                        "Inactive",
+                        "Failed",
+                        "PartialRun",
+                        "ExperimentEvaluation",
+                        "Uploading",
+                        "PartialExtracted",
+                        "Processing",
+                        "Deleting",
+                        "PartialCompleted",
+                        "OptimizationEvaluation",
+                        "Error",
+                        "Cancelled"
+                    ]
+                },
+                "snapshot_dataset_id": {
+                    "title": "Snapshot dataset id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "run_scope": {
+                    "title": "Run scope",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "record": {
+                    "title": "Record",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "start_from_experiment_id": {
+                    "title": "Start from experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sample": {
+                    "$ref": "#/definitions/ExperimentSample"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "readOnly": true
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ],
+                    "readOnly": true
+                },
+                "limits": {
+                    "$ref": "#/definitions/ExperimentLimits"
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "prompt_configs": {
+                    "title": "Prompt configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "inline_prompt_configs": {
+                    "description": "An experiment from before snapshots keeps its prompts only inline:\n        one entry per prompt and model, for a copy to run them. Empty for any\n        other experiment. Reading creates nothing.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/InlinePromptConfigOutput"
+                    },
+                    "readOnly": true
+                },
+                "agent_configs": {
+                    "title": "Agent configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "http_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HttpExperimentConfigOutput"
+                    },
+                    "readOnly": true
+                },
+                "harness_configs": {
+                    "title": "Harness configs",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "user_eval_metrics": {
+                    "title": "User eval metrics",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CanonicalRun"
+                    },
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_total": {
+                    "title": "Runs total",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_has_more": {
+                    "title": "Runs has more",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_next": {
+                    "title": "Runs next",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "runs_availability": {
+                    "$ref": "#/definitions/RunsAvailability"
+                },
+                "results_availability": {
+                    "title": "Results availability",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "opens_in_full_results": {
+                    "title": "Opens in full results",
+                    "description": "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+                    "type": "boolean",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "preview": {
+                    "title": "Preview",
+                    "type": "boolean"
+                },
+                "new_row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 10000
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "held_count": {
+                    "title": "Held count",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 0
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer",
+                    "maximum": 10000,
+                    "minimum": 10000
+                }
+            }
+        },
+        "ExperimentUpdateV2Response": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentUpdateV2Result"
                 }
             }
         },
@@ -242859,8 +245935,7 @@
         },
         "RerunCellEntry": {
             "required": [
-                "column_id",
-                "row_id"
+                "column_id"
             ],
             "type": "object",
             "properties": {
@@ -242871,6 +245946,16 @@
                 },
                 "row_id": {
                     "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "example_id": {
+                    "title": "Example id",
                     "type": "string",
                     "format": "uuid"
                 }
@@ -242902,6 +245987,20 @@
                     },
                     "default": []
                 },
+                "evaluator_version_ids": {
+                    "title": "Evaluator version ids",
+                    "description": "Local evaluator UUID to saved version UUID for this scoring run.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "acknowledge_http_side_effects": {
+                    "title": "Acknowledge http side effects",
+                    "description": "Required true for HTTP retries: a prior attempt may have had side effects even after a timeout.",
+                    "type": "boolean"
+                },
                 "failed_only": {
                     "title": "Failed only",
                     "type": "boolean",
@@ -242912,6 +246011,18 @@
                     "type": "integer",
                     "default": 10,
                     "minimum": 1
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "description": "Validate and return the scores that would change without writing or starting a re-score workflow.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "confirm_overwrite": {
+                    "title": "Confirm overwrite",
+                    "description": "When false, refuse overwriting existing scores with HTTP 409 so the caller can confirm before overwriting.",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -249731,6 +252842,23 @@
                     "format": "uuid",
                     "readOnly": true,
                     "x-nullable": true
+                }
+            }
+        },
+        "BulkDeletePromptEvalConfigsRequest": {
+            "required": [
+                "eval_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1
                 }
             }
         },
@@ -286691,6 +289819,13 @@
                     "readOnly": true,
                     "default": "none"
                 },
+                "code_project": {
+                    "title": "Code project",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "connected_agent_id": {
                     "title": "Connected agent id",
                     "type": "string",
@@ -309489,6 +312624,9 @@
                 "csat_reason",
                 "failure_domain",
                 "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on",
                 "diff"
             ],
             "type": "object",
@@ -309737,6 +312875,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 },
                 "diff": {
@@ -311890,7 +315045,6 @@
         "HarnessLockedVersion": {
             "required": [
                 "id",
-                "label",
                 "environment_version_id",
                 "environment_label",
                 "suite_version_id",
@@ -311902,7 +315056,8 @@
                 "train",
                 "test",
                 "ready_release",
-                "comparable_with_ready"
+                "comparable_with_ready",
+                "label"
             ],
             "type": "object",
             "properties": {
@@ -311910,11 +315065,6 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
                 },
                 "environment_version_id": {
                     "title": "Environment version id",
@@ -311971,6 +315121,11 @@
                     "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -338857,7 +342012,10 @@
                 "csat_status",
                 "csat_reason",
                 "failure_domain",
-                "failure_code"
+                "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on"
             ],
             "type": "object",
             "properties": {
@@ -339471,6 +342629,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }
@@ -343316,7 +346491,10 @@
                 "csat_status",
                 "csat_reason",
                 "failure_domain",
-                "failure_code"
+                "failure_code",
+                "background_noise",
+                "background_noise_label",
+                "background_noise_on"
             ],
             "type": "object",
             "properties": {
@@ -343564,6 +346742,23 @@
                     "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise": {
+                    "title": "Background noise",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_label": {
+                    "title": "Background noise label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "background_noise_on": {
+                    "title": "Background noise on",
+                    "type": "boolean",
                     "x-nullable": true
                 }
             }
@@ -364982,6 +368177,19 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "last_fetched_at": {
+                    "title": "Last fetched at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sync_health": {
+                    "title": "Sync health",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -369263,6 +372471,36 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ProjectDetailResult"
+                }
+            }
+        },
+        "ProjectTagsUpdate": {
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "add": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -374361,7 +377599,6 @@
         "SharedLinkResolveResponse": {
             "required": [
                 "resource_type",
-                "resource_id",
                 "access_type",
                 "data"
             ],
@@ -374383,6 +377620,7 @@
                 },
                 "resource_id": {
                     "title": "Resource id",
+                    "description": "Identifier of the resolved resource; omitted for dashboard links.",
                     "type": "string",
                     "minLength": 1
                 },

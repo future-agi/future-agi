@@ -708,4 +708,60 @@ describe("Universal MCP Omega CLI OAuth command", () => {
     expect(text).toContain("--auth-token-env AGENTCC_API_KEY");
     expect(text).not.toContain("--oauth-");
   });
+
+  it("shows unknown tools instead of a zero count when hasUnknownInventoryTools is true without gateway config", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={vi.fn()}
+        baseUrl="https://gw.example.com"
+        personalCount={0}
+        workspaceCount={1}
+        personalTools={0}
+        workspaceTools={0}
+        hasUnknownInventoryTools
+      />,
+    );
+    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
+      "Exposes 0 Personal + 1 Workspace apps · unknown tools",
+    );
+  });
+
+  it("falls back to key.id when gatewayKeyId is absent in the key selector", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={vi.fn()}
+        baseUrl="https://gw.example.com"
+        personalCount={0}
+        workspaceCount={1}
+        personalTools={0}
+        workspaceTools={3}
+        mcpConfig={{
+          servers: {
+            linear: { enabled: true, catalog_ref: "linear/official@1.0.0" },
+          },
+          virtual_servers: {
+            triage: {
+              title: "Triage",
+              members: ["linear"],
+              mode: "direct",
+              access: { keys: ["raw-id-key-1"], default_for_org: false },
+            },
+          },
+        }}
+        gatewayKeys={[
+          { id: "raw-id-key-1", name: "Raw ID Key", keyPrefix: "sk-raw", status: "active" },
+        ]}
+        connectedApps={[
+          { id: "linear", name: "Linear", serverIds: ["linear"], tool_count: 3 },
+        ]}
+      />,
+    );
+    const keySelect = screen.getByTestId("universal-mcp-key-select");
+    fireEvent.change(keySelect, { target: { value: "raw-id-key-1" } });
+    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
+      "Exposes 3 tools at /mcp via triage (key-bound)",
+    );
+  });
 });

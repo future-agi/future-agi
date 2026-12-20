@@ -309,6 +309,23 @@ export interface AWSMarketplaceLaunchClaimResponseApi {
   result: AWSMarketplaceLaunchClaimResultApi;
 }
 
+export interface AWSOnboardingExchangeRequestApi {
+  /** @minLength 1 */
+  code: string;
+}
+
+export interface AWSOnboardingExchangeResponseApi {
+  /** @minLength 1 */
+  onboarding_attempt: string;
+}
+
+export interface HandoffRefusedResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+}
+
 export interface AWSMarketplaceSignupRequestApi {
   /** @minLength 1 */
   onboarding_token: string;
@@ -574,13 +591,6 @@ export interface HandoffRedeemResponseApi {
   refresh: string;
 }
 
-export interface HandoffRefusedResponseApi {
-  /** @minLength 1 */
-  error: string;
-  /** @minLength 1 */
-  message: string;
-}
-
 export type WebSocketTicketRequestApiQuery = { [key: string]: string };
 
 export interface WebSocketTicketRequestApi {
@@ -709,6 +719,22 @@ export interface SecretKeysResponseApi {
   data: SecretKeyDataResponseApi;
 }
 
+export interface SystemKeyRotateDataApi {
+  id: string;
+  /** @minLength 1 */
+  api_key: string;
+  /** @minLength 1 */
+  secret_key: string;
+  previous_key_id: string;
+  rotated_at: string;
+}
+
+export interface SystemKeyRotateResponseApi {
+  /** @minLength 1 */
+  status: string;
+  data: SystemKeyRotateDataApi;
+}
+
 export interface LogoutRequestApi {
   refresh?: string;
 }
@@ -759,7 +785,28 @@ export interface SnoozeRequestApi {
   action?: SnoozeRequestApiAction;
 }
 
+export type UserOnboardingResultApiStage =
+  (typeof UserOnboardingResultApiStage)[keyof typeof UserOnboardingResultApiStage];
+
+export const UserOnboardingResultApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingResultApiNeededBy =
+  (typeof UserOnboardingResultApiNeededBy)[keyof typeof UserOnboardingResultApiNeededBy];
+
+export const UserOnboardingResultApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingResultApi {
+  building?: string;
+  stage?: UserOnboardingResultApiStage;
+  needed_by?: UserOnboardingResultApiNeededBy;
   role: string;
   goals: string[];
   completed: boolean;
@@ -770,16 +817,62 @@ export interface UserOnboardingResponseApi {
   result: UserOnboardingResultApi;
 }
 
+export type UserOnboardingApiStage =
+  (typeof UserOnboardingApiStage)[keyof typeof UserOnboardingApiStage];
+
+export const UserOnboardingApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingApiNeededBy =
+  (typeof UserOnboardingApiNeededBy)[keyof typeof UserOnboardingApiNeededBy];
+
+export const UserOnboardingApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingApi {
   /**
    * @minLength 1
    * @maxLength 255
    */
   role: string;
-  goals: string[];
+  goals?: string[];
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  building?: string;
+  stage?: UserOnboardingApiStage;
+  needed_by?: UserOnboardingApiNeededBy;
 }
 
+export type UserOnboardingDataApiStage =
+  (typeof UserOnboardingDataApiStage)[keyof typeof UserOnboardingDataApiStage];
+
+export const UserOnboardingDataApiStage = {
+  exploring: "exploring",
+  prototype: "prototype",
+  production: "production",
+} as const;
+
+export type UserOnboardingDataApiNeededBy =
+  (typeof UserOnboardingDataApiNeededBy)[keyof typeof UserOnboardingDataApiNeededBy];
+
+export const UserOnboardingDataApiNeededBy = {
+  this_week: "this_week",
+  this_month: "this_month",
+  exploring: "exploring",
+} as const;
+
 export interface UserOnboardingDataApi {
+  building?: string;
+  stage?: UserOnboardingDataApiStage;
+  needed_by?: UserOnboardingDataApiNeededBy;
   /** @minLength 1 */
   role: string;
   goals: string[];
@@ -840,11 +933,66 @@ export interface OrgTwoFactorAffectedKeyApi {
   user_email: string;
 }
 
+export type OrgTwoFactorAffectedMachineKeyApiType =
+  (typeof OrgTwoFactorAffectedMachineKeyApiType)[keyof typeof OrgTwoFactorAffectedMachineKeyApiType];
+
+export const OrgTwoFactorAffectedMachineKeyApiType = {
+  system: "system",
+  coding_agent: "coding_agent",
+  rl_trainer: "rl_trainer",
+} as const;
+
+export type OrgTwoFactorAffectedMachineKeyApiReason =
+  (typeof OrgTwoFactorAffectedMachineKeyApiReason)[keyof typeof OrgTwoFactorAffectedMachineKeyApiReason];
+
+export const OrgTwoFactorAffectedMachineKeyApiReason = {
+  minted_without_2fa: "minted_without_2fa",
+  read_without_2fa: "read_without_2fa",
+  untraced_history: "untraced_history",
+} as const;
+
+export interface OrgTwoFactorAffectedMachineKeyApi {
+  id: string;
+  name: string;
+  type: OrgTwoFactorAffectedMachineKeyApiType;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  workspace_id: string;
+  workspace_name: string;
+  created_at: string;
+  expires_at: string;
+  minted_by_id: string;
+  minted_by_name: string;
+  minted_by_email: string;
+  reason: OrgTwoFactorAffectedMachineKeyApiReason;
+  can_rotate: boolean;
+}
+
+export interface OrgTwoFactorSystemKeyReadApi {
+  id: string;
+  key_id: string;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  read_at: string;
+  user_id: string;
+  user_name: string;
+  user_email: string;
+}
+
 export interface OrgTwoFactorAffectedKeysResponseApi {
   require_2fa: boolean;
   status: OrgTwoFactorAffectedKeysResponseApiStatus;
   grace_ends_at: string;
   keys: OrgTwoFactorAffectedKeyApi[];
+  machine_keys: OrgTwoFactorAffectedMachineKeyApi[];
+  system_key_reads: OrgTwoFactorSystemKeyReadApi[];
+  has_active_system_key: boolean;
 }
 
 /**
@@ -1614,6 +1762,25 @@ export interface UpdateUserApi {
   organization_role?: UpdateUserApiOrganizationRole;
 }
 
+export type UserInfoResponseApiWaitlistStatus =
+  (typeof UserInfoResponseApiWaitlistStatus)[keyof typeof UserInfoResponseApiWaitlistStatus];
+
+export const UserInfoResponseApiWaitlistStatus = {
+  waitlisted: "waitlisted",
+  priority_review: "priority_review",
+  granted: "granted",
+} as const;
+
+export type UserInfoResponseApiProfilingStep =
+  (typeof UserInfoResponseApiProfilingStep)[keyof typeof UserInfoResponseApiProfilingStep];
+
+export const UserInfoResponseApiProfilingStep = {
+  role: "role",
+  goals: "goals",
+  building: "building",
+  done: "done",
+} as const;
+
 export interface UserInfoOrganizationApi {
   id: string;
   /** @minLength 1 */
@@ -1656,6 +1823,9 @@ export interface UserInfoResponseApi {
   org_2fa_required?: boolean;
   org_2fa_grace_ends_at?: string;
   restrict_simulate_to_environments: boolean;
+  waitlist_status: UserInfoResponseApiWaitlistStatus;
+  profiling_step: UserInfoResponseApiProfilingStep;
+  org_setup_pending: boolean;
 }
 
 export interface DeactivateUserApi {
@@ -1778,6 +1948,47 @@ export interface UserRoleUpdateResultApi {
 export interface UserRoleUpdateResponseApi {
   status: boolean;
   result: UserRoleUpdateResultApi;
+}
+
+export type WaitlistStateApiStatus =
+  (typeof WaitlistStateApiStatus)[keyof typeof WaitlistStateApiStatus];
+
+export const WaitlistStateApiStatus = {
+  waitlisted: "waitlisted",
+  priority_review: "priority_review",
+  granted: "granted",
+} as const;
+
+export type WaitlistStateApiRejectionReason =
+  (typeof WaitlistStateApiRejectionReason)[keyof typeof WaitlistStateApiRejectionReason];
+
+export const WaitlistStateApiRejectionReason = {
+  post_unavailable: "post_unavailable",
+  off_topic: "off_topic",
+  other: "other",
+} as const;
+
+export interface WaitlistStateApi {
+  status: WaitlistStateApiStatus;
+  /** @minLength 1 */
+  post_url: string;
+  rejection_reason: WaitlistStateApiRejectionReason;
+  /** @minLength 1 */
+  call_url: string;
+  building: string;
+}
+
+export interface WaitlistStateResponseApi {
+  status: boolean;
+  result: WaitlistStateApi;
+}
+
+export interface WaitlistPostRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  url: string;
 }
 
 export type WorkspaceInviteApiRole =
@@ -15996,6 +16207,144 @@ export interface VectorDBColumnRequestApi {
   vector_length?: number;
 }
 
+export interface AssignmentPersonApi {
+  id: string;
+  name: string;
+}
+
+export type AssignmentApiStatus =
+  (typeof AssignmentApiStatus)[keyof typeof AssignmentApiStatus];
+
+export const AssignmentApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentApi {
+  id: string;
+  dataset_id: string;
+  row_id: string;
+  example_id: string;
+  run_id: string;
+  assignee: AssignmentPersonApi;
+  assigned_by: AssignmentPersonApi;
+  note: string;
+  due_at: string;
+  status: AssignmentApiStatus;
+  /** @minLength 1 */
+  batch_id: string;
+  created_at: string;
+  updated_at: string;
+  done_at: string;
+  done_by: AssignmentPersonApi;
+}
+
+export interface AssignmentCountsApi {
+  open: number;
+  overdue: number;
+  done: number;
+  unassigned: number;
+}
+
+export interface AssignmentPersonCountApi {
+  id: string;
+  name: string;
+  open: number;
+  rows: number;
+}
+
+export interface AssignmentLimitsApi {
+  max_rows: number;
+}
+
+export interface AssignmentMemberApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  email: string;
+  can_view: boolean;
+}
+
+export interface AssignmentPermissionsApi {
+  view: boolean;
+  edit: boolean;
+}
+
+export interface AssignmentMeApi {
+  id: string;
+  name: string;
+  perms: AssignmentPermissionsApi;
+}
+
+export interface AssignmentListResultApi {
+  assignments: AssignmentApi[];
+  row_ids: string[];
+  counts: AssignmentCountsApi;
+  open_rows: number;
+  people: AssignmentPersonCountApi[];
+  limits: AssignmentLimitsApi;
+  members: AssignmentMemberApi[];
+  me: AssignmentMeApi;
+}
+
+export interface AssignmentListResponseApi {
+  status: boolean;
+  result: AssignmentListResultApi;
+}
+
+export interface AssignmentCreateApi {
+  row_ids: string[];
+  assignee_id: string;
+  run_id?: string;
+  note?: string;
+  due_at?: string;
+}
+
+export interface AssignmentMovedApi {
+  row_id: string;
+  from: AssignmentPersonApi;
+}
+
+export interface AssignmentCreateResultApi {
+  created: number;
+  moved: AssignmentMovedApi[];
+  assignments: AssignmentApi[];
+  /** @minLength 1 */
+  batch_id: string;
+}
+
+export interface AssignmentCreateResponseApi {
+  status: boolean;
+  result: AssignmentCreateResultApi;
+}
+
+export type AssignmentPatchApiStatus =
+  (typeof AssignmentPatchApiStatus)[keyof typeof AssignmentPatchApiStatus];
+
+export const AssignmentPatchApiStatus = {
+  open: "open",
+  done: "done",
+} as const;
+
+export interface AssignmentPatchApi {
+  status?: AssignmentPatchApiStatus;
+  assignee_id?: string;
+  due_at?: string;
+  unassign?: boolean;
+}
+
+export interface AssignmentPatchResultApi {
+  assignment: AssignmentApi;
+  reassigned?: AssignmentMemberApi;
+  unassigned?: boolean;
+  removed?: AssignmentApi;
+}
+
+export interface AssignmentPatchResponseApi {
+  status: boolean;
+  result: AssignmentPatchResultApi;
+}
+
 export interface DatasetBaselineApi {
   baseline_run_id: string;
   /** @minLength 1 */
@@ -20398,6 +20747,33 @@ export interface UserEvalMutationRequestApi {
   composite_weight_overrides?: UserEvalMutationRequestApiCompositeWeightOverrides;
 }
 
+export interface BulkDeleteUserEvalsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  eval_ids: string[];
+  delete_column?: boolean;
+  experiment_id?: string;
+}
+
+export interface BulkDeleteUserEvalsFailedItemApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface BulkDeleteUserEvalsResultApi {
+  deleted_ids: string[];
+  failed: BulkDeleteUserEvalsFailedItemApi[];
+}
+
+export interface BulkDeleteUserEvalsResponseApi {
+  status: boolean;
+  result: BulkDeleteUserEvalsResultApi;
+}
+
 export interface DatasetColumnRunItemApi {
   column_id: string;
   /** @minLength 1 */
@@ -21001,6 +21377,7 @@ export interface EvalMetricEntryApi {
   error_localizer?: boolean;
   kb_id?: string;
   composite_weight_overrides?: EvalMetricEntryApiCompositeWeightOverrides;
+  pinned_version_id?: string;
 }
 
 export type ExperimentPreviewApiOutputType =
@@ -24587,6 +24964,263 @@ export const ExperimentCreateV2ApiExperimentType = {
 } as const;
 
 /**
+ * Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).
+ */
+export type ExperimentCreateV2ApiMetadata = { [key: string]: string };
+
+/**
+ * How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+ */
+export type ExperimentCreateV2ApiErrorPolicy =
+  (typeof ExperimentCreateV2ApiErrorPolicy)[keyof typeof ExperimentCreateV2ApiErrorPolicy];
+
+export const ExperimentCreateV2ApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export type PromptConfigEntryApiTargetType =
+  (typeof PromptConfigEntryApiTargetType)[keyof typeof PromptConfigEntryApiTargetType];
+
+export const PromptConfigEntryApiTargetType = {
+  prompt: "prompt",
+  agent: "agent",
+  http: "http",
+  a2a: "a2a",
+  mcp_tool: "mcp_tool",
+  harness: "harness",
+} as const;
+
+export interface HarnessLimitsApi {
+  /**
+   * @minimum 1
+   * @maximum 10000
+   */
+  max_turns?: number;
+  /**
+   * @minimum 1
+   * @maximum 86400
+   */
+  timeout_s?: number;
+  /**
+   * @minimum 0
+   * @maximum 100000
+   */
+  max_cost_usd?: number;
+}
+
+export type HarnessConfigApiSandbox = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessConfigApiMcpServersItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessConfigApiUserSim = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessConfigApiSecretsItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HarnessConfigApi {
+  /** @maxLength 200 */
+  name?: string;
+  /** @maxLength 200 */
+  model?: string;
+  sandbox?: HarnessConfigApiSandbox;
+  /** @maxItems 64 */
+  mcp_servers?: HarnessConfigApiMcpServersItem[];
+  user_sim?: HarnessConfigApiUserSim;
+  limits?: HarnessLimitsApi;
+  /** @maxLength 200000 */
+  instructions?: string;
+  /** @maxItems 64 */
+  secrets?: HarnessConfigApiSecretsItem[];
+}
+
+export type HttpExperimentSettingsApiMethod =
+  (typeof HttpExperimentSettingsApiMethod)[keyof typeof HttpExperimentSettingsApiMethod];
+
+export const HttpExperimentSettingsApiMethod = {
+  GET: "GET",
+  POST: "POST",
+  PUT: "PUT",
+  PATCH: "PATCH",
+  DELETE: "DELETE",
+  HEAD: "HEAD",
+  OPTIONS: "OPTIONS",
+} as const;
+
+/**
+ * bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference.
+ */
+export type HttpExperimentHeaderApiScheme =
+  (typeof HttpExperimentHeaderApiScheme)[keyof typeof HttpExperimentHeaderApiScheme];
+
+export const HttpExperimentHeaderApiScheme = {
+  bearer: "bearer",
+} as const;
+
+export interface HttpExperimentHeaderApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   * @pattern ^[!#$%&'*+.^_`|~0-9A-Za-z-]+$
+   */
+  name: string;
+  /** @maxLength 16384 */
+  value?: string;
+  /** @maxLength 255 */
+  secret?: string;
+  /** @maxLength 255 */
+  secret_ref?: string;
+  /** bearer sends the secret's value as 'Bearer <value>'. Needs a secret reference. */
+  scheme?: HttpExperimentHeaderApiScheme;
+}
+
+export type HttpExperimentSettingsApiAudio =
+  (typeof HttpExperimentSettingsApiAudio)[keyof typeof HttpExperimentSettingsApiAudio];
+
+export const HttpExperimentSettingsApiAudio = {
+  text: "text",
+} as const;
+
+/**
+ * a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output.
+ */
+export type HttpExperimentSettingsApiProtocol =
+  (typeof HttpExperimentSettingsApiProtocol)[keyof typeof HttpExperimentSettingsApiProtocol];
+
+export const HttpExperimentSettingsApiProtocol = {
+  a2a: "a2a",
+  voice: "voice",
+  mcp_tool: "mcp_tool",
+} as const;
+
+/**
+ * mcp_tool only: tool name and argument bindings for MCP tools/call.
+ */
+export type HttpExperimentSettingsApiMcpTool = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HttpExperimentSettingsApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  url?: string;
+  method?: HttpExperimentSettingsApiMethod;
+  headers?: HttpExperimentHeaderApi[];
+  /** @maxLength 2097152 */
+  body_template?: string;
+  output_path?: string;
+  streaming?: boolean;
+  audio?: HttpExperimentSettingsApiAudio;
+  /**
+   * @minimum 1
+   * @maximum 30
+   */
+  timeout_seconds?: number;
+  /** a2a: each row sends one A2A JSON-RPC message/send; the reply's text is the output. mcp_tool: each row sends one MCP JSON-RPC tools/call; the tool result is the output. voice: each row starts one simulated call to the voice agent; the transcript is the output. */
+  protocol?: HttpExperimentSettingsApiProtocol;
+  /** mcp_tool only: tool name and argument bindings for MCP tools/call. */
+  mcp_tool?: HttpExperimentSettingsApiMcpTool;
+  /** voice only: the voice agent definition each row's call goes to. */
+  agent_definition_id?: string;
+  /** voice only: the scenario the simulated caller follows. */
+  scenario_id?: string;
+}
+
+/**
+ * The agent card the form discovered. Its JSON-RPC URL is where each row's message goes.
+ */
+export type A2aExperimentSettingsApiCard = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type A2aExperimentSettingsApiAuth = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface A2aExperimentSettingsApi {
+  /** @maxLength 4096 */
+  card_url?: string;
+  /** The agent card the form discovered. Its JSON-RPC URL is where each row's message goes. */
+  card: A2aExperimentSettingsApiCard;
+  /** @maxLength 255 */
+  skill_id?: string;
+  text_column: string;
+  /** @maxItems 64 */
+  data_columns?: string[];
+  context_column?: string;
+  auth?: A2aExperimentSettingsApiAuth;
+}
+
+export type McpToolServerApiTransport =
+  (typeof McpToolServerApiTransport)[keyof typeof McpToolServerApiTransport];
+
+export const McpToolServerApiTransport = {
+  http: "http",
+  stdio: "stdio",
+} as const;
+
+export type McpToolServerApiEnvItem = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface McpToolServerApi {
+  transport?: McpToolServerApiTransport;
+  /** @maxLength 4096 */
+  url?: string;
+  /** @maxLength 4096 */
+  command?: string;
+  /** @maxLength 255 */
+  name?: string;
+  known?: boolean;
+  /** @maxLength 255 */
+  env_secret?: string;
+  /** @maxItems 64 */
+  env?: McpToolServerApiEnvItem[];
+}
+
+export type McpToolExperimentSettingsApiSideEffects =
+  (typeof McpToolExperimentSettingsApiSideEffects)[keyof typeof McpToolExperimentSettingsApiSideEffects];
+
+export const McpToolExperimentSettingsApiSideEffects = {
+  real: "real",
+  stubs: "stubs",
+  dry_run: "dry_run",
+} as const;
+
+export type McpToolExperimentSettingsApiArguments = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export type McpToolExperimentSettingsApiAuth = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface McpToolExperimentSettingsApi {
+  server: McpToolServerApi;
+  /** @maxLength 255 */
+  tool: string;
+  arguments?: McpToolExperimentSettingsApiArguments;
+  side_effects?: McpToolExperimentSettingsApiSideEffects;
+  auth?: McpToolExperimentSettingsApiAuth;
+  headers?: HttpExperimentHeaderApi[];
+}
+
+export interface PromptCopyOfApi {
+  experiment_id: string;
+  /** @minimum 0 */
+  prompt_index: number;
+}
+
+/**
  * String or JSON object.
  */
 export type PromptModelParamsApiResponseFormat =
@@ -24652,6 +25286,10 @@ export interface MessageItemApi {
   [key: string]: unknown;
 }
 
+export type PromptConfigEntryApiVariableMapping = {
+  [key: string]: { [key: string]: unknown };
+};
+
 /**
  * String or JSON object.
  */
@@ -24660,8 +25298,15 @@ export type PromptConfigEntryApiModel = string | { [key: string]: unknown };
 export interface PromptConfigEntryApi {
   id?: string;
   name?: string;
+  target_type?: PromptConfigEntryApiTargetType;
+  harness_config?: HarnessConfigApi;
+  http?: HttpExperimentSettingsApi;
+  variable_mapping?: PromptConfigEntryApiVariableMapping;
+  a2a?: A2aExperimentSettingsApi;
+  mcp_tool?: McpToolExperimentSettingsApi;
   prompt_id?: string;
   prompt_version?: string;
+  copy_of?: PromptCopyOfApi;
   agent_id?: string;
   agent_version?: string;
   /** String or JSON object. */
@@ -24674,17 +25319,101 @@ export interface PromptConfigEntryApi {
   voice_input_column_id?: string;
 }
 
+/**
+ * Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.
+ */
+export interface ExperimentSampleApi {
+  /**
+   * @minimum 1
+   * @maximum 100000
+   */
+  size: number;
+  /**
+   * @minimum 0
+   * @maximum 2147483647
+   */
+  seed: number;
+}
+
+/**
+ * Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.
+ */
+export interface ExperimentLimitsApi {
+  /**
+   * @minimum 1
+   * @maximum 10000000
+   */
+  tokens?: number;
+  /**
+   * @minimum 1
+   * @maximum 100000
+   */
+  messages?: number;
+  /**
+   * @minimum 0.000001
+   * @maximum 100000
+   */
+  cost_usd?: number;
+  /**
+   * Run-level spend cap in USD. When cumulative spend reaches this cap, the run stops with typed reason spend_cap_reached.
+   * @minimum 0.000001
+   * @maximum 100000
+   */
+  max_cost_usd?: number;
+  /**
+   * @minimum 1
+   * @maximum 43200
+   */
+  timeout_s?: number;
+}
+
 export interface ExperimentCreateV2Api {
+  record?: boolean;
+  start_from_experiment_id?: string;
+  /** An earlier experiment on this dataset to carry results over from. Rows with the same text, run with the same prompt settings and the same evaluator versions, keep that experiment's result instead of running again; every other row runs. Leave it out (or null) to run every row. When start_from_experiment_id is also sent, both must name the same experiment. */
+  carry_over_from_experiment_id?: string;
   /**
    * @minLength 1
    * @maxLength 255
    */
   name: string;
+  /** @maxLength 4000 */
+  description?: string;
   dataset_id: string;
+  /** An earlier version of this dataset to run on, from GET /model-hub/datasets/{dataset_id}/versions/. The experiment copies that version's rows instead of the dataset's current rows and its runs use that version. Leave it out to run on the current rows. It cannot be combined with row_ids, split_ids or sample. A version of another dataset answers 404; a version whose rows or columns were deleted from the dataset after it was saved is refused (HTTP 400). */
+  dataset_version_id?: string;
   column_id?: string;
   experiment_type?: ExperimentCreateV2ApiExperimentType;
   prompt_config: PromptConfigEntryApi[];
   user_eval_metrics: EvalMetricEntryApi[];
+  /**
+   * Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+   * @maxItems 100000
+   */
+  row_ids?: string[];
+  /**
+   * Union of live dataset splits, intersected with row_ids before sampling.
+   * @maxItems 100
+   */
+  split_ids?: string[];
+  sample?: ExperimentSampleApi;
+  /** Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400). */
+  metadata?: ExperimentCreateV2ApiMetadata;
+  /** How a row whose model call failed is scored. Omitted, the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400). */
+  error_policy?: ExperimentCreateV2ApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  /**
+   * Number of attempts to run per row (1 to 10). Omitted, each row runs once.
+   * @minimum 1
+   * @maximum 10
+   */
+  trials?: number;
+  /**
+   * Maximum number of rows to run at once (1 to 50). Omitted, up to 10 rows run at once.
+   * @minimum 1
+   * @maximum 50
+   */
+  max_concurrency?: number;
 }
 
 export interface ExperimentCreateV2ResultApi {
@@ -24718,6 +25447,11 @@ export const ExperimentCarryOverPreviewApiExperimentType = {
   image: "image",
 } as const;
 
+/**
+ * Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).
+ */
+export type ExperimentCarryOverPreviewApiMetadata = { [key: string]: string };
+
 export type ExperimentCarryOverPreviewApiErrorPolicy =
   (typeof ExperimentCarryOverPreviewApiErrorPolicy)[keyof typeof ExperimentCarryOverPreviewApiErrorPolicy];
 
@@ -24727,18 +25461,36 @@ export const ExperimentCarryOverPreviewApiErrorPolicy = {
 } as const;
 
 export interface ExperimentCarryOverPreviewApi {
+  record?: boolean;
+  start_from_experiment_id?: string;
+  /** The earlier experiment on this dataset to carry results over from. */
+  carry_over_from_experiment_id: string;
   /** @maxLength 255 */
   name?: string;
+  /** @maxLength 4000 */
+  description?: string;
   dataset_id: string;
+  /** Optional saved dataset version to preview carrying over onto. */
+  dataset_version_id?: string;
   column_id?: string;
   experiment_type?: ExperimentCarryOverPreviewApiExperimentType;
   prompt_config: PromptConfigEntryApi[];
   user_eval_metrics?: EvalMetricEntryApi[];
-  /** Optional saved dataset version to preview carrying over onto. */
-  dataset_version_id?: string;
-  /** The earlier experiment on this dataset to carry results over from. */
-  carry_over_from_experiment_id: string;
+  /**
+   * Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400).
+   * @maxItems 100000
+   */
+  row_ids?: string[];
+  /**
+   * Union of live dataset splits, intersected with row_ids before sampling.
+   * @maxItems 100
+   */
+  split_ids?: string[];
+  sample?: ExperimentSampleApi;
+  /** Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400). */
+  metadata?: ExperimentCarryOverPreviewApiMetadata;
   error_policy?: ExperimentCarryOverPreviewApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
   /**
    * @minimum 1
    * @maximum 10
@@ -24817,6 +25569,8 @@ export interface ExperimentListV2Api {
    * @maxLength 255
    */
   name: string;
+  /** @maxLength 4000 */
+  description?: string;
   status?: ExperimentListV2ApiStatus;
   /** Determines how the experiment executes: llm, tts, stt, or image. */
   experiment_type?: ExperimentListV2ApiExperimentType;
@@ -24825,6 +25579,8 @@ export interface ExperimentListV2Api {
   readonly models_count?: string;
   readonly agents_count?: string;
   dataset: string;
+  /** True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read. */
+  readonly opens_in_full_results?: boolean;
 }
 
 export interface ExperimentNameSuggestionResultApi {
@@ -24883,11 +25639,76 @@ export const ExperimentDetailV2ApiStatus = {
   Cancelled: "Cancelled",
 } as const;
 
+export type ExperimentDetailV2ApiErrorPolicy =
+  (typeof ExperimentDetailV2ApiErrorPolicy)[keyof typeof ExperimentDetailV2ApiErrorPolicy];
+
+export const ExperimentDetailV2ApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export type InlinePromptConfigOutputApiModelParams = { [key: string]: string };
+
+export type InlinePromptConfigOutputApiConfiguration = {
+  [key: string]: string;
+};
+
+export type InlinePromptConfigOutputApiMessagesItem = { [key: string]: string };
+
+export interface InlinePromptConfigOutputApi {
+  /** @minLength 1 */
+  name: string;
+  prompt_index: number;
+  /** @minLength 1 */
+  model: string;
+  /** @minLength 1 */
+  model_display_name: string;
+  model_params: InlinePromptConfigOutputApiModelParams;
+  configuration: InlinePromptConfigOutputApiConfiguration;
+  /** @minLength 1 */
+  output_format: string;
+  messages: InlinePromptConfigOutputApiMessagesItem[];
+}
+
+export type HttpExperimentConfigOutputApiTargetType =
+  (typeof HttpExperimentConfigOutputApiTargetType)[keyof typeof HttpExperimentConfigOutputApiTargetType];
+
+export const HttpExperimentConfigOutputApiTargetType = {
+  http: "http",
+} as const;
+
+export type HttpExperimentConfigOutputApiVariableMapping = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface HttpExperimentConfigOutputApi {
+  id?: string;
+  /** @maxLength 2000 */
+  name?: string;
+  target_type: HttpExperimentConfigOutputApiTargetType;
+  http: HttpExperimentSettingsApi;
+  variable_mapping?: HttpExperimentConfigOutputApiVariableMapping;
+  readonly order?: number;
+}
+
 export interface RunsAvailabilityApi {
   available: boolean;
   status: number;
   reason: string;
 }
+
+/**
+ * Exact snapshot-to-source identities for copied evaluator mappings.
+ */
+export type ExperimentDetailV2ApiSourceColumnIds = { [key: string]: string };
+
+export type ExperimentDetailV2ApiRunScope = { [key: string]: unknown };
+
+export type ExperimentDetailV2ApiMetadata = { [key: string]: string };
+
+export type ExperimentDetailV2ApiResultsAvailability = {
+  [key: string]: string;
+};
 
 export interface ExperimentDetailV2Api {
   readonly id?: string;
@@ -24896,14 +25717,35 @@ export interface ExperimentDetailV2Api {
    * @maxLength 255
    */
   name: string;
+  /** @maxLength 4000 */
+  description?: string;
   readonly dataset_id?: string;
   readonly column_id?: string;
+  readonly source_column_id?: string;
+  /** Exact snapshot-to-source identities for copied evaluator mappings. */
+  readonly source_column_ids?: ExperimentDetailV2ApiSourceColumnIds;
   /** Determines how the experiment executes: llm, tts, stt, or image. */
   experiment_type?: ExperimentDetailV2ApiExperimentType;
   status?: ExperimentDetailV2ApiStatus;
   readonly snapshot_dataset_id?: string;
+  readonly run_scope?: ExperimentDetailV2ApiRunScope;
+  readonly record?: boolean;
+  readonly start_from_experiment_id?: string;
+  readonly row_ids?: readonly string[];
+  sample?: ExperimentSampleApi;
+  readonly metadata?: ExperimentDetailV2ApiMetadata;
+  readonly error_policy?: ExperimentDetailV2ApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  readonly trials?: number;
+  readonly max_concurrency?: number;
   readonly prompt_configs?: string;
+  /** An experiment from before snapshots keeps its prompts only inline:
+          one entry per prompt and model, for a copy to run them. Empty for any
+          other experiment. Reading creates nothing. */
+  readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
   readonly agent_configs?: string;
+  readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
+  readonly harness_configs?: string;
   readonly user_eval_metrics?: string;
   readonly created_at?: string;
   readonly runs?: readonly CanonicalRunApi[];
@@ -24911,6 +25753,9 @@ export interface ExperimentDetailV2Api {
   readonly runs_has_more?: boolean;
   readonly runs_next?: number;
   runs_availability?: RunsAvailabilityApi;
+  readonly results_availability?: ExperimentDetailV2ApiResultsAvailability;
+  /** True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read. */
+  readonly opens_in_full_results?: boolean;
 }
 
 export interface ExperimentV2DetailResponseApi {
@@ -24918,10 +25763,194 @@ export interface ExperimentV2DetailResponseApi {
   result: ExperimentDetailV2Api;
 }
 
+/**
+ * Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400).
+ */
+export type ExperimentUpdateV2ApiMetadata = { [key: string]: string };
+
+/**
+ * How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400).
+ */
+export type ExperimentUpdateV2ApiErrorPolicy =
+  (typeof ExperimentUpdateV2ApiErrorPolicy)[keyof typeof ExperimentUpdateV2ApiErrorPolicy];
+
+export const ExperimentUpdateV2ApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+export type HttpAppendSelectionApiScope =
+  (typeof HttpAppendSelectionApiScope)[keyof typeof HttpAppendSelectionApiScope];
+
+export const HttpAppendSelectionApiScope = {
+  rows: "rows",
+  failed: "failed",
+} as const;
+
+export interface HttpAppendSelectionApi {
+  parent_run_id: string;
+  scope: HttpAppendSelectionApiScope;
+  /** @maxItems 10000 */
+  example_ids?: string[];
+}
+
 export interface ExperimentUpdateV2Api {
+  record?: boolean;
+  start_from_experiment_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 4000 */
+  description?: string;
   column_id?: string;
   prompt_config?: PromptConfigEntryApi[];
   user_eval_metrics?: EvalMetricEntryApi[];
+  append_only?: boolean;
+  http_selection?: HttpAppendSelectionApi;
+  /** With append_only=true and row_ids, return an HTTP add-rows preview without saving or sending requests. */
+  preview?: boolean;
+  /**
+   * HTTP append only: candidate original source-dataset row IDs. Preview returns the exact new IDs to submit; an empty candidate list is allowed only for preview.
+   * @maxItems 10000
+   */
+  row_ids?: string[];
+  /** Replaces the experiment's metadata; {} clears it. Experiment run settings are on by default. When a server turns them off, only {} is accepted for this field, as a no-op; any other value is refused (HTTP 400). */
+  metadata?: ExperimentUpdateV2ApiMetadata;
+  /** How the next run scores a row whose model call failed. null restores the default: the row gets no score and stays out of averages; "zero" scores it 0; "exclude" marks it left out of scores. Finished runs keep the policy they ran with. When a server turns run settings off, an update that sends this field is refused (HTTP 400). */
+  error_policy?: ExperimentUpdateV2ApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+}
+
+/**
+ * Determines how the experiment executes: llm, tts, stt, or image.
+ */
+export type ExperimentUpdateV2ResultApiExperimentType =
+  (typeof ExperimentUpdateV2ResultApiExperimentType)[keyof typeof ExperimentUpdateV2ResultApiExperimentType];
+
+export const ExperimentUpdateV2ResultApiExperimentType = {
+  llm: "llm",
+  tts: "tts",
+  stt: "stt",
+  image: "image",
+} as const;
+
+export type ExperimentUpdateV2ResultApiStatus =
+  (typeof ExperimentUpdateV2ResultApiStatus)[keyof typeof ExperimentUpdateV2ResultApiStatus];
+
+export const ExperimentUpdateV2ResultApiStatus = {
+  NotStarted: "NotStarted",
+  Queued: "Queued",
+  Running: "Running",
+  Completed: "Completed",
+  Editing: "Editing",
+  Inactive: "Inactive",
+  Failed: "Failed",
+  PartialRun: "PartialRun",
+  ExperimentEvaluation: "ExperimentEvaluation",
+  Uploading: "Uploading",
+  PartialExtracted: "PartialExtracted",
+  Processing: "Processing",
+  Deleting: "Deleting",
+  PartialCompleted: "PartialCompleted",
+  OptimizationEvaluation: "OptimizationEvaluation",
+  Error: "Error",
+  Cancelled: "Cancelled",
+} as const;
+
+export type ExperimentUpdateV2ResultApiErrorPolicy =
+  (typeof ExperimentUpdateV2ResultApiErrorPolicy)[keyof typeof ExperimentUpdateV2ResultApiErrorPolicy];
+
+export const ExperimentUpdateV2ResultApiErrorPolicy = {
+  zero: "zero",
+  exclude: "exclude",
+} as const;
+
+/**
+ * Exact snapshot-to-source identities for copied evaluator mappings.
+ */
+export type ExperimentUpdateV2ResultApiSourceColumnIds = {
+  [key: string]: string;
+};
+
+export type ExperimentUpdateV2ResultApiRunScope = { [key: string]: unknown };
+
+export type ExperimentUpdateV2ResultApiMetadata = { [key: string]: string };
+
+export type ExperimentUpdateV2ResultApiResultsAvailability = {
+  [key: string]: string;
+};
+
+/**
+ * Experiment detail, or {preview, new_row_ids, request_count, held_count, limit} for an HTTP add-rows preview.
+ */
+export interface ExperimentUpdateV2ResultApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 4000 */
+  description?: string;
+  readonly dataset_id?: string;
+  readonly column_id?: string;
+  readonly source_column_id?: string;
+  /** Exact snapshot-to-source identities for copied evaluator mappings. */
+  readonly source_column_ids?: ExperimentUpdateV2ResultApiSourceColumnIds;
+  /** Determines how the experiment executes: llm, tts, stt, or image. */
+  experiment_type?: ExperimentUpdateV2ResultApiExperimentType;
+  status?: ExperimentUpdateV2ResultApiStatus;
+  readonly snapshot_dataset_id?: string;
+  readonly run_scope?: ExperimentUpdateV2ResultApiRunScope;
+  readonly record?: boolean;
+  readonly start_from_experiment_id?: string;
+  readonly row_ids?: readonly string[];
+  sample?: ExperimentSampleApi;
+  readonly metadata?: ExperimentUpdateV2ResultApiMetadata;
+  readonly error_policy?: ExperimentUpdateV2ResultApiErrorPolicy;
+  limits?: ExperimentLimitsApi;
+  readonly trials?: number;
+  readonly max_concurrency?: number;
+  readonly prompt_configs?: string;
+  /** An experiment from before snapshots keeps its prompts only inline:
+          one entry per prompt and model, for a copy to run them. Empty for any
+          other experiment. Reading creates nothing. */
+  readonly inline_prompt_configs?: readonly InlinePromptConfigOutputApi[];
+  readonly agent_configs?: string;
+  readonly http_configs?: readonly HttpExperimentConfigOutputApi[];
+  readonly harness_configs?: string;
+  readonly user_eval_metrics?: string;
+  readonly created_at?: string;
+  readonly runs?: readonly CanonicalRunApi[];
+  readonly runs_total?: number;
+  readonly runs_has_more?: boolean;
+  readonly runs_next?: number;
+  runs_availability?: RunsAvailabilityApi;
+  readonly results_availability?: ExperimentUpdateV2ResultApiResultsAvailability;
+  /** True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read. */
+  readonly opens_in_full_results?: boolean;
+  preview?: boolean;
+  /** @maxItems 10000 */
+  new_row_ids?: string[];
+  /** @minimum 0 */
+  request_count?: number;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  held_count?: number;
+  /**
+   * @minimum 10000
+   * @maximum 10000
+   */
+  limit?: number;
+}
+
+export interface ExperimentUpdateV2ResponseApi {
+  status: boolean;
+  result: ExperimentUpdateV2ResultApi;
 }
 
 export type ExperimentComparisonWeightsRequestApiWeights = {
@@ -25216,18 +26245,35 @@ export interface ExperimentJsonSchemaResponseApi {
   result: ExperimentJsonSchemaResponseApiResult;
 }
 
+/**
+ * Local evaluator UUID to saved version UUID for this scoring run.
+ */
+export type ExperimentRerunCellsApiEvaluatorVersionIds = {
+  [key: string]: string;
+};
+
 export interface RerunCellEntryApi {
   column_id: string;
-  row_id: string;
+  row_id?: string;
+  run_id?: string;
+  example_id?: string;
 }
 
 export interface ExperimentRerunCellsApi {
   source_ids?: string[];
   cells?: RerunCellEntryApi[];
   user_eval_metric_ids?: string[];
+  /** Local evaluator UUID to saved version UUID for this scoring run. */
+  evaluator_version_ids?: ExperimentRerunCellsApiEvaluatorVersionIds;
+  /** Required true for HTTP retries: a prior attempt may have had side effects even after a timeout. */
+  acknowledge_http_side_effects?: boolean;
   failed_only?: boolean;
   /** @minimum 1 */
   max_concurrent_rows?: number;
+  /** Validate and return the scores that would change without writing or starting a re-score workflow. */
+  dry_run?: boolean;
+  /** When false, refuse overwriting existing scores with HTTP 409 so the caller can confirm before overwriting. */
+  confirm_overwrite?: boolean;
 }
 
 export interface ExperimentWorkflowResultApi {
@@ -27799,6 +28845,14 @@ export interface PromptTemplatePatchApi {
   prompt_folder?: string;
   placeholders?: PromptTemplatePatchApiPlaceholders;
   readonly created_by?: string;
+}
+
+export interface BulkDeletePromptEvalConfigsRequestApi {
+  /**
+   * @minItems 1
+   * @maxItems 200
+   */
+  eval_ids: string[];
 }
 
 export interface PromptRunStatusResultApi {
@@ -42248,6 +43302,8 @@ export interface FoundAgentApi {
   readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly instrumentation?: FoundAgentApiInstrumentation;
+  /** @minLength 1 */
+  readonly code_project?: string;
   readonly connected_agent_id?: string;
 }
 
@@ -51441,6 +52497,9 @@ export interface HarnessCompareCallApi {
     | "trainer"
     | null;
   failure_code: string | null;
+  background_noise: string | null;
+  background_noise_label: string | null;
+  background_noise_on: boolean | null;
   diff: HarnessCompareCallDiffApi | null;
 }
 
@@ -52421,8 +53480,6 @@ export interface HarnessReadyReleaseApi {
 
 export interface HarnessLockedVersionApi {
   id: string;
-  /** @minLength 1 */
-  label: string;
   environment_version_id: string;
   environment_label: string | null;
   suite_version_id: string;
@@ -52435,6 +53492,8 @@ export interface HarnessLockedVersionApi {
   test: number;
   ready_release: HarnessReadyReleaseApi | null;
   comparable_with_ready: boolean | null;
+  /** @minLength 1 */
+  label: string;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
@@ -63941,6 +65000,11 @@ export interface CallExecutionV3DetailResponseApi {
   failure_domain: CallExecutionV3DetailResponseApiFailureDomain;
   /** @minLength 1 */
   failure_code: string;
+  /** @minLength 1 */
+  background_noise: string;
+  /** @minLength 1 */
+  background_noise_label: string;
+  background_noise_on: boolean;
 }
 
 export type CallWorkersResponseApiCollection =
@@ -65369,6 +66433,11 @@ export interface RunCallApi {
   failure_domain: RunCallApiFailureDomain;
   /** @minLength 1 */
   failure_code: string;
+  /** @minLength 1 */
+  background_noise: string;
+  /** @minLength 1 */
+  background_noise_label: string;
+  background_noise_on: boolean;
 }
 
 /**
@@ -74774,6 +75843,8 @@ export const ObservabilityProviderApiProvider = {
 
 export type ObservabilityProviderApiMetadata = { [key: string]: unknown };
 
+export type ObservabilityProviderApiSyncHealth = { [key: string]: unknown };
+
 export interface ObservabilityProviderApi {
   readonly id?: string;
   readonly project?: string;
@@ -74787,6 +75858,8 @@ export interface ObservabilityProviderApi {
   readonly organization?: string;
   readonly workspace?: string;
   metadata?: ObservabilityProviderApiMetadata;
+  readonly last_fetched_at?: string;
+  readonly sync_health?: ObservabilityProviderApiSyncHealth;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -76760,6 +77833,28 @@ export interface ProjectDetailResultApi {
 export interface ProjectDetailResponseApi {
   status?: boolean;
   result: ProjectDetailResultApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiTags = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiAddItem = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiRemoveItem = { [key: string]: unknown };
+
+export interface ProjectTagsUpdateApi {
+  /** Any valid JSON value. */
+  tags?: ProjectTagsUpdateApiTags;
+  add?: ProjectTagsUpdateApiAddItem[];
+  remove?: ProjectTagsUpdateApiRemoveItem[];
 }
 
 export interface OtlpForwardingReadApi {
@@ -78972,8 +80067,11 @@ export interface SharedLinkResolvedDataApi {
 
 export interface SharedLinkResolveResponseApi {
   resource_type: SharedLinkResolveResponseApiResourceType;
-  /** @minLength 1 */
-  resource_id: string;
+  /**
+   * Identifier of the resolved resource; omitted for dashboard links.
+   * @minLength 1
+   */
+  resource_id?: string;
   access_type: SharedLinkResolveResponseApiAccessType;
   data: SharedLinkResolvedDataApi;
 }
@@ -92545,6 +93643,20 @@ export type ModelHubDatasetsQueryListParams = {
   starred_first?: boolean;
 };
 
+export type DatasetAssignmentsListParams = {
+  /**
+   * @minLength 1
+   */
+  assignee?: string;
+  status?: string;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  timezone?: string;
+};
+
 export type DatasetBestOfReadParams = {
   id?: string;
   example_id?: string;
@@ -95145,8 +96257,16 @@ export type ModelHubSkillsListParams = {
    */
   page_size?: number;
   search?: string;
-  tag?: string;
-  label?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
   sort?: ModelHubSkillsListSort;
   order?: ModelHubSkillsListOrder;
   /**
@@ -95327,8 +96447,16 @@ export type ModelHubSkillsContextsListParams = {
    */
   page_size?: number;
   search?: string;
-  tag?: string;
-  label?: string;
+  /**
+   * One tag or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  tag?: string[];
+  /**
+   * One label or several (repeated query key or a list); any matches.
+   * @maxItems 20
+   */
+  label?: string[];
   sort?: ModelHubSkillsContextsListSort;
   order?: ModelHubSkillsContextsListOrder;
 };
@@ -96741,11 +97869,13 @@ export type Saml2AuthCompleteListParams = {
 export type Saml2AuthGithubCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthGithubReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthIdpLoginListParams = {
@@ -96844,11 +97974,13 @@ export const Saml2AuthReadProvider = {
 export type Saml2AuthMicrosoftCallbackListParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type Saml2AuthMicrosoftReadParams = {
   code?: string;
   state?: string;
+  error?: string;
 };
 
 export type SdkApiV1EvaluatePipelineListParams = {

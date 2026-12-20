@@ -862,6 +862,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="weekly retention job: deletes rows soft-deleted long ago; no view",
         ),
     },
+    "ee.usage.migration_preconditions": {
+        "DEDUPE_DEFAULTS_SQL": filed(
+            NO_SPAN_TABLE,
+            why="pre-migration dedupe of plan-default entitlements before usage 0043",
+            table="usage_planentitlement",
+        ),
+    },
     "ee.usage.migrations.0015_backfill_plan_and_wallet_credits": {
         "migrate_wallet_to_credits": filed(
             NO_SPAN_TABLE,
