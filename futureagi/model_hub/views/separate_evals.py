@@ -5105,9 +5105,7 @@ class EvalTemplateVersionCreateView(APIView):
                 if test_mapping_update:
                     test_mapping_kwargs["test_mapping"] = (
                         eval_test_mapping.merge_test_mapping(
-                            EvalTemplateVersion.objects.current_test_mapping(
-                                template
-                            ),
+                            EvalTemplateVersion.objects.current_test_mapping(template),
                             test_mapping_update,
                         )
                     )

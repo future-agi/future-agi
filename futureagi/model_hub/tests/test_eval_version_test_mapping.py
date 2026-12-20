@@ -275,9 +275,7 @@ class TestSaveVersionPersistsTestMapping:
             {"test_mapping": {"tracing": TRACING_BUCKET}},
             format="json",
         )
-        response = auth_client.post(
-            _create_url(user_template.id), body, format="json"
-        )
+        response = auth_client.post(_create_url(user_template.id), body, format="json")
         assert response.status_code == 200, response.data
 
         versions = _versions_by_number(auth_client, user_template.id)
