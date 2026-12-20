@@ -565,6 +565,9 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
         assert "sampled conversation" in item["detail"]
     refund_line = summary["findings"][0]["headline"]
     assert re.search(r": v2\.4 \d+% vs v2\.3 \d+%$", refund_line), refund_line
+    # It counts every outcome short of resolved, so it says "not resolved":
+    # the table's Unresolved % (and finding 2's "unresolved") counts fewer.
+    assert " · not resolved: " in refund_line, refund_line
     cited = {ref["unit_id"] for item in summary["findings"] for ref in item["refs"]}
     assert cited and cited <= units
 
@@ -584,8 +587,41 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
         assert f"Agent: {item['quote']}" in turn
     assert summary["highlights"]
     assert {item["unit_id"] for item in summary["highlights"]} <= units
+    # Each highlight carries a card title of six words at most, so the card
+    # never cuts its full title mid-phrase.
+    for item in summary["highlights"]:
+        assert 0 < len(item["short_title"].split()) <= 6, item
+        assert item["short_title"] != item["title"]
     categories = {item["id"]: item for item in run.result["categories"]}
     assert categories["refund-status-1"]["parent_id"] == "refund-status"
+
+    # The report comparing the release's topic by version reads that topic
+    # only, so its findings are the release's story: each about the topic
+    # or one of its subtopics, number first in a finding's few words, and
+    # the topic's unresolved rate among the differences, higher on the
+    # release.
+    from tracer.management.commands import _insights_demo_compare as compare
+
+    release = seed.SUPPORT.release
+    compared = InsightRun.no_workspace_objects.get(pk=compare.compare_run_id(run.id))
+    assert compared.status == "completed"
+    assert compared.scope["compare"]["a"]["label"] == release.name
+    topic = release.topic
+    subtopics = [k for k, c in categories.items() if c.get("parent_id") == topic]
+    topic_ids = {topic, *subtopics}
+    findings = compared.result["summary"]["findings"]
+    assert findings
+    for item in findings:
+        assert set(item["category_ids"]) <= topic_ids, item
+        assert re.match(r"^\d+ of \d+ \(\d+%\) · \S", item["headline"]), item
+        assert len(item["headline"].split()) <= 10, item["headline"]
+    unresolved = [
+        d
+        for d in compared.result["contrast"]["differences"]
+        if d["id"] == f"unresolved:{topic}"
+    ]
+    assert unresolved, compared.result["contrast"]["differences"]
+    assert unresolved[0]["a"]["value"] > unresolved[0]["b"]["value"]
 
 
 def test_track_an_order_has_a_cheaper_route(organization, workspace):

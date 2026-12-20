@@ -365,9 +365,12 @@ export default function NewReport({
   };
   const defaultUnit = hasSessions.data === false ? "traces" : "sessions";
   // Until then, and until the effect below has moved the unit, the unit may
-  // still change: counting sessions first would cost an estimate that is
-  // thrown away. A unit the user chose is final, so a probe still in flight
-  // holds nothing up.
+  // still change. Sessions, the default, is counted beside the check rather
+  // than after it: the check reads the whole sessions list and can take
+  // longer than the count, and most projects have sessions. A project
+  // without them throws that one count away and counts traces. Another
+  // unit (Users, for Personas) still waits for the check. A unit the user
+  // chose is final, so a check still in flight holds nothing up.
   // A unit the project can't read, which the effect below moves to traces.
   const unreadable =
     hasSessions.data === false &&
@@ -375,7 +378,8 @@ export default function NewReport({
   const unitSettling =
     !fixed &&
     !touched.unit &&
-    ((probing && hasSessions.isLoading) || unreadable);
+    ((probing && hasSessions.isLoading && draft.unit !== "sessions") ||
+      unreadable);
   useEffect(() => {
     if (touched.unit || fixed || hasSessions.data !== false) return;
     setDraft((current) =>
@@ -443,11 +447,21 @@ export default function NewReport({
     search: settledScope.search,
     enabled: !fixed && Boolean(count.data) && !serverExamples,
   });
+  // No sessions counted beside a check still out doesn't yet mean an empty
+  // scope: a project without sessions counts traces once the check answers.
+  // Until then the form is still counting, not saying the scope is empty.
+  const sessionsUnconfirmed =
+    !fixed &&
+    probing &&
+    hasSessions.isLoading &&
+    draft.unit === "sessions" &&
+    count.data?.total === 0;
   // A new scope is being counted; a Users count still climbing ("N+") is
   // read again on its own and needn't hold anything up.
   const counting =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       count.isLoading ||
       count.isPlaceholderData ||
       settledScope !== countScope);
@@ -468,6 +482,7 @@ export default function NewReport({
   const scopePending =
     !fixed &&
     (unitSettling ||
+      sessionsUnconfirmed ||
       settledScope !== countScope ||
       (!countFresh && !count.isError && countedKey !== countKey));
   const population = fixed

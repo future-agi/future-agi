@@ -9,6 +9,7 @@ Track order holds the rest, all resolved."""
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -169,8 +170,9 @@ def test_the_drafts_say_each_difference_with_its_own_numbers_and_pass_the_checks
     first = drafts[0]
     assert first == {
         "difference_id": "unresolved:refund",
-        "headline": "Refund status: 83% of Prompt v2.4 sessions end unresolved, "
-        "against 17% in earlier versions",
+        # Number first and at most ten words, as a report's finding reads;
+        # the report's scope names the groups, the detail says them.
+        "headline": "10 of 12 (83%) · Refund status unresolved vs 17%",
         "detail": "In Refund status, 10 of 12 Prompt v2.4 sessions end unresolved, "
         "against 1 of 6 in earlier versions.",
         "refs_a": ["s0", "s1"],
@@ -182,6 +184,86 @@ def test_the_drafts_say_each_difference_with_its_own_numbers_and_pass_the_checks
         )
         == drafts
     )
+    # Every draft headline leads with the first group's number, in a
+    # finding's few words.
+    for item in drafts:
+        assert re.match(r"^\d+ of \d+ \(\d+%\) · \S", item["headline"]), item
+        assert len(item["headline"].split()) <= contrast.HEADLINE_WORDS, item
+
+
+def test_a_long_category_is_cut_to_keep_the_headline_short():
+    name = "Billing dispute handed over to a human agent"
+    differences = [
+        {
+            "id": "share:billing",
+            "kind": "share",
+            "category_id": "billing",
+            "category": name,
+            "a": {"k": 12, "n": 20, "value": 0.6},
+            "b": {"k": 6, "n": 20, "value": 0.3},
+            "delta": 0.3,
+            "evidence": {"a": ["s0"], "b": ["s21"]},
+        },
+        {
+            "id": "failure:billing",
+            "kind": "rate",
+            "rate": "failure",
+            "words": "have an agent failure",
+            "category_id": "billing",
+            "category": name,
+            "a": {"k": 9, "n": 12, "value": 0.75},
+            "b": {"k": 1, "n": 6, "value": 1 / 6},
+            "delta": 0.5833,
+            "evidence": {"a": ["s0"], "b": ["s21"]},
+        },
+    ]
+    groups = {
+        "a": {"label": "Prompt v2.4", "n": 20},
+        "b": {"label": "earlier versions", "n": 20},
+    }
+    share, rate = contrast.draft(differences, groups, "sessions")
+    assert share["headline"] == "12 of 20 (60%) · in Billing dispute… vs 30%"
+    assert rate["headline"] == "9 of 12 (75%) · Billing dispute… failures vs 17%"
+    # The detail keeps the full name and both groups.
+    assert share["detail"].startswith(f"12 of 20 Prompt v2.4 sessions are in {name}")
+    for item in (share, rate):
+        assert len(item["headline"].split()) <= contrast.HEADLINE_WORDS
+
+
+def test_a_model_headline_longer_than_a_findings_keeps_the_draft():
+    measured = contrast.measure(story(), CATEGORIES, SPLIT)
+    drafts = contrast.draft(measured["differences"], measured["groups"], "sessions")
+    first = drafts[0]
+    longer = {
+        **first,
+        "headline": "10 of 12 (83%) · Prompt v2.4 leaves Refund status "
+        "unresolved far more often than earlier versions at 17%",
+    }
+    short = {**first, "headline": "10 of 12 (83%) · refunds left open vs 17%"}
+    groups = measured["groups"]
+    differences = measured["differences"]
+    assert contrast.verified_statements([longer], differences, groups) == []
+    assert contrast.verified_statements([short], differences, groups) == [short]
+
+
+def test_a_share_draft_is_number_first_and_short():
+    share = {
+        "id": "share:refund",
+        "kind": "share",
+        "category_id": "refund",
+        "category": "Refund status",
+        "a": {"k": 12, "n": 20, "value": 0.6},
+        "b": {"k": 6, "n": 20, "value": 0.3},
+        "delta": 0.3,
+        "evidence": {"a": ["s0"], "b": ["s21"]},
+    }
+    groups = {
+        "a": {"label": "Prompt v2.4", "n": 20},
+        "b": {"label": "earlier versions", "n": 20},
+    }
+    [statement] = contrast.draft([share], groups, "sessions")
+    assert statement["headline"] == "12 of 20 (60%) · in Refund status vs 30%"
+    assert len(statement["headline"].split()) <= contrast.HEADLINE_WORDS
 
 
 def test_the_models_statements_are_kept_only_with_the_differences_numbers_and_both_groups(

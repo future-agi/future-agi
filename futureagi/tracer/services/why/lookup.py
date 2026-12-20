@@ -76,6 +76,9 @@ MAX_EVENTS_LISTED = 50
 # reads them); "M moved your numbers" counts those cards. Without a window
 # the count reads this far back.
 MOVED_SINCE = timedelta(days=14)
+# How far past the moment it starts a run's days may end (the explain
+# view's LATEST_END_AHEAD).
+END_AHEAD = timedelta(days=1)
 # Runs of one number whose onsets are this many days apart, or fewer, read
 # the same move: one found the drop at Dec 13, another at Dec 14.
 SAME_MOVE_DAYS = 1
@@ -929,13 +932,20 @@ NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
 
 def _number_key(row: dict) -> str:
     """Which number a run explained, as What changed this week shows one
-    card a number: its measure and its scope (filters included). Runs of
-    one number are one move when their onsets are close (``_move_day``,
-    SAME_MOVE_DAYS)."""
+    card a number: its measure and its scope, as the page reads it (a
+    topic's filters by their count: the explanation's detail never serves
+    their values). Runs of one number are one move when their onsets are
+    close (``_move_day``, SAME_MOVE_DAYS)."""
     metric = row.get("request__metric")
     metric = metric if isinstance(metric, dict) else {}
+    scope = row.get("request__scope")
+    if isinstance(scope, dict) and scope.get("topic_filters"):
+        scope = {
+            **{key: value for key, value in scope.items() if key != "topic_filters"},
+            "filter_count": len(scope["topic_filters"]),
+        }
     return json.dumps(
-        [[metric.get(key) for key in NUMBER_FIELDS], row.get("request__scope")],
+        [[metric.get(key) for key in NUMBER_FIELDS], scope],
         sort_keys=True,
         default=str,
     )
@@ -948,24 +958,29 @@ def _move_day(at: datetime) -> date:
     return (at.astimezone(UTC) + timedelta(hours=12)).date()
 
 
-def count_moves(found: list[tuple[str, datetime, str | None]]) -> int:
+def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
     """How many moves ``(number key, onset, cause event id)`` runs hold, as
     What changed this week shows one card a move: one number's runs whose
     onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
     that name the same change as the cause, are one move, so one drop found
     at Dec 13 by one run and at Dec 14 by another counts once. A run that
-    joins two moves (one by its day, one by its cause) makes them one."""
+    joins two moves (one by its day, one by its cause) makes them one. A run
+    with no time joins only by its cause."""
     moves: dict[str, list[tuple[set[date], set[str]]]] = {}
     for key, at, cause in found:
-        day = _move_day(at)
+        day = _move_day(at) if at is not None else None
         held = moves.get(key, [])
         joined = [
             move
             for move in held
             if (cause and cause in move[1])
-            or any(abs((day - other).days) <= SAME_MOVE_DAYS for other in move[0])
+            or (
+                day is not None
+                and any(abs((day - other).days) <= SAME_MOVE_DAYS for other in move[0])
+            )
         ]
-        days, causes = {day}, {cause} if cause else set()
+        days = {day} if day is not None else set()
+        causes = {cause} if cause else set()
         for move_days, move_causes in joined:
             days |= move_days
             causes |= move_causes
@@ -975,15 +990,19 @@ def count_moves(found: list[tuple[str, datetime, str | None]]) -> int:
 
 def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
     """How many numbers moved in the window, as What changed this week's
-    "Moved your numbers" counts its cards: the project's completed
-    explanations of a change that started at or after ``since`` (the
-    window's start; MOVED_SINCE before ``now`` without one), by the onset
-    the snapshot found, else the end of the days it read, that is not
-    normal ups and downs and that read a number moving (a change with a
-    size and a level before it), each number's move once however many runs
-    explained it (``count_moves``). One read of those few fields."""
+    "Moved your numbers" counts its cards (``groupExplanations`` in the
+    list): the project's completed explanations of a change that started at
+    or after ``since`` (the window's start; MOVED_SINCE before ``now``
+    without one), by the onset the snapshot found, else the end of the days
+    it read, that is not normal ups and downs and that read a number moving
+    (a change with a size and a level before it) or named a cause, each
+    number's move once however many runs explained it (``count_moves``). A
+    run with no time is a move of its own. A run's days may end up to
+    END_AHEAD past when it was made, so runs made that much before ``since``
+    are read too. One read of those few fields."""
     since = since if since is not None else now - MOVED_SINCE
     fields = (
+        "id",
         "result__family",
         "result__change",
         "result__cause_event_id",
@@ -994,24 +1013,29 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
     )
     rows = (
         WhyExplanation.no_workspace_objects.filter(
-            project=project, status=COMPLETED, created_at__gte=since
+            project=project, status=COMPLETED, created_at__gte=since - END_AHEAD
         )
         .order_by("-created_at")
         .values(*fields)[:SAVED_LIMIT]
     )
-    found: list[tuple[str, datetime, str | None]] = []
+    found: list[tuple[str, datetime | None, str | None]] = []
     for row in rows:
         change = row.get("result__change")
         if row.get("result__family") == explain.NOISE:
             continue
-        moved = _reads_move(change)
-        if not moved and not _names_cause(row):
+        if not _reads_move(change) and not _names_cause(row):
             continue
-        onset = change.get("onset") if moved else None
-        at = _utc((onset or {}).get("t")) or _utc(row.get("request__window__end"))
-        if at is not None and at >= since:
-            cause = row.get("result__cause_event_id")
-            found.append((_number_key(row), at, str(cause) if cause else None))
+        # The onset whenever the snapshot found one, as the list places a
+        # card, else the end of the days it read.
+        onset = change.get("onset") if isinstance(change, dict) else None
+        onset = onset if isinstance(onset, dict) else {}
+        at = _utc(onset.get("t")) or _utc(row.get("request__window__end"))
+        if at is not None and at < since:
+            continue
+        cause = row.get("result__cause_event_id")
+        # A run with no time is a card, and a move, of its own.
+        key = _number_key(row) if at is not None else f"run:{row['id']}"
+        found.append((key, at, str(cause) if cause else None))
     return count_moves(found)
 
 

@@ -388,7 +388,9 @@ export function seedTopic(seed) {
 
 /**
  * What a hand-off's label says beyond its source: "Refund status" for the
- * label "Refund status · Support report" from "Support report". Empty when
+ * label "Refund status · Support report" from "Support report". A part of
+ * the label the source already names is left out, so an Ask hand-off's
+ * "No · <question>" from "Instant eval: <question>" reads "No". Empty when
  * the label only names the source again.
  */
 export function scopeRest(scopeText, source) {
@@ -396,8 +398,13 @@ export function scopeRest(scopeText, source) {
     source && scopeText?.endsWith(` · ${source}`)
       ? scopeText.slice(0, -` · ${source}`.length)
       : scopeText;
-  const named = rest === source || Boolean(source?.endsWith(`: ${rest}`));
-  return rest && !named ? rest : "";
+  const named = (part) =>
+    part === source || Boolean(source?.endsWith(`: ${part}`));
+  if (!rest || named(rest)) return "";
+  return rest
+    .split(" · ")
+    .filter((part) => part && !named(part))
+    .join(" · ");
 }
 
 /**
@@ -417,8 +424,10 @@ export function scopeHeadline({
   const count = `${formatCount(total)}${isLowerBound ? "+" : ""} ${unitWord(unit, total)}`;
   const rest = scopeRest(scopeText, source);
   const label = rest ? ` · ${rest}` : "";
+  // What a topic's label adds ("newest of 12,480") follows its name, so a
+  // report on part of a topic says so.
   const detail = topic
-    ? ` in topic ${topic}`
+    ? ` in topic ${topic}${label}`
     : source
       ? ` from ${source}${label}`
       : label;

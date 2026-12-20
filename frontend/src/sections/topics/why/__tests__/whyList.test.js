@@ -383,6 +383,86 @@ describe("readMove and the moved group", () => {
     expect(ids(groups[GROUP.MOVED])).toEqual(["moved", "unread-yet"]);
     expect(ids(groups[GROUP.UNFINISHED])).toEqual(["empty"]);
   });
+
+  it("counts the moves as the server's changes summary does", () => {
+    // The runs test_the_moved_count_follows_the_lists_rules saves, as the
+    // list and their details read them; the server counts 5 for them.
+    const since = Date.parse("2026-12-07T00:00:00Z");
+    const at = (days, hours = 0) =>
+      new Date(since + (days * 24 + hours) * 3600 * 1000).toISOString();
+    const moved = (t) => ({
+      onset: { t, delta: -31 },
+      segments: [{ mean: 92 }, { mean: 61 }],
+    });
+    const runs = [
+      // Named a cause, read no move: placed at its onset, a day in.
+      ["named", "error_rate", at(6), { change: { onset: { t: at(1) } } }],
+      ["later", "error_rate", at(6), { change: moved(at(6)) }],
+      // Made before the window; its days end inside it.
+      [
+        "early",
+        "latency_p95",
+        at(0, 20),
+        {
+          change: { onset: { t: at(0, 2) } },
+          sources: [{ state: "cause" }],
+        },
+      ],
+      // No time at all: a card of its own.
+      ["no-time", "cost", null, { change: null, cause_event_id: "prompt:b" }],
+      // A topic's number under two filters of the same count.
+      ["filters-a", "resolution_rate", at(6), { change: moved(at(3)) }],
+      ["filters-b", "resolution_rate", at(6), { change: moved(at(3, 2)) }],
+      ["unread", "span_count", at(6), { family: null, change: null }],
+    ];
+    const metricOf = (id) => ({
+      type: "system_metric",
+      id,
+      ...(id === "resolution_rate" ? { topic_id: "t1" } : {}),
+    });
+    const snapshots = new Map(
+      runs.map(([id, measure, end, result]) => [
+        id,
+        {
+          request: {
+            metric: metricOf(measure),
+            ...(end ? { window: { end } } : {}),
+            ...(measure === "resolution_rate"
+              ? { scope: { filter_count: 2 } }
+              : {}),
+          },
+          result: {
+            family: "agent",
+            cause_event_id: id === "named" ? "prompt:a" : null,
+            ...result,
+          },
+        },
+      ]),
+    );
+    const groups = groupExplanations(
+      [
+        ...runs.map(([id, measure, , result]) =>
+          row({
+            id,
+            metric: metricOf(measure),
+            family: "family" in result ? result.family : "agent",
+          }),
+        ),
+        row({ id: "noise", family: "noise" }),
+      ],
+      new Date(since).toISOString(),
+      snapshots,
+    );
+    expect(ids(groups[GROUP.MOVED])).toEqual([
+      "named",
+      "later",
+      "early",
+      "no-time",
+      "filters-a",
+    ]);
+    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["unread"]);
+    expect(ids(groups[GROUP.NOISE])).toEqual(["noise"]);
+  });
 });
 
 describe("rowChip", () => {

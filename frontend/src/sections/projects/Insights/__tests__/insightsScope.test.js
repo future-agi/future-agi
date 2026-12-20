@@ -415,6 +415,16 @@ describe("scopeHeadline", () => {
         scopeText: "Refunds",
       }),
     ).toEqual({ count: "12 sessions", detail: " in topic Refunds" });
+    // Part of a topic says which part, after the topic's name.
+    expect(
+      scopeHeadline({
+        unit: "sessions",
+        total: 1000,
+        topic: "Refunds",
+        source: "Topics: Refunds",
+        scopeText: "Refunds · newest of 12,480",
+      }).detail,
+    ).toBe(" in topic Refunds · newest of 12,480");
     expect(
       scopeHeadline({
         unit: "sessions",
@@ -462,6 +472,22 @@ describe("scopeHeadline", () => {
       "Past 7D · 1 filter",
     );
     expect(scopeRest(undefined, "Weekly review")).toBe("");
+  });
+
+  it("names an Ask hand-off's question once", () => {
+    const asked = "Did it resolve the issue?";
+    const source = `Instant eval: ${asked}`;
+    expect(scopeRest(`No · ${asked}`, source)).toBe("No");
+    expect(scopeRest(`No · ${asked} · 300 of 1,241`, source)).toBe(
+      "No · 300 of 1,241",
+    );
+    const line = scopeHeadline({
+      unit: "sessions",
+      total: 241,
+      source,
+      scopeText: `No · ${asked}`,
+    });
+    expect(line.detail).toBe(` from ${source} · No`);
   });
 
   it("has nothing to say before the count", () => {

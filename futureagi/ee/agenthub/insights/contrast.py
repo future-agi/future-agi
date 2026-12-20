@@ -20,7 +20,7 @@ The stage has three parts, so each can be checked on its own:
   only repeats its request (the E2E stack's mock model echoes it) gives those
   statements back.
 - ``verified_statements`` keeps a statement only when it is about a measured
-  difference,
+  difference, its headline is a finding's few words (``HEADLINE_WORDS``),
   every number in it is one of that difference's (or in the groups' and
   categories' names), and it cites units of both groups from that
   difference's evidence (one group's when the other has none).
@@ -68,6 +68,18 @@ RATES = {
         lambda u: (u.get("facets") or {}).get("outcome") == "escalated",
     ),
 }
+# Each rate in a headline's few words: "Refund status unresolved".
+RATE_NOUNS = {
+    "unresolved": "unresolved",
+    "failure": "failures",
+    "escalated": "escalated",
+}
+# A headline's words at most, as a report's finding headline reads
+# ("<n> of <N> (<p>%) · <what>", the summary's HEADLINE_RULE), and the words
+# left for <what> once the first group's count and the second's share
+# ("vs 17%") are said.
+HEADLINE_WORDS = 10
+WHAT_WORDS = HEADLINE_WORDS - 7
 UNIT_WORDS = {"traces": "traces", "sessions": "sessions", "users": "users"}
 # The stage's outcome: the model said the differences, the numbers did, or
 # there was nothing to compare.
@@ -80,7 +92,9 @@ _SYSTEM = (
     "per difference. Rewrite each draft so a product team reads, in plain "
     "words, what the first group's units do differently from the second's. Use "
     "only the numbers in that difference, written exactly as given. Keep each "
-    "headline under 16 words. Cite units by id: refs_a from the first group's "
+    f"headline at most {HEADLINE_WORDS} words and number first, as the draft "
+    "is: '<n> of <N> (<p>%) · <what> vs <q>%'; the detail names both groups. "
+    "Cite units by id: refs_a from the first group's "
     "evidence, refs_b from the second's, at least one from each group that has "
     "evidence. Reply with JSON only, in the draft's shape: "
     '{"statements": [{"difference_id", "headline", "detail", "refs_a", '
@@ -281,26 +295,41 @@ def _pct(value: float) -> str:
     return f"{round(value * 100)}%"
 
 
+def _count(side: dict) -> str:
+    """``"10 of 12 (83%)"``: a group's count, its total and the share."""
+    return f"{side['k']} of {side['n']} ({_pct(side['value'])})"
+
+
+def _cut(name: str, words: int) -> str:
+    """``name`` in at most ``words`` words (one at least), cut with "…"."""
+    parts = name.split()
+    words = max(words, 1)
+    return name if len(parts) <= words else " ".join(parts[:words]) + "…"
+
+
 def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
-    """A statement per difference, written from its numbers alone."""
+    """A statement per difference, written from its numbers alone. Its
+    headline is a finding's few words (``HEADLINE_WORDS``) and leads with the
+    first group's number, as a report's finding does ("<n> of <N> (<p>%) ·
+    <what>"), then the second group's share; the report's scope names the
+    groups, and the detail says it in full."""
     noun = UNIT_WORDS.get(unit, "units")
     a, b = groups["a"]["label"], groups["b"]["label"]
     statements = []
     for d in differences:
+        other = f"vs {_pct(d['b']['value'])}"
         if d["kind"] == "share":
-            headline = (
-                f"{d['category']}: {_pct(d['a']['value'])} of {a} {noun}, "
-                f"against {_pct(d['b']['value'])} in {b}"
-            )
+            what = f"in {_cut(d['category'], WHAT_WORDS - 1)}"
+            headline = f"{_count(d['a'])} · {what} {other}"
             detail = (
                 f"{d['a']['k']} of {d['a']['n']} {a} {noun} are in "
                 f"{d['category']}, against {d['b']['k']} of {d['b']['n']} in {b}."
             )
         else:
-            headline = (
-                f"{d['category']}: {_pct(d['a']['value'])} of {a} {noun} "
-                f"{d['words']}, against {_pct(d['b']['value'])} in {b}"
-            )
+            rate = RATE_NOUNS.get(d.get("rate"), d["words"])
+            room = WHAT_WORDS - len(rate.split())
+            what = f"{_cut(d['category'], room)} {rate}"
+            headline = f"{_count(d['a'])} · {what} {other}"
             detail = (
                 f"In {d['category']}, {d['a']['k']} of {d['a']['n']} {a} {noun} "
                 f"{d['words']}, against {d['b']['k']} of {d['b']['n']} in {b}."
@@ -350,7 +379,8 @@ def verified_statements(
             continue
         headline = str(raw.get("headline") or "").strip()[:200]
         detail = str(raw.get("detail") or "").strip()[:600]
-        if not headline:
+        # A headline longer than a finding's few words keeps the draft's.
+        if not headline or len(headline.split()) > HEADLINE_WORDS:
             continue
         numbers = _allowed(difference, names)
         if not (verified(headline, numbers) and verified(detail, numbers)):

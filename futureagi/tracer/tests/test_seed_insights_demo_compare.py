@@ -141,9 +141,9 @@ def test_the_compare_report_is_seeded_from_a_completed_report(observe_project, u
         "a": ["session-0", "session-1"],
         "b": ["session-21", "session-22"],
     }
+    # Number first, as the usage report's findings read.
     assert contrast["statements"][0]["headline"] == (
-        "Refund status: 83% of Prompt v2.4 sessions end unresolved, "
-        "against 17% in earlier versions"
+        "10 of 12 (83%) · Refund status unresolved vs 17%"
     )
     # The findings are the statements, the notable one first and high.
     findings = run.result["summary"]["findings"]
@@ -156,6 +156,33 @@ def test_the_compare_report_is_seeded_from_a_completed_report(observe_project, u
     # The categories are measured again over the 40 copies.
     counts = {c["id"]: c["stats"]["count"] for c in run.result["categories"]}
     assert counts == {"refund": 18, "track": 22}
+
+
+def test_a_compare_report_on_one_topic_reads_only_its_units(observe_project, user):
+    """As a change explanation's Report reads the topic that moved: only the
+    Refund status copies, sampled from that topic's sessions, so its
+    findings are about Refund status."""
+    source = _source(observe_project, user)
+    run = demo_compare.seed_compare_report(
+        source,
+        question=QUESTION,
+        groups={"a": "Prompt v2.4", "b": "earlier versions"},
+        group_of=demo_compare.in_category(
+            demo_compare.by_attribute("prompt_version", "v2.4"), "refund"
+        ),
+        split={"lane": "prompt", "value": "00000000-0000-4000-8000-0000000000a4"},
+        population_size=120,
+    )
+    categories = set(
+        InsightUnit.objects.filter(run=run).values_list("category_id", flat=True)
+    )
+    assert categories == {"refund"}
+    assert InsightUnit.objects.filter(run=run).count() == 18
+    assert (run.sample_size, run.population_size) == (18, 120)
+    assert run.result["population_size"] == 120
+    findings = run.result["summary"]["findings"]
+    assert findings
+    assert {item for f in findings for item in f["category_ids"]} == {"refund"}
 
 
 def test_a_reseed_replaces_the_same_report(observe_project, user):

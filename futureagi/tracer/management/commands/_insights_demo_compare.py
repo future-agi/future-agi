@@ -61,6 +61,19 @@ def by_attribute(key: str, value: str):
     return group_of
 
 
+def in_category(group_of, category_id: str):
+    """``group_of`` limited to one category of the source report (its own
+    units or its subcategories'), as a change explanation's Report reads
+    only the topic that moved: no group for a unit elsewhere."""
+
+    def grouped(unit) -> str | None:
+        if category_id not in (unit.category_id, unit.sub_category_id):
+            return None
+        return group_of(unit)
+
+    return grouped
+
+
 def _row(unit: InsightUnit, group: str) -> dict:
     return {
         "key": str(unit.pk),
@@ -105,6 +118,7 @@ def seed_compare_report(
     group_of,
     split: dict | None = None,
     windows: dict | None = None,
+    population_size: int | None = None,
 ) -> InsightRun:
     """Save a completed report comparing two groups of ``source_run``'s
     analysed units. ``groups`` names them (``{"a": label, "b": label}``);
@@ -112,7 +126,9 @@ def seed_compare_report(
     out). ``split`` is what tells them apart in the app (``{lane, value}``,
     as a change explanation's Report sends it); without one, ``windows``
     (``{"a": [start, end], "b": [...]}``, ISO times) must give each group its
-    days. Replaces an earlier seed of the same source."""
+    days. ``population_size`` is what the copies were sampled from when
+    ``group_of`` reads only part of the source (one topic); the source's
+    otherwise. Replaces an earlier seed of the same source."""
     from ee.agenthub.insights import contrast
     from ee.agenthub.insights.llm import Spend
     from ee.agenthub.insights.stats import measure
@@ -143,6 +159,9 @@ def seed_compare_report(
     if compared is None:
         raise ValueError("Give the groups a split or both their windows.")
 
+    population = (
+        population_size if population_size is not None else source.population_size
+    )
     rows = [_row(unit, group) for unit, group in picked]
     measured = measure(rows, taxonomy["tops"], taxonomy["subs"], attributes)
     for category in measured["categories"]:
@@ -154,7 +173,7 @@ def seed_compare_report(
         **measured,
         "taxonomy": taxonomy,
         "sample_size": len(rows),
-        "population_size": source.population_size,
+        "population_size": population,
         "excluded": 0,
         "failed": 0,
         "skipped": 0,
@@ -219,7 +238,7 @@ def seed_compare_report(
                 "name": question,
                 "question": question,
             },
-            population_size=source.population_size,
+            population_size=population,
             sample_size=len(rows),
             analysed_count=len(rows),
             taxonomy_mode="discover",

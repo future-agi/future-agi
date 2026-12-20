@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -2159,7 +2160,13 @@ describe("InsightsView", () => {
   });
 
   it("counts the unit the user picks while the sessions check is still out", async () => {
-    // The check for sessions never answers.
+    // The check for sessions never answers, nor does the sessions count.
+    const counted = mocks.post.getMockImplementation();
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/" && body?.unit === "sessions"
+        ? new Promise(() => {})
+        : counted(url, body),
+    );
     mocks.collect.mockImplementation(({ unit, limit }) =>
       unit === "sessions" && limit === 1
         ? new Promise(() => {})
@@ -2177,18 +2184,17 @@ describe("InsightsView", () => {
         expect.objectContaining({ unit: "sessions", limit: 1 }),
       ),
     );
-    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(0);
+    // Sessions, the default, is counted beside the check, not after it.
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toEqual(["sessions"]));
     expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
     // The footer says what it waits for, not the tail of a sentence.
     expect(screen.getByText("Counting the sessions…")).toBeInTheDocument();
     expect(screen.queryByText(/it keeps running if you leave/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Traces" }));
-    await waitFor(() =>
-      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
-    );
-    const [[, counted]] = postsTo("/tracer/insights/estimate/");
-    expect(counted.unit).toBe("traces");
+    await waitFor(() => expect(units()).toEqual(["sessions", "traces"]));
     expect(
       (await screen.findAllByText(/Analysing all 108 traces/)).length,
     ).toBeGreaterThan(0);
@@ -2213,12 +2219,12 @@ describe("InsightsView", () => {
       ),
     );
     renderAt("?new=1&lens=failures");
-    await waitFor(() =>
-      expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
-    );
-    // Counted once, for traces: never first for sessions and thrown away.
-    const [[, counted]] = postsTo("/tracer/insights/estimate/");
-    expect(counted.unit).toBe("traces");
+    // Sessions may be counted beside the check (it no longer waits for it);
+    // once the check finds none, the form counts traces and keeps them.
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toContain("traces"));
+    expect(units().at(-1)).toBe("traces");
     expect(screen.getByRole("button", { name: "Traces" })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -2230,8 +2236,66 @@ describe("InsightsView", () => {
     );
   });
 
-  it("counts sessions when the user clicks Sessions while the check is still out", async () => {
-    // The check for sessions never answers.
+  it("keeps counting when no sessions are counted before the check answers", async () => {
+    // The sessions count answers 0 first; the check answers later.
+    const counted = mocks.post.getMockImplementation();
+    mocks.post.mockImplementation((url, body) =>
+      url === "/tracer/insights/estimate/" && body?.unit === "sessions"
+        ? ok({
+            population: 0,
+            population_is_lower_bound: false,
+            sample_size: 0,
+          })
+        : counted(url, body),
+    );
+    let answerCheck;
+    const check = new Promise((resolve) => {
+      answerCheck = resolve;
+    });
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      unit === "sessions" && limit === 1
+        ? check
+        : Promise.resolve({
+            items: population.slice(0, limit),
+            total: 108,
+            totalIsLowerBound: false,
+            truncated: false,
+          }),
+    );
+    renderAt("?new=1&lens=failures");
+    const units = () =>
+      postsTo("/tracer/insights/estimate/").map(([, sent]) => sent.unit);
+    await waitFor(() => expect(units()).toEqual(["sessions"]));
+    // Let the empty count land.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    // Not yet an empty scope: the project may have no sessions at all.
+    expect(screen.getByText("Counting the sessions…")).toBeInTheDocument();
+    expect(
+      screen.queryByText("There are no sessions in this scope."),
+    ).toBeNull();
+    expect(screen.queryByText(/\b0 sessions\b/)).toBeNull();
+
+    answerCheck({
+      items: [],
+      total: 0,
+      totalIsLowerBound: false,
+      truncated: false,
+    });
+    await waitFor(() => expect(units()).toEqual(["sessions", "traces"]));
+    expect(
+      (await screen.findAllByText(/Analysing all 108 traces/)).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("There are no sessions in this scope."),
+    ).toBeNull();
+  });
+
+  it("counts sessions while the check for sessions is still out", async () => {
+    // The check for sessions never answers. The count no longer waits for
+    // it: the check reads the whole sessions list and took 13-16 s on the
+    // live stack, holding the count back that long.
     mocks.collect.mockImplementation(({ unit, limit }) =>
       unit === "sessions" && limit === 1
         ? new Promise(() => {})
@@ -2249,18 +2313,18 @@ describe("InsightsView", () => {
         expect.objectContaining({ unit: "sessions", limit: 1 }),
       ),
     );
-    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(0);
-    const sessions = screen.getByRole("button", { name: "Sessions" });
-    expect(sessions).toHaveAttribute("aria-pressed", "true");
-
-    // Sessions is already shown; clicking it makes it the user's choice.
-    fireEvent.click(sessions);
     await waitFor(() =>
       expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1),
     );
     const [[, counted]] = postsTo("/tracer/insights/estimate/");
     expect(counted.unit).toBe("sessions");
+    const sessions = screen.getByRole("button", { name: "Sessions" });
     expect(sessions).toHaveAttribute("aria-pressed", "true");
+
+    // Clicking Sessions makes it the user's choice; it is counted already.
+    fireEvent.click(sessions);
+    expect(sessions).toHaveAttribute("aria-pressed", "true");
+    expect(postsTo("/tracer/insights/estimate/")).toHaveLength(1);
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: "Run report" }),
