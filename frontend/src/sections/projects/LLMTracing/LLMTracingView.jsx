@@ -2888,9 +2888,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const handleChipRemoveFilter = useCallback(
     (idx) => {
       startObserveFilterTimer("chip_remove");
-      setExtraFilters((prev) => prev.filter((_, i) => i !== idx));
+      setExtraFilters((prev) => {
+        const next = prev.filter((_, i) => i !== idx);
+        if (next.length === 0) {
+          try {
+            localStorage.removeItem(filtersStorageKey);
+          } catch {
+            /* noop */
+          }
+        }
+        return next;
+      });
     },
-    [setExtraFilters],
+    [setExtraFilters, filtersStorageKey],
   );
   const handleChipClearFilters = useCallback(() => {
     startObserveFilterTimer("chip_clear", 0);
@@ -4341,7 +4351,17 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
             const remove = new Set(indices);
             setExternalFilterAnchor(null);
             startObserveFilterTimer("chip_remove");
-            setExtraFilters((prev) => prev.filter((_, i) => !remove.has(i)));
+            setExtraFilters((prev) => {
+              const next = prev.filter((_, i) => !remove.has(i));
+              if (next.length === 0) {
+                try {
+                  localStorage.removeItem(filtersStorageKey);
+                } catch {
+                  /* noop */
+                }
+              }
+              return next;
+            });
           }}
           onClearAll={() => {
             setExternalFilterAnchor(null);

@@ -497,7 +497,9 @@ def test_per_user_gmail_poll_target_to_delivery_receiver_production_wiring(monke
         call = ee_calls[0]
         assert call["path"] == "/workspace/conversations"
         assert call["headers"]["authorization"] == "Bearer ee-internal-dispatch-token"
-        assert call["headers"]["x-omega-organization-id"] == target["org_id"]
+        assert call["headers"]["x-omega-api-key"] == "ee-internal-dispatch-token"
+        assert call["headers"]["x-omega-org"] == target["org_id"]
+        assert "x-omega-organization-id" not in call["headers"]
         assert (
             call["headers"]["idempotency-key"]
             == f"connector-trigger:{target['org_id']}:{agent_id}:deliv-personal-gmail-9001"
@@ -569,6 +571,7 @@ def test_delivery_receiver_fails_closed_when_dispatch_unconfigured_or_unavailabl
     monkeypatch.delenv("OMEGA_EE_INTERNAL_URL", raising=False)
     monkeypatch.delenv("OMEGA_REMOTE_BASE_URL", raising=False)
     monkeypatch.delenv("OMEGA_EE_INTERNAL_TOKEN", raising=False)
+    monkeypatch.delenv("OMEGA_OS_API_KEY", raising=False)
     unconf = client.post(url, data=payload, content_type="application/json", **headers)
     assert unconf.status_code == 503
     assert unconf.json()["error"] == "dispatch_unconfigured"
@@ -607,3 +610,136 @@ def test_delivery_receiver_fails_closed_when_dispatch_unconfigured_or_unavailabl
     finally:
         ee_server.shutdown()
         ee_server.server_close()
+
+
+def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
+    monkeypatch,
+):
+    org = _make_org_with_gmail("Omega EE Wire Headers Org")
+    org_id = str(org.pk)
+    agent_id = "agent-ee-wire-headers"
+    url = f"/agentcc/internal/connector-triggers/deliveries/{org_id}/{agent_id}"
+
+    expected_key = "omega-os-operator-key-wire-test"
+    captured: list[dict] = []
+
+    class _StrictOmegaEEHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+            lower_headers = {k.lower(): v for k, v in self.headers.items()}
+            captured.append(
+                {
+                    "path": self.path,
+                    "headers": lower_headers,
+                    "body": body,
+                }
+            )
+            # Mirror future-agi/omega-ee POST /workspace/conversations auth & org rules:
+            # - Rejects legacy X-Omega-Organization-Id header
+            # - Requires X-Omega-Org matching org_id
+            # - Requires operator credential via Authorization: Bearer and X-Omega-Api-Key
+            auth_ok = (
+                lower_headers.get("authorization") == f"Bearer {expected_key}"
+                and lower_headers.get("x-omega-api-key") == expected_key
+            )
+            org_ok = (
+                lower_headers.get("x-omega-org") == org_id
+                and "x-omega-organization-id" not in lower_headers
+            )
+            if not auth_ok or not org_ok:
+                resp_body = json.dumps({"error": "unauthorized"}).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.end_headers()
+                self.wfile.write(resp_body)
+                return
+
+            resp_body = json.dumps(
+                {"conversation": {"id": "conv-ee-wire-1"}, "runId": "run-ee-wire-1"}
+            ).encode("utf-8")
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.end_headers()
+            self.wfile.write(resp_body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _StrictOmegaEEHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    client = Client()
+    monkeypatch.setenv(
+        "OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{server.server_address[1]}"
+    )
+    try:
+        # 1. Wrong credential -> Omega EE returns 401 -> receiver fails closed with 502 without caching.
+        monkeypatch.delenv("OMEGA_OS_API_KEY", raising=False)
+        monkeypatch.setenv("OMEGA_EE_INTERNAL_TOKEN", "wrong-internal-token")
+        payload_bad = json.dumps(
+            {
+                "id": "deliv-wire-bad",
+                "connectorId": "gmail-personal",
+                "event": "new_email",
+                "occurredAt": "2026-12-20T10:00:00Z",
+                "data": {"id": "msg-bad"},
+            }
+        ).encode("utf-8")
+        headers_bad = _signed_headers(
+            org_id=org_id,
+            agent_id=agent_id,
+            subscription_id="sub-wire-1",
+            delivery_id="deliv-wire-bad",
+            raw_body=payload_bad,
+        )
+        bad_resp = client.post(
+            url, data=payload_bad, content_type="application/json", **headers_bad
+        )
+        assert bad_resp.status_code == 502
+        assert bad_resp.json()["error"] == "dispatch_rejected"
+        assert deliveries.get_delivery(org_id, agent_id, "deliv-wire-bad") is None
+
+        # 2. OMEGA_OS_API_KEY set alongside OMEGA_EE_INTERNAL_TOKEN -> prefers OMEGA_OS_API_KEY
+        #    and sends exact wire headers accepted by Omega EE.
+        monkeypatch.setenv("OMEGA_OS_API_KEY", expected_key)
+        payload_ok = json.dumps(
+            {
+                "id": "deliv-wire-ok",
+                "connectorId": "gmail-personal",
+                "event": "new_email",
+                "occurredAt": "2026-12-20T10:01:00Z",
+                "data": {"id": "msg-ok"},
+            }
+        ).encode("utf-8")
+        headers_ok = _signed_headers(
+            org_id=org_id,
+            agent_id=agent_id,
+            subscription_id="sub-wire-1",
+            delivery_id="deliv-wire-ok",
+            raw_body=payload_ok,
+        )
+        ok_resp = client.post(
+            url, data=payload_ok, content_type="application/json", **headers_ok
+        )
+        assert ok_resp.status_code == 202, ok_resp.content
+        assert ok_resp.json()["runId"] == "run-ee-wire-1"
+
+        assert len(captured) == 2
+        wire = captured[1]
+        assert wire["path"] == "/workspace/conversations"
+        assert wire["headers"]["authorization"] == f"Bearer {expected_key}"
+        assert wire["headers"]["x-omega-api-key"] == expected_key
+        assert wire["headers"]["x-omega-org"] == org_id
+        assert "x-omega-organization-id" not in wire["headers"]
+        assert (
+            wire["headers"]["idempotency-key"]
+            == f"connector-trigger:{org_id}:{agent_id}:deliv-wire-ok"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()

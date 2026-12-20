@@ -1416,6 +1416,7 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
 # Internal Omega EE endpoint and shared service token for deployment ownership checks.
 OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
 OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
+OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -2297,6 +2298,12 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
+
+from .stripe_billing import resolve_accept_live  # noqa: E402
+
+BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
+    os.environ
+)
 
 BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL = [
     x

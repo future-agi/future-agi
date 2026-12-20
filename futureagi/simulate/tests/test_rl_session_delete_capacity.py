@@ -204,6 +204,7 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
             "rl_gateway_metering": SimpleNamespace(
                 revoke_ended_session_keys=lambda _t: (0, 0)
             ),
+            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: None,
             "hosted_sandbox": SimpleNamespace(get_sandbox_provider=lambda: _Provider()),
             "SandboxNotFoundError": KeyError,
             "_delete_sandbox": sentinel_delete,
@@ -291,6 +292,7 @@ def test_sweep_single_session_delete_failure_updates_retry_timestamp():
             "rl_gateway_metering": SimpleNamespace(
                 revoke_ended_session_keys=lambda _t: (0, 0)
             ),
+            "_revoke_ended_rl_ephemeral_gateway_keys": lambda: None,
             "_delete_sandbox": lambda _sid, **_kw: False,
             "_DEFAULT_DELETE_SANDBOX": sentinel_delete,
         },

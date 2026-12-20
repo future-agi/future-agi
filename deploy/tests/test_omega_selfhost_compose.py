@@ -1049,6 +1049,30 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             ],
             "redis://redis:6379/0",
         )
+        # Backend mounts the same host-events keyring and key id so Django publishes
+        # the signed Redis revocation heartbeat and accepts gateway HMAC batch requests.
+        backend_env = dist_default["services"]["backend"]["environment"]
+        self.assertEqual(
+            backend_env["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+            "/etc/futureagi/omega-host-events-secrets.json",
+        )
+        self.assertEqual(
+            backend_env["OMEGA_HOST_EVENTS_KEY_ID"],
+            dist_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"
+            ],
+        )
+        backend_mounts = {
+            v["target"]: v for v in dist_default["services"]["backend"]["volumes"]
+        }
+        self.assertIn("/etc/futureagi/omega-host-events-secrets.json", backend_mounts)
+        self.assertEqual(
+            backend_mounts["/etc/futureagi/omega-host-events-secrets.json"]["source"],
+            OVERLAY_ENV["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+        )
+        self.assertTrue(
+            backend_mounts["/etc/futureagi/omega-host-events-secrets.json"]["read_only"]
+        )
 
         custom_url = "rediss://django-redis.example.test:6380/0"
         dist_override = _compose_config(

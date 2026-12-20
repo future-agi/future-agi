@@ -4717,12 +4717,14 @@ def _rerun_keys(
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.run_reliability_v3 import (
         run_ended,
-        scenario_outcomes,
         scenario_result,
+        scenario_rollup_outcomes,
     )
 
     execution = run.test_execution
-    by_scenario = scenario_outcomes([execution])[execution.id] if execution else {}
+    by_scenario = (
+        scenario_rollup_outcomes([execution])[execution.id] if execution else {}
+    )
     ended = run_ended(execution)
     keys = sorted(
         key
@@ -6821,7 +6823,7 @@ class HostedHarnessProvider:
                 "test_execution_id": str(child.test_execution_id),
                 "scenario_count": len(selected),
                 "trials": int((child.payload.get("metadata") or {}).get("trials") or 1),
-                "total_calls": len(manifest),
+                "total_calls": len(manifest) or int(child.scenario_count or 0),
                 "state": child.state,
                 "stage": child.current_stage,
                 "max_credits": child.max_credits,

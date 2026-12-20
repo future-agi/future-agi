@@ -108768,6 +108768,18 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                         zod.string().min(1),
                         zod.null(),
                       ]),
+                      background_noise: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      background_noise_label: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      background_noise_on: zod.union([
+                        zod.boolean(),
+                        zod.null(),
+                      ]),
                       diff: zod.union([
                         zod
                           .object({
@@ -146696,6 +146708,9 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "trainer",
   ]),
   failure_code: zod.string().min(1),
+  background_noise: zod.string().min(1),
+  background_noise_label: zod.string().min(1),
+  background_noise_on: zod.boolean(),
 });
 
 /**
@@ -149977,6 +149992,9 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             "trainer",
           ]),
           failure_code: zod.string().min(1),
+          background_noise: zod.string().min(1),
+          background_noise_label: zod.string().min(1),
+          background_noise_on: zod.boolean(),
         })
         .describe(
           "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",

@@ -390,8 +390,11 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- end }}
 {{- $revRedis := $g.authRevocationRedis | default dict }}
 {{- $stackRevRedisUrl := include "futureagi.redis.url" (dict "root" $root "db" 0) }}
+{{- $explicitInsecureOverride := hasKey $overrides "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" }}
 {{- $allowInsecureCloudRedis := has (get $overrides "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" | default "" | toString | trim | lower) (list "on" "true" "1") }}
-{{- $useStackRevRedis := and (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) (or (hasPrefix "rediss://" $stackRevRedisUrl) $allowInsecureCloudRedis) }}
+{{- $stackIsTls := hasPrefix "rediss://" $stackRevRedisUrl }}
+{{- $autoAllowStackInsecure := and (not $explicitInsecureOverride) (not $stackIsTls) (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) }}
+{{- $useStackRevRedis := and (not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL")) (not $revRedis.existingSecret) (or $stackIsTls $allowInsecureCloudRedis $autoAllowStackInsecure) }}
 {{- if not (hasKey $overrides "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") }}
 {{- if $revRedis.existingSecret }}
 {{ include "futureagi.secretEnv" (dict "name" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" "secret" $revRedis.existingSecret "key" ($revRedis.key | default "url")) }}
@@ -441,6 +444,9 @@ non-loopback upstreams, signatures checked, limits in Redis. */}}
 {{- end -}}
 {{- if $useStackRevRedis -}}
 {{- $_ := set $plain "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL" $stackRevRedisUrl -}}
+{{- if $autoAllowStackInsecure -}}
+{{- $_ := set $plain "OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD" "on" -}}
+{{- end -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "omega-gateway") | fromYaml) (omit $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL") -}}
 {{- if hasKey $overrides "OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL" -}}

@@ -37,8 +37,10 @@ from simulate.services.call_provider import (
 from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_scenarios import (
+    NOISE_LABELS,
     authored_scenarios_for_calls,
     call_row_metadata,
+    level_label,
     pinned_scenarios,
 )
 from simulate.services.harness_workers import recorded_worker_names
@@ -1105,6 +1107,36 @@ def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     return reason[:1].upper() + reason[1:] or None
 
 
+def _background_noise_fields(
+    call: CallExecution, harness_scenario: HostedHarnessScenario | None
+) -> dict[str, Any]:
+    """Return ``background_noise``, ``background_noise_label``, and
+    ``background_noise_on`` for one call row."""
+    if (
+        call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+        or harness_scenario is None
+    ):
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    raw = str(getattr(harness_scenario, "background_noise", "") or "").strip()
+    if not raw:
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    normalized_key = " ".join(raw.lower().replace("_", " ").split())
+    label = NOISE_LABELS.get(normalized_key) or level_label(raw)
+    return {
+        "background_noise": raw,
+        "background_noise_label": label or None,
+        "background_noise_on": normalized_key != "quiet line",
+    }
+
+
 def build_call_rows(
     execution: TestExecution,
     calls: list[CallExecution] | None = None,
@@ -1300,6 +1332,7 @@ def build_call_rows(
                 "source_scenario_key": metadata.get("harness_scenario_key"),
                 "trial_index": metadata.get("harness_trial_index"),
                 "modality": call.simulation_call_type,
+                **_background_noise_fields(call, harness_scenario),
                 "provider": call_agent_provider(call),
                 "started_at": call.started_at,
                 "completed_at": call.completed_at,
