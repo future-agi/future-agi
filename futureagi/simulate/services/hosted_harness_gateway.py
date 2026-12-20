@@ -5183,6 +5183,23 @@ def _listed_snapshots(setting: str) -> set[str]:
     return {name.strip() for name in getattr(settings, setting) if name.strip()}
 
 
+def _is_code_source_payload(payload: Mapping[str, Any]) -> bool:
+    source = payload.get("source")
+    return isinstance(source, Mapping) and source.get("kind") in _CODE_SOURCE_KINDS
+
+
+def _observability_requested(agent: Any, payload: Mapping[str, Any]) -> bool:
+    metadata = payload.get("metadata")
+    if isinstance(metadata, Mapping) and metadata.get("observability_enabled") is True:
+        return True
+    provider = getattr(agent, "observability_provider", None)
+    return bool(
+        provider is not None
+        and not getattr(provider, "deleted", False)
+        and getattr(provider, "enabled", False)
+    )
+
+
 def _decide_observability_export(
     job: HostedHarnessJob,
     payload: Mapping[str, Any],
@@ -5201,13 +5218,19 @@ def _decide_observability_export(
     # The setup of the version this run launches decides, not the newest one's: a traced
     # older version keeps its own observability switch when a newer one traces nothing.
     summary = launched_agent_summary(agent.id, agent_version_id=job.agent_version_id)
-    if summary.kind != "source":
+    # A code agent's first build may launch before any AgentVersionSetup row exists;
+    # treat an unscanned code-source payload as a source build rather than refusing
+    # silently as not_source.
+    unscanned_source = summary.kind is None and _is_code_source_payload(payload)
+    if summary.kind != "source" and not unscanned_source:
         raise _ExportRefused("not_source")
     # Decided before the hidden project or the key is made: on a snapshot that cannot measure,
     # an agent that traces nothing exports nothing, as before.
     if summary.instrumentation == "none" and selected_snapshot not in _listed_snapshots(
         _MEASURE_SNAPSHOTS_SETTING
     ):
+        if unscanned_source and _observability_requested(agent, payload):
+            raise _ExportRefused("setup_pending")
         raise _ExportRefused("not_instrumented")
     # A traced agent exports what its own setup records, prompts and replies included, so its
     # observability switch still decides. An untraced agent is measured whatever the switch
