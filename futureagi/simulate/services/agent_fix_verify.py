@@ -317,10 +317,16 @@ def _collect_run_span_metrics(
     )
     if not executions:
         return _RunSpanMetrics()
-    calls = [execution.call_execution for execution in executions]
+    calls = [
+        execution.call_execution
+        for execution in executions
+        if execution.call_execution is not None
+    ]
     latencies_ms = _reply_latencies(calls)
     metrics = _RunSpanMetrics()
     for execution in executions:
+        if execution.call_execution_id is None or execution.source_scenario is None:
+            continue
         call_id = str(execution.call_execution_id)
         ms = latencies_ms.get(execution.call_execution_id)
         latency_s = ms / 1000.0 if ms is not None and math.isfinite(ms) else None
@@ -372,11 +378,9 @@ def _judge_ceiling(
     )
     cand_s = fmt.format(candidate)
     parts = [f"{what} {cand_s}"]
-    if allowed is None:
+    if allowed is None or baseline is None or margin is None:
         parts.append("baseline not measured")
     else:
-        assert baseline is not None
-        assert margin is not None
         basis = "the slowest baseline repeat" if allowed > margin else f"+{margin_pct}%"
         parts.append(
             f"baseline {fmt.format(baseline)}, allowed up to {fmt.format(allowed)}"
@@ -1866,8 +1870,7 @@ def _score_and_finish(
         base_row = base_by_key.get(key)
         cand_row = cand_by_key.get(key)
         cand_passed = _in_most_trials(cand_row)
-        if _in_most_trials(base_row) is True:
-            assert base_row is not None
+        if base_row is not None and _in_most_trials(base_row) is True:
             base_judged = [
                 o for o in base_row.trial_outcomes if o in ("passed", "failed")
             ]

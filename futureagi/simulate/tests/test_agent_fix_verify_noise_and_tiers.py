@@ -124,7 +124,13 @@ def _run_score(
         patch(f"{SERVICE}._collect_run_span_metrics", side_effect=fake_metrics),
         patch(f"{SERVICE}.close_fix_run"),
         patch(f"{SERVICE}.transaction.atomic", return_value=nullcontext()),
-        patch.object(AgentFixRun, "no_workspace_objects", locked_qs),
+        patch(f"{SERVICE}.transaction.on_commit", side_effect=lambda fn: fn()),
+        patch(
+            f"{SERVICE}.AgentFixRun",
+            SimpleNamespace(
+                no_workspace_objects=locked_qs, State=AgentFixRun.State
+            ),
+        ),
         patch(f"{SERVICE}.notify_fix_run_completed"),
         patch(f"{SERVICE}.schedule_epoch_update"),
     ):
@@ -151,7 +157,7 @@ def test_baseline_spread_pts_computed_from_source_run_repeats() -> None:
         "a": _trials("a", "pfp"),
         "b": _trials("b", "ffp"),
     }
-    # Repeat pass rates: trial 0 -> 1/2 (50%), trial 1 -> 0/2 (0%), trial 2 -> 2/2 (100%)
+    # Repeat pass rates: trial 0 -> 50%, trial 1 -> 0%, trial 2 -> 100%
     assert _baseline_spread_pts(["a", "b"], rows) == 100
     assert _baseline_spread_pts(["a"], {"a": _trials("a", "p")}) == 0
 
