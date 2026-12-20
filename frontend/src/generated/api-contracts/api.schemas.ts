@@ -75594,6 +75594,8 @@ export const ObservabilityProviderApiProvider = {
 
 export type ObservabilityProviderApiMetadata = { [key: string]: unknown };
 
+export type ObservabilityProviderApiSyncHealth = { [key: string]: unknown };
+
 export interface ObservabilityProviderApi {
   readonly id?: string;
   readonly project?: string;
@@ -75607,6 +75609,8 @@ export interface ObservabilityProviderApi {
   readonly organization?: string;
   readonly workspace?: string;
   metadata?: ObservabilityProviderApiMetadata;
+  readonly last_fetched_at?: string;
+  readonly sync_health?: ObservabilityProviderApiSyncHealth;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -81702,6 +81706,8 @@ export interface TopicMapPointApi {
   outcome: string;
   feeling: string;
   day: number;
+  /** @minLength 1 */
+  date?: string;
   placed: boolean;
   attrs: TopicMapPointApiAttrs;
   summary: string;
@@ -89191,6 +89197,21 @@ export interface WhyRescoreSplitApi {
   reported: number;
 }
 
+export interface WhyRescoreFlipsApi {
+  worse: number;
+  better: number;
+  same: number;
+  /** @minLength 1 */
+  matched_on: string;
+}
+
+export interface WhyRescoreOddsApi {
+  p: number;
+  /** @minLength 1 */
+  bucket: string;
+  range: number;
+}
+
 export interface WhyRescoreStateApi {
   /** @minLength 1 */
   id: string;
@@ -89206,6 +89227,9 @@ export interface WhyRescoreStateApi {
   scores: WhyRescoreScoresApi;
   days: WhyRescoreDayApi[];
   split: WhyRescoreSplitApi;
+  flips: WhyRescoreFlipsApi;
+  odds: WhyRescoreOddsApi;
+  examples?: unknown;
 }
 
 export interface WhyRescoreResponseApi {
@@ -91928,6 +91952,20 @@ export interface AttachmentCompletedRecordingImportApi {
    * @maximum 7200000
    */
   declared_duration_ms: number;
+}
+
+export type WhyRescoreExampleApiSide =
+  (typeof WhyRescoreExampleApiSide)[keyof typeof WhyRescoreExampleApiSide];
+
+export const WhyRescoreExampleApiSide = {
+  before: "before",
+  after: "after",
+} as const;
+
+export interface WhyRescoreExampleApi {
+  /** @minLength 1 */
+  trace_id: string;
+  side: WhyRescoreExampleApiSide;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
@@ -103894,6 +103932,48 @@ export type ReadRecordingManifestParams = {
    */
   span_id: string;
 };
+
+export type TracerV1ProjectsTopicsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens?: string;
+  start?: string;
+  end?: string;
+  /**
+   * @minLength 1
+   * @maxLength 48
+   */
+  compare?: string;
+  /**
+   * @minLength 1
+   * @maxLength 220
+   */
+  measure?: string;
+  /**
+   * @minLength 1
+   */
+  filters?: string;
+  /**
+   * @minLength 1
+   * @maxLength 4
+   */
+  range?: string;
+  sort?: TracerV1ProjectsTopicsListSort;
+};
+
+export type TracerV1ProjectsTopicsListSort =
+  (typeof TracerV1ProjectsTopicsListSort)[keyof typeof TracerV1ProjectsTopicsListSort];
+
+export const TracerV1ProjectsTopicsListSort = {
+  sessions: "sessions",
+  unresolved: "unresolved",
+  measure: "measure",
+  change: "change",
+  name: "name",
+  position: "position",
+} as const;
 
 export type TracerWhyChangesSummaryListParams = {
   project_id: string;

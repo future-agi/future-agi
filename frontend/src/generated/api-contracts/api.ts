@@ -2993,6 +2993,7 @@ import type {
   TracerUserAlertsListParams,
   TracerUserAlertsMetricOptionsParams,
   TracerUsersListParams,
+  TracerV1ProjectsTopicsListParams,
   TracerWhyChangesSummaryListParams,
   TracerWhyEventsListParams,
   TracerWhyExplanationsListParams,
@@ -114251,7 +114252,7 @@ export const simulateApiAgentFixEngineReport = async (
 };
 
 export type simulateApiAgentFixEngineSourceResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
 };
 
@@ -114296,23 +114297,30 @@ export const simulateApiAgentFixEngineSource = async (
 };
 
 export type simulateApiAgentFixEngineSubmittedResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
+};
+
+export type simulateApiAgentFixEngineSubmittedResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseSuccess =
   simulateApiAgentFixEngineSubmittedResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiAgentFixEngineSubmittedResponseError =
-  simulateApiAgentFixEngineSubmittedResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiAgentFixEngineSubmittedResponseError = (
+  | simulateApiAgentFixEngineSubmittedResponse404
+  | simulateApiAgentFixEngineSubmittedResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiAgentFixEngineSubmittedResponse =
   | simulateApiAgentFixEngineSubmittedResponseSuccess
@@ -173925,6 +173933,110 @@ export const attachmentUploadStatus = async (
 ): Promise<attachmentUploadStatusResponse> => {
   return apiMutator<attachmentUploadStatusResponse>(
     getAttachmentUploadStatusUrl(projectId, uploadId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerV1ProjectsTopicsListResponse200 = {
+  data: TopicOverviewResponseApi;
+  status: 200;
+};
+
+export type tracerV1ProjectsTopicsListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerV1ProjectsTopicsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerV1ProjectsTopicsListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerV1ProjectsTopicsListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerV1ProjectsTopicsListResponse409 = {
+  data: ApiErrorResponseApi;
+  status: 409;
+};
+
+export type tracerV1ProjectsTopicsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerV1ProjectsTopicsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409 | 503>;
+};
+
+export type tracerV1ProjectsTopicsListResponseSuccess =
+  tracerV1ProjectsTopicsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerV1ProjectsTopicsListResponseError = (
+  | tracerV1ProjectsTopicsListResponse400
+  | tracerV1ProjectsTopicsListResponse402
+  | tracerV1ProjectsTopicsListResponse403
+  | tracerV1ProjectsTopicsListResponse404
+  | tracerV1ProjectsTopicsListResponse409
+  | tracerV1ProjectsTopicsListResponse503
+  | tracerV1ProjectsTopicsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerV1ProjectsTopicsListResponse =
+  | tracerV1ProjectsTopicsListResponseSuccess
+  | tracerV1ProjectsTopicsListResponseError;
+
+export const getTracerV1ProjectsTopicsListUrl = (
+  projectId: string,
+  params?: TracerV1ProjectsTopicsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/v1/projects/${projectId}/topics/?${stringifiedParams}`
+    : `/tracer/v1/projects/${projectId}/topics/`;
+};
+
+/**
+ * GET /tracer/v1/projects/<project_id>/topics/?lens=&measure=&range=7d:
+the public Topics read that the page's ⋯ › Copy API call prints. It is
+the overview's live list (the same rows, totals and compare), with the
+project in the path and a window relative to when it runs. An API key
+pair signs it, as every Topics read accepts.
+ */
+export const tracerV1ProjectsTopicsList = async (
+  projectId: string,
+  params?: TracerV1ProjectsTopicsListParams,
+  options?: RequestInit,
+): Promise<tracerV1ProjectsTopicsListResponse> => {
+  return apiMutator<tracerV1ProjectsTopicsListResponse>(
+    getTracerV1ProjectsTopicsListUrl(projectId, params),
     {
       ...options,
       method: "GET",
