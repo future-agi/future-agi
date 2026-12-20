@@ -154,13 +154,20 @@ def repair_pre_squash_schema(apps, schema_editor):
             table = model._meta.db_table
             if table not in tables:
                 if table not in LATER_TABLES:
-                    raise RuntimeError(GUIDANCE.format(problem=f"table {table} is missing"))
+                    raise RuntimeError(
+                        GUIDANCE.format(problem=f"table {table} is missing")
+                    )
                 continue
             columns, _ = _catalog(connection, table)
             for field in model._meta.local_fields:
-                if field.column not in columns and (table, field.column) not in LATER_COLUMNS:
+                if (
+                    field.column not in columns
+                    and (table, field.column) not in LATER_COLUMNS
+                ):
                     raise RuntimeError(
-                        GUIDANCE.format(problem=f"column {table}.{field.column} is missing")
+                        GUIDANCE.format(
+                            problem=f"column {table}.{field.column} is missing"
+                        )
                     )
 
         added = set()
@@ -180,9 +187,12 @@ def repair_pre_squash_schema(apps, schema_editor):
                     and not columns[field.column].null_ok
                 ):
                     quote = schema_editor.quote_name
-                    changes = schema_editor.sql_alter_column_null % {"column": quote(field.column)}
+                    changes = schema_editor.sql_alter_column_null % {
+                        "column": quote(field.column)
+                    }
                     schema_editor.execute(
-                        schema_editor.sql_alter_column % {"table": quote(table), "changes": changes}
+                        schema_editor.sql_alter_column
+                        % {"table": quote(table), "changes": changes}
                     )
             _, constraints = _catalog(connection, table)
             for index in model._meta.indexes:

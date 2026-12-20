@@ -89,11 +89,15 @@ def _drop_hub():
     """Remove every omega_hub table and migration record (no other app depends on them)."""
     with connection.cursor() as cursor:
         tables = [
-            t for t in connection.introspection.table_names(cursor) if t.startswith("omega_hub_")
+            t
+            for t in connection.introspection.table_names(cursor)
+            if t.startswith("omega_hub_")
         ]
     with connection.schema_editor() as editor:
         for table in tables:
-            editor.execute(editor.sql_delete_table % {"table": editor.quote_name(table)})
+            editor.execute(
+                editor.sql_delete_table % {"table": editor.quote_name(table)}
+            )
     MigrationRecorder(connection).migration_qs.filter(app=APP).delete()
 
 
@@ -112,7 +116,9 @@ def _ddl(queries):
 
 def _apply_early_initial():
     """Build the early 0001 tables by hand and record 0001_initial, as such databases have it."""
-    spec = importlib.util.spec_from_file_location("pre_squash_0001_initial", EARLY_INITIAL)
+    spec = importlib.util.spec_from_file_location(
+        "pre_squash_0001_initial", EARLY_INITIAL
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     early = module.Migration("0001_initial", APP)
@@ -141,7 +147,11 @@ def _seed_early_rows(apps, user):
     )
     entry = Entry.objects.create(name="early-entry", kind="agent", publisher=publisher)
     submission = Submission.objects.create(
-        channel="cli", raw_sha256="0" * 64, raw_bytes=1, publisher=publisher, status="approved"
+        channel="cli",
+        raw_sha256="0" * 64,
+        raw_bytes=1,
+        publisher=publisher,
+        status="approved",
     )
     # Not strict SemVer: rows like this predate the constraint and must survive the repair.
     version = Version.objects.create(
@@ -166,7 +176,9 @@ def _seed_early_rows(apps, user):
         target_id=str(publisher.pk),
         actor_id=user.pk,
     )
-    report = Report.objects.create(reason="spam", details="early", entry=entry, reporter_id=user.pk)
+    report = Report.objects.create(
+        reason="spam", details="early", entry=entry, reporter_id=user.pk
+    )
     return {
         "publisher": publisher.pk,
         "version": version.pk,
@@ -191,7 +203,9 @@ def test_early_initial_database_ends_with_the_fresh_schema_and_keeps_its_rows():
 
         _migrate(leaf)
 
-        assert _without_validation(_catalog(), SEMVER) == _without_validation(fresh, SEMVER)
+        assert _without_validation(_catalog(), SEMVER) == _without_validation(
+            fresh, SEMVER
+        )
         # Added NOT VALID: existing rows are not checked, new and updated ones are.
         assert Version._base_manager.get(pk=rows["version"]).version == "1.0.03"
         with pytest.raises(IntegrityError), transaction.atomic():
@@ -254,13 +268,17 @@ def test_unknown_missing_table_stops_with_guidance_and_changes_nothing():
     try:
         _migrate(INITIAL)
         with connection.schema_editor() as editor:
-            editor.execute(editor.sql_delete_table % {"table": editor.quote_name("omega_hub_like")})
+            editor.execute(
+                editor.sql_delete_table % {"table": editor.quote_name("omega_hub_like")}
+            )
         before = _catalog()
         with pytest.raises(RuntimeError, match="Nothing was changed"):
             _migrate(REPAIR)
         assert _catalog() == before
-        assert not MigrationRecorder(connection).migration_qs.filter(
-            app=APP, name=REPAIR[1]
-        ).exists()
+        assert (
+            not MigrationRecorder(connection)
+            .migration_qs.filter(app=APP, name=REPAIR[1])
+            .exists()
+        )
     finally:
         _restore()
