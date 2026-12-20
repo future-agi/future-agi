@@ -9160,9 +9160,14 @@ class StartEvalsProcess(APIView):
             column_config = dataset.column_config or {}
             column_order_changed = False
 
+            from model_hub.services.jury_versions import jury_result_column_type
+
             for user_eval_metric in eval_metrics:
-                data_type = infer_eval_result_column_data_type(
-                    user_eval_metric.template
+                # A jury binding precreates its result column with the
+                # aggregation of the jury version it runs.
+                data_type = jury_result_column_type(
+                    user_eval_metric,
+                    infer_eval_result_column_data_type(user_eval_metric.template),
                 )
 
                 source_id = str(user_eval_metric.id)
@@ -9444,6 +9449,16 @@ class DeleteTemplateEvalsView(APIView):
             )
 
 
+def _validation_error_message(exc):
+    """One readable message from a DRF ValidationError raised by a service."""
+    detail = exc.detail
+    if isinstance(detail, dict):
+        detail = detail.get("detail", list(detail.values()))
+    if isinstance(detail, (list, tuple)):
+        return " ".join(str(item) for item in detail)
+    return str(detail)
+
+
 class EditAndRunUserEvalView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -9494,6 +9509,17 @@ class EditAndRunUserEvalView(APIView):
                 )
                 if not eval_metric:
                     return self._gm.not_found("Eval not found")
+
+                # Validate a jury binding's mapping and version before any
+                # binding write, against the dataset the evaluation is on.
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                try:
+                    prepare_jury_binding(
+                        request, eval_metric.dataset, request_data, eval_metric
+                    )
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
                 if eval_metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {eval_metric.name}"
@@ -9989,6 +10015,14 @@ class AddUserEvalView(CreateAPIView):
         if not dataset:
             return self._gm.not_found("Dataset not found")
 
+        # Validate a jury binding's mapping and version before any write.
+        from model_hub.services.jury_binding import prepare_jury_binding
+
+        try:
+            prepare_jury_binding(request, dataset, request_data)
+        except serializers.ValidationError as exc:
+            return self._gm.bad_request(_validation_error_message(exc))
+
         experiment_id = request_data.get("experiment_id")
         target_experiment = None
         if experiment_id:
@@ -10245,7 +10279,14 @@ class AddUserEvalView(CreateAPIView):
                     dataset = Dataset.no_workspace_objects.select_for_update().get(
                         id=id1
                     )
-                    data_type = infer_eval_result_column_data_type(template)
+                    # A jury binding keeps its saved version's aggregation.
+                    from model_hub.services.jury_versions import (
+                        jury_result_column_type,
+                    )
+
+                    data_type = jury_result_column_type(
+                        user_eval_metric, infer_eval_result_column_data_type(template)
+                    )
 
                     column = Column.objects.create(
                         name=validated_data.get("name"),
