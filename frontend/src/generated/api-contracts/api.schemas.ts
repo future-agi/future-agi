@@ -3280,6 +3280,62 @@ export interface AgentccRequestLogApi {
   readonly created_at?: string;
 }
 
+export type AgentccAPIKeyListItemApiStatus =
+  (typeof AgentccAPIKeyListItemApiStatus)[keyof typeof AgentccAPIKeyListItemApiStatus];
+
+export const AgentccAPIKeyListItemApiStatus = {
+  active: "active",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export type AgentccAPIKeyListItemApiMetadataEnforcement =
+  (typeof AgentccAPIKeyListItemApiMetadataEnforcement)[keyof typeof AgentccAPIKeyListItemApiMetadataEnforcement];
+
+export const AgentccAPIKeyListItemApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
+
+export type AgentccAPIKeyListItemApiMetadata = { [key: string]: unknown };
+
+export interface AgentccAPIKeyListItemApi {
+  id: string;
+  project: string | null;
+  user: string | null;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  gateway_key_id: string;
+  /** @maxLength 20 */
+  key_prefix: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  owner: string;
+  status: AgentccAPIKeyListItemApiStatus;
+  allowed_models: string[];
+  allowed_providers: string[];
+  metadata: AgentccAPIKeyListItemApiMetadata;
+  metadata_enforcement: AgentccAPIKeyListItemApiMetadataEnforcement;
+  last_used_at: string | null;
+  expires_at: string | null;
+  organization: string;
+  workspace: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentccAPIKeyListResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyListItemApi[];
+}
+
 export type AgentccAPIKeyApiStatus =
   (typeof AgentccAPIKeyApiStatus)[keyof typeof AgentccAPIKeyApiStatus];
 
@@ -92303,13 +92359,6 @@ export type AgentccApiKeysListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type AgentccApiKeysList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: AgentccAPIKeyApi[];
 };
 
 export type AgentccApiKeysBulkListParams = {
