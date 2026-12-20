@@ -29,6 +29,8 @@ func makeTestJWT(t *testing.T, claims map[string]any) string {
 }
 
 func TestCodexOAuth_AuthorizeURLAndAliases(t *testing.T) {
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
+	t.Setenv("AGENTCC_OPENAI_CODEX_CLIENT_ID", "test-codex-client-id")
 	mgr, err := NewManager(nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
@@ -38,7 +40,7 @@ func TestCodexOAuth_AuthorizeURLAndAliases(t *testing.T) {
 	for _, alias := range []string{"openai", "codex", "chatgpt", "openai-codex", "openai-oidc"} {
 		resp, err := mgr.StartOAuthAuthorization(admin, OAuthStartRequest{
 			Provider: alias,
-			Scope:    ScopeWorkspacePool,
+			Scope:    ScopePersonal,
 		})
 		if err != nil {
 			t.Fatalf("StartOAuthAuthorization(%s): %v", alias, err)
@@ -57,8 +59,8 @@ func TestCodexOAuth_AuthorizeURLAndAliases(t *testing.T) {
 			t.Fatalf("unexpected authorize url base: %s", resp.AuthorizationURL)
 		}
 		q := u.Query()
-		if q.Get("client_id") != DefaultOpenAICodexClientID {
-			t.Fatalf("client_id=%q, want %q", q.Get("client_id"), DefaultOpenAICodexClientID)
+		if q.Get("client_id") != "test-codex-client-id" {
+			t.Fatalf("client_id=%q, want test-codex-client-id", q.Get("client_id"))
 		}
 		if q.Get("redirect_uri") != OpenAICodexDefaultRedirectURI {
 			t.Fatalf("redirect_uri=%q, want %q", q.Get("redirect_uri"), OpenAICodexDefaultRedirectURI)
@@ -69,11 +71,11 @@ func TestCodexOAuth_AuthorizeURLAndAliases(t *testing.T) {
 		if q.Get("id_token_add_organizations") != "true" {
 			t.Fatalf("missing id_token_add_organizations=true")
 		}
-		if q.Get("codex_cli_simplified_flow") != "true" {
-			t.Fatalf("missing codex_cli_simplified_flow=true")
+		if q.Get("codex_cli_simplified_flow") != "" {
+			t.Fatalf("codex_cli_simplified_flow must be opt-in, got %q", q.Get("codex_cli_simplified_flow"))
 		}
-		if q.Get("originator") != "codex_cli_rs" {
-			t.Fatalf("missing originator=codex_cli_rs")
+		if q.Get("originator") != DefaultCodexOriginator {
+			t.Fatalf("originator=%q, want %q", q.Get("originator"), DefaultCodexOriginator)
 		}
 		if q.Get("scope") != "openid profile email offline_access" {
 			t.Fatalf("unexpected scope: %q", q.Get("scope"))
@@ -101,6 +103,8 @@ func TestCodexOAuth_AuthorizeURLAndAliases(t *testing.T) {
 }
 
 func TestCodexOAuth_ExchangeCallbackAndRefresh(t *testing.T) {
+	t.Setenv("AGENTCC_CODEX_SUBSCRIPTION_ENABLED", "true")
+	t.Setenv("AGENTCC_OPENAI_CODEX_CLIENT_ID", "test-codex-client-id")
 	allowInsecureLoopbackForTest.Store(true)
 	defer allowInsecureLoopbackForTest.Store(false)
 
@@ -122,7 +126,7 @@ func TestCodexOAuth_ExchangeCallbackAndRefresh(t *testing.T) {
 		switch r.Form.Get("grant_type") {
 		case "authorization_code":
 			sawAuthCode = true
-			if r.Form.Get("client_id") != DefaultOpenAICodexClientID {
+			if r.Form.Get("client_id") != "test-codex-client-id" {
 				t.Errorf("exchange client_id=%q", r.Form.Get("client_id"))
 			}
 			if r.Form.Get("client_secret") != "" {
@@ -143,7 +147,7 @@ func TestCodexOAuth_ExchangeCallbackAndRefresh(t *testing.T) {
 			})
 		case "refresh_token":
 			sawRefresh = true
-			if r.Form.Get("client_id") != DefaultOpenAICodexClientID {
+			if r.Form.Get("client_id") != "test-codex-client-id" {
 				t.Errorf("refresh client_id=%q", r.Form.Get("client_id"))
 			}
 			if r.Form.Get("client_secret") != "" {
@@ -171,7 +175,7 @@ func TestCodexOAuth_ExchangeCallbackAndRefresh(t *testing.T) {
 		TargetProvider:     "openai",
 		AuthURL:            tokenSrv.URL + "/oauth/authorize",
 		TokenURL:           tokenSrv.URL + "/oauth/token",
-		DefaultClientID:    DefaultOpenAICodexClientID,
+		DefaultClientID:    "test-codex-client-id",
 		DefaultRedirectURI: OpenAICodexDefaultRedirectURI,
 		DefaultScopes:      []string{"openid", "profile", "email", "offline_access"},
 		SupportsPKCE:       true,
@@ -185,7 +189,7 @@ func TestCodexOAuth_ExchangeCallbackAndRefresh(t *testing.T) {
 
 	startResp, err := mgr.StartOAuthAuthorization(admin, OAuthStartRequest{
 		Provider: "codex",
-		Scope:    ScopeWorkspacePool,
+		Scope:    ScopePersonal,
 		Label:    "Founder Codex Pro",
 	})
 	if err != nil {
@@ -318,8 +322,8 @@ func TestCodexUpstream_ChatAndStreamTranslation(t *testing.T) {
 	if gotHeaders.Get("OpenAI-Beta") != "responses=experimental" {
 		t.Fatalf("unexpected OpenAI-Beta=%q", gotHeaders.Get("OpenAI-Beta"))
 	}
-	if gotHeaders.Get("originator") != "codex_cli_rs" {
-		t.Fatalf("unexpected originator=%q", gotHeaders.Get("originator"))
+	if gotHeaders.Get("originator") != DefaultCodexOriginator {
+		t.Fatalf("unexpected originator=%q, want %q", gotHeaders.Get("originator"), DefaultCodexOriginator)
 	}
 	if gotBody.Model != "gpt-5.3-codex" || gotBody.Instructions != "You are a Go expert." || gotBody.Store || !gotBody.Stream {
 		t.Fatalf("unexpected translated Codex payload: %+v", gotBody)
