@@ -900,23 +900,27 @@ export function useVersionDiff(agentId, baseVersionId, targetVersionId) {
       baseVersionId,
       targetVersionId,
     ],
-    queryFn: async () =>
-      unwrap(
+    queryFn: async () => {
+      const versionDiffUrl = endpoints.agentDefinitions?.versionDiff;
+      if (typeof versionDiffUrl !== "function") {
+        throw new Error("Version diff endpoint is unavailable.");
+      }
+      return unwrap(
         (
-          await axios.get(endpoints.agentDefinitions.versionDiff(agentId), {
+          await axios.get(versionDiffUrl(agentId), {
             params: {
               base_version_id: baseVersionId,
               target_version_id: targetVersionId,
             },
           })
         ).data,
-      ),
+      );
+    },
     enabled: Boolean(
       agentId &&
         baseVersionId &&
         targetVersionId &&
-        baseVersionId !== targetVersionId &&
-        endpoints.agentDefinitions?.versionDiff,
+        baseVersionId !== targetVersionId,
     ),
     staleTime: 60_000,
     meta: { errorHandled: true },

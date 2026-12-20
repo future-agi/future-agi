@@ -17,6 +17,9 @@ import { agentDetailPath } from "./agentDetailTabs";
 import { MONO } from "./format";
 import { olderFirst } from "./code/diffModel";
 
+// Matches AgentRunsQuerySerializer's max_value=20 limit cap.
+const AGENT_RUNS_MAX_LIMIT = 20;
+
 function formatValue(value) {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "string") return value;
@@ -28,30 +31,34 @@ function formatValue(value) {
 }
 
 /**
- * Find the most recent environment that has simulation runs for both `baseId`
- * and `headId`, returning a direct Simulate Run Compare URL with the older
- * (`baseId`) run first as baseline.
+ * Find the most recent environment (at the same environment version) that has
+ * completed simulation runs for both `baseId` and `headId`, returning a direct
+ * Simulate Run Compare URL with the older (`baseId`) run first as baseline.
  */
 export function findSameScenarioComparePair(runs, baseId, headId) {
   if (!Array.isArray(runs) || !baseId || !headId || baseId === headId) {
     return null;
   }
-  const byEnv = new Map();
+  const byEnvVersion = new Map();
   for (const run of runs) {
+    if (run?.status !== "completed") continue;
     const envId = run?.environment?.id;
     const runId = run?.testExecutionId;
     const verId = run?.agentVersion?.id;
     if (!envId || !runId || !verId) continue;
     if (verId !== baseId && verId !== headId) continue;
-    if (!byEnv.has(envId)) {
-      byEnv.set(envId, {
+    const envVerKey =
+      run?.environmentVersion?.id ?? run?.environmentVersion?.number ?? "";
+    const groupKey = `${envId}::${envVerKey}`;
+    if (!byEnvVersion.has(groupKey)) {
+      byEnvVersion.set(groupKey, {
         envId,
         envName: run.environment.name ?? "",
         baseRunId: null,
         headRunId: null,
       });
     }
-    const entry = byEnv.get(envId);
+    const entry = byEnvVersion.get(groupKey);
     if (verId === baseId && !entry.baseRunId) entry.baseRunId = runId;
     if (verId === headId && !entry.headRunId) entry.headRunId = runId;
     if (entry.baseRunId && entry.headRunId) {
@@ -108,7 +115,10 @@ export default function ConfigCompareCard({
   const same = Boolean(headId && headId === baseId);
 
   const diff = useVersionDiff(agentId, same ? null : baseId, headId);
-  const runs = useAgentRuns(agentId, { limit: 50, enabled: !same });
+  const runs = useAgentRuns(agentId, {
+    limit: AGENT_RUNS_MAX_LIMIT,
+    enabled: !same,
+  });
 
   const comparePair = useMemo(
     () => findSameScenarioComparePair(runs.data, baseId, headId),
@@ -195,8 +205,7 @@ export default function ConfigCompareCard({
           </Typography>
         ) : !hasAnyChange ? (
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {summaryLines[0] ||
-              `No configuration or prompt changes between ${base?.label ?? "base"} and ${head?.label ?? "target"}.`}
+            {`No configuration or prompt changes between ${base?.label ?? "base"} and ${head?.label ?? "target"}.`}
           </Typography>
         ) : (
           <Stack spacing={1.5}>
