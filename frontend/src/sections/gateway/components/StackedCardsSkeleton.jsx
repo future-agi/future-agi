@@ -1,12 +1,13 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 /**
  * Loading placeholder for lists that render StackedRowCards below 640px:
  * same list gap, card padding, border and radius, with a title line, two meta
  * lines and a status pill, so the loading state previews what loads.
  */
-export default function StackedCardsSkeleton({
+function StackedCardsSkeleton({
   count = 3,
   "data-testid": testId = "stacked-cards-skeleton",
 }) {
@@ -74,3 +75,5 @@ StackedCardsSkeleton.propTypes = {
   count: PropTypes.number,
   "data-testid": PropTypes.string,
 };
+
+export default withStockDensity(StackedCardsSkeleton);

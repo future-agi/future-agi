@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Bars sit in the divider colour so they show in dark too.
 const bar = (sx) => (
@@ -11,7 +12,7 @@ const bar = (sx) => (
 );
 
 /** A transcript loading: the search row, then turns shaped like messages. */
-export function TranscriptSkeleton({ turns = 4 }) {
+function TranscriptSkeletonBase({ turns = 4 }) {
   return (
     <Stack spacing={1} sx={{ px: 2, py: 1.25 }} aria-label="Loading transcript">
       <Stack direction="row" spacing={1}>
@@ -27,13 +28,13 @@ export function TranscriptSkeleton({ turns = 4 }) {
     </Stack>
   );
 }
-TranscriptSkeleton.propTypes = { turns: PropTypes.number };
+TranscriptSkeletonBase.propTypes = { turns: PropTypes.number };
 
 /**
  * A compare column loading, shaped like the call it becomes: its chips, its
  * figures four to a row, a section, then its transcript.
  */
-export default function CompareColumnSkeleton({ figures = 12 }) {
+function CompareColumnSkeleton({ figures = 12 }) {
   const lastRowStart = Math.floor((figures - 1) / 4) * 4;
   return (
     <Stack spacing={2} sx={{ p: 2 }} aria-label="Loading call">
@@ -78,3 +79,6 @@ export default function CompareColumnSkeleton({ figures = 12 }) {
   );
 }
 CompareColumnSkeleton.propTypes = { figures: PropTypes.number };
+
+export default withStockDensity(CompareColumnSkeleton);
+export const TranscriptSkeleton = withStockDensity(TranscriptSkeletonBase);

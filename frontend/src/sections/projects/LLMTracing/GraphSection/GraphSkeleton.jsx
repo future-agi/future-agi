@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Skeleton } from "@mui/material";
 import PropTypes from "prop-types";
+import { withStockDensity } from "src/theme/stock-density";
 
 const GraphSkeleton = () => {
   return (
@@ -27,4 +28,4 @@ GraphSkeleton.propTypes = {
   isCollapsed: PropTypes.bool,
 };
 
-export default GraphSkeleton;
+export default withStockDensity(GraphSkeleton);

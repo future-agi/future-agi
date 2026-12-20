@@ -51,7 +51,7 @@ const SkeletonBubble = ({ align, delay = 0, width }) => (
         width={56}
         sx={{
           alignSelf: align === "right" ? "flex-end" : "flex-start",
-          fontSize: 11,
+          fontSize: 12,
           opacity: 0.6,
         }}
       />
@@ -88,7 +88,7 @@ const TranscriptLoading = () => (
     >
       <Iconify
         icon="svg-spinners:3-dots-bounce"
-        width={18}
+        width={20}
         sx={{ color: "text.secondary" }}
       />
       <Typography

@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { useSkillFile, useSkillVersion } from "src/api/skills";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
+import { withStockDensity } from "src/theme/stock-density";
 
 function FileLoader({ skillId, number, path, onLoad }) {
   const query = useSkillFile(skillId, number, path);
@@ -23,7 +24,7 @@ FileLoader.propTypes = {
 };
 
 /** Load every chunk of every file before allowing the first draft save. */
-export default function VersionDraftLoader({ skillId, number, children }) {
+function VersionDraftLoader({ skillId, number, children }) {
   const query = useSkillVersion(skillId, number);
   const [contents, setContents] = useState({});
   const [draft, setDraft] = useState(null);
@@ -57,3 +58,5 @@ VersionDraftLoader.propTypes = {
   number: PropTypes.number.isRequired,
   children: PropTypes.func.isRequired,
 };
+
+export default withStockDensity(VersionDraftLoader);

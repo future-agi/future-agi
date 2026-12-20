@@ -1,5 +1,6 @@
 import { Box, Skeleton, useTheme } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const GenericCardSkeleton = () => {
   const theme = useTheme();
@@ -70,4 +71,4 @@ const GenericCardSkeleton = () => {
   );
 };
 
-export default GenericCardSkeleton;
+export default withStockDensity(GenericCardSkeleton);

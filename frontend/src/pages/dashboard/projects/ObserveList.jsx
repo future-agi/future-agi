@@ -1,4 +1,5 @@
 import React from "react";
+import { StockDensity } from "src/theme/stock-density";
 import { Helmet } from "react-helmet-async";
 import ObserveListView from "src/sections/project/ObserveListView";
 
@@ -8,7 +9,9 @@ const ObserveList = () => {
       <Helmet>
         <title>Project - Observe</title>
       </Helmet>
-      <ObserveListView />
+      <StockDensity>
+        <ObserveListView />
+      </StockDensity>
     </>
   );
 };

@@ -1,5 +1,6 @@
 import { Box, CircularProgress, Typography } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const FixMyAgentLoading = () => {
   return (
@@ -49,4 +50,4 @@ const FixMyAgentLoading = () => {
   );
 };
 
-export default FixMyAgentLoading;
+export default withStockDensity(FixMyAgentLoading);

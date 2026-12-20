@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
+import { withStockDensity } from "src/theme/stock-density";
 
 /**
  * Placeholder for a connector's tool list while its detail record loads.
@@ -16,7 +17,7 @@ import Typography from "@mui/material/Typography";
  * depends on the response is a skeleton. Defaults match the Customize pane;
  * the settings page supplies its own heading and passes `title={null}`.
  */
-export default function ToolsSkeleton({
+function ToolsSkeleton({
   title = "Tool permissions",
   subtitle = "Choose when Chat is allowed to use these tools.",
   groupHeader = true,
@@ -104,3 +105,5 @@ ToolsSkeleton.propTypes = {
   trailing: PropTypes.oneOf(["icon", "switch"]),
   rows: PropTypes.number,
 };
+
+export default withStockDensity(ToolsSkeleton);

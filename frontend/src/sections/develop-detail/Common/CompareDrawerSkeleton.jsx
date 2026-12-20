@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const CompareDrawerSkeleton = () => {
   return (
@@ -25,4 +26,4 @@ const CompareDrawerSkeleton = () => {
   );
 };
 
-export default CompareDrawerSkeleton;
+export default withStockDensity(CompareDrawerSkeleton);

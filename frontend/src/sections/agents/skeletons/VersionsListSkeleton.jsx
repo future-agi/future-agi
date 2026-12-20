@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Divider, Skeleton, useTheme } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const VersionsListSkeleton = () => {
   const theme = useTheme();
@@ -111,4 +112,4 @@ const VersionsListSkeleton = () => {
   );
 };
 
-export default VersionsListSkeleton;
+export default withStockDensity(VersionsListSkeleton);

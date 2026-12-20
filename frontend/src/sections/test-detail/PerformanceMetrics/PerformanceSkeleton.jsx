@@ -1,6 +1,7 @@
 import React from "react";
 import { Box, Grid, Skeleton, Typography } from "@mui/material";
 import Section from "src/components/section";
+import { withStockDensity } from "src/theme/stock-density";
 
 const PerformanceSkeleton = () => {
   return (
@@ -95,4 +96,4 @@ const PerformanceSkeleton = () => {
   );
 };
 
-export default PerformanceSkeleton;
+export default withStockDensity(PerformanceSkeleton);

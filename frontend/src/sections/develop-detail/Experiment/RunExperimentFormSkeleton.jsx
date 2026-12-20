@@ -7,6 +7,7 @@ import {
   AccordionSummary,
   AccordionDetails,
 } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const RunExperimentFormSkeleton = () => {
   return (
@@ -126,4 +127,4 @@ const RunExperimentFormSkeleton = () => {
   );
 };
 
-export default RunExperimentFormSkeleton;
+export default withStockDensity(RunExperimentFormSkeleton);

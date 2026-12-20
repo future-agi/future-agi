@@ -1,5 +1,6 @@
 import { Box } from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Design System in-content loader: a single small centred spinner.
 const Loader = () => {
@@ -17,4 +18,4 @@ const Loader = () => {
   );
 };
 
-export default Loader;
+export default withStockDensity(Loader);

@@ -2,9 +2,10 @@ import PropTypes from "prop-types";
 import { Box, Skeleton, Stack } from "@mui/material";
 import { TRIAL_COMPARE_COPY as C } from "../callTraces.constants";
 import { GUT, ROW } from "./compareLayout";
+import { withStockDensity } from "src/theme/stock-density";
 
 /* While the comparison is read: the gutter's real labels, lane heads and rows as bars. */
-export default function CompareLoading({ a, b }) {
+function CompareLoading({ a, b }) {
   const bar = { bgcolor: "divider" };
   return (
     <Stack aria-busy="true" aria-label={C.loading} sx={{ px: 1.5, py: 1.5 }}>
@@ -52,3 +53,5 @@ CompareLoading.propTypes = {
   a: PropTypes.number.isRequired,
   b: PropTypes.number.isRequired,
 };
+
+export default withStockDensity(CompareLoading);

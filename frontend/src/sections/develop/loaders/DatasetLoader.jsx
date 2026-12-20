@@ -10,6 +10,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import SvgColor from "../../../components/svg-color/svg-color";
 import { ShowComponent } from "src/components/show";
+import { withStockDensity } from "src/theme/stock-density";
 
 const textStatusMapper = {
   "default-synthetic": {
@@ -32,7 +33,7 @@ const textStatusMapper = {
   },
 };
 
-export default function DatasetLoader({
+function DatasetLoader({
   icon = "/assets/icons/action_buttons/ic_configure.svg",
   onAction = () => {},
   status = "default-synthetic",
@@ -201,3 +202,5 @@ DatasetLoader.propTypes = {
   updateProcessingSyntheticData: PropTypes.func,
   failureReason: PropTypes.string,
 };
+
+export default withStockDensity(DatasetLoader);

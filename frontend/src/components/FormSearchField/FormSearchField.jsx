@@ -1,6 +1,7 @@
 import { InputAdornment, TextField } from "@mui/material";
 import React from "react";
 import Iconify from "../iconify";
+import { useStockDensity } from "src/theme/stock-density";
 import PropTypes from "prop-types";
 
 /**
@@ -20,12 +21,13 @@ const FormSearchField = ({
   InputProps = {},
   ...rest
 }) => {
+  const stockDensity = useStockDensity();
   const defaultInputProps = {
     startAdornment: (
       <InputAdornment position="start">
         <Iconify
           icon="solar:magnifer-linear"
-          width={14}
+          width={stockDensity ? 16 : 14}
           sx={{ color: "text.secondary" }}
         />
       </InputAdornment>

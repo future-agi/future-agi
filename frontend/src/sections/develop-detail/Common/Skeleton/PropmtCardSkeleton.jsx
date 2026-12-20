@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 function PropmtCardSkeleton() {
   return (
@@ -17,4 +18,4 @@ function PropmtCardSkeleton() {
   );
 }
 
-export default PropmtCardSkeleton;
+export default withStockDensity(PropmtCardSkeleton);

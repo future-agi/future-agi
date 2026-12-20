@@ -3,8 +3,9 @@ import React, { useEffect, useState, useRef } from "react";
 import SvgColor from "../svg-color";
 import PropTypes from "prop-types";
 import styles from "./PromptLoadingStages.module.css";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function PromptLoadingStages({ stage, stages, onFinish }) {
+function PromptLoadingStages({ stage, stages, onFinish }) {
   const stageKeys = Object.keys(stages);
   const defaultStageKey = stageKeys[0];
   const [currentStage, setCurrentStage] = useState(stage || defaultStageKey);
@@ -123,3 +124,5 @@ PromptLoadingStages.propTypes = {
   ).isRequired,
   onFinish: PropTypes.func,
 };
+
+export default withStockDensity(PromptLoadingStages);

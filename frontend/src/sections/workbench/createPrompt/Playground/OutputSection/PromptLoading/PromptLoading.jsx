@@ -2,6 +2,7 @@ import { Box, Typography } from "@mui/material";
 import React from "react";
 import SVGColor from "src/components/svg-color";
 import "./prompt-loading.css";
+import { withStockDensity } from "src/theme/stock-density";
 
 const PromptLoading = () => {
   return (
@@ -26,4 +27,4 @@ const PromptLoading = () => {
   );
 };
 
-export default PromptLoading;
+export default withStockDensity(PromptLoading);

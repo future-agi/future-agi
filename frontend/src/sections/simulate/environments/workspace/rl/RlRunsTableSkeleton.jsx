@@ -14,6 +14,7 @@ import {
   RL_TABLE_SX,
   RUN_NAME_CELL_SX,
 } from "./rl.constants";
+import { withStockDensity } from "src/theme/stock-density";
 
 // A full page: ten rows, then the pager.
 const ROWS = 10;
@@ -21,7 +22,7 @@ const ROWS = 10;
 const BAR_WIDTHS = [null, 40, 32, 72, 100, 64, 24, 36, 56];
 const bar = { bgcolor: "divider" };
 
-export default function RlRunsTableSkeleton() {
+function RlRunsTableSkeleton() {
   return (
     <Box aria-busy="true" data-testid="rl-runs-skeleton">
       {/* RlRunsTable's scroll frame, so columns sit where the loaded table puts them. */}
@@ -84,3 +85,5 @@ export default function RlRunsTableSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(RlRunsTableSkeleton);

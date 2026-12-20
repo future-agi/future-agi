@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { observeProjectsPageQuery } from "src/api/project/observe-project-list";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { StockDensity } from "src/theme/stock-density";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
@@ -235,6 +236,7 @@ const ProjectWrapperView = () => {
   }
 
   return (
+    <StockDensity>
     <ProjectExperimentContextProvider>
       <ProjectObserveContextProvider>
         <Helmet>
@@ -320,10 +322,10 @@ const ProjectWrapperView = () => {
                   startIcon={
                     observeFilters?.length > 0 ? (
                       <Badge variant="dot" color="error" overlap="circular">
-                        <Iconify icon="solar:filter-linear" width={13} />
+                        <Iconify icon="solar:filter-linear" width={14} />
                       </Badge>
                     ) : (
-                      <Iconify icon="solar:filter-linear" width={13} />
+                      <Iconify icon="solar:filter-linear" width={14} />
                     )
                   }
                   onClick={(e) => setFilterAnchorEl(e.currentTarget)}
@@ -449,6 +451,7 @@ const ProjectWrapperView = () => {
         </Box>
       </ProjectObserveContextProvider>
     </ProjectExperimentContextProvider>
+    </StockDensity>
   );
 };
 

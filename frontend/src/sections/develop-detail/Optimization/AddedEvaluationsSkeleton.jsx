@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Skeleton, Stack } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const AddedEvaluationsSkeleton = () => {
   return (
@@ -41,4 +42,4 @@ const AddedEvaluationsSkeleton = () => {
   );
 };
 
-export default AddedEvaluationsSkeleton;
+export default withStockDensity(AddedEvaluationsSkeleton);

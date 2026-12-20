@@ -1,5 +1,6 @@
 import { Box } from "@mui/material";
 import ContentSkeleton from "src/components/content-skeleton";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Loading overlay component
 const LoadingOverlay = () => (
@@ -22,4 +23,4 @@ const LoadingOverlay = () => (
   </Box>
 );
 
-export default LoadingOverlay;
+export default withStockDensity(LoadingOverlay);

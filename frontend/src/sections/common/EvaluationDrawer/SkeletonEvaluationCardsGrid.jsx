@@ -1,6 +1,7 @@
 import React from "react";
 import { Skeleton, Grid, Box } from "@mui/material";
 import Section from "src/components/section";
+import { withStockDensity } from "src/theme/stock-density";
 
 const SkeletonEvaluationCardsGrid = () => {
   const skeletonArray = Array.from({ length: 12 });
@@ -37,4 +38,4 @@ const SkeletonEvaluationCardsGrid = () => {
   );
 };
 
-export default SkeletonEvaluationCardsGrid;
+export default withStockDensity(SkeletonEvaluationCardsGrid);

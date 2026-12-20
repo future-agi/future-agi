@@ -3,8 +3,9 @@ import PropTypes from "prop-types";
 import React from "react";
 import Loader from "../../../../components/Loader/Loader";
 import { ShowComponent } from "src/components/show";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function Loading({ title, description }) {
+function Loading({ title, description }) {
   return (
     <Box
       sx={{
@@ -55,3 +56,5 @@ Loading.propTypes = {
   description: PropTypes.oneOfType([PropTypes.string, PropTypes.node])
     .isRequired,
 };
+
+export default withStockDensity(Loading);

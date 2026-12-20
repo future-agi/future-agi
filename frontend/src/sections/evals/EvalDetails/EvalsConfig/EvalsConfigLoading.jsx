@@ -1,6 +1,7 @@
 import { Box, Divider, Skeleton } from "@mui/material";
 import React from "react";
 import EvaluationMappingFormSkeleton from "src/sections/common/EvaluationDrawer/EvaluationMappingFormSkeleton";
+import { withStockDensity } from "src/theme/stock-density";
 
 const EvalsConfigLoading = () => {
   return (
@@ -20,4 +21,4 @@ const EvalsConfigLoading = () => {
   );
 };
 
-export default EvalsConfigLoading;
+export default withStockDensity(EvalsConfigLoading);

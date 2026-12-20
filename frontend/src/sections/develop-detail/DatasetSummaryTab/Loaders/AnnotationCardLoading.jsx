@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const AnnotationCardLoading = () => {
   return (
@@ -54,4 +55,4 @@ const AnnotationCardLoading = () => {
   );
 };
 
-export default AnnotationCardLoading;
+export default withStockDensity(AnnotationCardLoading);

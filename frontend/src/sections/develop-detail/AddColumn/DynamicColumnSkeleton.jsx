@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const DynamicColumnSkeleton = () => {
   return (
@@ -47,4 +48,4 @@ const DynamicColumnSkeleton = () => {
   );
 };
 
-export default DynamicColumnSkeleton;
+export default withStockDensity(DynamicColumnSkeleton);

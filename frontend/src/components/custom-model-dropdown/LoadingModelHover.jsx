@@ -1,5 +1,6 @@
 import { Box, Divider, Skeleton, useTheme } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoadingModelHover = () => {
   const theme = useTheme();
@@ -175,4 +176,4 @@ const LoadingModelHover = () => {
   );
 };
 
-export default LoadingModelHover;
+export default withStockDensity(LoadingModelHover);

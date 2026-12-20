@@ -13,8 +13,9 @@ import {
   useTheme,
 } from "@mui/material";
 import { StyledBox } from "src/sections/projects/SessionsView/ReplaySessions/CreateScenariosForm";
+import { withStockDensity } from "src/theme/stock-density";
 
-export const HeaderSkeleton = () => {
+const HeaderSkeletonBase = () => {
   return (
     <Stack gap={0} height="67px" justifyContent="center">
       <Skeleton variant="text" width="180px" height="24px" sx={{ mb: 0.5 }} />
@@ -23,7 +24,7 @@ export const HeaderSkeleton = () => {
   );
 };
 
-export const PerformanceMetricsSkeleton = () => {
+const PerformanceMetricsSkeletonBase = () => {
   return (
     <StyledBox
       sx={{
@@ -64,7 +65,7 @@ export const PerformanceMetricsSkeleton = () => {
   );
 };
 
-export const CompareConversationSkeleton = () => {
+const CompareConversationSkeletonBase = () => {
   const _theme = useTheme();
   return (
     <Stack direction="column" gap={2}>
@@ -208,7 +209,7 @@ export const CompareConversationSkeleton = () => {
   );
 };
 
-export const TestDetailDrawerScenarioTableSkeleton = () => {
+const TestDetailDrawerScenarioTableSkeletonBase = () => {
   return (
     <Box sx={{ marginX: 2 }}>
       <Box
@@ -306,3 +307,8 @@ export const TestDetailDrawerScenarioTableSkeleton = () => {
     </Box>
   );
 };
+
+export const HeaderSkeleton = withStockDensity(HeaderSkeletonBase);
+export const PerformanceMetricsSkeleton = withStockDensity(PerformanceMetricsSkeletonBase);
+export const CompareConversationSkeleton = withStockDensity(CompareConversationSkeletonBase);
+export const TestDetailDrawerScenarioTableSkeleton = withStockDensity(TestDetailDrawerScenarioTableSkeletonBase);

@@ -1,6 +1,7 @@
 import { Box, Skeleton } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function FormSkeleton() {
+function FormSkeleton() {
   return (
     <Box sx={{ width: "100%" }}>
       {/* Voice/Chat Provider */}
@@ -29,3 +30,5 @@ export default function FormSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(FormSkeleton);

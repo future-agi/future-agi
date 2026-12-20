@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { useStockDensity } from "src/theme/stock-density";
 
 // Future AGI Design System · Selection bar. Replaces the per-screen
 // "N selected · actions · Cancel" bars. One look everywhere: the count in
@@ -24,6 +25,7 @@ export default function SelectionBar({
   onCancel,
   sx,
 }) {
+  const stockDensity = useStockDensity();
   if (!count) return null;
   return (
     <Stack
@@ -71,7 +73,7 @@ export default function SelectionBar({
               disabled={a.disabled}
               onClick={a.onClick}
               startIcon={
-                a.icon ? <Iconify icon={a.icon} width={14} /> : undefined
+                a.icon ? <Iconify icon={a.icon} width={stockDensity ? 16 : 14} /> : undefined
               }
               sx={{
                 color: "text.secondary",

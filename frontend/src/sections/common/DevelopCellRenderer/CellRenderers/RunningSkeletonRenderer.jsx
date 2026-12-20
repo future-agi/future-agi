@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, Skeleton } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const RunningSkeletonRenderer = ({ originType, originOfColumn }) => {
   const isAnnotation = originType === "annotation_label";
@@ -32,4 +33,4 @@ RunningSkeletonRenderer.propTypes = {
   originOfColumn: PropTypes.bool,
 };
 
-export default React.memo(RunningSkeletonRenderer);
+export default React.memo(withStockDensity(RunningSkeletonRenderer));

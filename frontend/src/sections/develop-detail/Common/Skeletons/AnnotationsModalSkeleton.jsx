@@ -1,5 +1,6 @@
 import { Box, Skeleton, Typography } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const AnnotationsModalSkeleton = () => {
   return (
@@ -45,4 +46,4 @@ const AnnotationsModalSkeleton = () => {
   );
 };
 
-export default AnnotationsModalSkeleton;
+export default withStockDensity(AnnotationsModalSkeleton);

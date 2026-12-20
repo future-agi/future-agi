@@ -7,6 +7,7 @@ import {
   Stepper,
   Skeleton,
 } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const OptimizingAgentStepsSkeleton = () => {
   const skeletonSteps = Array.from({ length: 4 });
@@ -109,4 +110,4 @@ const OptimizingAgentStepsSkeleton = () => {
   );
 };
 
-export default OptimizingAgentStepsSkeleton;
+export default withStockDensity(OptimizingAgentStepsSkeleton);

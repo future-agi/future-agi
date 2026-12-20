@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import SvgColor from "../svg-color";
+import { withStockDensity } from "src/theme/stock-density";
 
 // ---------------------------------------------------------------------------
 // Splash screen: the mark, the name and one thin indeterminate line.
@@ -33,7 +34,7 @@ export function releaseBootSplash() {
   });
 }
 
-export default function SplashScreen({ sx, ...other }) {
+function SplashScreen({ sx, ...other }) {
   const [holdsBoot] = useState(() => Boolean(bootSplash()));
   const [visible, setVisible] = useState(false);
 
@@ -121,3 +122,5 @@ export default function SplashScreen({ sx, ...other }) {
 SplashScreen.propTypes = {
   sx: PropTypes.object,
 };
+
+export default withStockDensity(SplashScreen);

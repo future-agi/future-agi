@@ -1,5 +1,6 @@
 import { Box, Skeleton, useTheme } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoadingPromptAction = () => {
   const theme = useTheme();
@@ -33,4 +34,4 @@ const LoadingPromptAction = () => {
   );
 };
 
-export default LoadingPromptAction;
+export default withStockDensity(LoadingPromptAction);

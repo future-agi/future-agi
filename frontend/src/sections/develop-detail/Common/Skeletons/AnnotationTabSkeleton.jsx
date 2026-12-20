@@ -33,6 +33,7 @@ import "src/utils/ag-grid-setup";
 import { Box, Skeleton } from "@mui/material";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import { withStockDensity } from "src/theme/stock-density";
 
 const AnnotationTabSkeleton = () => {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
@@ -132,4 +133,4 @@ const AnnotationTabSkeleton = () => {
   );
 };
 
-export default AnnotationTabSkeleton;
+export default withStockDensity(AnnotationTabSkeleton);

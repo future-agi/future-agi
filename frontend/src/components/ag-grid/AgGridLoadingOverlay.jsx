@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Skeleton } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 // AG Grid's loading overlay for the whole product (set as the default in
 // utils/ag-grid-setup.js): skeleton rows under the real column headers, one
@@ -18,7 +19,7 @@ function hasLoadedRows(api) {
   return Boolean(first && !first.stub && first.data);
 }
 
-export default function AgGridLoadingOverlay({ api }) {
+function AgGridLoadingOverlay({ api }) {
   const columns = api?.getAllDisplayedColumns?.() ?? [];
   const refetch = hasLoadedRows(api);
   // AG Grid's overlay layer covers the header too; start below the real
@@ -87,3 +88,5 @@ export default function AgGridLoadingOverlay({ api }) {
 AgGridLoadingOverlay.propTypes = {
   api: PropTypes.object,
 };
+
+export default withStockDensity(AgGridLoadingOverlay);

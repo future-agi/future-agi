@@ -1,5 +1,6 @@
 import { Box, Skeleton, Typography } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const EvalTypesSkeleton = () => {
   return (
@@ -38,4 +39,4 @@ const EvalTypesSkeleton = () => {
   );
 };
 
-export default EvalTypesSkeleton;
+export default withStockDensity(EvalTypesSkeleton);

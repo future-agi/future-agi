@@ -2,6 +2,7 @@ import { Box, Skeleton } from "@mui/material";
 import React from "react";
 import PropTypes from "prop-types";
 import { ShowComponent } from "src/components/show";
+import { withStockDensity } from "src/theme/stock-density";
 
 const AnnotationFieldSkeleton = ({ hideButtons }) => {
   return (
@@ -21,4 +22,4 @@ AnnotationFieldSkeleton.propTypes = {
   hideButtons: PropTypes.bool,
 };
 
-export default AnnotationFieldSkeleton;
+export default withStockDensity(AnnotationFieldSkeleton);

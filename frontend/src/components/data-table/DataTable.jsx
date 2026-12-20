@@ -47,6 +47,11 @@ function reorderKnown(ids, order) {
 import EmptyContent from "src/components/empty-content";
 import { HOVER_CHECK_WIDTH } from "./constants";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import {
+  ROW_HEIGHT as STOCK_ROW_HEIGHT,
+  TABLE_HEADER_HEIGHT as STOCK_TABLE_HEADER_HEIGHT,
+} from "src/theme/stock-density/sizes";
+import { useStockDensity } from "src/theme/stock-density";
 
 /**
  * DataTable — thin wrapper on MUI X DataGrid (already in the project).
@@ -116,8 +121,8 @@ export default function DataTable({
   columnVisibility,
   onColumnVisibilityChange,
   emptyMessage = "No data found",
-  rowHeight = ROW_HEIGHT.default,
-  headerHeight = TABLE_HEADER_HEIGHT.default,
+  rowHeight: rowHeightProp,
+  headerHeight: headerHeightProp,
   enableSelection = false,
   // Additive (R3 P1): row class (active/focus ring), right-click per row,
   // a custom empty overlay node and the grid's accessible name.
@@ -158,6 +163,16 @@ export default function DataTable({
   pinnedRight,
 }) {
   const theme = useTheme();
+  // Inside <StockDensity> (projects list) the table keeps its stock sizes.
+  const stockDensity = useStockDensity();
+  const rowHeight =
+    rowHeightProp ??
+    (stockDensity ? STOCK_ROW_HEIGHT.default : ROW_HEIGHT.default);
+  const headerHeight =
+    headerHeightProp ??
+    (stockDensity
+      ? STOCK_TABLE_HEADER_HEIGHT.default
+      : TABLE_HEADER_HEIGHT.default);
   const lay = layout ?? NO_LAYOUT;
   const rootRef = useRef(null);
   const layoutById = useMemo(
@@ -254,7 +269,7 @@ export default function DataTable({
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
-                  fontSize: "12px",
+                  fontSize: stockDensity ? "13px" : "12px",
                   fontWeight: 500,
                   color: "text.secondary",
                 }}
@@ -851,7 +866,7 @@ export default function DataTable({
           // Design system table: headers 11/500 in fg.tertiary, values 12/18.
           "& .MuiDataGrid-columnHeaderTitle": {
             fontSize: strongHeader ? "12px" : "11px",
-            lineHeight: "14px",
+            lineHeight: stockDensity ? "16px" : "14px",
             fontWeight: 500,
             color: strongHeader
               ? theme.palette.text.secondary
@@ -869,7 +884,7 @@ export default function DataTable({
           "& .MuiDataGrid-cell": {
             borderBottom: "1px solid",
             borderColor: "divider",
-            fontSize: "11px",
+            fontSize: stockDensity ? "12px" : "11px",
             cursor: onRowClick ? "pointer" : "default",
             // Keep pointer focus quiet; delegated controls own their ring.
             "&:not(:focus-visible)": { outline: "none" },

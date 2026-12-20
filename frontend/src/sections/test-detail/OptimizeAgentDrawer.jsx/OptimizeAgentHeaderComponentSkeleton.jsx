@@ -1,5 +1,6 @@
 import React from "react";
 import { Box, Skeleton, Stack } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const OptimizeAgentHeaderComponentSkeleton = () => {
   return (
@@ -55,4 +56,4 @@ const OptimizeAgentHeaderComponentSkeleton = () => {
   );
 };
 
-export default OptimizeAgentHeaderComponentSkeleton;
+export default withStockDensity(OptimizeAgentHeaderComponentSkeleton);

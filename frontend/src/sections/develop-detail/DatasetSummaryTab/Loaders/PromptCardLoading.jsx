@@ -1,6 +1,7 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
 import PropTypes from "prop-types";
+import { withStockDensity } from "src/theme/stock-density";
 
 const PromptCardLoading = ({ isCompare }) => {
   return (
@@ -45,7 +46,7 @@ const PromptCardLoading = ({ isCompare }) => {
   );
 };
 
-export default PromptCardLoading;
+export default withStockDensity(PromptCardLoading);
 
 PromptCardLoading.propTypes = {
   isCompare: PropTypes.bool,

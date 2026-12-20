@@ -60,7 +60,7 @@ const ProjectRightSection = ({ isObserve }) => {
               // @ts-ignore
               icon="solar:add-linear"
               color="background.paper"
-              width="18px"
+              width="20px"
             />
           }
           onClick={() => {

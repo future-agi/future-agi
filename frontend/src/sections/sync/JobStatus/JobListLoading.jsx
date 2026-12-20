@@ -1,5 +1,6 @@
 import { Box, Skeleton, TableCell, TableRow } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const JobListLoading = () => {
   return (
@@ -26,4 +27,4 @@ const JobListLoading = () => {
   );
 };
 
-export default JobListLoading;
+export default withStockDensity(JobListLoading);

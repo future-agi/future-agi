@@ -1,5 +1,6 @@
 import { Box, Skeleton, useTheme } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const PerformanceCardSkeleton = () => (
   <Box
@@ -90,4 +91,4 @@ const PerformanceSkeleton = () => {
   );
 };
 
-export default PerformanceSkeleton;
+export default withStockDensity(PerformanceSkeleton);

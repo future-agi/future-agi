@@ -1,5 +1,6 @@
 import React from "react";
 import { Skeleton, Stack } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const TraceVoiceSkeleton = () => (
   <Stack gap={1} sx={{ p: 1 }}>
@@ -19,4 +20,4 @@ const TraceVoiceSkeleton = () => (
   </Stack>
 );
 
-export default TraceVoiceSkeleton;
+export default withStockDensity(TraceVoiceSkeleton);

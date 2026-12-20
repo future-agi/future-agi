@@ -32,7 +32,7 @@ const WrapperBox = styled(Box)(({ theme }) => ({
 }));
 
 const MemoizedBarsIcon = memo(() => (
-  <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
+  <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
 ));
 
 MemoizedBarsIcon.displayName = "MemoizedBarsIcon";

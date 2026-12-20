@@ -6,6 +6,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 
 import EmptyContent from "src/components/empty-content";
 import Iconify from "src/components/iconify";
+import { useStockDensity } from "src/theme/stock-density";
 import { statusColors } from "src/utils/runStatus";
 
 // Design System error state: the empty-state layout with the icon square in
@@ -30,6 +31,7 @@ export default function ErrorState({
   sx,
   ...other
 }) {
+  const stockDensity = useStockDensity();
   return (
     <EmptyContent
       icon="solar:danger-triangle-linear"
@@ -47,7 +49,10 @@ export default function ErrorState({
               retrying ? (
                 <CircularProgress size={14} color="inherit" />
               ) : (
-                <Iconify icon="solar:refresh-linear" width={14} />
+                <Iconify
+                  icon="solar:refresh-linear"
+                  width={stockDensity ? 16 : 14}
+                />
               )
             }
             onClick={onRetry}

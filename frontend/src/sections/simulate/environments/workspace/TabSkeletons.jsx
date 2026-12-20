@@ -3,6 +3,7 @@ import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SectionCard from "../components/SectionCard";
 import { TAB_SKELETON_COPY as C } from "./workspace.constants";
+import { withStockDensity } from "src/theme/stock-density";
 
 const Bar = ({ width, height = 12, sx }) => (
   <Skeleton variant="rounded" width={width} height={height} sx={sx} />
@@ -442,7 +443,7 @@ const BY_TAB = {
   evals: EvalsSkeleton,
 };
 
-export default function TabSkeleton({ tabId }) {
+function TabSkeleton({ tabId }) {
   const Shape = BY_TAB[tabId];
   if (!Shape) return null;
   return (
@@ -453,3 +454,5 @@ export default function TabSkeleton({ tabId }) {
 }
 
 TabSkeleton.propTypes = { tabId: PropTypes.string.isRequired };
+
+export default withStockDensity(TabSkeleton);

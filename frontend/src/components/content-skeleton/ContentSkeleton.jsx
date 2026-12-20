@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Skeleton, Stack } from "@mui/material";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import Loader from "../loading-screen/loader";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Design system loading state. A skeleton only where it copies the content:
 //   rows  – table or list rows inside a table whose header is already drawn
@@ -47,7 +48,7 @@ Rows.propTypes = { count: PropTypes.number };
  */
 
 /** @param {ContentSkeletonProps & Record<string, unknown>} props */
-export default function ContentSkeleton({
+function ContentSkeleton({
   variant = "rows",
   rows,
   label = "Loading",
@@ -89,3 +90,5 @@ ContentSkeleton.propTypes = {
   role: PropTypes.string,
   sx: PropTypes.object,
 };
+
+export default withStockDensity(ContentSkeleton);

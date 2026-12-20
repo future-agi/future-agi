@@ -2,6 +2,7 @@ import { Box, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import { MemoizedBarsIcon } from "../multi-track-audio-player/MultiTrackAudioPlayer";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoadingStateComponent = ({ message, status = null }) => {
   return (
@@ -36,7 +37,7 @@ const LoadingStateComponent = ({ message, status = null }) => {
   );
 };
 
-export default LoadingStateComponent;
+export default withStockDensity(LoadingStateComponent);
 LoadingStateComponent.propTypes = {
   message: PropTypes.string,
   status: PropTypes.string,

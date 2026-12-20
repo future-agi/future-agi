@@ -8,10 +8,11 @@ import { alpha, useTheme } from "@mui/material/styles";
 // Only shown after "use template"; the template drawer preloads it.
 import { LazyLoadingTemplate as LoadingTemplate } from "src/sections/workbench/lazy-loading-template";
 import Loader from "./loader";
+import { withStockDensity } from "src/theme/stock-density";
 
 // ----------------------------------------------------------------------
 
-export default function LoadingScreen({
+function LoadingScreen({
   sx,
   variant = "rocket",
   compact = false,
@@ -102,7 +103,7 @@ LoadingScreen.propTypes = {
 // Futuristic orbital loader — used by `variant="orbit"` and exported for reuse.
 // ---------------------------------------------------------------------------
 
-export function OrbitLoader({ size = 120 }) {
+function OrbitLoaderBase({ size = 120 }) {
   const theme = useTheme();
   const primary = theme.palette.primary.main;
   const faint = alpha(theme.palette.text.primary, 0.12);
@@ -231,7 +232,7 @@ export function OrbitLoader({ size = 120 }) {
   );
 }
 
-OrbitLoader.propTypes = {
+OrbitLoaderBase.propTypes = {
   size: PropTypes.number,
 };
 
@@ -268,3 +269,6 @@ export function OrbitDots() {
     </Box>
   );
 }
+
+export default withStockDensity(LoadingScreen);
+export const OrbitLoader = withStockDensity(OrbitLoaderBase);

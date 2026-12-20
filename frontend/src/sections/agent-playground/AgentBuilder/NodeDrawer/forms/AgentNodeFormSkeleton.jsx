@@ -1,7 +1,8 @@
 import { Box, Skeleton, Stack } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function AgentNodeFormSkeleton() {
+function AgentNodeFormSkeleton() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       {/* Agent dropdown */}
@@ -34,3 +35,5 @@ export default function AgentNodeFormSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(AgentNodeFormSkeleton);

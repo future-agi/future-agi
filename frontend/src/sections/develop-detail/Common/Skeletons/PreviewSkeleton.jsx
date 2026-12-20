@@ -1,7 +1,8 @@
 import { Box, Grid, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function PreviewSkeleton() {
+function PreviewSkeleton() {
   return (
     <Box
       sx={{
@@ -167,3 +168,5 @@ export default function PreviewSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(PreviewSkeleton);

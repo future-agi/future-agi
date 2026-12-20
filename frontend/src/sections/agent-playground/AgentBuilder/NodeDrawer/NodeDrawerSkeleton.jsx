@@ -1,7 +1,8 @@
 import { Box, Skeleton, Stack } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function NodeDrawerSkeleton() {
+function NodeDrawerSkeleton() {
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2, py: 1 }}>
       {/* Label field */}
@@ -42,3 +43,5 @@ export default function NodeDrawerSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(NodeDrawerSkeleton);

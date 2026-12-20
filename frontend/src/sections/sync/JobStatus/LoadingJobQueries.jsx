@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoadingJobQueries = () => {
   return (
@@ -15,4 +16,4 @@ const LoadingJobQueries = () => {
   );
 };
 
-export default LoadingJobQueries;
+export default withStockDensity(LoadingJobQueries);

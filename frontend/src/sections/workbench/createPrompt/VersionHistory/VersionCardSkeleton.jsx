@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const VersionCardSkeleton = () => {
   return (
@@ -22,4 +23,4 @@ const VersionCardSkeleton = () => {
   );
 };
 
-export default VersionCardSkeleton;
+export default withStockDensity(VersionCardSkeleton);

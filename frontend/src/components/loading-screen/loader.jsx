@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Simple loader: one small spinner centred in the space the content will
 // fill. Used wherever a skeleton could not copy the real layout — a generic
@@ -10,7 +11,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 // It fades in after a moment, so a fast load never flashes it, and holds
 // still when the person prefers reduced motion.
 
-export default function Loader({
+function Loader({
   label = "Loading",
   role = "status",
   minHeight = 160,
@@ -59,3 +60,5 @@ Loader.propTypes = {
   minHeight: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   sx: PropTypes.object,
 };
+
+export default withStockDensity(Loader);

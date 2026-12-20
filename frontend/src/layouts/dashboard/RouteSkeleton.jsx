@@ -12,6 +12,7 @@ import {
   alreadyWaitedMs,
   slowHintText,
 } from "./slowHint";
+import { withStockDensity } from "src/theme/stock-density";
 
 // The first skeleton after a full load counts from the navigation (the
 // wait began at reload, before boot); later ones from their own mount.
@@ -57,7 +58,7 @@ function useElapsedStep() {
  * quiet `Still loading this page…` appears after 3 s (no layout shift: the
  * line's height is reserved).
  */
-export default function RouteSkeleton() {
+function RouteSkeleton() {
   const hint = slowHintText(useElapsedStep());
   return (
     <Box
@@ -127,3 +128,5 @@ export default function RouteSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(RouteSkeleton);

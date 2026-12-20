@@ -2,8 +2,9 @@ import { Box, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import { RocketMascot } from "../../components/rocket-mascot";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function LoadingTemplate({ sx }) {
+function LoadingTemplate({ sx }) {
   return (
     <Box
       sx={{
@@ -36,3 +37,5 @@ export default function LoadingTemplate({ sx }) {
 LoadingTemplate.propTypes = {
   sx: PropTypes.object,
 };
+
+export default withStockDensity(LoadingTemplate);

@@ -1,8 +1,9 @@
 import React from "react";
 import { Box, Skeleton, Stack } from "@mui/material";
 import PropTypes from "prop-types";
+import { withStockDensity } from "src/theme/stock-density";
 
-export const AlertTableSkeleton = () => {
+const AlertTableSkeletonBase = () => {
   return (
     <Box
       sx={{
@@ -51,7 +52,7 @@ export const AlertTableSkeleton = () => {
   );
 };
 
-export const EmptyAlertsSkeleton = ({ mainPage }) => {
+const EmptyAlertsSkeletonBase = ({ mainPage }) => {
   return (
     <Stack
       sx={{
@@ -81,11 +82,11 @@ export const EmptyAlertsSkeleton = ({ mainPage }) => {
   );
 };
 
-EmptyAlertsSkeleton.propTypes = {
+EmptyAlertsSkeletonBase.propTypes = {
   mainPage: PropTypes.bool,
 };
 
-export const SelectAlertTypeSkeleton = () => {
+const SelectAlertTypeSkeletonBase = () => {
   return (
     <Stack direction={"row"} gap={2}>
       <Skeleton
@@ -104,7 +105,7 @@ export const SelectAlertTypeSkeleton = () => {
   );
 };
 
-export const AlertConfigFormSkeleton = () => {
+const AlertConfigFormSkeletonBase = () => {
   return (
     <Stack direction={"column"} gap={2}>
       <Skeleton
@@ -122,3 +123,8 @@ export const AlertConfigFormSkeleton = () => {
     </Stack>
   );
 };
+
+export const AlertTableSkeleton = withStockDensity(AlertTableSkeletonBase);
+export const EmptyAlertsSkeleton = withStockDensity(EmptyAlertsSkeletonBase);
+export const SelectAlertTypeSkeleton = withStockDensity(SelectAlertTypeSkeletonBase);
+export const AlertConfigFormSkeleton = withStockDensity(AlertConfigFormSkeletonBase);

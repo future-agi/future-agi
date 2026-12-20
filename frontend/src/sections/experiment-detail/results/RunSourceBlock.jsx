@@ -80,7 +80,7 @@ const RunSourceBlock = ({ run, onHowToRun }) => {
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
             icon="svg-spinners:180-ring"
-            width={11}
+            width={12}
             sx={{ color: "primary.main", flexShrink: 0 }}
           />
           <FactLine text={harnessLiveLine(full)} />

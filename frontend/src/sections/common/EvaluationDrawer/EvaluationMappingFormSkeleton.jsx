@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const EvaluationMappingFormSkeleton = () => {
   return (
@@ -13,4 +14,4 @@ const EvaluationMappingFormSkeleton = () => {
   );
 };
 
-export default EvaluationMappingFormSkeleton;
+export default withStockDensity(EvaluationMappingFormSkeleton);

@@ -2,8 +2,9 @@ import React from "react";
 import { Box } from "@mui/material";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
+import { withStockDensity } from "src/theme/stock-density";
 
-export const SpinnerControls = ({ value, onChange }) => {
+const SpinnerControlsBase = ({ value, onChange }) => {
   return (
     <Box
       sx={{
@@ -55,7 +56,9 @@ export const SpinnerControls = ({ value, onChange }) => {
   );
 };
 
-SpinnerControls.propTypes = {
+SpinnerControlsBase.propTypes = {
   value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onChange: PropTypes.func.isRequired,
 };
+
+export const SpinnerControls = withStockDensity(SpinnerControlsBase);

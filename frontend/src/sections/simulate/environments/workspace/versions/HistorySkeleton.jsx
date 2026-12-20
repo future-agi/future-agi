@@ -3,6 +3,7 @@ import { Box, Skeleton, Stack } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import MetricStrip from "src/components/metric-strip";
 import { historyCard } from "./historyCard";
+import { withStockDensity } from "src/theme/stock-density";
 
 const bar = (width, height, sx) => (
   <Skeleton variant="rounded" width={width} height={height} sx={sx} />
@@ -46,7 +47,7 @@ function EntryRowSkeleton() {
 
 // The History tab while its versions load: tiles and timeline in the places
 // they will land, so nothing jumps when they arrive.
-export default function HistorySkeleton({ label }) {
+function HistorySkeleton({ label }) {
   return (
     <Busy label={label}>
       <Stack spacing={2} sx={{ p: 3 }}>
@@ -78,7 +79,7 @@ export default function HistorySkeleton({ label }) {
 HistorySkeleton.propTypes = { label: PropTypes.string.isRequired };
 
 // A version's changes while they load: a group heading and a few names.
-export function ChangesSkeleton({ label }) {
+function ChangesSkeletonBase({ label }) {
   return (
     <Busy label={label}>
       <Stack spacing={1}>
@@ -90,4 +91,7 @@ export function ChangesSkeleton({ label }) {
     </Busy>
   );
 }
-ChangesSkeleton.propTypes = { label: PropTypes.string.isRequired };
+ChangesSkeletonBase.propTypes = { label: PropTypes.string.isRequired };
+
+export default withStockDensity(HistorySkeleton);
+export const ChangesSkeleton = withStockDensity(ChangesSkeletonBase);

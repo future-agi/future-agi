@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import "./LoadingStages.css";
 import PropTypes from "prop-types";
 import SvgColor from "../svg-color/svg-color";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoadingStages = ({
   steps = [],
@@ -134,7 +135,7 @@ const LoadingStages = ({
   );
 };
 
-export default LoadingStages;
+export default withStockDensity(LoadingStages);
 
 LoadingStages.propTypes = {
   steps: PropTypes.arrayOf(

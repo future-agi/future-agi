@@ -1,4 +1,5 @@
 import { Skeleton } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoaderForCustomVoices = () => {
   return (
@@ -11,4 +12,4 @@ const LoaderForCustomVoices = () => {
   );
 };
 
-export default LoaderForCustomVoices;
+export default withStockDensity(LoaderForCustomVoices);

@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack, useMediaQuery } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const FIGURES = 12;
 
@@ -37,7 +38,7 @@ TabsBar.propTypes = { tabs: PropTypes.arrayOf(PropTypes.number).isRequired };
  * The voice drawer loading, shaped like the call it becomes: the recording and
  * transcript on the left, the call's chips, tabs and figures on the right.
  */
-export default function VoiceDrawerSkeleton({ leftWidth }) {
+function VoiceDrawerSkeleton({ leftWidth }) {
   const lastRowStart = Math.floor((FIGURES - 1) / 4) * 4;
   return (
     <Box
@@ -126,3 +127,5 @@ VoiceDrawerSkeleton.propTypes = {
   // The left panel's share of the width, in percent, as the loaded drawer splits it.
   leftWidth: PropTypes.number.isRequired,
 };
+
+export default withStockDensity(VoiceDrawerSkeleton);

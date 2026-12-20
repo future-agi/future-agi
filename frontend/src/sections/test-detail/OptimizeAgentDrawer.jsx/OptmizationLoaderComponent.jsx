@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import React from "react";
 import { ShowComponent } from "src/components/show";
 import { AgentPromptOptimizerStatus } from "../FixMyAgentDrawer/common";
+import { withStockDensity } from "src/theme/stock-density";
 
 const OptmizationLoaderComponent = ({
   optimizationStatus = "unknown",
@@ -252,4 +253,4 @@ OptmizationLoaderComponent.propTypes = {
   reason: PropTypes.string,
 };
 
-export default OptmizationLoaderComponent;
+export default withStockDensity(OptmizationLoaderComponent);

@@ -1,5 +1,6 @@
 import { Box, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const TestRunInsightSkeletonCard = () => {
   return (
@@ -24,4 +25,4 @@ const TestRunInsightSkeletonCard = () => {
   );
 };
 
-export default TestRunInsightSkeletonCard;
+export default withStockDensity(TestRunInsightSkeletonCard);

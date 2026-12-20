@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { Box, CircularProgress, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useStockDensity } from "src/theme/stock-density";
 
 /**
  * Pagination footer for DataTable.
@@ -45,6 +46,8 @@ export default function DataTablePagination({
   loading = false,
   leading,
 }) {
+  // Stock icon size inside <StockDensity> (projects list).
+  const arrowSize = useStockDensity() ? 20 : 18;
   const from = total > 0 ? page * pageSize + 1 : 0;
   const to = Math.min((page + 1) * pageSize, total);
   const isFirstPage = page === 0;
@@ -130,7 +133,7 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page - 1)}
         aria-label="Previous page"
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={arrowSize} />
       </IconButton>
       <IconButton
         size="small"
@@ -138,7 +141,7 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page + 1)}
         aria-label="Next page"
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-right-linear" width={arrowSize} />
       </IconButton>
     </Box>
   );

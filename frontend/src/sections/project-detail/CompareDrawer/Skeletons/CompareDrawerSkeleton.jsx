@@ -1,5 +1,6 @@
 import { Box, Skeleton, styled } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const Section = styled(Box)(({ theme }) => ({
   border: "1px solid",
@@ -128,4 +129,4 @@ const CompareDrawerSkeleton = () => {
   );
 };
 
-export default CompareDrawerSkeleton;
+export default withStockDensity(CompareDrawerSkeleton);

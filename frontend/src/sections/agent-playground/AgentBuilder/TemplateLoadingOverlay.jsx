@@ -1,5 +1,6 @@
 import { Box, Stack, Typography, keyframes } from "@mui/material";
 import SvgColor from "src/components/svg-color";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Rotation animation for the loading icon
 const spin = keyframes`
@@ -11,7 +12,7 @@ const spin = keyframes`
   }
 `;
 
-export default function TemplateLoadingOverlay() {
+function TemplateLoadingOverlay() {
   return (
     <Box
       sx={{
@@ -44,3 +45,5 @@ export default function TemplateLoadingOverlay() {
     </Box>
   );
 }
+
+export default withStockDensity(TemplateLoadingOverlay);

@@ -2,6 +2,7 @@ import { Box, IconButton, Skeleton, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import Iconify from "src/components/iconify";
+import { withStockDensity } from "src/theme/stock-density";
 
 const CustomEvalsLoading = ({ onClose }) => {
   const theme = useTheme();
@@ -53,4 +54,4 @@ CustomEvalsLoading.propTypes = {
   onClose: PropTypes.func,
 };
 
-export default CustomEvalsLoading;
+export default withStockDensity(CustomEvalsLoading);

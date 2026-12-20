@@ -1,6 +1,7 @@
 import { Box, Skeleton, Stack, type SkeletonProps } from "@mui/material";
 
 import { GROUP_ROW_PX, HEAD_ROW_PX } from "./traceTable.constants";
+import { withStockDensity } from "src/theme/stock-density";
 
 // Widths of the first column's bar, so the rows don't read as one block.
 const ROW_WIDTHS = ["62%", "48%", "70%", "54%", "66%", "44%", "58%"];
@@ -13,7 +14,7 @@ const Bar = (props: SkeletonProps) => (
 
 // The calls table before the run's first response: the table's shape, with no
 // counts, columns or rows invented ahead of the data.
-export default function TraceTableSkeleton() {
+function TraceTableSkeleton() {
   return (
     <Box role="status" aria-busy="true" aria-label="Loading calls">
       <Stack
@@ -58,3 +59,5 @@ export default function TraceTableSkeleton() {
     </Box>
   );
 }
+
+export default withStockDensity(TraceTableSkeleton);

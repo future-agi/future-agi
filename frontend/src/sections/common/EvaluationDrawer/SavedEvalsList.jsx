@@ -239,7 +239,7 @@ const EvalRow = ({
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="svg-spinners:ring-resize"
-                width={13}
+                width={14}
                 sx={{
                   color:
                     rawStatus === "notstarted"

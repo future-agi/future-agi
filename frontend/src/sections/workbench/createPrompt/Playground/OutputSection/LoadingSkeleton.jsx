@@ -1,5 +1,6 @@
 import { Skeleton } from "@mui/material";
 import PropTypes from "prop-types";
+import { withStockDensity } from "src/theme/stock-density";
 
 const LoadingSkeleton = ({ sx }) => {
   return (
@@ -19,4 +20,4 @@ LoadingSkeleton.propTypes = {
   sx: PropTypes.object,
 };
 
-export default LoadingSkeleton;
+export default withStockDensity(LoadingSkeleton);

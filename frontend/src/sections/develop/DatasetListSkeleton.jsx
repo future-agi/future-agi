@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Skeleton, Stack, Typography } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 // One shape for the loading list, close to the loaded page so nothing jumps:
 // a folder rail placeholder (no counts) beside rows on a wide screen, and
@@ -135,4 +136,4 @@ DatasetListSkeleton.propTypes = {
   rail: PropTypes.bool,
 };
 
-export default DatasetListSkeleton;
+export default withStockDensity(DatasetListSkeleton);

@@ -1,7 +1,8 @@
 import { Box, Grid, Skeleton } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
-export default function EvalsCardSkeleton() {
+function EvalsCardSkeleton() {
   return (
     <>
       <Box
@@ -56,3 +57,5 @@ export default function EvalsCardSkeleton() {
     </>
   );
 }
+
+export default withStockDensity(EvalsCardSkeleton);

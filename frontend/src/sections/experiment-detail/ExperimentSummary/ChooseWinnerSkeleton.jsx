@@ -1,5 +1,6 @@
 import { Box, Skeleton, Typography } from "@mui/material";
 import React from "react";
+import { withStockDensity } from "src/theme/stock-density";
 
 const ChooseWinnerSkeleton = () => {
   return (
@@ -94,4 +95,4 @@ const ChooseWinnerSkeleton = () => {
   );
 };
 
-export default ChooseWinnerSkeleton;
+export default withStockDensity(ChooseWinnerSkeleton);

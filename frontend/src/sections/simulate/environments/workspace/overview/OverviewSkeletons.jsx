@@ -4,6 +4,7 @@ import SectionCard from "../../components/SectionCard";
 import { OVERVIEW_COPY } from "./overview.constants";
 import { MAP_COPY } from "./sourceToSandbox.constants";
 import StoppedNote from "../StoppedNote";
+import { withStockDensity } from "src/theme/stock-density";
 
 const WAIT = PropTypes.shape({
   stopped: PropTypes.bool,
@@ -25,11 +26,11 @@ const rowDivider = (
   <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
 );
 
-export function FactSkeleton() {
+function FactSkeletonBase() {
   return <Bar width={56} height={14} sx={{ mt: 0.5 }} />;
 }
 
-export function CountsSkeleton({ wait }) {
+function CountsSkeletonBase({ wait }) {
   if (wait.stopped) return <StoppedNote wait={wait} sx={{ px: 0, mb: 1.5 }} />;
   return (
     <Stack
@@ -49,7 +50,7 @@ export function CountsSkeleton({ wait }) {
   );
 }
 
-export function MapSkeleton({ wait }) {
+function MapSkeletonBase({ wait }) {
   const columns = [
     MAP_COPY.groups.tools.label,
     MAP_COPY.groups.rules.label,
@@ -89,7 +90,7 @@ export function MapSkeleton({ wait }) {
   );
 }
 
-export function UseCasesSkeleton({ wait }) {
+function UseCasesSkeletonBase({ wait }) {
   return (
     <SectionCard title={OVERVIEW_COPY.useCasesTitle} sx={{ mb: 3 }}>
       {wait.stopped ? (
@@ -120,7 +121,7 @@ export function UseCasesSkeleton({ wait }) {
   );
 }
 
-export function WorldSkeleton({ wait }) {
+function WorldSkeletonBase({ wait }) {
   return (
     <Grid
       container
@@ -186,7 +187,13 @@ export function WorldSkeleton({ wait }) {
   );
 }
 
-CountsSkeleton.propTypes = { wait: WAIT };
-MapSkeleton.propTypes = { wait: WAIT };
-UseCasesSkeleton.propTypes = { wait: WAIT };
-WorldSkeleton.propTypes = { wait: WAIT };
+CountsSkeletonBase.propTypes = { wait: WAIT };
+MapSkeletonBase.propTypes = { wait: WAIT };
+UseCasesSkeletonBase.propTypes = { wait: WAIT };
+WorldSkeletonBase.propTypes = { wait: WAIT };
+
+export const FactSkeleton = withStockDensity(FactSkeletonBase);
+export const CountsSkeleton = withStockDensity(CountsSkeletonBase);
+export const MapSkeleton = withStockDensity(MapSkeletonBase);
+export const UseCasesSkeleton = withStockDensity(UseCasesSkeletonBase);
+export const WorldSkeleton = withStockDensity(WorldSkeletonBase);

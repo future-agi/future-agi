@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { stockSize, useStockDensity } from "src/theme/stock-density";
 
 import { useCopyCode, visuallyHidden } from "./useCopyCode";
 
@@ -47,8 +48,8 @@ function Steps({ steps }) {
               placeItems: "center",
               bgcolor: "background.muted",
               color: "text.secondary",
-              fontSize: 11,
-              lineHeight: "14px",
+              fontSize: stockSize(12, 11),
+              lineHeight: stockSize("16px", "14px"),
               fontWeight: 500,
               fontVariantNumeric: "tabular-nums",
             }}
@@ -57,15 +58,15 @@ function Steps({ steps }) {
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography
-              sx={{ fontSize: 11, lineHeight: "18px", fontWeight: 500 }}
+              sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("20px", "18px"), fontWeight: 500 }}
             >
               {step.title}
             </Typography>
             {step.description && (
               <Typography
                 sx={{
-                  fontSize: 11,
-                  lineHeight: "18px",
+                  fontSize: stockSize(12, 11),
+                  lineHeight: stockSize("20px", "18px"),
                   color: "text.tertiary",
                 }}
               >
@@ -82,6 +83,7 @@ function Steps({ steps }) {
 Steps.propTypes = { steps: PropTypes.array.isRequired };
 
 function Quickstart({ quickstart }) {
+  const stockDensity = useStockDensity();
   const { title = "Or send from code", snippets = [], waiting } = quickstart;
   const [active, setActive] = useState(0);
   const { codeRef, copy, copied, tooltip, status } = useCopyCode();
@@ -106,7 +108,7 @@ function Quickstart({ quickstart }) {
         sx={{ px: 1.5, py: 1, borderBottom: 1, borderColor: "divider" }}
       >
         <Typography
-          sx={{ fontSize: 11, lineHeight: "18px", fontWeight: 500, mr: "auto" }}
+          sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("20px", "18px"), fontWeight: 500, mr: "auto" }}
         >
           {title}
         </Typography>
@@ -132,7 +134,7 @@ function Quickstart({ quickstart }) {
           >
             <Iconify
               icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-              width={14}
+              width={stockDensity ? 16 : 14}
             />
           </IconButton>
         </Tooltip>
@@ -154,8 +156,8 @@ function Quickstart({ quickstart }) {
           py: 1.5,
           bgcolor: "background.muted",
           fontFamily: "monospace",
-          fontSize: 11,
-          lineHeight: "16px",
+          fontSize: stockSize(12, 11),
+          lineHeight: stockSize("18px", "16px"),
           color: "text.primary",
           // Keep indentation but wrap long lines inside the box: a sideways
           // scrollbar sits under the last line, out of view, so a long line
@@ -189,7 +191,7 @@ function Quickstart({ quickstart }) {
             }}
           />
           <Typography
-            sx={{ fontSize: 11, lineHeight: "14px", color: "text.secondary" }}
+            sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("16px", "14px"), color: "text.secondary" }}
           >
             {waiting}
           </Typography>
@@ -218,6 +220,7 @@ export default function EmptyState({
   onClearFilters,
   sx,
 }) {
+  const stockDensity = useStockDensity();
   const compact = variant === "no-results";
   return (
     <Stack
@@ -257,8 +260,8 @@ export default function EmptyState({
             {...titleProps}
             component="h2"
             sx={{
-              fontSize: 11,
-              lineHeight: "18px",
+              fontSize: stockSize(12, 11),
+              lineHeight: stockSize("20px", "18px"),
               fontWeight: 600,
               color: "text.primary",
             }}
@@ -267,7 +270,7 @@ export default function EmptyState({
           </Typography>
           {description && (
             <Typography
-              sx={{ fontSize: 11, lineHeight: "16px", color: "text.tertiary" }}
+              sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("18px", "16px"), color: "text.tertiary" }}
             >
               {description}
             </Typography>
@@ -295,8 +298,8 @@ export default function EmptyState({
                 onClick={onDocsClick}
                 underline="hover"
                 sx={{
-                  fontSize: 11,
-                  lineHeight: "18px",
+                  fontSize: stockSize(12, 11),
+                  lineHeight: stockSize("20px", "18px"),
                   color: "text.secondary",
                   display: "inline-flex",
                   alignItems: "center",
@@ -304,14 +307,14 @@ export default function EmptyState({
                 }}
               >
                 {docsLabel}
-                <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                <Iconify icon="solar:arrow-right-up-linear" width={stockDensity ? 14 : 13} />
               </Link>
             )}
           </Stack>
         )}
         {actionDisabledReason && (
           <Typography
-            sx={{ fontSize: 11, lineHeight: "16px", color: "text.secondary" }}
+            sx={{ fontSize: stockSize(12, 11), lineHeight: stockSize("18px", "16px"), color: "text.secondary" }}
           >
             {actionDisabledReason}
           </Typography>

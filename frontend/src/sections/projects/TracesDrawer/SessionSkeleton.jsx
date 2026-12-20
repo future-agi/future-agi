@@ -1,5 +1,6 @@
 import React from "react";
 import { Skeleton, Box, Grid } from "@mui/material";
+import { withStockDensity } from "src/theme/stock-density";
 
 const SessionSkeleton = () => {
   return (
@@ -76,4 +77,4 @@ const SessionSkeleton = () => {
   );
 };
 
-export default SessionSkeleton;
+export default withStockDensity(SessionSkeleton);
