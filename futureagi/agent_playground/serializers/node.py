@@ -576,6 +576,13 @@ class CreateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
+        return value
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -613,7 +620,7 @@ class UpdateNodeSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
     prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
-    config = serializers.JSONField(required=False)
+    config = serializers.JSONField(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -631,6 +638,13 @@ class UpdateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
+        return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
         return value
 
     def validate_input_mappings(self, value):
