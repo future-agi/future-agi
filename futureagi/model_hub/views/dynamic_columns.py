@@ -800,11 +800,6 @@ class ExtractJsonColumnView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
-            if code_refusal_applies("execute_code"):
-                return self._gm.bad_request(code_execution_disabled_message())
-            if custom_code_paused():
-                return self._gm.bad_request(PAUSED_MESSAGE)
-
             if Column.objects.filter(
                 name=new_column_name, dataset=dataset, deleted=False
             ).exists():
