@@ -3325,6 +3325,11 @@ export interface AgentccAPIKeyListItemApi {
   metadata_enforcement: AgentccAPIKeyListItemApiMetadataEnforcement;
   last_used_at: string | null;
   expires_at: string | null;
+  /** @maxLength 20 */
+  previous_key_prefix: string;
+  previous_key_expires_at: string | null;
+  previous_secret_active: boolean;
+  secret_rotated_at: string | null;
   organization: string;
   workspace: string | null;
   created_at: string;

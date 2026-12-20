@@ -5909,6 +5909,8 @@ export const agentccApiKeysListResponseResultItemNameMax = 255;
 
 export const agentccApiKeysListResponseResultItemOwnerMax = 255;
 
+export const agentccApiKeysListResponseResultItemPreviousKeyPrefixMax = 20;
+
 export const AgentccApiKeysListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(
@@ -5935,6 +5937,18 @@ export const AgentccApiKeysListResponse = zod.object({
       metadata_enforcement: zod.enum(["off", "log_only", "reject"]),
       last_used_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
       expires_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      previous_key_prefix: zod
+        .string()
+        .max(agentccApiKeysListResponseResultItemPreviousKeyPrefixMax),
+      previous_key_expires_at: zod.union([
+        zod.iso.datetime({ offset: true }),
+        zod.null(),
+      ]),
+      previous_secret_active: zod.boolean(),
+      secret_rotated_at: zod.union([
+        zod.iso.datetime({ offset: true }),
+        zod.null(),
+      ]),
       organization: zod.guid(),
       workspace: zod.union([zod.guid(), zod.null()]),
       created_at: zod.iso.datetime({ offset: true }),
