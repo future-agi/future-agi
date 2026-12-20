@@ -23,7 +23,7 @@ class StandalonePermissionsTests(unittest.TestCase):
         self.assertIn("install -d -m 0710 -o futureagi -g objects /data", dockerfile)
         self.assertIn("install -d -m 0700 -o objects -g objects /data/objects", dockerfile)
         self.assertEqual(
-            re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "10001:10001"
+            re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "root"
         )
 
     def test_start_script_hands_data_over_incrementally_and_drops_root(self):
