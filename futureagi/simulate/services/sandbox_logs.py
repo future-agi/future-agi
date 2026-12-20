@@ -233,55 +233,77 @@ def _has_content_filters(filters: SandboxLogFilters) -> bool:
     )
 
 
-def _use_tail_window(filters: SandboxLogFilters, *, live: bool) -> bool:
+def _use_tail_window(filters: SandboxLogFilters) -> bool:
+    """Tail mode is opt-in (``tail=1``): the default stays the forward window so
+    ``truncated``, ``total_entries``, error counts and Download keep covering the
+    whole run for clients that only send ``cursor``."""
     if filters.after_sequence is not None or filters.before_sequence is not None:
         return False
     if int(filters.cursor or 0) > 0:
         return False
-    if filters.tail is not None:
-        return bool(filters.tail)
-    return bool(live)
+    return filters.tail is True
 
 
 def _load_attempt_events(
     attempt: HostedHarnessAttempt | None,
     *,
     filters: SandboxLogFilters,
-    live: bool,
-) -> list[HostedHarnessEvent]:
-    """Load accepted attempt events with SQL sequence cursor or tail pushdown."""
+    trial_scoped: bool = False,
+) -> tuple[list[HostedHarnessEvent], bool]:
+    """Load accepted attempt events with SQL sequence cursor or tail pushdown.
+
+    Returns ``(events, clipped)``; ``clipped`` is True when more matching rows
+    exist beyond the loaded window, so callers report ``truncated``.
+
+    ``trial_scoped`` callers filter the rows to one trial in Python afterwards, so
+    they must not clip to the page ``limit`` first (sibling trials would crowd the
+    target trial out); they load up to ``MAX_HOSTED_EVENTS`` rows instead.
+    """
     if attempt is None:
-        return []
+        return [], False
     qs = HostedHarnessEvent.no_workspace_objects.filter(attempt=attempt, accepted=True)
     requested_limit = max(
         1, min(int(filters.limit or DEFAULT_LOG_LIMIT), MAX_HOSTED_EVENTS)
     )
     fetch_limit = (
-        MAX_HOSTED_EVENTS if _has_content_filters(filters) else requested_limit
+        MAX_HOSTED_EVENTS
+        if trial_scoped or _has_content_filters(filters)
+        else requested_limit
     )
 
+    def _clip(
+        rows: list[HostedHarnessEvent],
+    ) -> tuple[list[HostedHarnessEvent], bool]:
+        if len(rows) > fetch_limit:
+            return rows[:fetch_limit], True
+        return rows, False
+
     if filters.after_sequence is not None:
-        return list(
-            qs.filter(sequence__gt=filters.after_sequence).order_by("sequence")[
-                :fetch_limit
-            ]
+        return _clip(
+            list(
+                qs.filter(sequence__gt=filters.after_sequence).order_by("sequence")[
+                    : fetch_limit + 1
+                ]
+            )
         )
 
     if filters.before_sequence is not None:
-        older = list(
-            qs.filter(sequence__lt=filters.before_sequence).order_by("-sequence")[
-                :fetch_limit
-            ]
+        older, clipped = _clip(
+            list(
+                qs.filter(sequence__lt=filters.before_sequence).order_by("-sequence")[
+                    : fetch_limit + 1
+                ]
+            )
         )
         older.reverse()
-        return older
+        return older, clipped
 
-    if _use_tail_window(filters, live=live):
-        newest = list(qs.order_by("-sequence")[:fetch_limit])
+    if _use_tail_window(filters):
+        newest, clipped = _clip(list(qs.order_by("-sequence")[: fetch_limit + 1]))
         newest.reverse()
-        return newest
+        return newest, clipped
 
-    return list(qs.order_by("sequence")[:MAX_HOSTED_EVENTS])
+    return list(qs.order_by("sequence")[:MAX_HOSTED_EVENTS]), False
 
 
 def clear_diagnostics_cache() -> None:
@@ -1266,7 +1288,7 @@ def finalize_steps(
     started_at: datetime | None = None,
     finished_at: datetime | None = None,
     filters: SandboxLogFilters | None = None,
-    tail: bool = False,
+    window_clipped: bool = False,
 ) -> dict[str, Any]:
     """Normalize steps: defense-in-depth redaction, summaries, warning promotion,
     error/warning counts, duration shares, slowest-step winner, filtering & pagination."""
@@ -1390,7 +1412,7 @@ def finalize_steps(
     # Apply query filters & cursor/limit pagination across flattened entry positions.
     cursor = max(0, int(active_filters.cursor or 0))
     limit = max(1, int(active_filters.limit or DEFAULT_LOG_LIMIT))
-    use_tail = _use_tail_window(active_filters, live=tail)
+    use_tail = _use_tail_window(active_filters)
 
     matching_per_step: list[list[dict[str, Any]]] = []
     total_matching = 0
@@ -1423,11 +1445,12 @@ def finalize_steps(
         paged_steps.append({**step, "entries": kept_entries})
 
     if use_tail:
-        truncated = total_matching > returned_entries
+        truncated = window_clipped or total_matching > returned_entries
         next_cursor = None
     else:
-        truncated = (cursor + returned_entries) < total_matching
-        next_cursor = (cursor + returned_entries) if truncated else None
+        more_in_window = (cursor + returned_entries) < total_matching
+        truncated = window_clipped or more_in_window
+        next_cursor = (cursor + returned_entries) if more_in_window else None
 
     return {
         "steps": paged_steps,
@@ -2173,7 +2196,7 @@ def build_job_sandbox_logs(
             kept_days=DEFAULT_KEPT_DAYS,
         )
 
-    events = _load_attempt_events(attempt, filters=active_filters, live=live)
+    events, events_clipped = _load_attempt_events(attempt, filters=active_filters)
     diag_key = attempt.diagnostics_object_key if attempt is not None else None
     diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
     diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
@@ -2228,7 +2251,7 @@ def build_job_sandbox_logs(
         started_at=started_at,
         finished_at=finished_at,
         filters=active_filters,
-        tail=live,
+        window_clipped=events_clipped,
     )
 
     exit_code = (diagnostics or {}).get("exit_code")
@@ -2600,9 +2623,12 @@ def build_trial_sandbox_logs(
     cleaned_at: datetime | None = None
     exit_code: int | None = None
     job_origin: datetime | None = call_start
+    events_clipped = False
 
     if job is not None:
-        events = _load_attempt_events(attempt, filters=active_filters, live=live)
+        events, events_clipped = _load_attempt_events(
+            attempt, filters=active_filters, trial_scoped=True
+        )
         diag_key = attempt.diagnostics_object_key if attempt is not None else None
         diag_sha = attempt.diagnostics_sha256 if attempt is not None else None
         diagnostics = _load_cached_diagnostics(diag_key, diag_sha) if diag_key else None
@@ -2762,7 +2788,7 @@ def build_trial_sandbox_logs(
         started_at=call_start,
         finished_at=call_end,
         filters=active_filters,
-        tail=live,
+        window_clipped=events_clipped,
     )
 
     all_entries = [e for s in raw_steps for e in s.get("entries") or []]

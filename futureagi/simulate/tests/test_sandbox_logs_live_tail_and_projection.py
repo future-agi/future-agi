@@ -178,7 +178,7 @@ def test_job_trial_metadata_preserves_multi_trial_scenario_key_ambiguity(monkeyp
     assert "scen-shared" not in result
 
 
-def test_load_attempt_events_live_default_fetches_newest_tail_in_chronological_order(
+def test_load_attempt_events_tail_opt_in_fetches_newest_in_chronological_order(
     monkeypatch,
 ):
     all_events = [SimpleNamespace(sequence=i) for i in range(1, 11)]
@@ -189,14 +189,52 @@ def test_load_attempt_events_live_default_fetches_newest_tail_in_chronological_o
         SimpleNamespace(filter=lambda **kw: qs),
     )
 
-    loaded = _load_attempt_events(
+    loaded, clipped = _load_attempt_events(
         SimpleNamespace(id="att-1"),
-        filters=SandboxLogFilters(limit=3),
-        live=True,
+        filters=SandboxLogFilters(limit=3, tail=True),
     )
     assert qs.orders == [("-sequence",)]
-    assert qs.slices == [(None, 3)]
+    assert qs.slices == [(None, 4)]
     assert [e.sequence for e in loaded] == [8, 9, 10]
+    assert clipped is True
+
+
+def test_load_attempt_events_default_stays_forward_full_window(monkeypatch):
+    all_events = [SimpleNamespace(sequence=i) for i in range(1, 11)]
+    qs = _RecordingQS(all_events)
+    monkeypatch.setattr(
+        svc.HostedHarnessEvent,
+        "no_workspace_objects",
+        SimpleNamespace(filter=lambda **kw: qs),
+    )
+
+    loaded, clipped = _load_attempt_events(
+        SimpleNamespace(id="att-1"),
+        filters=SandboxLogFilters(limit=3),
+    )
+    assert qs.orders == [("sequence",)]
+    assert qs.slices == [(None, svc.MAX_HOSTED_EVENTS)]
+    assert [e.sequence for e in loaded] == list(range(1, 11))
+    assert clipped is False
+
+
+def test_load_attempt_events_trial_scoped_never_clips_to_the_page_limit(monkeypatch):
+    all_events = [SimpleNamespace(sequence=i) for i in range(1, 11)]
+    qs = _RecordingQS(all_events)
+    monkeypatch.setattr(
+        svc.HostedHarnessEvent,
+        "no_workspace_objects",
+        SimpleNamespace(filter=lambda **kw: qs),
+    )
+
+    loaded, clipped = _load_attempt_events(
+        SimpleNamespace(id="att-1"),
+        filters=SandboxLogFilters(limit=3, tail=True),
+        trial_scoped=True,
+    )
+    assert qs.slices == [(None, svc.MAX_HOSTED_EVENTS + 1)]
+    assert [e.sequence for e in loaded] == list(range(1, 11))
+    assert clipped is False
 
 
 def test_load_attempt_events_after_sequence_fetches_incremental_forward_slice(
@@ -219,13 +257,13 @@ def test_load_attempt_events_after_sequence_fetches_incremental_forward_slice(
         SimpleNamespace(filter=lambda **kw: qs),
     )
 
-    loaded = _load_attempt_events(
+    loaded, clipped = _load_attempt_events(
         SimpleNamespace(id="att-1"),
         filters=SandboxLogFilters(limit=3, after_sequence=6),
-        live=True,
     )
     assert qs.orders == [("sequence",)]
     assert [e.sequence for e in loaded] == [7, 8, 9]
+    assert clipped is True
 
 
 def test_load_attempt_events_before_sequence_fetches_older_slice_in_chronological_order(
@@ -248,13 +286,13 @@ def test_load_attempt_events_before_sequence_fetches_older_slice_in_chronologica
         SimpleNamespace(filter=lambda **kw: qs),
     )
 
-    loaded = _load_attempt_events(
+    loaded, clipped = _load_attempt_events(
         SimpleNamespace(id="att-1"),
         filters=SandboxLogFilters(limit=3, before_sequence=7),
-        live=False,
     )
     assert qs.orders == [("-sequence",)]
     assert [e.sequence for e in loaded] == [4, 5, 6]
+    assert clipped is True
 
 
 def test_finalize_steps_tail_returns_newest_while_default_pages_forward():
@@ -280,7 +318,7 @@ def test_finalize_steps_tail_returns_newest_while_default_pages_forward():
     assert _referenced_trial_keys(raw_steps) == {f"t-{i}" for i in range(1, 7)}
 
     live_tail = finalize_steps(
-        raw_steps, filters=SandboxLogFilters(limit=2, cursor=0), tail=True
+        raw_steps, filters=SandboxLogFilters(limit=2, cursor=0, tail=True)
     )
     assert [e["id"] for e in live_tail["steps"][0]["entries"]] == ["ev-5", "ev-6"]
     assert live_tail["truncated"] is True
@@ -288,12 +326,19 @@ def test_finalize_steps_tail_returns_newest_while_default_pages_forward():
     assert live_tail["total_entries"] == 6
     assert live_tail["next_cursor"] is None
 
-    forward = finalize_steps(
-        raw_steps, filters=SandboxLogFilters(limit=2, cursor=0), tail=False
-    )
+    forward = finalize_steps(raw_steps, filters=SandboxLogFilters(limit=2, cursor=0))
     assert [e["id"] for e in forward["steps"][0]["entries"]] == ["ev-1", "ev-2"]
     assert forward["truncated"] is True
     assert forward["next_cursor"] == 2
+
+    clipped_window = finalize_steps(
+        raw_steps,
+        filters=SandboxLogFilters(limit=10, after_sequence=0),
+        window_clipped=True,
+    )
+    assert clipped_window["returned_entries"] == 6
+    assert clipped_window["truncated"] is True
+    assert clipped_window["next_cursor"] is None
 
 
 def test_filters_from_request_parses_optional_sequence_cursors_and_tail_flag():
