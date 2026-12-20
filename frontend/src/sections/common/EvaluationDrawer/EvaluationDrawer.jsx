@@ -725,9 +725,11 @@ const EvaluationDrawerChild = ({
                           refreshGrid?.(null, true);
                         }
                       } catch (err) {
+                        const errMsg = err?.response?.data?.result;
                         enqueueSnackbar(
-                          err?.response?.data?.result ||
-                            "Failed to delete evaluations",
+                          typeof errMsg === "string"
+                            ? errMsg
+                            : "Failed to delete evaluations",
                           { variant: "error" },
                         );
                       }

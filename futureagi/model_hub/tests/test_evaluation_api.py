@@ -3892,7 +3892,7 @@ class TestExperimentScopedEvalLookup:
 
 @pytest.mark.django_db
 class TestBulkDeleteEvalsView:
-    """Tests for BulkDeleteEvalsView - POST /develops/<dataset_id>/bulk_delete_user_evals/"""
+    """Tests for BulkDeleteEvalsView bulk delete endpoint."""
 
     def test_bulk_delete_multiple_evals_in_one_request(
         self, auth_client, dataset, organization, workspace, eval_template
@@ -3960,9 +3960,7 @@ class TestBulkDeleteEvalsView:
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
         assert result["deleted_ids"] == [str(valid_eval.id)]
-        assert result["failed"] == [
-            {"id": str(missing_id), "reason": "Eval not found"}
-        ]
+        assert result["failed"] == [{"id": str(missing_id), "reason": "Eval not found"}]
         valid_eval.refresh_from_db()
         assert valid_eval.deleted is True
 
@@ -3989,6 +3987,59 @@ class TestBulkDeleteEvalsView:
         assert metric_one.deleted is False
         assert metric_two.deleted is False
 
+    def test_bulk_delete_cannot_delete_other_org_evals(
+        self, auth_client, dataset, eval_template
+    ):
+        other_org = Organization.objects.create(name="Other Org")
+        other_user = User.objects.create_user(
+            email="other-bulk@example.com",
+            password="testpassword123",
+            name="Other User",
+            organization=other_org,
+        )
+        other_ws = Workspace.objects.create(
+            name="Other Workspace",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
+        )
+        other_dataset = Dataset.no_workspace_objects.create(
+            name="Other Org Dataset",
+            organization=other_org,
+            workspace=other_ws,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        other_eval = UserEvalMetric.no_workspace_objects.create(
+            name="Other Org Eval",
+            dataset=other_dataset,
+            organization=other_org,
+            workspace=other_ws,
+            template=eval_template,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{other_dataset.id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(other_eval.id)], "delete_column": True},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+        cross_resp = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(other_eval.id)], "delete_column": True},
+            format="json",
+        )
+        assert cross_resp.status_code == status.HTTP_200_OK
+        assert cross_resp.json()["result"]["deleted_ids"] == []
+        assert cross_resp.json()["result"]["failed"] == [
+            {"id": str(other_eval.id), "reason": "Eval not found"}
+        ]
+        assert (
+            UserEvalMetric.no_workspace_objects.get(pk=other_eval.pk).deleted is False
+        )
+
     def test_bulk_delete_requires_authentication(self, dataset, user_eval_metric):
         client = APIClient()
         response = client.post(
@@ -4001,3 +4052,146 @@ class TestBulkDeleteEvalsView:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+
+@pytest.mark.django_db
+class TestBulkDeletePromptEvalConfigsView:
+    """Tests for bulk-delete-evaluation-configs on PromptTemplateViewSet."""
+
+    def test_bulk_delete_prompt_eval_configs_success(
+        self, auth_client, user, workspace, eval_template
+    ):
+        from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
+
+        prompt_template = PromptTemplate.objects.create(
+            name="Bulk Delete Prompt",
+            organization=user.organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        cfg_one = PromptEvalConfig.objects.create(
+            name="cfg_one",
+            eval_template=eval_template,
+            prompt_template=prompt_template,
+            mapping={"output": "model_output"},
+            config={},
+        )
+        cfg_two = PromptEvalConfig.objects.create(
+            name="cfg_two",
+            eval_template=eval_template,
+            prompt_template=prompt_template,
+            mapping={"output": "model_output"},
+            config={},
+        )
+
+        url = (
+            f"/model-hub/prompt-templates/{prompt_template.id}/"
+            "bulk-delete-evaluation-configs/"
+        )
+        response = auth_client.post(
+            url,
+            {"eval_ids": [str(cfg_one.id), str(cfg_two.id)]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["deleted_ids"] == [str(cfg_one.id), str(cfg_two.id)]
+        assert result["failed"] == []
+        cfg_one.refresh_from_db()
+        cfg_two.refresh_from_db()
+        assert cfg_one.deleted is True
+        assert cfg_two.deleted is True
+
+    def test_bulk_delete_prompt_eval_configs_partial_and_invalid_uuid(
+        self, auth_client, user, workspace, eval_template
+    ):
+        from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
+
+        prompt_template = PromptTemplate.objects.create(
+            name="Partial Bulk Prompt",
+            organization=user.organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        cfg = PromptEvalConfig.objects.create(
+            name="valid_cfg",
+            eval_template=eval_template,
+            prompt_template=prompt_template,
+            mapping={"output": "model_output"},
+            config={},
+        )
+        missing_id = str(uuid.uuid4())
+
+        url = (
+            f"/model-hub/prompt-templates/{prompt_template.id}/"
+            "bulk-delete-evaluation-configs/"
+        )
+        response = auth_client.post(
+            url,
+            {"eval_ids": [str(cfg.id), missing_id, "not-a-uuid"]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["deleted_ids"] == [str(cfg.id)]
+        assert result["failed"] == [
+            {"id": missing_id, "reason": "Evaluation configuration not found"},
+            {"id": "not-a-uuid", "reason": "Invalid evaluation configuration id"},
+        ]
+        cfg.refresh_from_db()
+        assert cfg.deleted is True
+
+    def test_bulk_delete_prompt_eval_configs_cross_org_and_bad_pk(
+        self, auth_client, eval_template
+    ):
+        from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
+
+        other_org = Organization.objects.create(name="Other Prompt Org")
+        other_user = User.objects.create_user(
+            email="other-prompt@example.com",
+            password="testpassword123",
+            name="Other Prompt User",
+            organization=other_org,
+        )
+        other_ws = Workspace.objects.create(
+            name="Other Prompt Workspace",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
+        )
+        other_template = PromptTemplate.no_workspace_objects.create(
+            name="Other Org Prompt",
+            organization=other_org,
+            workspace=other_ws,
+            created_by=other_user,
+        )
+        other_cfg = PromptEvalConfig.no_workspace_objects.create(
+            name="other_cfg",
+            eval_template=eval_template,
+            prompt_template=other_template,
+            mapping={"output": "model_output"},
+            config={},
+        )
+
+        url = (
+            f"/model-hub/prompt-templates/{other_template.id}/"
+            "bulk-delete-evaluation-configs/"
+        )
+        response = auth_client.post(
+            url,
+            {"eval_ids": [str(other_cfg.id)]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert (
+            PromptEvalConfig.no_workspace_objects.get(pk=other_cfg.pk).deleted is False
+        )
+
+        bad_pk_resp = auth_client.post(
+            "/model-hub/prompt-templates/not-a-uuid/bulk-delete-evaluation-configs/",
+            {"eval_ids": [str(other_cfg.id)]},
+            format="json",
+        )
+        assert bad_pk_resp.status_code == status.HTTP_404_NOT_FOUND

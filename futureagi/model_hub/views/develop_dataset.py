@@ -9243,21 +9243,12 @@ def _delete_user_eval_metric(
     experiment_id,
     now,
 ):
-    """Cancel any in-flight runner and soft-delete or hide a single UserEvalMetric."""
-    if delete_column and eval_metric.status in (
+    """Soft-delete or hide a single UserEvalMetric and cancel any in-flight runner."""
+    should_cancel = delete_column and eval_metric.status in (
         StatusType.RUNNING.value,
         StatusType.NOT_STARTED.value,
         StatusType.EXPERIMENT_EVALUATION.value,
-    ):
-        try:
-            from tfc.utils.distributed_state import evaluation_tracker
-
-            evaluation_tracker.request_cancel(eval_metric.id, reason="eval_deleted")
-        except Exception:
-            pass
-        from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
-
-        mark_eval_cells_stopped(eval_metric, reason="Evaluation deleted by user")
+    )
 
     if delete_column:
         if experiment_id:
@@ -9280,12 +9271,20 @@ def _delete_user_eval_metric(
             from model_hub.services.column_service import prune_dataset_columns
 
             with transaction.atomic():
+                if should_cancel:
+                    from model_hub.utils.eval_cell_status import (
+                        mark_eval_cells_stopped,
+                    )
+
+                    mark_eval_cells_stopped(
+                        eval_metric, reason="Evaluation deleted by user"
+                    )
                 if per_edt_cols:
                     col_ids = [c.id for c in per_edt_cols]
                     snapshot_dataset = per_edt_cols[0].dataset
-                    Cell.objects.filter(
-                        column_id__in=col_ids, deleted=False
-                    ).update(deleted=True, deleted_at=now)
+                    Cell.objects.filter(column_id__in=col_ids, deleted=False).update(
+                        deleted=True, deleted_at=now
+                    )
                     Column.objects.filter(id__in=col_ids).update(
                         deleted=True, deleted_at=now
                     )
@@ -9299,6 +9298,14 @@ def _delete_user_eval_metric(
             )
 
             with transaction.atomic():
+                if should_cancel:
+                    from model_hub.utils.eval_cell_status import (
+                        mark_eval_cells_stopped,
+                    )
+
+                    mark_eval_cells_stopped(
+                        eval_metric, reason="Evaluation deleted by user"
+                    )
                 column = Column.objects.filter(
                     source_id=eval_metric.id,
                     dataset=dataset,
@@ -9312,6 +9319,18 @@ def _delete_user_eval_metric(
     else:
         eval_metric.show_in_sidebar = False
         eval_metric.save()
+
+    if should_cancel:
+        try:
+            from tfc.utils.distributed_state import evaluation_tracker
+
+            evaluation_tracker.request_cancel(eval_metric.id, reason="eval_deleted")
+        except Exception as exc:
+            logger.warning(
+                "Failed to request runner cancellation for eval %s: %s",
+                eval_metric.id,
+                exc,
+            )
 
 
 class DeleteEvalsView(APIView):
@@ -9369,7 +9388,7 @@ class DeleteEvalsView(APIView):
         except Http404:
             return self._gm.not_found("Eval not found")
         except Exception as e:
-            logger.exception(f"Error in deleting evaluation: {str(e)}")
+            logger.exception("Error in deleting evaluation: %s", e)
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DELETE_EVALUATION")
             )
@@ -9396,44 +9415,46 @@ class BulkDeleteEvalsView(APIView):
             if not dataset:
                 return self._gm.not_found("Dataset not found")
 
-            eval_queryset = _request_scoped_user_eval_metric_queryset(
-                request, dataset_id, experiment_id
-            )
-            found_by_id = {
-                metric.id: metric
-                for metric in eval_queryset.filter(id__in=eval_ids)
-            }
-
-            if experiment_id and found_by_id:
-                experiment = (
-                    _request_experiment_queryset(request)
-                    .filter(
-                        Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id)
-                    )
-                    .filter(id=experiment_id)
-                    .first()
-                )
-                if experiment:
-                    active_count = experiment.user_eval_template_ids.filter(
-                        deleted=False
-                    ).count()
-                    if active_count - len(found_by_id) < 1:
-                        return self._gm.bad_request(
-                            "Cannot delete the last evaluation. "
-                            "An experiment must have at least one evaluation."
-                        )
-
             now = timezone.now()
             deleted_ids = []
             failed = []
 
             with transaction.atomic():
+                experiment = None
+                if experiment_id:
+                    experiment = (
+                        _request_experiment_queryset(request)
+                        .select_for_update()
+                        .filter(
+                            Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id)
+                        )
+                        .filter(id=experiment_id)
+                        .first()
+                    )
+
+                eval_queryset = _request_scoped_user_eval_metric_queryset(
+                    request, dataset_id, experiment_id
+                )
+                matched_metrics = eval_queryset.filter(id__in=eval_ids)
+                found_by_id = {metric.id: metric for metric in matched_metrics}
+
+                if experiment and found_by_id:
+                    active_count = experiment.user_eval_template_ids.filter(
+                        deleted=False
+                    ).count()
+                    matched_experiment_count = experiment.user_eval_template_ids.filter(
+                        deleted=False, id__in=found_by_id.keys()
+                    ).count()
+                    if active_count - matched_experiment_count < 1:
+                        return self._gm.bad_request(
+                            "Cannot delete the last evaluation. "
+                            "An experiment must have at least one evaluation."
+                        )
+
                 for eval_id in eval_ids:
                     eval_metric = found_by_id.get(eval_id)
                     if not eval_metric:
-                        failed.append(
-                            {"id": str(eval_id), "reason": "Eval not found"}
-                        )
+                        failed.append({"id": str(eval_id), "reason": "Eval not found"})
                         continue
                     try:
                         with transaction.atomic():
@@ -9461,7 +9482,7 @@ class BulkDeleteEvalsView(APIView):
                 {"deleted_ids": deleted_ids, "failed": failed}
             )
         except Exception as e:
-            logger.exception(f"Error in bulk deleting evaluations: {str(e)}")
+            logger.exception("Error in bulk deleting evaluations: %s", e)
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DELETE_EVALUATION")
             )

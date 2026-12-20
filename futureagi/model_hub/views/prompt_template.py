@@ -3112,15 +3112,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         url_path="bulk-delete-evaluation-configs",
     )
     def bulk_delete_evaluation_configs(self, request, pk=None):
-        """Soft-delete multiple evaluation configurations on a PromptTemplate in one request."""
+        """Soft-delete multiple evaluation configs on a PromptTemplate."""
         try:
             try:
                 template = PromptTemplate.objects.get(
                     id=pk,
                     organization=getattr(request, "organization", None)
                     or request.user.organization,
+                    deleted=False,
                 )
-            except PromptTemplate.DoesNotExist:
+            except (PromptTemplate.DoesNotExist, DjangoValidationError, ValueError):
                 return self._gm.not_found("Prompt template not found")
 
             raw_ids = request.data.get("eval_ids")
@@ -3160,9 +3161,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             deleted_ids = []
             failed = []
             with transaction.atomic():
-                found_ids = [
-                    cfg_id for cfg_id in valid_ids if cfg_id in configs_by_id
-                ]
+                found_ids = [cid for cid in valid_ids if cid in configs_by_id]
                 if found_ids:
                     PromptEvalConfig.objects.filter(
                         id__in=found_ids,
@@ -3191,9 +3190,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 {"deleted_ids": deleted_ids, "failed": failed}
             )
         except Exception as e:
-            logger.exception(f"Error bulk deleting evaluation configs: {str(e)}")
-            return self._gm.bad_request(
-                f"Failed to delete evaluation configurations: {str(e)}"
+            logger.exception("Error bulk deleting evaluation configs: %s", e)
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_DELETE_EVALUATION")
             )
 
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")
