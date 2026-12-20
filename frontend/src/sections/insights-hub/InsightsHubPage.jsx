@@ -30,6 +30,7 @@ import { useEarlyTopicRead } from "src/sections/topics/explore/topic/earlyTopicR
 import { useEarlyMapRead } from "src/sections/topics/explore/live/earlyMapRead";
 import { prefetchWhyLink } from "src/sections/topics/why/whyPrefetch";
 import { useEarlyReportsRead } from "src/sections/projects/Insights/insightsPrefetch";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import {
   HUB_TABS,
   defaultHubTab,
@@ -71,10 +72,17 @@ export default function InsightsHubPage() {
     .split("/");
   const subPage = isHubTab(segment) && below.length > 0;
   const preview = subPage ? null : searchParams.get("state");
+  // The early reads below are Insights data: they start only once the
+  // organization is known to have Insights, never before that check (nor
+  // without the licence), as the tabs' own gates read them.
+  const insights = useFeatureAllowed(CAPABILITY.INSIGHTS);
+  const licensed = insights.allowed && !insights.isLoading;
   // A topic page (topics/<lens>/<id>) starts its read now, beside the
   // project's details, not once they and the page's code have loaded.
   const topicId =
-    segment === HUB_TABS.TOPICS && below.length === 2 ? below[1] : null;
+    licensed && segment === HUB_TABS.TOPICS && below.length === 2
+      ? below[1]
+      : null;
   useEarlyTopicRead(
     observeId,
     topicId,
@@ -84,13 +92,13 @@ export default function InsightsHubPage() {
   // The full map (topics?view=map) starts its read now too.
   useEarlyMapRead(
     observeId,
-    segment === HUB_TABS.TOPICS && below.length === 0,
+    licensed && segment === HUB_TABS.TOPICS && below.length === 0,
     searchParams,
   );
   // And Reports: its list, open report and run.
   useEarlyReportsRead(
     observeId,
-    segment === HUB_TABS.REPORTS && below.length === 0 && !preview,
+    licensed && segment === HUB_TABS.REPORTS && below.length === 0 && !preview,
     searchParams,
   );
   const { currentWorkspaceId } = useWorkspace();
@@ -103,8 +111,8 @@ export default function InsightsHubPage() {
   // own states reads nothing.
   const pagePreview = subPage ? searchParams.get("state") : null;
   useEffect(() => {
-    if (!pagePreview) prefetchWhyLink(queryClient, pathname);
-  }, [queryClient, pathname, pagePreview]);
+    if (licensed && !pagePreview) prefetchWhyLink(queryClient, pathname);
+  }, [queryClient, pathname, pagePreview, licensed]);
   // What the page showed last render: a switch to another project carries
   // its Topics filters along (in memory), and Topics keeps those the new
   // project has.

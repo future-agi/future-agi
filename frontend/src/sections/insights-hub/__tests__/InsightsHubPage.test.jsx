@@ -34,6 +34,8 @@ const state = vi.hoisted(() => ({
   topics: {},
   // The project's Topics settings read (E01), for "How Topics counts".
   topicsConfig: { data: undefined, isLoading: true, isError: false },
+  // Whether the organization has Insights (useFeatureAllowed).
+  insightsAllowed: true,
 }));
 
 vi.mock("src/api/project/project-detail", () => ({
@@ -59,7 +61,7 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureAllowed: () => ({ allowed: true }),
+  useFeatureAllowed: () => ({ allowed: state.insightsAllowed }),
   useFeatureDenied: (feature) => state.denied.has(feature),
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -470,6 +472,22 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/reports?report=r1");
     expect(reportsRead).toHaveBeenCalledWith("p1", true, expect.anything());
     expect(reportsRead.mock.calls.at(-1)[2].get("report")).toBe("r1");
+  });
+
+  // The early reads are Insights data: an organization without Insights
+  // reads none of them, as the tabs' own gates read nothing.
+  it("starts no early Insights read for an organization without Insights", () => {
+    state.insightsAllowed = false;
+    try {
+      reportsRead.mockClear();
+      prefetch.link.mockClear();
+      renderHub("/dashboard/insights/p1/reports?report=r1");
+      expect(reportsRead).toHaveBeenCalled();
+      expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+      expect(prefetch.link).not.toHaveBeenCalled();
+    } finally {
+      state.insightsAllowed = true;
+    }
   });
 
   it.each([
