@@ -151,6 +151,9 @@ class TestPromptOptimizerUsageLogging:
         with patch.object(PromptOptimizer, "__init__", lambda self, **kwargs: None):
             optimizer = PromptOptimizer()
         optimizer.user_eval_metrics = [eval_metric]
+        # _get_evaluation_feedback reads these before and inside the metric loop.
+        optimizer.criteria_breakdown = None
+        optimizer.dataset = Mock()
 
         runner_cls = Mock()
         runner_cls.return_value._create_eval_instance.return_value.run.return_value = (
@@ -178,8 +181,12 @@ class TestPromptOptimizerUsageLogging:
         the None log_api_call raised per metric, every metric was skipped, and
         sum(scores) / len(scores) died with ZeroDivisionError."""
         optimizer, patches = self._build_optimizer(eval_result=Mock())
-        with patch(
-            "ee.agenthub.prompt_optimizer_agent.agent_task_v2.log_api_call", None
+        column_cls = Mock()
+        with (
+            patch(
+                "ee.agenthub.prompt_optimizer_agent.agent_task_v2.log_api_call", None
+            ),
+            patch("ee.agenthub.prompt_optimizer_agent.agent_task_v2.Column", column_cls),
         ):
             for p in patches:
                 p.start()
@@ -193,6 +200,8 @@ class TestPromptOptimizerUsageLogging:
 
         assert judgements == "aggregated"
         assert score == 80.0
+        # The column lookup only feeds the usage log, so it is skipped too.
+        column_cls.objects.filter.assert_not_called()
 
     def test_api_call_row_updated_when_usage_logging_available(self):
         """EE mode: the log row is created, enriched, and marked SUCCESS."""
