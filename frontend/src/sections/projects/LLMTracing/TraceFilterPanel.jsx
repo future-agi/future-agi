@@ -4765,13 +4765,26 @@ function ValuePicker({
   });
   // Source: static choices or the cursor-backed dashboard API. Message fields
   // intentionally publish no suggestions and accept an exact typed value.
-  const rawOptions = hasStaticChoices
-    ? property.choices || []
-    : isSkillField
-      ? skillValues?.options || []
-      : isSessionFreeTextField
-        ? []
-        : dashboardOptions;
+  const staticChoices = property?.choices;
+  const skillOptions = skillValues?.options;
+  const rawOptions = useMemo(
+    () =>
+      hasStaticChoices
+        ? staticChoices || []
+        : isSkillField
+          ? skillOptions || []
+          : isSessionFreeTextField
+            ? []
+            : dashboardOptions,
+    [
+      hasStaticChoices,
+      staticChoices,
+      isSkillField,
+      skillOptions,
+      isSessionFreeTextField,
+      dashboardOptions,
+    ],
+  );
   const isCanonicalVoiceStatus =
     propertyId === "call_status" && property?.apiColType === "SYSTEM_METRIC";
   // Keep the picker on the same canonical vocabulary as the rendered voice
