@@ -1560,6 +1560,17 @@ def test_a_topic_being_split_keeps_its_own_and_its_parts_units(observe_project, 
     assert topic["origin_ref"]["split_into"] == [str(part.id) for part in parts]
     # A part reads only its own.
     assert read(observe_project, parts[0])["topic"]["sessions"] == 20
+    # The page's units read (the list, Build dataset and Ask picks) agrees
+    # with the strip: the source's own and its parts' units.
+    units = topic_detail.topic_units(
+        observe_project, source, window=window(), unit_ids=None
+    )
+    assert len(units["unit_ids"]) == 45
+    assert units["truncated"] is False
+    part_units = topic_detail.topic_units(
+        observe_project, parts[0], window=window(), unit_ids=None
+    )
+    assert len(part_units["unit_ids"]) == 20
 
 
 def test_a_finished_sort_reads_as_settled(observe_project, config):

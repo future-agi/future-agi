@@ -3090,20 +3090,33 @@ def concentration_card(
 def topic_units(
     project, topic: Topic, *, window, unit_ids, limit: int = UNITS_LIMIT
 ) -> dict:
-    """The topic's unit ids in the window, newest first (E10u)."""
+    """The topic's unit ids in the window, newest first (E10u). A topic
+    being split reads its parts' units too, as its strip counts them
+    (``_Context.member_ids``), so the list and the picks agree with it."""
     store = _store()
     config = TopicConfig.objects.filter(project=project).first()
+    members = (
+        [str(topic.id), *_split_parts(topic)]
+        if _splitting(topic)
+        else [str(topic.id)]
+    )
     rows = store.assignments(
         project,
         topic.lens,
         window=window,
-        topic_ids=[str(topic.id)],
+        topic_ids=members,
         unit_ids=unit_ids,
         include_other=False,
     ).order_by("-started_at")
-    ids = [
-        str(unit_id) for unit_id in rows.values_list("unit_id", flat=True)[: limit + 1]
-    ]
+    # A unit read under the source and again under a part counts once; the
+    # dict keeps the newest-first order.
+    scan = (limit + 1) * len(members)
+    seen: dict[str, None] = {}
+    for unit_id in rows.values_list("unit_id", flat=True)[:scan]:
+        seen.setdefault(str(unit_id), None)
+        if len(seen) > limit:
+            break
+    ids = list(seen)
     return {
         "unit": _config_unit(config),
         "unit_ids": ids[:limit],
