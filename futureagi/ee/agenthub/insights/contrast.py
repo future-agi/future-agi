@@ -326,7 +326,7 @@ def draft(differences: list[dict], groups: dict, unit: str) -> list[dict]:
                 f"{d['category']}, against {d['b']['k']} of {d['b']['n']} in {b}."
             )
         else:
-            rate = RATE_NOUNS.get(d.get("rate"), d["words"])
+            rate = str(RATE_NOUNS.get(str(d.get("rate")), d["words"]))
             room = WHAT_WORDS - len(rate.split())
             what = f"{_cut(d['category'], room)} {rate}"
             headline = f"{_count(d['a'])} · {what} {other}"

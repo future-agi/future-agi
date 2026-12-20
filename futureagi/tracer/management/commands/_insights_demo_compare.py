@@ -69,7 +69,8 @@ def in_category(group_of, category_id: str):
     def grouped(unit) -> str | None:
         if category_id not in (unit.category_id, unit.sub_category_id):
             return None
-        return group_of(unit)
+        group: str | None = group_of(unit)
+        return group
 
     return grouped
 

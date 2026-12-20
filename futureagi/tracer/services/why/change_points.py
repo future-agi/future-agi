@@ -261,7 +261,7 @@ def _prune(values, breaks: list[int], min_effect, times=None) -> list[int]:
     return breaks
 
 
-def _refined(values, lo, k, hi, times=None) -> int:
+def _refined(values, lo: int, k: int, hi: int, times=None) -> int:
     """The onset of the break at ``k`` moved past the points just after it
     that are only the weekly rhythm: a split can land on the low weekend
     before a step down (or the high one before a step up), since those days

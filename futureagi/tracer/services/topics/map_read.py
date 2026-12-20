@@ -1064,7 +1064,9 @@ def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
         cid = point["cluster_id"]
         w = float(point.get("sessions") or 1.0)
         weight_all += w
-        weight_of[cid] += w
+        # These Counters hold float weights (sessions per dot); typeshed types
+        # a Counter's values as int.
+        weight_of[cid] += w  # type: ignore[assignment]
         dots_of[cid] += 1
         attrs = point.get("attrs") or {}
         for key in keys:
@@ -1072,8 +1074,8 @@ def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
             if value is None or isinstance(value, dict | list):
                 continue
             pair = (key, str(value))
-            value_all[pair] += w
-            value_of[cid][pair] += w
+            value_all[pair] += w  # type: ignore[assignment]
+            value_of[cid][pair] += w  # type: ignore[assignment]
             dots_with[cid][pair] += 1
     out: dict[str, dict] = {}
     for cid, here_w in weight_of.items():

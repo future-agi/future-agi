@@ -1556,7 +1556,12 @@ def _concentration_cards(
         group_value = item.get("group_value")
         rest_value = item.get("rest_value")
         compared = group_value is not None and rest_value is not None
-        if compared and why and measures.unit_of(measure_id) == measures.PCT:
+        if (
+            group_value is not None
+            and rest_value is not None
+            and why
+            and measures.unit_of(measure_id) == measures.PCT
+        ):
             why = _shown_points(why, group_value, rest_value)
         candidates["concentration"].append(
             {
