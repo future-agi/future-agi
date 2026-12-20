@@ -6,12 +6,10 @@ import {
   pageViewPath,
   trackEvent,
 } from "src/utils/Mixpanel";
-import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { useLocation } from "react-router-dom";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
-import LanguagePopover from "src/layouts/common/language-popover";
 
 // Static gate (HO S2 leak scan): other builds fold the note away.
 const PROTOTYPE_BUILD =
@@ -79,18 +77,6 @@ export default function AuthClassicLayout({ children }) {
           {signInNoteFor(location.pathname)}
         </Typography>
       ) : null}
-      <Box
-        sx={{
-          position: "fixed",
-          top: 16,
-          right: 16,
-          zIndex: 10,
-          bgcolor: "background.paper",
-          borderRadius: 0.75,
-        }}
-      >
-        <LanguagePopover />
-      </Box>
       {children}
     </Stack>
   );

@@ -59,7 +59,7 @@ import {
   signInSearch,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
-import { useTranslate } from "src/locales/use-locales";
+import { useAuthTranslate } from "src/locales/use-locales";
 
 // Why a sign-up submit did not go through. Sent with no email, name or
 // server text.
@@ -171,7 +171,7 @@ const readMarketplaceDenial = () => {
 };
 
 export default function JwtRegisterView() {
-  const { t } = useTranslate();
+  const { t } = useAuthTranslate();
   const { register, login, marketplaceRegister } = useAuthContext();
   const [marketplaceDenial] = useState(readMarketplaceDenial);
   const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
@@ -586,8 +586,12 @@ export default function JwtRegisterView() {
         </h1>
         <div className="sg-sub">
           {isOSS
-            ? "Create an account on this server."
-            : "Use your email to get started."}
+            ? t("auth.registerSubtitleOss", {
+                defaultValue: "Create an account on this server.",
+              })
+            : t("auth.registerSubtitle", {
+                defaultValue: "Use your email to get started.",
+              })}
         </div>
       </div>
       <RegionSelect />
@@ -612,7 +616,9 @@ export default function JwtRegisterView() {
                 <Provider
                   icon={Ic.google(16)}
                   label="Google"
-                  ariaLabel="Continue with Google"
+                  ariaLabel={t("auth.continueWithGoogle", {
+                    defaultValue: "Continue with Google",
+                  })}
                   busy={socialLoading === "google"}
                   disabled={!!socialLoading}
                   onClick={() => handleServiceProvider("google")}
@@ -622,7 +628,9 @@ export default function JwtRegisterView() {
                 <Provider
                   icon={Ic.github(16)}
                   label="GitHub"
-                  ariaLabel="Continue with GitHub"
+                  ariaLabel={t("auth.continueWithGithub", {
+                    defaultValue: "Continue with GitHub",
+                  })}
                   busy={socialLoading === "github"}
                   disabled={!!socialLoading}
                   onClick={() => handleServiceProvider("github")}
@@ -632,28 +640,39 @@ export default function JwtRegisterView() {
                 <Provider
                   icon={Ic.sso(16)}
                   label="SSO"
-                  ariaLabel="Continue with SSO/SAML"
+                  ariaLabel={t("auth.continueWithSso", {
+                    defaultValue: "Continue with SSO/SAML",
+                  })}
                   disabled={!!socialLoading}
                   onClick={handleSsoLogin}
                 />
               )}
             </div>
-            <Or />
+            <Or label={t("auth.or", { defaultValue: "or" })} />
           </>
         )}
       <RHFField
         name="fullName"
-        label="Full name"
-        placeholder="Jane Cooper"
+        label={t("auth.fullNameLabel", { defaultValue: "Full name" })}
+        placeholder={t("auth.fullNamePlaceholder", {
+          defaultValue: "Jane Cooper",
+        })}
         autoComplete="name"
       />
       <RHFField
         name="email"
         label={t("auth.emailLabel", { defaultValue: "Email address" })}
-        placeholder="you@company.com"
+        placeholder={t("auth.emailPlaceholder", {
+          defaultValue: "you@company.com",
+        })}
         autoComplete="email"
         help={
-          isOSS ? undefined : "We’ll email you a password to finish signing up."
+          isOSS
+            ? undefined
+            : t("auth.emailPasswordHelp", {
+                defaultValue:
+                  "We’ll email you a password to finish signing up.",
+              })
         }
         error={
           workEmailRejected ? (
@@ -680,18 +699,38 @@ export default function JwtRegisterView() {
         <>
           <RHFField
             name="password"
-            label="Set password"
-            placeholder="Enter password"
+            label={t("auth.setPasswordLabel", { defaultValue: "Set password" })}
+            placeholder={t("auth.setPasswordPlaceholder", {
+              defaultValue: "Enter password",
+            })}
             autoComplete="new-password"
             eye
-            help="At least 8 characters."
+            showPasswordLabel={t("auth.showPassword", {
+              defaultValue: "Show password",
+            })}
+            hidePasswordLabel={t("auth.hidePassword", {
+              defaultValue: "Hide password",
+            })}
+            help={t("auth.passwordMinLengthHelp", {
+              defaultValue: "At least 8 characters.",
+            })}
           />
           <RHFField
             name="confirmPassword"
-            label="Confirm password"
-            placeholder="Re-enter password"
+            label={t("auth.confirmPasswordLabel", {
+              defaultValue: "Confirm password",
+            })}
+            placeholder={t("auth.confirmPasswordPlaceholder", {
+              defaultValue: "Re-enter password",
+            })}
             autoComplete="new-password"
             eye
+            showPasswordLabel={t("auth.showPassword", {
+              defaultValue: "Show password",
+            })}
+            hidePasswordLabel={t("auth.hidePassword", {
+              defaultValue: "Hide password",
+            })}
           />
         </>
       )}
@@ -709,7 +748,7 @@ export default function JwtRegisterView() {
             <>
               {" "}
               <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
-                Log in instead
+                {t("auth.logInInstead", { defaultValue: "Log in instead" })}
               </LinkBtn>
             </>
           )}
@@ -722,7 +761,9 @@ export default function JwtRegisterView() {
         type="submit"
         disabled={registerSuccess}
         busy={loading}
-        busyLabel="Creating account"
+        busyLabel={t("auth.creatingAccount", {
+          defaultValue: "Creating account",
+        })}
       >
         {t("auth.createAccount", { defaultValue: "Create account" })}
       </Button>
@@ -736,7 +777,7 @@ export default function JwtRegisterView() {
           defaultValue: "Already have an account?",
         })}{" "}
         <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
-          Log in
+          {t("auth.logIn", { defaultValue: "Log in" })}
         </LinkBtn>
       </p>
     </>
@@ -751,6 +792,7 @@ export default function JwtRegisterView() {
         wide={isOSS}
         legal={!registerSuccess}
         stepKey={registerSuccess ? "sent" : "form"}
+        showLanguageSwitcher
       >
         <FormProvider methods={methods} onSubmit={onSubmit}>
           <div className="sg-body" style={{ animation: "none" }}>
@@ -762,13 +804,20 @@ export default function JwtRegisterView() {
             ) : selfHostedSignupClosed ? (
               <>
                 <Head
-                  title="Sign-up is closed"
-                  sub="This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account."
+                  title={t("auth.signupClosedTitle", {
+                    defaultValue: "Sign-up is closed",
+                  })}
+                  sub={t("auth.signupClosedSub", {
+                    defaultValue:
+                      "This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account.",
+                  })}
                 />
                 <p className="sg-foot">
-                  Already have an account?{" "}
+                  {t("auth.alreadyHaveAccount", {
+                    defaultValue: "Already have an account?",
+                  })}{" "}
                   <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
-                    Log in
+                    {t("auth.logIn", { defaultValue: "Log in" })}
                   </LinkBtn>
                 </p>
               </>

@@ -73,7 +73,7 @@ import {
   stripDenialParams,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
-import { useTranslate } from "src/locales/use-locales";
+import { useAuthTranslate } from "src/locales/use-locales";
 
 // ----------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ const NO_ACCOUNT =
 const INVALID = "Enter a valid Email and password combination";
 
 export default function JwtLoginView() {
-  const { t } = useTranslate();
+  const { t } = useAuthTranslate();
   const { login } = useAuthContext();
   const postLoginPath = usePostLoginPath();
   const router = useRouter();
@@ -642,8 +642,11 @@ export default function JwtLoginView() {
           <Provider
             icon={Ic.google(16)}
             label="Google"
-            ariaLabel="Continue with Google"
+            ariaLabel={t("auth.continueWithGoogle", {
+              defaultValue: "Continue with Google",
+            })}
             last={lastUsed === "google"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             busy={socialLoading === "google"}
             disabled={!!socialLoading || passkeyLoading}
             onClick={() => handleServiceProvider("google")}
@@ -653,8 +656,11 @@ export default function JwtLoginView() {
           <Provider
             icon={Ic.github(16)}
             label="GitHub"
-            ariaLabel="Continue with GitHub"
+            ariaLabel={t("auth.continueWithGithub", {
+              defaultValue: "Continue with GitHub",
+            })}
             last={lastUsed === "github"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             busy={socialLoading === "github"}
             disabled={!!socialLoading || passkeyLoading}
             onClick={() => handleServiceProvider("github")}
@@ -664,8 +670,11 @@ export default function JwtLoginView() {
           <Provider
             icon={Ic.sso(16)}
             label="SSO"
-            ariaLabel="Continue with SSO/SAML"
+            ariaLabel={t("auth.continueWithSso", {
+              defaultValue: "Continue with SSO/SAML",
+            })}
             last={lastUsed === "sso"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             disabled={!!socialLoading || passkeyLoading}
             onClick={handleSsoLogin}
           />
@@ -673,23 +682,28 @@ export default function JwtLoginView() {
         {showPasskey && (
           <Provider
             icon={Ic.key(16)}
-            label="Passkey"
-            ariaLabel="Sign in with Passkey"
+            label={t("auth.passkeyLabel", { defaultValue: "Passkey" })}
+            ariaLabel={t("auth.signInWithPasskey", {
+              defaultValue: "Sign in with Passkey",
+            })}
             last={lastUsed === "passkey"}
+            lastLabel={t("auth.lastUsed", { defaultValue: "Last used" })}
             busy={passkeyLoading}
             disabled={!!socialLoading}
             onClick={handlePasskeyLogin}
           />
         )}
       </div>
-      <Or />
+      <Or label={t("auth.or", { defaultValue: "or" })} />
     </>
   );
 
   const renderForm = (
     <>
       <div>
-        <h1 className="sg-title">Log in to Future AGI</h1>
+        <h1 className="sg-title">
+          {t("auth.loginTitle", { defaultValue: "Log in to Future AGI" })}
+        </h1>
         <div className="sg-sub">
           {t("auth.loginSubtitle", {
             defaultValue: "Welcome back. Log in to continue.",
@@ -796,7 +810,9 @@ export default function JwtLoginView() {
       <RHFField
         name="email"
         label={t("auth.emailLabel", { defaultValue: "Email address" })}
-        placeholder="you@company.com"
+        placeholder={t("auth.emailPlaceholder", {
+          defaultValue: "you@company.com",
+        })}
         autoComplete="email"
         error={
           noAccount ? (
@@ -815,9 +831,17 @@ export default function JwtLoginView() {
       <RHFField
         name="password"
         label={t("auth.passwordLabel", { defaultValue: "Password" })}
-        placeholder="Enter your password"
+        placeholder={t("auth.passwordPlaceholder", {
+          defaultValue: "Enter your password",
+        })}
         autoComplete="current-password"
         eye
+        showPasswordLabel={t("auth.showPassword", {
+          defaultValue: "Show password",
+        })}
+        hidePasswordLabel={t("auth.hidePassword", {
+          defaultValue: "Hide password",
+        })}
         invalid={errorMsg === INVALID}
         aside={
           <a
@@ -833,18 +857,28 @@ export default function JwtLoginView() {
           </a>
         }
       />
-      <RHFCheck name="rememberMe" label="Remember me" />
-      <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
-        Log in
+      <RHFCheck
+        name="rememberMe"
+        label={t("auth.rememberMe", { defaultValue: "Remember me" })}
+      />
+      <Button
+        type="submit"
+        busy={isSubmitting}
+        busyLabel={t("auth.loggingIn", { defaultValue: "Logging in" })}
+      >
+        {t("auth.logIn", { defaultValue: "Log in" })}
       </Button>
       {!marketplaceRefusal &&
         (selfHostedSignupClosed ? (
           <p className="sg-foot">
-            Need an account? Ask your workspace admin for an invite.
+            {t("auth.needAccountInvite", {
+              defaultValue:
+                "Need an account? Ask your workspace admin for an invite.",
+            })}
           </p>
         ) : (
           <p className="sg-foot">
-            New to Future AGI?{" "}
+            {t("auth.newToFutureAgi", { defaultValue: "New to Future AGI?" })}{" "}
             <LinkBtn to={paths.auth.jwt.register + search}>
               {t("auth.createAnAccount", { defaultValue: "Create an account" })}
             </LinkBtn>
@@ -856,17 +890,25 @@ export default function JwtLoginView() {
   // Accepting an invitation (token present but not yet failed)
   if (token && !inviteFailed) {
     return (
-      <AuthSignalLayout mode="signup" stepKey="invite-wait">
+      <AuthSignalLayout
+        mode="signup"
+        stepKey="invite-wait"
+        showLanguageSwitcher
+      >
         <Wait
-          title="Accepting your invitation"
-          sub="Validating the invite link…"
+          title={t("auth.acceptingInvitation", {
+            defaultValue: "Accepting your invitation",
+          })}
+          sub={t("auth.validatingInvite", {
+            defaultValue: "Validating the invite link…",
+          })}
         />
       </AuthSignalLayout>
     );
   }
 
   return (
-    <AuthSignalLayout mode="login" legal stepKey="login">
+    <AuthSignalLayout mode="login" legal stepKey="login" showLanguageSwitcher>
       <FormProvider methods={methods} onSubmit={onSubmit}>
         <div className="sg-body" style={{ animation: "none" }}>
           {renderForm}

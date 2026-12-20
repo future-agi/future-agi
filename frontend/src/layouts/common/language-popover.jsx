@@ -6,14 +6,14 @@ import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
 
 import Iconify from "src/components/iconify";
-import { useLocales, useTranslate } from "src/locales/use-locales";
+import { useAuthLocales, useAuthTranslate } from "src/locales/use-locales";
 
 // ----------------------------------------------------------------------
 
 export default function LanguagePopover() {
   const [anchorEl, setAnchorEl] = useState(null);
-  const { allLangs, currentLang } = useLocales();
-  const { t, onChangeLang } = useTranslate();
+  const { allLangs, currentLang, dir } = useAuthLocales();
+  const { t, onChangeLang } = useAuthTranslate();
 
   const open = Boolean(anchorEl);
 
@@ -46,12 +46,27 @@ export default function LanguagePopover() {
         startIcon={
           <Iconify
             icon={currentLang.icon}
-            width={18}
+            width={16}
             sx={{ borderRadius: 0.5 }}
           />
         }
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
-        sx={{ minWidth: 0 }}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        sx={{
+          minWidth: 0,
+          px: 1.25,
+          py: 0.5,
+          fontSize: "12px",
+          lineHeight: 1.2,
+          textTransform: "none",
+          color: "var(--ds-fg-secondary, inherit)",
+          borderColor: "var(--ds-border-default, currentColor)",
+          bgcolor: "transparent",
+          "&:hover": {
+            color: "var(--ds-fg-default, inherit)",
+            borderColor: "var(--ds-border-strong, currentColor)",
+            bgcolor: "var(--ds-bg-hover, transparent)",
+          },
+        }}
       >
         {currentLang.label}
       </Button>
@@ -64,11 +79,15 @@ export default function LanguagePopover() {
         transformOrigin={{ vertical: "top", horizontal: "right" }}
         slotProps={{
           paper: {
+            className: "sg-layer",
+            dir,
             sx: {
               minWidth: 160,
               mt: 0.5,
+              bgcolor: "var(--ds-bg-overlay, background.paper)",
+              color: "var(--ds-fg-default, text.primary)",
               border: "1px solid",
-              borderColor: "divider",
+              borderColor: "var(--ds-border-default, divider)",
             },
           },
         }}
@@ -78,14 +97,23 @@ export default function LanguagePopover() {
             key={option.value}
             selected={option.value === currentLang.value}
             onClick={() => handleChangeLang(option.value)}
-            sx={{ gap: 1.25 }}
+            sx={{
+              gap: 1.25,
+              color: "inherit",
+              "&:hover": {
+                bgcolor: "var(--ds-bg-hover, action.hover)",
+              },
+              "&.Mui-selected": {
+                bgcolor: "var(--ds-bg-selected, action.selected)",
+              },
+            }}
           >
             <Iconify
               icon={option.icon}
               width={20}
               sx={{ borderRadius: 0.5, flexShrink: 0 }}
             />
-            <Typography component="span" sx={{ typography: "s2" }}>
+            <Typography component="span" sx={{ typography: "s2", color: "inherit" }}>
               {option.label}
             </Typography>
           </MenuItem>

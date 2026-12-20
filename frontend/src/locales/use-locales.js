@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { useTranslation } from "react-i18next";
 
 import { localStorageGetItem } from "src/utils/storage-available";
 
@@ -15,7 +16,9 @@ import translationAr from "./langs/ar.json";
 
 // ----------------------------------------------------------------------
 
-const RESOURCES = {
+export const AUTH_LANG_STORAGE_KEY = "authLocale";
+
+export const AUTH_LOCALE_RESOURCES = {
   en: translationEn,
   es: translationEs,
   fr: translationFr,
@@ -25,33 +28,33 @@ const RESOURCES = {
   ar: translationAr,
 };
 
-let currentLangCode = resolveSupportedLang(
-  localStorageGetItem("i18nextLng", defaultLang.value),
+let authLangCode = resolveSupportedLang(
+  localStorageGetItem(AUTH_LANG_STORAGE_KEY, defaultLang.value),
 ).value;
 
-const listeners = new Set();
+const authListeners = new Set();
 
-function subscribe(listener) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+function subscribeAuthLang(listener) {
+  authListeners.add(listener);
+  return () => authListeners.delete(listener);
 }
 
-function getSnapshot() {
-  return currentLangCode;
+function getAuthLangSnapshot() {
+  return authLangCode;
 }
 
-export function setCurrentLangCode(newLang) {
+export function setAuthLangCode(newLang) {
   const resolved = resolveSupportedLang(newLang).value;
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      window.localStorage.setItem("i18nextLng", resolved);
+      window.localStorage.setItem(AUTH_LANG_STORAGE_KEY, resolved);
     }
   } catch {
     // Ignore storage restrictions in private browsing or test sandboxes.
   }
-  if (resolved !== currentLangCode) {
-    currentLangCode = resolved;
-    listeners.forEach((listener) => listener());
+  if (resolved !== authLangCode) {
+    authLangCode = resolved;
+    authListeners.forEach((listener) => listener());
   }
   return resolved;
 }
@@ -66,10 +69,11 @@ function lookup(dict, key) {
   }, dict);
 }
 
-export function translateKey(langCode, key, options = {}) {
+export function translateAuthKey(langCode, key, options = {}) {
   const resolved = resolveSupportedLang(langCode).value;
   const value =
-    lookup(RESOURCES[resolved], key) ?? lookup(RESOURCES[defaultLang.value], key);
+    lookup(AUTH_LOCALE_RESOURCES[resolved], key) ??
+    lookup(AUTH_LOCALE_RESOURCES[defaultLang.value], key);
   if (typeof value === "string") return value;
   if (typeof options?.defaultValue === "string") return options.defaultValue;
   return key;
@@ -77,9 +81,50 @@ export function translateKey(langCode, key, options = {}) {
 
 // ----------------------------------------------------------------------
 
-export function useLocales() {
-  const langCode = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+export function useAuthLocales() {
+  const langCode = useSyncExternalStore(
+    subscribeAuthLang,
+    getAuthLangSnapshot,
+    getAuthLangSnapshot,
+  );
   const currentLang = resolveSupportedLang(langCode);
+  const dir = currentLang.value === "ar" ? "rtl" : "ltr";
+
+  return {
+    allLangs,
+    currentLang,
+    dir,
+  };
+}
+
+export function useAuthTranslate() {
+  const { currentLang, dir } = useAuthLocales();
+
+  const t = useCallback(
+    (key, options) => translateAuthKey(currentLang.value, key, options),
+    [currentLang.value],
+  );
+
+  const onChangeLang = useCallback((newLang) => {
+    return setAuthLangCode(newLang);
+  }, []);
+
+  return {
+    t,
+    ready: true,
+    onChangeLang,
+    currentLang,
+    dir,
+  };
+}
+
+// ----------------------------------------------------------------------
+
+export function useLocales() {
+  const langStorage = localStorageGetItem("i18nextLng");
+
+  const currentLang =
+    allLangs.find((lang) => lang.value === langStorage) || defaultLang;
 
   return {
     allLangs,
@@ -90,25 +135,22 @@ export function useLocales() {
 // ----------------------------------------------------------------------
 
 export function useTranslate() {
-  const langCode = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const settings = useSettingsContext();
+  const { t, i18n, ready } = useTranslation();
 
-  const t = useCallback(
-    (key, options) => translateKey(langCode, key, options),
-    [langCode],
-  );
+  const settings = useSettingsContext();
 
   const onChangeLang = useCallback(
     (newlang) => {
-      const resolved = setCurrentLangCode(newlang);
-      settings?.onChangeDirectionByLang?.(resolved);
+      i18n.changeLanguage(newlang);
+      settings.onChangeDirectionByLang(newlang);
     },
-    [settings],
+    [i18n, settings],
   );
 
   return {
     t,
-    ready: true,
+    i18n,
+    ready,
     onChangeLang,
   };
 }
