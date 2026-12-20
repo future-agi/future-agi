@@ -7,7 +7,11 @@ from unittest.mock import patch
 import pytest
 
 from model_hub.models.ai_model import AIModel
-from model_hub.models.annotation_queues import AnnotationQueue, AutomationRule, QueueItem
+from model_hub.models.annotation_queues import (
+    AnnotationQueue,
+    AutomationRule,
+    QueueItem,
+)
 from model_hub.models.choices import QueueItemSourceType
 from model_hub.services.bulk_selection import (
     resolve_filtered_span_ids,

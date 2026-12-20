@@ -42,6 +42,7 @@ from tracer.utils.constants import (
     FilterType,
 )
 
+
 class FilterTranslationError(ValueError):
     """Raised in strict mode when a filter clause cannot be translated to ClickHouse."""
 
