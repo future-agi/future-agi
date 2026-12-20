@@ -9,7 +9,7 @@ def no_background_retry_unless_asked(monkeypatch):
     middle of another test and calls whatever that test has patched in."""
     from tfc.utils import storage_client
 
-    monkeypatch.setattr(storage_client, "_STARTUP_RETRY_GAPS", (), raising=False)
+    monkeypatch.setattr(storage_client, "_STARTUP_RETRY_GAPS", ())
 
 
 def test_falcon_ai_prefix_is_private():
@@ -238,10 +238,7 @@ def _background_retry_setup(monkeypatch, bucket, client):
     storage_client._checked_bucket_policies.discard(bucket)
     monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
     monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", True)
-    # Not on dev yet, so no raising: the test then fails on what it checks.
-    monkeypatch.setattr(
-        storage_client, "_STARTUP_RETRY_GAPS", (0.01, 0.01), raising=False
-    )
+    monkeypatch.setattr(storage_client, "_STARTUP_RETRY_GAPS", (0.01, 0.01))
     monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
     return storage_client
 
@@ -327,16 +324,13 @@ def test_background_tighten_is_not_started_for_a_bucket_that_does_not_exist(
 def test_background_tighten_stops_once_an_upload_has_checked_the_bucket(monkeypatch):
     """ensure_bucket does the same work on the first storage call; whichever comes
     first is enough."""
-    import threading
     from unittest.mock import MagicMock
 
     client = MagicMock()
     storage_client = _background_retry_setup(monkeypatch, "raced-bucket", client)
-    started = threading.Event()
 
     def fail_then_mark_checked(name):
         storage_client._checked_bucket_policies.add(name)
-        started.set()
         raise OSError("still starting")
 
     client.bucket_exists.side_effect = fail_then_mark_checked
@@ -348,6 +342,166 @@ def test_background_tighten_stops_once_an_upload_has_checked_the_bucket(monkeypa
 
     assert client.bucket_exists.call_count == 1
     client.set_bucket_policy.assert_not_called()
+
+
+def test_background_tighten_stops_when_storage_says_the_bucket_is_gone(monkeypatch):
+    """Storage answers on the second try, and there is no bucket: the first upload
+    creates it with its policy, so the thread has nothing left to do."""
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = [OSError("still starting"), False]
+    storage_client = _background_retry_setup(monkeypatch, "vanished-bucket", client)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("vanished-bucket")
+        is False
+    )
+    _await_background_tighten()
+
+    assert client.bucket_exists.call_count == 2
+    client.set_bucket_policy.assert_not_called()
+
+
+def _retry_threads():
+    import threading
+
+    return [
+        thread
+        for thread in threading.enumerate()
+        if thread.name == "storage-startup-tighten-retry"
+    ]
+
+
+def test_no_retry_thread_is_started_when_there_are_no_gaps(monkeypatch):
+    """With nothing to wait for there is nothing to start; a thread started anyway
+    reads the gaps when it first runs, which can be after a test has put the real
+    ones back."""
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = OSError("down")
+    storage_client = _background_retry_setup(monkeypatch, "no-gaps-bucket", client)
+    monkeypatch.setattr(storage_client, "_STARTUP_RETRY_GAPS", ())
+    thread_class = MagicMock()
+    monkeypatch.setattr(storage_client.threading, "Thread", thread_class)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("no-gaps-bucket")
+        is False
+    )
+
+    thread_class.assert_not_called()
+    assert "no-gaps-bucket" not in storage_client._startup_retry_buckets
+
+
+def test_the_retry_thread_is_given_the_gaps_in_force_when_it_was_started(monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = OSError("down")
+    storage_client = _background_retry_setup(monkeypatch, "snapshot-bucket", client)
+    thread_class = MagicMock()
+    monkeypatch.setattr(storage_client.threading, "Thread", thread_class)
+
+    storage_client.tighten_bundled_bucket_policy_on_startup("snapshot-bucket")
+
+    assert thread_class.call_args.kwargs["args"] == ("snapshot-bucket", (0.01, 0.01))
+    storage_client._startup_retry_buckets.discard("snapshot-bucket")
+
+
+def _paused_retry(monkeypatch, bucket):
+    """A startup tighten that failed, and a retry thread held on its first try."""
+    import threading
+    from unittest.mock import MagicMock
+
+    reached, release = threading.Event(), threading.Event()
+    client = MagicMock()
+    storage_client = _background_retry_setup(monkeypatch, bucket, client)
+    calls = []
+
+    def bucket_exists(name):
+        calls.append(name)
+        if len(calls) == 1:
+            raise OSError("still starting")
+        reached.set()
+        assert release.wait(10)
+        return False
+
+    client.bucket_exists.side_effect = bucket_exists
+    return storage_client, client, reached, release
+
+
+def test_the_retry_thread_is_a_daemon_so_it_never_holds_a_process_open(monkeypatch):
+    """Short-lived callers (bootstrap, consumer startup, management commands) call
+    django.setup() and exit; a thread that is not a daemon would keep each of them
+    alive for the length of its gaps."""
+    storage_client, _, reached, release = _paused_retry(monkeypatch, "daemon-bucket")
+
+    storage_client.tighten_bundled_bucket_policy_on_startup("daemon-bucket")
+    try:
+        assert reached.wait(10)
+        (thread,) = _retry_threads()
+        assert thread.daemon is True
+    finally:
+        release.set()
+        _await_background_tighten()
+
+
+def test_a_second_startup_call_does_not_start_a_second_thread_for_the_bucket(
+    monkeypatch,
+):
+    storage_client, client, reached, release = _paused_retry(monkeypatch, "once-bucket")
+
+    storage_client.tighten_bundled_bucket_policy_on_startup("once-bucket")
+    try:
+        assert reached.wait(10)
+        # The same bucket again, while its thread is still going.
+        client.bucket_exists.side_effect = OSError("still down")
+        assert (
+            storage_client.tighten_bundled_bucket_policy_on_startup("once-bucket")
+            is False
+        )
+        assert len(_retry_threads()) == 1
+    finally:
+        release.set()
+        _await_background_tighten()
+
+
+def test_a_bucket_can_be_retried_again_once_its_thread_has_finished(monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = OSError("down")
+    storage_client = _background_retry_setup(monkeypatch, "again-bucket", client)
+
+    storage_client.tighten_bundled_bucket_policy_on_startup("again-bucket")
+    _await_background_tighten()
+    assert "again-bucket" not in storage_client._startup_retry_buckets
+    first = client.bucket_exists.call_count
+
+    storage_client.tighten_bundled_bucket_policy_on_startup("again-bucket")
+    _await_background_tighten()
+
+    assert client.bucket_exists.call_count == 2 * first
+
+
+def test_a_thread_that_cannot_be_started_does_not_hold_the_bucket(monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.bucket_exists.side_effect = OSError("down")
+    storage_client = _background_retry_setup(monkeypatch, "refused-bucket", client)
+    thread_class = MagicMock()
+    thread_class.return_value.start.side_effect = RuntimeError("no new threads")
+    monkeypatch.setattr(storage_client.threading, "Thread", thread_class)
+
+    assert (
+        storage_client.tighten_bundled_bucket_policy_on_startup("refused-bucket")
+        is False
+    )
+
+    assert "refused-bucket" not in storage_client._startup_retry_buckets
 
 
 def test_background_tighten_stops_if_storage_is_no_longer_bundled(monkeypatch):
@@ -390,6 +544,26 @@ def test_app_config_skips_storage_policy_tighten_for_inline_python(monkeypatch):
 
     TfcConfig._tighten_bundled_storage_policy()
     assert called is False
+
+
+def test_app_config_skips_storage_policy_tighten_for_a_path_qualified_pytest(
+    monkeypatch,
+):
+    """A venv's pytest script, or python -m pytest, has no bare "pytest" in argv."""
+    import sys
+
+    from tfc.apps import TfcConfig
+    from tfc.utils import storage_client
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("should not contact MinIO under pytest")
+
+    monkeypatch.setattr(sys, "argv", ["/venv/bin/pytest", "tfc/tests"])
+    monkeypatch.setattr(
+        storage_client, "tighten_bundled_bucket_policy_on_startup", fail_if_called
+    )
+
+    TfcConfig._tighten_bundled_storage_policy()
 
 
 def test_compare_prefix_is_in_private_prefixes_and_deny_policy():

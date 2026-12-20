@@ -688,6 +688,10 @@ _STARTUP_STORAGE_TIMEOUT = (2, 5)
 # After a startup check that storage did not answer in time, one more try after
 # each of these many seconds, in the background, then the first upload decides.
 _STARTUP_RETRY_GAPS = (5, 15, 30, 60, 120)
+# Buckets with a retry thread running, so a second startup call for the same
+# bucket does not start a second one.
+_startup_retry_lock = threading.Lock()
+_startup_retry_buckets: set[str] = set()
 
 
 def _anonymous_read_statement(bucket_name: str) -> dict:
@@ -942,19 +946,23 @@ def _try_startup_tighten(target_bucket: str) -> str:
     return "retry"
 
 
-def _retry_startup_tighten(target_bucket: str) -> None:
-    for gap in _STARTUP_RETRY_GAPS:
-        time.sleep(gap)
-        # The first storage call (ensure_bucket) does the same work, and the
-        # settings may have changed under a test; either way this has nothing left.
-        if (
-            target_bucket in _checked_bucket_policies
-            or not STORAGE_BUNDLED
-            or STORAGE_BACKEND != "minio"
-        ):
-            return
-        if _try_startup_tighten(target_bucket) != "retry":
-            return
+def _retry_startup_tighten(target_bucket: str, gaps: tuple[float, ...]) -> None:
+    try:
+        for gap in gaps:
+            time.sleep(gap)
+            # The first storage call (ensure_bucket) does the same work, and the
+            # settings may have changed under a test; either way nothing is left.
+            if (
+                target_bucket in _checked_bucket_policies
+                or not STORAGE_BUNDLED
+                or STORAGE_BACKEND != "minio"
+            ):
+                return
+            if _try_startup_tighten(target_bucket) != "retry":
+                return
+    finally:
+        with _startup_retry_lock:
+            _startup_retry_buckets.discard(target_bucket)
 
 
 def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> bool:
@@ -963,25 +971,34 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
     the next upload. Never raises on startup.
 
     Storage that was too slow or not there yet is tried again in the background
-    (a bucket from an older release stays loose until it is tightened). A process
-    that forks after this call loses that thread; its first upload still tightens
-    the bucket (ensure_bucket)."""
+    (a bucket from an older release stays loose until it is tightened), by one
+    thread per bucket. A process that forks after this call loses that thread; its
+    first upload still tightens the bucket (ensure_bucket)."""
     if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
         return False
     target_bucket = bucket_name or os.getenv("S3_BUCKET", "futureagi")
     if not target_bucket or target_bucket in _checked_bucket_policies:
         return False
     outcome = _try_startup_tighten(target_bucket)
-    if outcome == "retry":
+    gaps = tuple(_STARTUP_RETRY_GAPS)
+    if outcome == "retry" and gaps:
+        with _startup_retry_lock:
+            if target_bucket in _startup_retry_buckets:
+                return False
+            _startup_retry_buckets.add(target_bucket)
         try:
+            # A daemon: a short-lived caller of django.setup() (bootstrap, a
+            # consumer's startup, a management command) must be able to exit
+            # without waiting for the gaps to run out.
             threading.Thread(
                 target=_retry_startup_tighten,
-                args=(target_bucket,),
+                args=(target_bucket, gaps),
                 name="storage-startup-tighten-retry",
                 daemon=True,
             ).start()
         except RuntimeError:
             # No new threads (the interpreter is shutting down): the first upload
             # tightens the bucket, as before.
-            pass
+            with _startup_retry_lock:
+                _startup_retry_buckets.discard(target_bucket)
     return outcome == "done"

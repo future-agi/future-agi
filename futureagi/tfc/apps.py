@@ -43,16 +43,22 @@ class TfcConfig(AppConfig):
     def _tighten_bundled_storage_policy():
         import sys
 
-        if (sys.argv and sys.argv[0] == "-c") or any(
-            arg in sys.argv
-            for arg in (
-                "-c",
-                "pytest",
-                "test",
-                "migrate",
-                "makemigrations",
-                "collectstatic",
-                "check",
+        # A pytest run is told by its module: a path-qualified script or
+        # python -m pytest has no bare "pytest" in argv.
+        if (
+            "pytest" in sys.modules
+            or (sys.argv and sys.argv[0] == "-c")
+            or any(
+                arg in sys.argv
+                for arg in (
+                    "-c",
+                    "pytest",
+                    "test",
+                    "migrate",
+                    "makemigrations",
+                    "collectstatic",
+                    "check",
+                )
             )
         ):
             return
