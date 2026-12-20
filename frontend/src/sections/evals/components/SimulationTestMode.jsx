@@ -45,6 +45,7 @@ import {
   VOICE_ONLY_METRICS,
   isHiddenPickerPath,
   isTextCallDetail,
+  transcriptTurns,
   translateDeepScenarioColumn,
 } from "../utils/simulationTestModeUtils";
 import {
@@ -76,6 +77,87 @@ function formatTooltipValue(val) {
     : text;
 }
 
+const TRANSCRIPT_KEY = "call.transcript";
+
+function valueMessages(name, value, messagesByPath) {
+  const stored = messagesByPath?.get(name);
+  if (stored?.length) return stored;
+  return name === TRANSCRIPT_KEY ? transcriptTurns(value) : null;
+}
+
+function TranscriptMessages({ messages }) {
+  return messages.map((message, index) => (
+    <Box
+      key={index}
+      component="span"
+      sx={{
+        display: "block",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+        "& + &": {
+          mt: 1,
+          pt: 1,
+          borderTop:
+            "1px solid color-mix(in srgb, currentColor 12%, transparent)",
+        },
+      }}
+    >
+      {message.speaker && (
+        <Box
+          component="span"
+          sx={{
+            display: "block",
+            fontWeight: "fontWeightSemiBold",
+            textTransform: "capitalize",
+          }}
+        >
+          {message.speaker}
+        </Box>
+      )}
+      {message.text}
+    </Box>
+  ));
+}
+
+TranscriptMessages.propTypes = {
+  messages: PropTypes.arrayOf(
+    PropTypes.shape({ speaker: PropTypes.string, text: PropTypes.string }),
+  ).isRequired,
+};
+
+function TooltipValue({ messages, value }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "block",
+        maxWidth: 520,
+        maxHeight: "40vh",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+        fontSize: 12,
+        whiteSpace: "pre-wrap",
+      }}
+    >
+      {messages ? (
+        <TranscriptMessages messages={messages} />
+      ) : (
+        <Box
+          component="span"
+          sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+        >
+          {formatTooltipValue(value)}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+TooltipValue.propTypes = {
+  messages: PropTypes.array,
+  value: PropTypes.any,
+};
+
 // Priority for the Columns/Value display table. Dot-hierarchy keys
 // (call.transcript, agent.name, etc.) are matched by prefix so the
 // ordering survives the flatten-to-leaves step below.
@@ -101,6 +183,11 @@ const PRIORITY_PREFIXES = [
   "prompt.",
   "tool_outputs",
 ];
+
+const matchesFieldSelection = (option, selection) =>
+  !!selection &&
+  option.field === selection.field &&
+  (selection.saveKey === undefined || option.saveKey === selection.saveKey);
 
 // Walk a nested object to its leaves, emitting [dotPath, value] pairs.
 // Used for both the display table and fieldNames so the mapping
@@ -146,7 +233,7 @@ const COMMON_RESOLVER_KEYS = ["call.transcript", "call.agent_prompt"];
 // is only for the test panel preview.
 function splitChatTranscript(transcript) {
   if (!transcript || typeof transcript !== "string")
-    return { user: "", assistant: "" };
+    return { userLines: [], assistantLines: [] };
   const lines = transcript.split("\n");
   const userLines = [];
   const assistantLines = [];
@@ -156,7 +243,7 @@ function splitChatTranscript(transcript) {
     if (match[1].toLowerCase() === "user") userLines.push(match[2]);
     else assistantLines.push(match[2]);
   }
-  return { user: userLines.join("\n"), assistant: assistantLines.join("\n") };
+  return { userLines, assistantLines };
 }
 
 function sortEntries(entries) {
@@ -199,9 +286,11 @@ const SimulationTestMode = React.forwardRef(
       errorLocalizerEnabled = false,
       initialMapping = null,
       initialRunTestId = "",
+      sourceColumns,
       isComposite = false,
       compositeAdhocConfig = null,
       initialExecutionId = null,
+      useWorkingCopy = false,
     },
     ref,
   ) => {
@@ -273,14 +362,14 @@ const SimulationTestMode = React.forwardRef(
       lastFetchedCallsKey !== selectedCallsSourceKey;
 
     // Call detail
-    const [callDetail, setCallDetail] = useState(null);
+    const [preview, setPreview] = useState(null);
+    const callDetail = preview?.detail;
     const [loadingDetail, setLoadingDetail] = useState(false);
     const [callDetailError, setCallDetailError] = useState(null);
     const [callDetailReloadToken, setCallDetailReloadToken] = useState(0);
 
     // Per-call cache so toggling calls doesn't refetch or re-walk the same
-    // payload. Keyed by call id. Each entry is `{ detail, fieldNames? }`
-    // — fieldNames fills on first walk and is reused on repeat toggles.
+    // payload. Keep scenario identities with their own call, including on cache hits.
     const detailCacheRef = useRef(new Map());
 
     // Columns/Value table — user-resizable key column. Drag the divider
@@ -301,26 +390,58 @@ const SimulationTestMode = React.forwardRef(
     const [tableSearch, setTableSearch] = useState("");
     const [expandedCols, setExpandedCols] = useState({});
 
-    // Variable mapping (stores display keys internally; scenario fields are
-    // translated to their UUID via scenarioKeyMap when emitted to the parent).
-    // Seeded from `initialMapping` when editing an existing eval (TH-4302).
-    const [mapping, setMapping] = useState(
+    // A displayed path can refer to different fields on different calls.
+    // Keep each selection's saved identity separate from its display path.
+    const [selections, setSelections] = useState(() =>
       initialMapping && typeof initialMapping === "object"
-        ? { ...initialMapping }
+        ? Object.fromEntries(
+            Object.entries(initialMapping).map(([variable, field]) => [
+              variable,
+              { field },
+            ]),
+          )
         : {},
+    );
+    const mapping = useMemo(
+      () =>
+        Object.fromEntries(
+          Object.entries(selections).map(([variable, { field }]) => [
+            variable,
+            field,
+          ]),
+        ),
+      [selections],
+    );
+    const resolveSelection = useCallback(
+      (field) => {
+        const columnId = preview?.scenarioIdsByPath.get(field);
+        return {
+          field,
+          columnId,
+          saveKey:
+            columnId ??
+            (preview && translateDeepScenarioColumn(field)) ??
+            field,
+        };
+      },
+      [preview],
+    );
+    const assignField = useCallback(
+      (variable, field) => {
+        const selection = resolveSelection(field);
+        setSelections((prev) => ({ ...prev, [variable]: selection }));
+      },
+      [resolveSelection],
     );
 
     // Shared click-to-map behaviour for the Columns/Value table rows.
     const { renderRowMapAction, mapMenu, rowHoverSx } = useMapToVariable({
       variables,
       mapping,
-      setMapping,
+      onAssign: assignField,
+      isAssigned: (variable, field) =>
+        matchesFieldSelection(resolveSelection(field), selections[variable]),
     });
-    // displayKey ("scenario_<col_name>") -> scenario column UUID. The backend
-    // resolver at run time only accepts scenario column UUIDs, not names, so
-    // we persist the UUID while the dropdown still shows the friendly label.
-    const scenarioKeyMap = useRef({});
-
     // Eval result
     const [, setIsRunning] = useState(false);
     const [result, setResult] = useState(null);
@@ -468,7 +589,7 @@ const SimulationTestMode = React.forwardRef(
           if (requestVersion !== executionRequestVersionRef.current) return;
           const page = mergeSimulationPreviewPage(execRes.data);
           detailCacheRef.current.clear();
-          setCallDetail(null);
+          setPreview(null);
           setCallDetailError(null);
           setRunTestContext(detailRes.data || null);
           setExecutions(page.items);
@@ -570,7 +691,7 @@ const SimulationTestMode = React.forwardRef(
         setCallsSnapshotAt(null);
         setCallsError(null);
         setCurrentCallIndex(0);
-        setCallDetail(null);
+        setPreview(null);
         setLastFetchedCallsKey(null);
         callsSourceRef.current = null;
         return undefined;
@@ -584,7 +705,7 @@ const SimulationTestMode = React.forwardRef(
         setCallsCursor(null);
         setCallsSnapshotAt(null);
         setCurrentCallIndex(0);
-        setCallDetail(null);
+        setPreview(null);
       }
       setLoadingCalls(true);
       setCallsError(null);
@@ -605,7 +726,7 @@ const SimulationTestMode = React.forwardRef(
           if (requestVersion !== callsRequestVersionRef.current) return;
           const page = mergeSimulationPreviewPage(data);
           detailCacheRef.current.clear();
-          setCallDetail(null);
+          setPreview(null);
           setCallDetailError(null);
           setCalls(page.items);
           setTotalCalls(page.snapshotTotal);
@@ -697,7 +818,7 @@ const SimulationTestMode = React.forwardRef(
     // 4. Fetch call detail, resolve all IDs, flatten into one table
     useEffect(() => {
       if (!currentCall) {
-        setCallDetail(null);
+        setPreview(null);
         setCallDetailError(null);
         return undefined;
       }
@@ -705,7 +826,7 @@ const SimulationTestMode = React.forwardRef(
       const cacheKey = currentCall.id || "";
       const cached = cacheKey && detailCacheRef.current.get(cacheKey);
       if (cached) {
-        setCallDetail(cached.detail);
+        setPreview(cached);
         setCallDetailError(null);
         setLoadingDetail(false);
         return undefined;
@@ -714,7 +835,7 @@ const SimulationTestMode = React.forwardRef(
       let cancelled = false;
       const fetchDetail = async () => {
         setLoadingDetail(true);
-        setCallDetail(null);
+        setPreview(null);
         setCallDetailError(null);
         try {
           const callId = currentCall.id;
@@ -836,13 +957,20 @@ const SimulationTestMode = React.forwardRef(
           // column name, so read the UUID from each entry's dataset_column_id
           // rather than the map key.
           const sc = callData.scenario_columns;
-          scenarioKeyMap.current = {};
+          const scenarioIdsByPath = new Map();
+          const messagesByPath = new Map();
+          const scenarioValuesById = new Map();
           if (sc && typeof sc === "object") {
             for (const [, col] of Object.entries(sc)) {
               if (col?.column_name && col?.value !== undefined) {
                 flat.scenario.columns[col.column_name] = col.value;
-                scenarioKeyMap.current[`scenario.columns.${col.column_name}`] =
-                  col.dataset_column_id;
+                if (col.dataset_column_id) {
+                  scenarioIdsByPath.set(
+                    `scenario.columns.${col.column_name}`,
+                    col.dataset_column_id,
+                  );
+                  scenarioValuesById.set(col.dataset_column_id, col.value);
+                }
               }
             }
           }
@@ -870,10 +998,11 @@ const SimulationTestMode = React.forwardRef(
             ["text", "chat", "prompt"].includes(callType.toLowerCase());
 
           if (isTextCall) {
-            let rawTranscript, user, assistant;
+            let rawTranscript, userLines, assistantLines;
             if (typeof callData.transcript === "string") {
               rawTranscript = callData.transcript;
-              ({ user, assistant } = splitChatTranscript(rawTranscript));
+              ({ userLines, assistantLines } =
+                splitChatTranscript(rawTranscript));
             } else {
               // Mirror getContentMessage: chat_messages → messages[0]; voice → content.
               const turns = (
@@ -894,18 +1023,28 @@ const SimulationTestMode = React.forwardRef(
               rawTranscript = turns
                 .map((r) => `${r.role}: ${r.content}`)
                 .join("\n");
-              user = turns
+              userLines = turns
                 .filter((r) => r.role === "user")
-                .map((r) => r.content)
-                .join("\n");
-              assistant = turns
+                .map((r) => r.content);
+              assistantLines = turns
                 .filter((r) => r.role === "assistant")
-                .map((r) => r.content)
-                .join("\n");
+                .map((r) => r.content);
+              messagesByPath.set(
+                "call.transcript",
+                turns.map((r) => ({ speaker: r.role, text: r.content })),
+              );
             }
             flat.call.transcript = rawTranscript;
-            flat.call.user_chat_transcript = user;
-            flat.call.assistant_chat_transcript = assistant;
+            flat.call.user_chat_transcript = userLines.join("\n");
+            flat.call.assistant_chat_transcript = assistantLines.join("\n");
+            messagesByPath.set(
+              "call.user_chat_transcript",
+              userLines.map((text) => ({ text })),
+            );
+            messagesByPath.set(
+              "call.assistant_chat_transcript",
+              assistantLines.map((text) => ({ text })),
+            );
           } else {
             // Voice sim: pull recordings from the serializer's
             // `recordings` dict / `audio_url`, with provider_call_data
@@ -914,21 +1053,27 @@ const SimulationTestMode = React.forwardRef(
             // Voice transcript arrives as an array of turn objects. Mirror
             // the BE eval-runtime shape (`agent: ...\ncustomer: ...`) so the
             // preview matches what the eval actually consumes.
+            const voiceTurns = Array.isArray(callData.transcript)
+              ? callData.transcript
+                  .filter(
+                    (r) =>
+                      r?.content?.trim() &&
+                      (r.speaker_role === "user" ||
+                        r.speaker_role === "assistant"),
+                  )
+                  .map((r) => ({
+                    speaker:
+                      r.speaker_role === "assistant" ? "agent" : "customer",
+                    text: r.content,
+                  }))
+              : null;
+            if (voiceTurns) messagesByPath.set("call.transcript", voiceTurns);
             flat.call.transcript =
               typeof callData.transcript === "string"
                 ? callData.transcript
-                : Array.isArray(callData.transcript)
-                  ? callData.transcript
-                      .filter(
-                        (r) =>
-                          r?.content?.trim() &&
-                          (r.speaker_role === "user" ||
-                            r.speaker_role === "assistant"),
-                      )
-                      .map(
-                        (r) =>
-                          `${r.speaker_role === "assistant" ? "agent" : "customer"}: ${r.content}`,
-                      )
+                : voiceTurns
+                  ? voiceTurns
+                      .map((turn) => `${turn.speaker}: ${turn.text}`)
                       .join("\n")
                   : "";
             flat.call.voice_recording =
@@ -1014,13 +1159,17 @@ const SimulationTestMode = React.forwardRef(
           }
 
           if (cancelled) return;
-          if (cacheKey) {
-            detailCacheRef.current.set(cacheKey, { detail: flat });
-          }
-          setCallDetail(flat);
+          const entry = {
+            detail: flat,
+            scenarioIdsByPath,
+            scenarioValuesById,
+            messagesByPath,
+          };
+          if (cacheKey) detailCacheRef.current.set(cacheKey, entry);
+          setPreview(entry);
         } catch (requestError) {
           if (cancelled) return;
-          setCallDetail(null);
+          setPreview(null);
           setCallDetailError(simulationPreviewRequestError(requestError));
         } finally {
           if (!cancelled) setLoadingDetail(false);
@@ -1032,10 +1181,55 @@ const SimulationTestMode = React.forwardRef(
       };
     }, [currentCall, runTestContext, callDetailReloadToken]);
 
+    const isConfirmedEmpty =
+      !!selectedExecutionId &&
+      totalCalls === 0 &&
+      !loadingCalls &&
+      !isPendingCallsFetch &&
+      !callsError;
+    const hasNoExecutions =
+      !!selectedRunTestId &&
+      executionsFetched &&
+      executionsTotal === 0 &&
+      !executionsError;
+
+    // A simulation can be configured before its first call. Use its declared
+    // columns only for an empty preview, never in place of a pending/failed read.
+    // Key scenario columns by UUID for the saved mapping, not by display name.
+    const declaredFields = useMemo(() => {
+      const fields = new Map();
+      for (const col of sourceColumns || []) {
+        const key = col.field || col.id;
+        if (key) fields.set(key, col.headerName || col.name || key);
+      }
+      const counts = new Map();
+      for (const label of fields.values())
+        counts.set(label, (counts.get(label) || 0) + 1);
+      for (const [key, label] of fields) {
+        if (counts.get(label) > 1) fields.set(key, `${label} (${key})`);
+      }
+      return fields;
+    }, [sourceColumns]);
+    // Declared scenario columns carry only a dataset column UUID (`id`);
+    // built-ins such as `call.assistant_chat_transcript` declare a `field`
+    // path and are read from the call detail like any other path.
+    const declaredColumnIds = useMemo(
+      () =>
+        new Set(
+          (sourceColumns || [])
+            .filter((col) => !col.field && col.id)
+            .map((col) => col.id),
+        ),
+      [sourceColumns],
+    );
+
     // Field names for variable mapping. Expand nested object keys into
     // dot-notation paths; drop non-leaf intermediates so groups aren't picked.
     const fieldNames = useMemo(() => {
-      if (!callDetail) return [];
+      if (!callDetail)
+        return hasNoExecutions || isConfirmedEmpty
+          ? [...declaredFields.keys()]
+          : [];
       const keys = [];
       // Don't recurse into known-heavy Vapi dumps — the key stays
       // selectable but the walker finishes in tens of ms instead of
@@ -1088,7 +1282,7 @@ const SimulationTestMode = React.forwardRef(
       });
 
       return leaves;
-    }, [callDetail]);
+    }, [callDetail, declaredFields, hasNoExecutions, isConfirmedEmpty]);
 
     // Notify parent of available fields for autocomplete
     useEffect(() => {
@@ -1102,27 +1296,39 @@ const SimulationTestMode = React.forwardRef(
       }
     }, [fieldNames.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    // Auto-map variables to fields when names match
+    const fieldOptions = useMemo(
+      () => fieldNames.map(resolveSelection),
+      [fieldNames, resolveSelection],
+    );
+
+    // Resolve seeded paths once a preview is available, and auto-map variables
+    // when names match. Navigation must not replace an already bound save key.
     useEffect(() => {
-      if (!fieldNames.length || !variables.length) return;
-      setMapping((prev) => {
+      setSelections((prev) => {
         const next = { ...prev };
         let changed = false;
+        if (preview) {
+          for (const [variable, { field, saveKey }] of Object.entries(prev)) {
+            if (saveKey !== undefined || !fieldNames.includes(field)) continue;
+            next[variable] = resolveSelection(field);
+            changed = true;
+          }
+        }
         variables.forEach((v) => {
-          if (next[v]) return;
+          if (next[v]?.field) return;
           const exact = fieldNames.find((f) => f === v);
           const ci =
             !exact &&
             fieldNames.find((f) => f.toLowerCase() === v.toLowerCase());
-          const match = exact || ci;
-          if (match) {
-            next[v] = match;
+          const field = exact || ci;
+          if (field) {
+            next[v] = resolveSelection(field);
             changed = true;
           }
         });
         return changed ? next : prev;
       });
-    }, [variables, fieldNames]);
+    }, [variables, fieldNames, preview, resolveSelection]);
 
     // Notify parent EvalPickerConfigFull when the mapping is complete so the
     // "Add Evaluation" button can enable. Without this bridge, sourceReady
@@ -1135,23 +1341,16 @@ const SimulationTestMode = React.forwardRef(
       [selectedRunTestId, variables, mapping],
     );
 
-    // Translate scenario column keys: top-level -> UUID; deep path -> walker form.
-    const persistedMapping = useMemo(() => {
-      const out = {};
-      for (const [variable, field] of Object.entries(mapping)) {
-        if (scenarioKeyMap.current[field]) {
-          out[variable] = scenarioKeyMap.current[field];
-          continue;
-        }
-        out[variable] = translateDeepScenarioColumn(field) ?? field;
-      }
-      return out;
-    }, [mapping, callDetail]);
-
     useEffect(() => {
+      const persistedMapping = Object.fromEntries(
+        Object.entries(selections).map(([variable, { field, saveKey }]) => [
+          variable,
+          saveKey ?? field,
+        ]),
+      );
       onReadyChange?.(isReady, persistedMapping);
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isReady, persistedMapping]);
+    }, [isReady, selections]);
 
     // Run test
     const handleRunTest = useCallback(async () => {
@@ -1182,12 +1381,25 @@ const SimulationTestMode = React.forwardRef(
       try {
         const evalMapping = {};
         for (const variable of variables) {
-          const mappedField = mapping[variable];
+          const selection = selections[variable];
+          const mappedField = selection?.field;
           if (mappedField && callDetail) {
-            // Resolve dot-notation paths (e.g. "scenario_outcome", "eval_data_privacy.score")
-            const val = mappedField.includes(".")
-              ? mappedField.split(".").reduce((obj, k) => obj?.[k], callDetail)
-              : callDetail[mappedField];
+            // Test literal columns by their saved UUID, not an identically
+            // named field from the current preview.
+            const columnId = selection.columnId ?? mappedField;
+            const isScenarioColumn =
+              selection.columnId ||
+              declaredColumnIds.has(mappedField) ||
+              preview.scenarioValuesById.has(mappedField);
+            const val = isScenarioColumn
+              ? preview.scenarioValuesById.get(columnId)
+              : mappedField.split(".").reduce((obj, k) => obj?.[k], callDetail);
+            if (val === undefined && isScenarioColumn) {
+              const message = `The mapped field for ${variable} is not available on this call.`;
+              setError(message);
+              onTestResult?.(false, message);
+              return;
+            }
             if (val !== undefined) {
               evalMapping[variable] =
                 typeof val === "object"
@@ -1233,6 +1445,7 @@ const SimulationTestMode = React.forwardRef(
           : await axios.post(endpoints.develop.eval.evalPlayground, {
               template_id: tid,
               ...(model ? { model } : {}),
+              ...(useWorkingCopy ? { use_working_copy: true } : {}),
               error_localizer: errorLocalizerEnabled,
               config: {
                 ...(runConfig ? { run_config: runConfig } : {}),
@@ -1280,7 +1493,9 @@ const SimulationTestMode = React.forwardRef(
     }, [
       templateId,
       variables,
-      mapping,
+      selections,
+      declaredColumnIds,
+      preview,
       callDetail,
       currentCall,
       onTestResult,
@@ -1300,6 +1515,7 @@ const SimulationTestMode = React.forwardRef(
       loadingCalls,
       loadingDetail,
       selectedRunTestId,
+      useWorkingCopy,
     ]);
 
     useImperativeHandle(
@@ -1329,17 +1545,6 @@ const SimulationTestMode = React.forwardRef(
     // when switching calls via the navigator, where `callDetail` still
     // holds stale data until the new fetch resolves). We only hide it once
     // we either have fresh callDetail or confirm an empty execution.
-    const isConfirmedEmpty =
-      !!selectedExecutionId &&
-      totalCalls === 0 &&
-      !loadingCalls &&
-      !isPendingCallsFetch &&
-      !callsError;
-    const hasNoExecutions =
-      !!selectedRunTestId &&
-      executionsFetched &&
-      executionsTotal === 0 &&
-      !executionsError;
     const isMappingPending =
       !isConfirmedEmpty &&
       !hasNoExecutions &&
@@ -1362,7 +1567,7 @@ const SimulationTestMode = React.forwardRef(
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
+          minHeight: "100%",
         }}
       >
         {/* Simulation (Run Test) selector */}
@@ -1380,7 +1585,7 @@ const SimulationTestMode = React.forwardRef(
               setSelectedRunTestId(val?.id || "");
               setLoadingMoreExecutions(false);
               setLoadingMoreCalls(false);
-              setMapping({});
+              setSelections({});
               setRunTestContext(null);
               setExecutions([]);
               setExecutionsTotal(0);
@@ -1395,7 +1600,7 @@ const SimulationTestMode = React.forwardRef(
               setCallsSnapshotAt(null);
               setCallsError(null);
               setCurrentCallIndex(0);
-              setCallDetail(null);
+              setPreview(null);
               setCallDetailError(null);
               setLastFetchedCallsKey(null);
               detailCacheRef.current.clear();
@@ -1409,7 +1614,7 @@ const SimulationTestMode = React.forwardRef(
                 placeholder="Search simulations..."
                 InputProps={{
                   ...params.InputProps,
-                  sx: { ...params.InputProps.sx, fontSize: "13px" },
+                  sx: { ...params.InputProps.sx, fontSize: "12px" },
                   endAdornment: loadingRunTests ? (
                     <InputAdornment position="end">
                       <CircularProgress size={14} />
@@ -1431,7 +1636,7 @@ const SimulationTestMode = React.forwardRef(
                   {...rest}
                   sx={{
                     ...rest.sx,
-                    fontSize: "13px",
+                    fontSize: "12px",
                     display: "flex",
                     gap: 1,
                     alignItems: "center",
@@ -1459,7 +1664,7 @@ const SimulationTestMode = React.forwardRef(
                   <Box sx={{ minWidth: 0 }}>
                     <Typography
                       variant="body2"
-                      sx={{ fontSize: "13px" }}
+                      sx={{ fontSize: "12px" }}
                       noWrap
                     >
                       {option.name || option.id}
@@ -1529,10 +1734,10 @@ const SimulationTestMode = React.forwardRef(
                 setCalls([]);
                 setTotalCalls(0);
                 setCurrentCallIndex(0);
-                setCallDetail(null);
+                setPreview(null);
               }}
               disabled={!!initialExecutionId}
-              sx={{ fontSize: "13px" }}
+              sx={{ fontSize: "12px" }}
             >
               {selectedExecutionId &&
                 !executions.some((ex) => ex.id === selectedExecutionId) && (
@@ -1945,6 +2150,11 @@ const SimulationTestMode = React.forwardRef(
                         val === "" ||
                         (isObj && Object.keys(val).length === 0) ||
                         (isArr && val.length === 0);
+                      const messages = valueMessages(
+                        key,
+                        val,
+                        preview?.messagesByPath,
+                      );
                       const isAudioUrl =
                         (key === "audio_url" ||
                           key === "recording_url" ||
@@ -2029,19 +2239,14 @@ const SimulationTestMode = React.forwardRef(
                             ) : (
                               <Tooltip
                                 title={
-                                  <Box
-                                    component="span"
-                                    sx={{
-                                      display: "block",
-                                      whiteSpace: "pre-wrap",
-                                      wordBreak: "break-all",
-                                      fontFamily: "monospace",
-                                      fontSize: 12,
-                                      maxWidth: 520,
-                                    }}
-                                  >
-                                    {formatTooltipValue(val)}
-                                  </Box>
+                                  expandedCols[key] ? (
+                                    ""
+                                  ) : (
+                                    <TooltipValue
+                                      messages={messages}
+                                      value={val}
+                                    />
+                                  )
                                 }
                                 placement="top-start"
                                 enterDelay={300}
@@ -2076,13 +2281,18 @@ const SimulationTestMode = React.forwardRef(
                                   slips through (e.g. an unflattened
                                   nested struct), JSON.stringify rather
                                   than falling back to "[object Object]". */}
-                                  {typeof val === "boolean"
-                                    ? String(val)
-                                    : typeof val === "string"
-                                      ? `"${val}"`
-                                      : val !== null && typeof val === "object"
-                                        ? JSON.stringify(val)
-                                        : String(val)}
+                                  {expandedCols[key] && messages ? (
+                                    <TranscriptMessages messages={messages} />
+                                  ) : typeof val === "boolean" ? (
+                                    String(val)
+                                  ) : typeof val === "string" ? (
+                                    `"${val}"`
+                                  ) : val !== null &&
+                                    typeof val === "object" ? (
+                                    JSON.stringify(val)
+                                  ) : (
+                                    String(val)
+                                  )}
                                 </Typography>
                               </Tooltip>
                             )}
@@ -2108,34 +2318,52 @@ const SimulationTestMode = React.forwardRef(
             </Typography>
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
               {variables.map((variable) => {
-                const currentValue = mapping[variable];
+                const selection = selections[variable];
+                const currentValue = selection?.field;
                 // Fail-closed on null callDetail (loading): treat as text-call.
                 const isTextCallSafe = callDetail
                   ? isTextCallDetail(callDetail)
                   : true;
+                const liveOption = fieldOptions.find(
+                  ({ field }) => field === currentValue,
+                );
+                const identityChanged =
+                  liveOption && !matchesFieldSelection(liveOption, selection);
                 const showCurrent =
                   currentValue &&
-                  !fieldNames.includes(currentValue) &&
+                  (!liveOption || identityChanged) &&
                   !isHiddenPickerPath(currentValue, isTextCallSafe);
+                const fieldLabel = (key) =>
+                  !callDetail || (showCurrent && key === currentValue)
+                    ? declaredFields.get(key) || key
+                    : key;
                 const autocomplete = (
                   <Autocomplete
                     size="small"
                     disabled={isMappingPending}
                     options={
-                      showCurrent ? [currentValue, ...fieldNames] : fieldNames
+                      showCurrent ? [selection, ...fieldOptions] : fieldOptions
                     }
-                    value={mapping[variable] || null}
+                    getOptionLabel={({ field }) => fieldLabel(field)}
+                    getOptionKey={(option) =>
+                      option === selection
+                        ? `saved:${option.field}`
+                        : option.field
+                    }
+                    getOptionDisabled={(option) =>
+                      !!identityChanged && option === selection
+                    }
+                    // Distinct option objects let MUI emit onChange when the
+                    // user picks a live field with the same displayed path.
+                    value={currentValue ? selection : null}
                     onChange={(_, val) =>
-                      setMapping((prev) => ({
-                        ...prev,
-                        [variable]: val || "",
-                      }))
+                      assignField(variable, val?.field || "")
                     }
                     openOnFocus
                     autoHighlight
                     selectOnFocus
                     handleHomeEndKeys
-                    isOptionEqualToValue={(opt, val) => opt === val}
+                    isOptionEqualToValue={matchesFieldSelection}
                     sx={{ flex: 1 }}
                     ListboxProps={{ style: { maxHeight: 260 } }}
                     renderInput={(params) => (
@@ -2165,7 +2393,8 @@ const SimulationTestMode = React.forwardRef(
                         }}
                       />
                     )}
-                    renderOption={(props, col) => {
+                    renderOption={(props, option) => {
+                      const { field: col } = option;
                       const { key, ...rest } = props;
                       return (
                         <Box
@@ -2188,7 +2417,10 @@ const SimulationTestMode = React.forwardRef(
                             textOverflow: "ellipsis",
                           }}
                         >
-                          {col}
+                          {fieldLabel(col)}
+                          {identityChanged && option === selection
+                            ? " (saved selection)"
+                            : null}
                         </Box>
                       );
                     }}
@@ -2312,9 +2544,11 @@ SimulationTestMode.propTypes = {
   onClearResult: PropTypes.func,
   initialMapping: PropTypes.object,
   initialRunTestId: PropTypes.string,
+  sourceColumns: PropTypes.arrayOf(PropTypes.object),
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   initialExecutionId: PropTypes.string,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default SimulationTestMode;

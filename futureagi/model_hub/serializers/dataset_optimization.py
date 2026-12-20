@@ -88,6 +88,10 @@ class DatasetOptimizationCreateSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False,
         default=list,
+        help_text=(
+            "Dataset UserEvalMetric UUIDs to optimize against "
+            "(metric IDs on the dataset, not EvalTemplate IDs)."
+        ),
     )
 
     class Meta:
@@ -111,33 +115,36 @@ class DatasetOptimizationCreateSerializer(serializers.ModelSerializer):
 
     def _scoped_column_queryset(self):
         organization, workspace = _request_org_workspace(self)
-        queryset = Column.objects.select_related("dataset").filter(
-            deleted=False,
-            dataset__deleted=False,
+        if organization is None:
+            return Column.objects.none()
+        return (
+            Column.objects.select_related("dataset")
+            .filter(
+                deleted=False,
+                dataset__deleted=False,
+                dataset__organization=organization,
+            )
+            .filter(_workspace_filter(workspace, "dataset__workspace"))
         )
-        if organization is not None:
-            queryset = queryset.filter(dataset__organization=organization)
-        queryset = queryset.filter(_workspace_filter(workspace, "dataset__workspace"))
-        return queryset
 
     def _scoped_ai_model_queryset(self):
         organization, workspace = _request_org_workspace(self)
-        queryset = AIModel.objects.filter(deleted=False)
-        if organization is not None:
-            queryset = queryset.filter(organization=organization)
-        queryset = queryset.filter(_workspace_filter(workspace, "workspace"))
-        return queryset
+        if organization is None:
+            return AIModel.objects.none()
+        return AIModel.objects.filter(
+            deleted=False,
+            organization=organization,
+        ).filter(_workspace_filter(workspace, "workspace"))
 
     def _scoped_eval_metric_queryset(self, dataset):
         organization, workspace = _request_org_workspace(self)
-        queryset = UserEvalMetric.no_workspace_objects.filter(
+        if organization is None:
+            return UserEvalMetric.no_workspace_objects.none()
+        return UserEvalMetric.no_workspace_objects.filter(
             deleted=False,
             dataset=dataset,
-        )
-        if organization is not None:
-            queryset = queryset.filter(organization=organization)
-        queryset = queryset.filter(_workspace_filter(workspace, "workspace"))
-        return queryset
+            organization=organization,
+        ).filter(_workspace_filter(workspace, "workspace"))
 
     def validate_user_eval_template_ids(self, value):
         if not value:
@@ -257,22 +264,26 @@ class DatasetOptimizationSerializer(serializers.ModelSerializer):
 
     def _scoped_column_queryset(self):
         organization, workspace = _request_org_workspace(self)
-        queryset = Column.objects.select_related("dataset").filter(
-            deleted=False,
-            dataset__deleted=False,
+        if organization is None:
+            return Column.objects.none()
+        return (
+            Column.objects.select_related("dataset")
+            .filter(
+                deleted=False,
+                dataset__deleted=False,
+                dataset__organization=organization,
+            )
+            .filter(_workspace_filter(workspace, "dataset__workspace"))
         )
-        if organization is not None:
-            queryset = queryset.filter(dataset__organization=organization)
-        queryset = queryset.filter(_workspace_filter(workspace, "dataset__workspace"))
-        return queryset
 
     def _scoped_ai_model_queryset(self):
         organization, workspace = _request_org_workspace(self)
-        queryset = AIModel.objects.filter(deleted=False)
-        if organization is not None:
-            queryset = queryset.filter(organization=organization)
-        queryset = queryset.filter(_workspace_filter(workspace, "workspace"))
-        return queryset
+        if organization is None:
+            return AIModel.objects.none()
+        return AIModel.objects.filter(
+            deleted=False,
+            organization=organization,
+        ).filter(_workspace_filter(workspace, "workspace"))
 
     def validate_column(self, value):
         if value is None:
@@ -591,14 +602,10 @@ class DatasetOptimizationDetailSerializer(serializers.ModelSerializer):
                     "id": str(eval_metric.id),
                     "eval_id": str(eval_metric.id),
                     "name": (
-                        eval_metric.template.name
-                        if eval_metric.template
-                        else "Eval"
+                        eval_metric.template.name if eval_metric.template else "Eval"
                     ),
                     "template_id": (
-                        str(eval_metric.template.id)
-                        if eval_metric.template
-                        else None
+                        str(eval_metric.template.id) if eval_metric.template else None
                     ),
                 }
             )

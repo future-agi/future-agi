@@ -1,0 +1,685 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.bitrix24.com/",
+    "sha256": "a15230b2798598b214a74f7f8966ea87508997a9017e8975ca11cf93c49a5c73"
+  },
+  "tools": [
+    {
+      "name": "list_lead_funnels",
+      "title": "List Bitrix24 lead funnels",
+      "description": "Retrieve a paginated list of lead funnels from Bitrix24.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.dealcategory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lead funnels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lead_funnel",
+      "title": "Get Bitrix24 lead funnel",
+      "description": "Fetch full details for one Bitrix24 lead funnel by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.dealcategory/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Bitrix24 lead funnel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lead_funnel",
+      "title": "Create Bitrix24 lead funnel",
+      "description": "Create a new lead funnel record in Bitrix24.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/crm.dealcategory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Funnel name"
+          },
+          "sort": {
+            "type": "integer",
+            "description": "Sort order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lead_funnel",
+      "title": "Update Bitrix24 lead funnel",
+      "description": "Update fields on an existing Bitrix24 lead funnel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/crm.dealcategory/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Bitrix24 lead funnel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Funnel name"
+          },
+          "sort": {
+            "type": "integer",
+            "description": "Sort order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lead_funnel",
+      "title": "Delete Bitrix24 lead funnel",
+      "description": "Permanently delete a lead funnel from Bitrix24.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/crm.dealcategory/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category_id": {
+            "type": "string",
+            "description": "Bitrix24 lead funnel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_processes",
+      "title": "List Bitrix24 smart processes",
+      "description": "Retrieve a paginated list of smart processes from Bitrix24.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.type"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart processes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_process",
+      "title": "Get Bitrix24 smart process",
+      "description": "Fetch full details for one Bitrix24 smart process by type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.type/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "Bitrix24 smart process identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_process",
+      "title": "Create Bitrix24 smart process",
+      "description": "Create a new smart process record in Bitrix24.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/crm.type"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Smart process title"
+          },
+          "is_stages_enabled": {
+            "type": "boolean",
+            "description": "Enable kanban stages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_process",
+      "title": "Update Bitrix24 smart process",
+      "description": "Update fields on an existing Bitrix24 smart process.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/crm.type/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "Bitrix24 smart process identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Smart process title"
+          },
+          "is_stages_enabled": {
+            "type": "boolean",
+            "description": "Enable kanban stages"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitrix_deals",
+      "title": "List Bitrix24 bitrix deals",
+      "description": "Retrieve a paginated list of bitrix deals from Bitrix24.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.deal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitrix deals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrix_deal",
+      "title": "Get Bitrix24 bitrix deal",
+      "description": "Fetch full details for one Bitrix24 bitrix deal by deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.deal/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Bitrix24 bitrix deal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitrix_deal",
+      "title": "Create Bitrix24 bitrix deal",
+      "description": "Create a new bitrix deal record in Bitrix24.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/crm.deal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Deal title"
+          },
+          "opportunity": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Stage code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bitrix_deal",
+      "title": "Update Bitrix24 bitrix deal",
+      "description": "Update fields on an existing Bitrix24 bitrix deal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/crm.deal/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Bitrix24 bitrix deal identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Deal title"
+          },
+          "opportunity": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "stage_id": {
+            "type": "string",
+            "description": "Stage code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bitrix_quotes",
+      "title": "List Bitrix24 bitrix quotes",
+      "description": "Retrieve a paginated list of bitrix quotes from Bitrix24.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.quote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bitrix quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrix_quote",
+      "title": "Get Bitrix24 bitrix quote",
+      "description": "Fetch full details for one Bitrix24 bitrix quote by quote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.quote/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Bitrix24 bitrix quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bitrix_quote",
+      "title": "Create Bitrix24 bitrix quote",
+      "description": "Create a new bitrix quote record in Bitrix24.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/crm.quote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Quote title"
+          },
+          "deal_id": {
+            "type": "integer",
+            "description": "Linked deal ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bitrix_quote",
+      "title": "Delete Bitrix24 bitrix quote",
+      "description": "Permanently delete a bitrix quote from Bitrix24.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/crm.quote/{quote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quote_id": {
+            "type": "string",
+            "description": "Bitrix24 bitrix quote identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "quote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "register_bitrix_call",
+      "title": "Register Bitrix24 CRM call",
+      "description": "Register an inbound or outbound telephony call on a Bitrix24 CRM record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/telephony.externalcall.register"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "Caller phone number"
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "Responsible agent ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "phone_number",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bitrix_stage_history",
+      "title": "Get Bitrix24 stage history",
+      "description": "Fetch historical pipeline stage transitions for CRM deals.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/crm.stagehistory.list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_type_id": {
+            "type": "integer",
+            "description": "CRM entity type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bitrix24.com",
+        "required": [
+          "entity_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,12 +1,12 @@
-"""Bounded, nonqualifying milestones: cold A snapshot, then guarded real B start.
+"""Standalone update rehearsal milestones and six-suite qualification dispatch.
 
-This is deliberately NOT the six-suite executor or a release-admission bypass.
-No release manifest/signature/qualification is invented. The source observation's
-manifest_sha256 names the labeled, local source descriptor below; the backup
-expectation names the milestone intent, NOT a candidate release. Neither can be
-used for automatic admission. Only run_quiesced's real BackupProof is emitted.
-Runtime mutations are restricted to a new owned native Actions fixture. Local
---dry-run is daemon-free. Do not import or execute historical archive contents.
+BOUNDED_MILESTONES are non-qualifying stage checks (cold A snapshot, guarded
+real B start, failure/interruption restore, backup integrity) that never emit
+qualification evidence or bypass release admission. MILESTONES also includes
+'qualification', which dispatches to scripts.update_rehearsal_qualification to
+plan and execute all six qualification suites against an exact digest-pinned
+native amd64 source/target pair. Local --dry-run is daemon-free. Do not import
+or execute historical archive contents.
 """
 from __future__ import annotations
 
@@ -30,7 +30,8 @@ from types import SimpleNamespace
 import uuid
 
 from scripts.update_rehearsal_shipping import (
-    ShippingRehearsal, ProductWitnesses, configuration_preimage, producer, wire,
+    REHEARSAL_SIGNUP, REHEARSAL_TELEMETRY, ShippingRehearsal, ProductWitnesses, configuration_preimage, producer,
+    pull_compose_image, require_rehearsal_signup_open, require_rehearsal_telemetry, wire,
 )
 from deploy.tests.update_e2e.real_automatic import ProductHarness
 
@@ -71,7 +72,25 @@ def label(*, milestone='source_snapshot', **values):
                 eligible=False, completed_rows=0, **values)
 
 
-def plan(boot_timeout=4200, through='source_snapshot'):
+def plan(
+    boot_timeout=4200,
+    through='source_snapshot',
+    *,
+    source_ref=None,
+    target_ref=None,
+    platform=PLATFORM,
+):
+    if through == 'qualification':
+        from scripts.update_rehearsal_qualification import qualification_plan
+
+        return qualification_plan(
+            SimpleNamespace(
+                source_ref=source_ref,
+                target_ref=target_ref,
+                platform=platform,
+                boot_timeout=boot_timeout,
+            )
+        )
     producer().need(through in BOUNDED_MILESTONES, 'unknown bounded milestone')
     if through in BOUNDED_MILESTONES[2:]:
         result = plan(boot_timeout, 'target_readiness')
@@ -157,6 +176,8 @@ def validate_interruption_results(results, requested=INTERRUPTION_BOUNDARIES):
 # Only these local source files may contribute path-free traceback locations.
 # Neither exception messages nor the private refusal document are public data.
 INTERRUPTION_DIAGNOSTIC_BYTES = 16*1024
+# Every key a projected cause may carry; anything else marks the row filtered.
+INTERRUPTION_CAUSE_KEYS = ('exception_type', 'reason', 'location', 'exit_code', 'stderr_class', 'helper_state')
 INTERRUPTION_CAUSE_TYPES = frozenset({
     'GuardRefused', 'RuntimeRefused', 'ProcessError', 'RecoveryError', 'RestoreError',
     'BackupError', 'StoreError', 'RehearsalError', 'ManualRelease', 'CommandError',
@@ -204,7 +225,24 @@ def _interruption_cause_projection(item):
         name, _, line = location.rpartition(':')
         if name in INTERRUPTION_CAUSE_SOURCES.values() and re.fullmatch(r'[1-9][0-9]{0,5}', line):
             result['location'] = location
+    from deploy.update.processes import HELPER_STATES, STDERR_CLASSES
+    code = item.get('exit_code')
+    if type(code) is int and -255 <= code <= 255:
+        result['exit_code'] = code
+    for key, allowed in (('stderr_class', STDERR_CLASSES), ('helper_state', HELPER_STATES)):
+        value = item.get(key)
+        if type(value) is str and value in allowed:
+            result[key] = value
     return result
+
+
+def interruption_process_fields(exc):
+    """Closed child diagnostics a ProcessError carries; never its output text."""
+    from deploy.update.processes import ProcessError
+    if not isinstance(exc, ProcessError):
+        return {}
+    fields = dict(exit_code=exc.returncode, stderr_class=exc.stderr_class, helper_state=exc.helper_state)
+    return {key: value for key, value in fields.items() if value is not None}
 
 
 def interruption_diagnostic(directory, result, ledger):
@@ -239,7 +277,7 @@ def interruption_diagnostic(directory, result, ledger):
             raise ValueError('invalid cause document')
         causes = document['causes']
         data['causes'] = [_interruption_cause_projection(item) for item in causes[:8]]
-        filtered = any(projected != {key: item[key] for key in ('exception_type', 'reason', 'location') if key in item}
+        filtered = any(projected != {key: item[key] for key in INTERRUPTION_CAUSE_KEYS if key in item}
                        for item, projected in zip(causes, data['causes']))
         data['collection_status'] = 'truncated' if len(causes) > 8 else 'filtered' if filtered else 'collected'
     except FileNotFoundError:
@@ -395,7 +433,7 @@ class SnapshotMilestone(ShippingRehearsal):
             for sock in sockets: sock.close()
         values = dict(self.ports, COMPOSE_PROJECT_NAME=self.project, COMPOSE_PROFILES='',
             FUTURE_AGI_VERSION=self.source_version+'@'+self.source_digest, GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
-            FUTURE_AGI_TELEMETRY_DISABLED='true')
+            **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY'] = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD',
                     'AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN','AGENTCC_WEBHOOK_SECRET'):
@@ -419,6 +457,8 @@ class SnapshotMilestone(ShippingRehearsal):
         model = self.installation.config(refresh=True)
         p.need(set(model['services'])=={'app','postgres','clickhouse'} and
                set(model['volumes'])==set(p.VOLUME_ROLES), 'unsupported retained deployment')
+        require_rehearsal_telemetry(model)
+        require_rehearsal_signup_open(model)
         # The native historical /dev/null bind is retained, not transformed.
         for service in model['services'].values():
             p.need(not service.get('build') and not service.get('privileged') and
@@ -431,8 +471,12 @@ class SnapshotMilestone(ShippingRehearsal):
         p.equal(parse_image_ref(model['services']['app']['image']), parse_image_ref(self.source_image),
                 'source is not digest-pinned')
         self.image_inspections = {}
+        # A retained dependency lock (QualificationRehearsal) is pulled by its
+        # digest; the boot still compares what the daemon holds with the lock.
+        locks = getattr(self, 'dependencies', None) or ()
         for name, service in model['services'].items():
-            self.installation.docker_run('pull','--platform',self.platform,service['image'])
+            pull_compose_image(self.installation.docker_run, self.platform, name, service['image'],
+                               () if name == 'app' else locks)
             image = self._json('image','inspect',service['image'])[0]
             p.equal(image['Os']+'/'+image['Architecture'], self.platform, 'non-native source image')
             self.image_inspections[name] = {k:image[k] for k in ('Id','Os','Architecture','RepoDigests')}
@@ -441,6 +485,9 @@ class SnapshotMilestone(ShippingRehearsal):
                    for ref in self.image_inspections['app']['RepoDigests']),
                'source digest identity unavailable')
         self.record('image-inspections.json', self.image_inspections)
+        if locks:
+            # _wait_healthy starts Compose. Check the full inspected set before any service starts.
+            self._checked_dependency_images(model, locks)
         self._wait_healthy()
         self._remember_resources()
         from deploy.update.contracts import InstallationBinding
@@ -449,6 +496,25 @@ class SnapshotMilestone(ShippingRehearsal):
             self.root, self.root/'.env', self.root/'.env', 'standalone', False, self.project,
             (self.root/'docker-compose.yml',), (), self.context, self.daemon, os.geteuid())
         self.registration = SimpleNamespace(binding=binding)
+
+    def _checked_dependency_images(self, model, retained):
+        """Return the canonical observed rows, refusing any difference from a retained lock."""
+        from deploy.update.manifest import parse_image_ref
+        p = producer()
+        actual = []
+        for service in ('postgres', 'clickhouse'):
+            # Retained Compose files use short Hub names (postgres:16); signed
+            # proofs require the canonical tagged reference for the same image.
+            image = parse_image_ref(model['services'][service]['image'])
+            digests = {parse_image_ref(ref).digest for ref in self.image_inspections[service]['RepoDigests']
+                       if parse_image_ref(ref).name == image.name}
+            p.need(len(digests) == 1, 'dependency image digest is ambiguous')
+            actual.append(dict(service=service, image=str(image), digest=digests.pop()))
+        if retained:
+            p.equal(sorted(actual, key=lambda row: row['service']),
+                    sorted((dict(row, image=str(parse_image_ref(row['image']))) for row in retained),
+                           key=lambda row: row['service']), 'retained dependency lock differs')
+        return tuple(sorted(actual, key=lambda row: row['service']))
 
     def _wait_healthy(self):
         p = producer()
@@ -830,17 +896,47 @@ class TargetMilestone(SnapshotMilestone):
                 row['HostConfig']['ReadonlyRootfs'] and row['HostConfig']['NetworkMode']=='none' and
                 row['HostConfig']['RestartPolicy']['Name']=='no' and
                 not any(m['Type']!='tmpfs' for m in row['Mounts']), 'unsafe target loader')
-            result = self.runner([*self.installation.docker,'start','-a','-i',cid],
-                input=p.canonical_json(self.loader_input()),
-                cwd=str(self.root),env=env,capture_output=True,timeout=180)
+            from deploy.update.processes import ProcessError, ReasonCode, stderr_class
+            from scripts.update_rehearsal_shipping import loader_failure_from
+
+            def closed_fields(stderr, returncode, state, error_class):
+                # Closed values only: the exit code (the container's own when it
+                # is not zero, else the CLI's, which holds a docker start error
+                # or a signal), the OOM flag, a stderr class and the program's
+                # own marker line. Never the container's text. A value that was
+                # not observed (state is None when the container could not be
+                # inspected; error_class is None when none was classified) is
+                # None, and the projection leaves it out.
+                container_exit = state.get('ExitCode') if isinstance(state, dict) else None
+                exit_code = container_exit if type(container_exit) is int and container_exit != 0 else returncode
+                oom = bool(state.get('OOMKilled')) if isinstance(state, dict) else None
+                return loader_failure_from(stderr, exit_code=exit_code, oom_killed=oom, stderr_class=error_class)
+            try:
+                result = self.runner([*self.installation.docker,'start','-a','-i',cid],
+                    input=p.canonical_json(self.loader_input()),
+                    cwd=str(self.root),env=env,capture_output=True,timeout=180)
+            except ProcessError as error:
+                # The child closed its input early: its stderr text is gone, but
+                # its exit status, OOM flag and stderr class are closed values.
+                if error.reason_code != ReasonCode.PROCESS_FAILED:
+                    raise
+                try:
+                    state = self._json('inspect',cid)[0]['State']
+                except Exception:
+                    # A daemon that cannot inspect must not hide the original
+                    # refusal: the error's own exit status and class still hold.
+                    state = None
+                error.loader_failure = closed_fields(b'', error.returncode, state, error.stderr_class)
+                raise
             row = self._json('inspect',cid)[0]
-            if result.returncode or row['State'].get('OOMKilled'):
-                self._diagnostic_data['product_operations'].append(dict(
-                    operation='offline_target_loader',exit_code=result.returncode,
-                    stderr=self._redact(result.stderr,4096)))
-            p.need(result.returncode==0 and not row['State']['Running'] and
-                   row['State']['ExitCode']==0 and not row['State'].get('OOMKilled'),
-                   'target loader failed')
+            if not (result.returncode==0 and not row['State']['Running'] and
+                    row['State']['ExitCode']==0 and not row['State'].get('OOMKilled')):
+                self._record_product_failure('offline_target_loader', result)
+                error = p.RehearsalError('target loader failed')
+                error.fixed_assertion_detail = 'target loader failed'
+                error.loader_failure = closed_fields(result.stderr, result.returncode, row['State'],
+                                                     stderr_class(result.stderr))
+                raise error
             return decode_product_output(result.stdout)
         finally:
             # Reconcile this random name even if create timed out. Never adopt
@@ -1135,7 +1231,7 @@ class RestoreMilestone(TargetMilestone):
         namespace = self.project+'-target-only-'+uuid.uuid4().hex
         account = dict(email=namespace+'@example.test', full_name=namespace, company_name=namespace,
             password=secrets.token_urlsafe(32))
-        self._secret_values.add(account['password'])
+        self._secret_values.update((namespace, account['email'], account['password']))
         self.witnesses._http('/accounts/signup/', payload=account)
         exists = self.app_python(DJANGO_PREFIX+'''
 from django.contrib.auth import get_user_model
@@ -1446,8 +1542,13 @@ print(json.dumps({'exists':get_user_model().objects.filter(email=a['email']).exi
         p = producer()
         original_output=self.output
         results=[]
+        cases = getattr(self, 'executed_cases', None)
         try:
             for boundary in INTERRUPTION_BOUNDARIES:
+                self.interruption_boundary = boundary
+                if cases is not None:
+                    # One executed check spans all these independent attempts.
+                    cases.interruption_boundary = boundary
                 # Reserve the complete remaining matrix before starting another
                 # independent attempt; partial boundary coverage is never green.
                 remaining_count = len(INTERRUPTION_BOUNDARIES)-len(results)
@@ -1495,6 +1596,7 @@ print(json.dumps({'exists':get_user_model().objects.filter(email=a['email']).exi
                             if isinstance(cause,p.RehearsalError): item['detail']=str(cause)[:512]
                             location=interruption_cause_location(cause)
                             if location is not None: item['location']=location
+                            item.update(interruption_process_fields(cause))
                             causes.append(item); cause=cause.__cause__
                         self.record('fresh-recovery-refusal.json',label(milestone='interruption_restore',causes=causes))
                     self.retain_authority()
@@ -1676,15 +1778,14 @@ def run(args):
         diagnosed = p.failure_diagnostics(exc)
         code = diagnosed['refusal_code']
         failure = dict(stage=phase,reason=code,exception_type=type(exc).__name__)
+        boundary = getattr(driver, 'interruption_boundary', None)
+        if phase == 'interruption_restore' and boundary in INTERRUPTION_BOUNDARIES:
+            failure['interruption_boundary'] = boundary
+            driver._diagnostic_data['interruption_boundary'] = boundary
         if 'refusal_site' in diagnosed: failure['refusal_site'] = diagnosed['refusal_site']
+        if 'loader_failure' in diagnosed: failure['loader_failure'] = diagnosed['loader_failure']
         # Only fixed producer assertions, never raw product/subprocess errors.
         if isinstance(exc,p.RehearsalError): failure['detail'] = str(exc)[:512]
-        # Updater-side install/process refusals name the failing step; a CI run
-        # cannot be inspected afterwards, so keep them, with generated secrets
-        # and credential shapes redacted.
-        from deploy.update.install import InstallError
-        if isinstance(exc,InstallError) and driver is not None:
-            failure['detail'] = driver._redact(str(exc),1024)
     finally:
         signal.signal(signal.SIGTERM,previous_term)
         if driver is not None:

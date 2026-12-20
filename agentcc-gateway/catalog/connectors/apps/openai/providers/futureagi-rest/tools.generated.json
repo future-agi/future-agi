@@ -1,0 +1,383 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/openai/openai-openapi/498c71ddf6f1c45b983f972ccabca795da211a3e/openapi.yaml",
+    "sha256": "6a6c681b182002de4ad335fa80214158f2d8f383a418f865c87876c3ed67cad9"
+  },
+  "tools": [
+    {
+      "name": "list_models",
+      "title": "List models",
+      "description": "List the models available to the API key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "get_model",
+      "title": "Get model",
+      "description": "Get one model by id, for example `gpt-4o`.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/models/{model}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "examples": [
+              "gpt-4o-mini"
+            ],
+            "description": "The ID of the model to use for this request"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "list_files",
+      "title": "List files",
+      "description": "List files uploaded to the organization.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "description": "Only return files with the given purpose."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 10000,
+            "description": "A limit on the number of objects to be returned. Limit can range between 1 and 10,000, and the default is 10,000."
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "default": "desc",
+            "description": "Sort order by the `created_at` timestamp of the objects. `asc` for ascending order and `desc` for descending order."
+          },
+          "after": {
+            "type": "string",
+            "description": "A cursor for use in pagination. `after` is an object ID that defines your place in the list. For instance, if you make a list request and receive 100 objects, ending with obj_foo, your subsequent call can include after=obj_foo in order to fetch the next page of the list."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "get_file",
+      "title": "Get file",
+      "description": "Get one file's metadata by id (file-...). Returns metadata only, not contents.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The ID of the file to use for this request."
+          }
+        },
+        "required": [
+          "file_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "list_batches",
+      "title": "List batches",
+      "description": "List batch jobs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "description": "A cursor for use in pagination. `after` is an object ID that defines your place in the list. For instance, if you make a list request and receive 100 objects, ending with obj_foo, your subsequent call can include after=obj_foo in order to fetch the next page of the list."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "A limit on the number of objects to be returned. Limit can range between 1 and 100, and the default is 20."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "get_batch",
+      "title": "Get batch",
+      "description": "Get one batch job by id (batch_...), with its status and counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/batches/{batch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "The ID of the batch to retrieve."
+          }
+        },
+        "required": [
+          "batch_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "list_fine_tuning_jobs",
+      "title": "List fine-tuning jobs",
+      "description": "List fine-tuning jobs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fine_tuning/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "string",
+            "description": "Identifier for the last job from the previous pagination request."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Number of fine-tuning jobs to retrieve."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "get_fine_tuning_job",
+      "title": "Get fine-tuning job",
+      "description": "Get one fine-tuning job by id (ftjob-...).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fine_tuning/jobs/{fine_tuning_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fine_tuning_job_id": {
+            "type": "string",
+            "examples": [
+              "ft-AF1WoRqd3aJAHsqc9NY7iL8F"
+            ],
+            "description": "The ID of the fine-tuning job."
+          }
+        },
+        "required": [
+          "fine_tuning_job_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "list_fine_tuning_events",
+      "title": "List fine-tuning events",
+      "description": "List status events of one fine-tuning job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/fine_tuning/jobs/{fine_tuning_job_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fine_tuning_job_id": {
+            "type": "string",
+            "examples": [
+              "ft-AF1WoRqd3aJAHsqc9NY7iL8F"
+            ],
+            "description": "The ID of the fine-tuning job to get events for."
+          },
+          "after": {
+            "type": "string",
+            "description": "Identifier for the last event from the previous pagination request."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "Number of events to retrieve."
+          }
+        },
+        "required": [
+          "fine_tuning_job_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "list_vector_stores",
+      "title": "List vector stores",
+      "description": "List vector stores.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vector_stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "A limit on the number of objects to be returned. Limit can range between 1 and 100, and the default is 20."
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "default": "desc",
+            "description": "Sort order by the `created_at` timestamp of the objects. `asc` for ascending order and `desc` for descending order."
+          },
+          "after": {
+            "type": "string",
+            "description": "A cursor for use in pagination. `after` is an object ID that defines your place in the list. For instance, if you make a list request and receive 100 objects, ending with obj_foo, your subsequent call can include after=obj_foo in order to fetch the next page of the list."
+          },
+          "before": {
+            "type": "string",
+            "description": "A cursor for use in pagination. `before` is an object ID that defines your place in the list. For instance, if you make a list request and receive 100 objects, starting with obj_foo, your subsequent call can include before=obj_foo in order to fetch the previous page of the list."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    },
+    {
+      "name": "get_vector_store",
+      "title": "Get vector store",
+      "description": "Get one vector store by id (vs_...).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vector_stores/{vector_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vector_store_id": {
+            "type": "string",
+            "description": "The ID of the vector store to retrieve."
+          }
+        },
+        "required": [
+          "vector_store_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.openai.com"
+      }
+    }
+  ]
+}

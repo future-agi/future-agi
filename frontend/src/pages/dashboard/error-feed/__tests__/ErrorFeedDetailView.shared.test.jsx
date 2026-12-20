@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("src/api/errorFeed/error-feed", () => ({
+  useErrorFeedList: () => ({ data: { data: [] }, isLoading: false }),
   useErrorFeedRedirect: mocks.useErrorFeedRedirect,
   useErrorFeedDetail: mocks.useErrorFeedDetail,
   useUpdateErrorFeedIssue: () => ({ mutate: vi.fn(), isPending: false }),
@@ -29,6 +30,17 @@ vi.mock("../components/TrendsTab", () => ({ default: () => null }));
 vi.mock("../components/ClusterHeadlineCard", () => ({ default: () => null }));
 vi.mock("../components/AnalyzeTab", () => ({
   default: () => <div>analysis tab</div>,
+}));
+// Each part would read the viewer's capabilities and the issue's epoch: a shared
+// page must not mount them at all.
+vi.mock("../epoch/IssueEpochAction", () => ({
+  default: () => <div>epoch action</div>,
+}));
+vi.mock("../epoch/IssueEpochStrip", () => ({
+  default: () => <div>epoch strip</div>,
+}));
+vi.mock("../epoch/RunEpochDrawer", () => ({
+  default: () => <div>epoch drawer</div>,
 }));
 
 const row = {
@@ -75,6 +87,13 @@ describe("ErrorFeedDetailView on a shared issue", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("mounts nothing of Epoch", () => {
+    renderShared();
+    for (const part of ["epoch action", "epoch strip", "epoch drawer"]) {
+      expect(screen.queryByText(part)).not.toBeInTheDocument();
+    }
+  });
+
   it("never fetches the issue or starts the analysis runner", () => {
     renderShared();
 
@@ -90,11 +109,38 @@ describe("ErrorFeedDetailView on a shared issue", () => {
     }
   });
 
-  it("opens the Fix tab as the read-only analysis tab", async () => {
+  it("opens the Root cause tab as the read-only analysis tab", async () => {
     renderShared();
 
-    await userEvent.click(screen.getByRole("tab", { name: /fix/i }));
+    await userEvent.click(screen.getByRole("tab", { name: /root cause/i }));
 
     expect(screen.getByText("analysis tab")).toBeInTheDocument();
+  });
+
+  it("renders ReopenedBanner read-only without Fix again on a shared reopened issue", () => {
+    render(
+      <SharedIssueContext.Provider
+        value={{
+          ...sharedWith(null),
+          issue: {
+            row: {
+              ...row,
+              project_id: "proj-1",
+              status: "reopened",
+              status_origin: "system",
+              status_changed_at: new Date(
+                Date.now() - 10 * 60_000,
+              ).toISOString(),
+            },
+            rca: null,
+          },
+        }}
+      >
+        <ErrorFeedDetailView />
+      </SharedIssueContext.Provider>,
+    );
+
+    expect(screen.getByTestId("reopened-banner")).toBeInTheDocument();
+    expect(screen.queryByTestId("reopened-fix-again")).not.toBeInTheDocument();
   });
 });

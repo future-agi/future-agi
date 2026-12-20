@@ -31,7 +31,10 @@ export default function SelectionBar({
       alignItems="center"
       spacing={0.5}
       sx={{
-        height: 32,
+        minHeight: 32,
+        flexWrap: "wrap",
+        maxWidth: "100%",
+        rowGap: 0.5,
         pl: 1.5,
         pr: 0.5,
         borderRadius: "6px",
@@ -44,8 +47,7 @@ export default function SelectionBar({
     >
       <Typography
         sx={{
-          fontSize: 13,
-          fontWeight: 500,
+          typography: "label_md",
           color: "text.primary",
           whiteSpace: "nowrap",
           pr: 0.5,
@@ -81,7 +83,14 @@ export default function SelectionBar({
           );
           return a.tooltip ? (
             <Tooltip key={a.label} title={a.tooltip} placement="top" arrow>
-              <span>{btn}</span>
+              <span
+                {...(a.disabled && {
+                  tabIndex: 0,
+                  "aria-label": `${a.label}: ${a.tooltip}`,
+                })}
+              >
+                {btn}
+              </span>
             </Tooltip>
           ) : (
             btn

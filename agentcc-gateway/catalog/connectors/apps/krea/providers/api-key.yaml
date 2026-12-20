@@ -1,0 +1,46 @@
+# Krea's hosted MCP server (streamable HTTP). The docs offer OAuth sign-in by default and an API token sent as a Bearer header for clients without OAuth; this provider uses the token. Pages cited (saved under /tmp/b19pages/krea/):
+#   https://www.krea.ai/docs/developers/mcp.md
+#     sha256 104dd9576759032d90dce1d8c499c9600de835020529e69114688e50a068a7cc  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: krea
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.krea.ai/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Krea API token
+      help: "Create an API token at krea.ai/app/api/tokens; only workspace owners and admins can. Supply the token without the Bearer prefix. Generations bill to your workspace API balance."
+      helpUrl: https://www.krea.ai/docs/developers/mcp.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.krea.ai/docs/developers/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://www.krea.ai/docs/developers/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://www.krea.ai/docs/developers/mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://www.krea.ai/docs/developers/mcp.md
+    fetchedAt: 2026-11-21

@@ -35,6 +35,15 @@ describe("custom model token cost validation", () => {
     });
   });
 
+  it("rejects infinite costs with the finite message", () => {
+    expect(
+      costErrors({ inputTokenCost: Infinity, outputTokenCost: -Infinity }),
+    ).toEqual({
+      inputTokenCost: "Input token cost must be finite",
+      outputTokenCost: "Output token cost must be finite",
+    });
+  });
+
   it("rejects negative costs", () => {
     expect(costErrors({ inputTokenCost: -1 })).toEqual({
       inputTokenCost: "Input token cost cannot be negative",

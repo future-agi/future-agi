@@ -9,10 +9,7 @@ Run with: pytest tracer/tests/test_vapi_normalize_inline_rehost.py -v
 
 from unittest.mock import patch
 
-import pytest
-
 from tracer.utils.vapi import normalize_vapi_data
-
 
 # Example R2 provider URLs (the kind Vapi returns)
 R2_COMBINED = "https://storage.vapi.ai/combined.mp3"
@@ -370,7 +367,7 @@ class TestInlineRehostBytesAndMirror:
                 "tracer.utils.vapi_recording.VapiRecordingService.mirror_s3_url_to_consumer_fields",
             ) as mock_mirror,
         ):
-            result = normalize_vapi_data(VAPI_LOG, api_key="test-key")
+            normalize_vapi_data(VAPI_LOG, api_key="test-key")
 
         mock_mirror.assert_called_once()
         call_args = mock_mirror.call_args[1]
@@ -383,6 +380,28 @@ class TestInlineRehostBytesAndMirror:
             "stereo": S3_STEREO,
         }
 
+    def test_mirror_receives_organization_id_when_supplied(self):
+        """organization_id is forwarded to mirror_s3_url_to_consumer_fields."""
+        url_map = {R2_COMBINED: S3_COMBINED}
+        with (
+            patch(
+                "tracer.utils.vapi.convert_audio_url_to_s3_sync",
+                side_effect=_make_fake_convert(url_map),
+            ),
+            patch(
+                "tracer.utils.vapi_recording.VapiRecordingService.mirror_s3_url_to_consumer_fields",
+            ) as mock_mirror,
+        ):
+            normalize_vapi_data(
+                VAPI_LOG,
+                api_key="test-key",
+                project_id="project-1",
+                organization_id="org-1",
+            )
+
+        mock_mirror.assert_called_once()
+        assert mock_mirror.call_args.kwargs["organization_id"] == "org-1"
+
     def test_mirror_not_called_when_no_conversions(self):
         """mirror_s3_url_to_consumer_fields is NOT called when no URLs are converted."""
         log = {"id": "no-urls", "status": "ended", "costs": [], "messages": []}
@@ -394,7 +413,7 @@ class TestInlineRehostBytesAndMirror:
                 "tracer.utils.vapi_recording.VapiRecordingService.mirror_s3_url_to_consumer_fields",
             ) as mock_mirror,
         ):
-            result = normalize_vapi_data(log, api_key="test-key")
+            normalize_vapi_data(log, api_key="test-key")
 
         mock_mirror.assert_not_called()
 

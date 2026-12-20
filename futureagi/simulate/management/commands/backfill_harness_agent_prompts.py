@@ -18,6 +18,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from simulate.models import AgentVersion, CallExecution, HostedHarnessJob
+from simulate.models.agent_version import merged_snapshot
 
 PROMPT_METADATA_KEYS = ("agent_description", "agent_prompt")
 
@@ -120,15 +121,15 @@ class Command(BaseCommand):
     ) -> None:
         if _is_shortened(agent.description, full, excerpts):
             agent.description = full
-            agent.save(update_fields=["description", "updated_at"])
+            # Not "updated_at": the Agents list orders by it, and a data fix is not use.
+            agent.save(update_fields=["description"])
             totals["agents"] += 1
 
         for version in AgentVersion.no_workspace_objects.filter(agent_definition=agent):
             snapshot = dict(version.configuration_snapshot or {})
             changed = []
             if _is_shortened(str(snapshot.get("description") or ""), full, excerpts):
-                snapshot["description"] = full
-                version.configuration_snapshot = snapshot
+                version.configuration_snapshot = merged_snapshot(description=full)
                 changed.append("configuration_snapshot")
             if _is_shortened(version.description or "", full, excerpts):
                 version.description = full

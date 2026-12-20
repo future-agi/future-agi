@@ -1,0 +1,678 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.addepar.com/",
+    "sha256": "f4bcae188ae70af60fbc7f73a589e8e54edaa10fcf4efda97d9ebd6a00f89637"
+  },
+  "tools": [
+    {
+      "name": "list_addepar_entities",
+      "title": "List Addepar addepar entities",
+      "description": "Retrieve a paginated list of addepar entities from Addepar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum addepar entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_addepar_entity",
+      "title": "Get Addepar addepar entity",
+      "description": "Fetch full details for one Addepar addepar entity by addepar_entity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/{addepar_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "addepar_entity_id": {
+            "type": "string",
+            "description": "Addepar addepar entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_addepar_entities",
+      "title": "Search Addepar addepar entities",
+      "description": "Search and filter Addepar addepar entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for addepar entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_addepar_entity",
+      "title": "Create Addepar addepar entity",
+      "description": "Create a new addepar entity record in Addepar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_type": {
+            "type": "string",
+            "description": "PERSON_NODE/FINANCIAL_ACCOUNT/SECURITY"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Entity display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "model_type",
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_addepar_entity",
+      "title": "Update Addepar addepar entity",
+      "description": "Update fields on an existing Addepar addepar entity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/entities/{addepar_entity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "addepar_entity_id": {
+            "type": "string",
+            "description": "Addepar addepar entity identifier"
+          },
+          "model_type": {
+            "type": "string",
+            "description": "PERSON_NODE/FINANCIAL_ACCOUNT/SECURITY"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Entity display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_addepar_groups",
+      "title": "List Addepar addepar groups",
+      "description": "Retrieve a paginated list of addepar groups from Addepar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_type": {
+            "type": "string",
+            "description": "Filter by group type"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum addepar groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_addepar_group",
+      "title": "Get Addepar addepar group",
+      "description": "Fetch full details for one Addepar addepar group by addepar_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/groups/{addepar_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_type": {
+            "type": "string",
+            "description": "Filter by group type"
+          },
+          "addepar_group_id": {
+            "type": "string",
+            "description": "Addepar addepar group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_addepar_group",
+      "title": "Create Addepar addepar group",
+      "description": "Create a new addepar group record in Addepar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_type": {
+            "type": "string",
+            "description": "Filter by group type"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client household or portfolio group"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_addepar_group",
+      "title": "Delete Addepar addepar group",
+      "description": "Permanently delete a addepar group from Addepar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/groups/{addepar_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_type": {
+            "type": "string",
+            "description": "Filter by group type"
+          },
+          "addepar_group_id": {
+            "type": "string",
+            "description": "Addepar addepar group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_addepar_txns",
+      "title": "List Addepar addepar txns",
+      "description": "Retrieve a paginated list of addepar txns from Addepar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum addepar txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_addepar_txn",
+      "title": "Get Addepar addepar txn",
+      "description": "Fetch full details for one Addepar addepar txn by addepar_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/transactions/{addepar_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "addepar_txn_id": {
+            "type": "string",
+            "description": "Addepar addepar txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_addepar_txn",
+      "title": "Create Addepar addepar txn",
+      "description": "Create a new addepar txn record in Addepar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/transactions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "description": "Account entity ID"
+          },
+          "owned_id": {
+            "type": "string",
+            "description": "Security entity ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "buy/sell/dividend/contribution"
+          },
+          "trade_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "owner_id",
+          "owned_id",
+          "type",
+          "trade_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_addepar_txn",
+      "title": "Delete Addepar addepar txn",
+      "description": "Permanently delete a addepar txn from Addepar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/transactions/{addepar_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "addepar_txn_id": {
+            "type": "string",
+            "description": "Addepar addepar txn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_addepar_views",
+      "title": "List Addepar addepar views",
+      "description": "Retrieve a paginated list of addepar views from Addepar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/portfolio/views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter firm views"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum addepar views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_addepar_view",
+      "title": "Get Addepar addepar view",
+      "description": "Fetch full details for one Addepar addepar view by addepar_view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/portfolio/views/{addepar_view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter firm views"
+          },
+          "addepar_view_id": {
+            "type": "string",
+            "description": "Addepar addepar view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "addepar_view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_addepar_views",
+      "title": "Search Addepar addepar views",
+      "description": "Search and filter Addepar addepar views by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/portfolio/views/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared": {
+            "type": "boolean",
+            "description": "Filter firm views"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for addepar views"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_addepar_portfolio_query",
+      "title": "Run Addepar Portfolio Query",
+      "description": "Compute TWR, IRR, market value, and asset allocation for a portfolio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/portfolio/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portfolio_id": {
+            "type": "string",
+            "description": "Entity or group ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Metric column keys",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "portfolio_id",
+          "start_date",
+          "end_date",
+          "columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_addepar_job",
+      "title": "Start Addepar Async Analysis Job",
+      "description": "Queue a large multi-household performance calculation export job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_type": {
+            "type": "string",
+            "description": "PORTFOLIO_QUERY or TRANSACTION_EXPORT"
+          },
+          "parameters": {
+            "type": "object",
+            "description": "Job parameter payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.addepar.com",
+        "required": [
+          "job_type",
+          "parameters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

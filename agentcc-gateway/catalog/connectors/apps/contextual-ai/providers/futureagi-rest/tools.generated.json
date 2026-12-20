@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.contextual.ai",
+    "sha256": "59a9d347d6e71b262f1278a84200c9a555bb71c7208e848c2f14f0ec3032bbdd"
+  },
+  "tools": [
+    {
+      "name": "list_rag_datastores",
+      "title": "List Contextual AI rag datastores",
+      "description": "Retrieve a paginated list of rag datastores from Contextual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datastores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rag datastores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rag_datastore",
+      "title": "Get Contextual AI rag datastore",
+      "description": "Fetch full details for one Contextual AI rag datastore by rag_datastore_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datastores/{rag_datastore_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rag_datastore_id": {
+            "type": "string",
+            "description": "Contextual AI rag datastore identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "rag_datastore_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rag_datastore",
+      "title": "Create Contextual AI rag datastore",
+      "description": "Create a new rag datastore record in Contextual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datastores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Datastore name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rag_datastore",
+      "title": "Update Contextual AI rag datastore",
+      "description": "Update fields on an existing Contextual AI rag datastore.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/datastores/{rag_datastore_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rag_datastore_id": {
+            "type": "string",
+            "description": "Contextual AI rag datastore identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Datastore name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "rag_datastore_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rag_datastore",
+      "title": "Delete Contextual AI rag datastore",
+      "description": "Permanently delete a rag datastore from Contextual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datastores/{rag_datastore_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rag_datastore_id": {
+            "type": "string",
+            "description": "Contextual AI rag datastore identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "rag_datastore_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_datastore_documents",
+      "title": "List Contextual AI datastore documents",
+      "description": "Retrieve a paginated list of datastore documents from Contextual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datastores/{datastore_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datastore_id": {
+            "type": "string",
+            "description": "Datastore UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datastore documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "datastore_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datastore_document",
+      "title": "Get Contextual AI datastore document",
+      "description": "Fetch full details for one Contextual AI datastore document by datastore_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datastores/{datastore_id}/documents/{datastore_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datastore_id": {
+            "type": "string",
+            "description": "Datastore UUID"
+          },
+          "datastore_document_id": {
+            "type": "string",
+            "description": "Contextual AI datastore document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "datastore_id",
+          "datastore_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_datastore_document",
+      "title": "Create Contextual AI datastore document",
+      "description": "Create a new datastore document record in Contextual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datastores/{datastore_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datastore_id": {
+            "type": "string",
+            "description": "Datastore UUID"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Document filename"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Custom filter metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "datastore_id",
+          "filename"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_datastore_document",
+      "title": "Delete Contextual AI datastore document",
+      "description": "Permanently delete a datastore document from Contextual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datastores/{datastore_id}/documents/{datastore_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datastore_id": {
+            "type": "string",
+            "description": "Datastore UUID"
+          },
+          "datastore_document_id": {
+            "type": "string",
+            "description": "Contextual AI datastore document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "datastore_id",
+          "datastore_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rag_agents",
+      "title": "List Contextual AI rag agents",
+      "description": "Retrieve a paginated list of rag agents from Contextual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rag agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rag_agent",
+      "title": "Get Contextual AI rag agent",
+      "description": "Fetch full details for one Contextual AI rag agent by rag_agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agents/{rag_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rag_agent_id": {
+            "type": "string",
+            "description": "Contextual AI rag agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "rag_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rag_agent",
+      "title": "Create Contextual AI rag agent",
+      "description": "Create a new rag agent record in Contextual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "RAG agent name"
+          },
+          "datastore_ids": {
+            "type": "array",
+            "description": "Attached datastore UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Agent instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "name",
+          "datastore_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rag_agent",
+      "title": "Update Contextual AI rag agent",
+      "description": "Update fields on an existing Contextual AI rag agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/agents/{rag_agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rag_agent_id": {
+            "type": "string",
+            "description": "Contextual AI rag agent identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "RAG agent name"
+          },
+          "datastore_ids": {
+            "type": "array",
+            "description": "Attached datastore UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "system_prompt": {
+            "type": "string",
+            "description": "Agent instructions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "rag_agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_eval_jobs",
+      "title": "List Contextual AI agent eval jobs",
+      "description": "Retrieve a paginated list of agent eval jobs from Contextual AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agents/{agent_id}/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent eval jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_eval_job",
+      "title": "Get Contextual AI agent eval job",
+      "description": "Fetch full details for one Contextual AI agent eval job by agent_eval_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/agents/{agent_id}/evaluate/{agent_eval_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          },
+          "agent_eval_job_id": {
+            "type": "string",
+            "description": "Contextual AI agent eval job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "agent_id",
+          "agent_eval_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_eval_job",
+      "title": "Create Contextual AI agent eval job",
+      "description": "Create a new agent eval job record in Contextual AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          },
+          "evalset_name": {
+            "type": "string",
+            "description": "Evaluation dataset name"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "groundedness or accuracy",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "agent_id",
+          "evalset_name",
+          "metrics"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_contextual_agent",
+      "title": "Query Contextual RAG agent",
+      "description": "Send a grounded question to a Contextual AI agent with citations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "Agent UUID"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Conversation turns",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "agent_id",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_groundedness_lmunit",
+      "title": "Evaluate with Contextual LMUnit",
+      "description": "Score an LLM response against unit-test natural language criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lmunit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "User query"
+          },
+          "response": {
+            "type": "string",
+            "description": "Model answer"
+          },
+          "unit_test": {
+            "type": "string",
+            "description": "Natural language rubric"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.contextual.ai",
+        "required": [
+          "query",
+          "response",
+          "unit_test"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

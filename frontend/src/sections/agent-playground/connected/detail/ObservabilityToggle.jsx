@@ -19,14 +19,15 @@ import { LineSkeleton } from "./bits";
  * Observability on/off for the agent, from its observability_enabled. A
  * refused change snaps back and says why.
  */
-export default function ObservabilityToggle({ agent }) {
+export default function ObservabilityToggle({ agent, isCode = false }) {
   const [override, setOverride] = useState(null);
   const [error, setError] = useState(null);
-  const mutation = useSetObservability(agent.id);
+  const mutation = useSetObservability(agent.id, { errorHandled: true });
   // Same gate as the old agent pages: viewers can't edit a simulation agent.
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
-  const locked = !canEdit || mutation.isPending;
+  const managed = Boolean(agent?.managedByEnvironment);
+  const locked = !canEdit || managed || mutation.isPending;
 
   const checked = override ?? !!agent.observabilityEnabled;
   const change = (next) => {
@@ -45,9 +46,13 @@ export default function ObservabilityToggle({ agent }) {
     );
   };
 
-  const caption = checked
-    ? "Tracking this agent's calls and logs in Observe."
-    : "Turn on to track calls, monitor logs and debug this agent.";
+  const caption = isCode
+    ? checked
+      ? "Sending this agent's traces from simulation runs to Observe, prompts and replies included."
+      : "Turn on to send this agent's traces from simulation runs to Observe, prompts and replies included."
+    : checked
+      ? "Tracking this agent's calls and logs in Observe."
+      : "Turn on to track calls, monitor logs and debug this agent.";
 
   return (
     <Box
@@ -77,8 +82,12 @@ export default function ObservabilityToggle({ agent }) {
           }}
         >
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to change this"
+            show={!canEdit || managed}
+            title={
+              managed
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to change this"
+            }
             placement="top"
             arrow
             size="small"
@@ -136,7 +145,10 @@ export default function ObservabilityToggle({ agent }) {
   );
 }
 
-ObservabilityToggle.propTypes = { agent: PropTypes.object.isRequired };
+ObservabilityToggle.propTypes = {
+  agent: PropTypes.object.isRequired,
+  isCode: PropTypes.bool,
+};
 
 /** The toggle's row while the agent loads: same box, label and height. */
 export function ObservabilityToggleSkeleton() {

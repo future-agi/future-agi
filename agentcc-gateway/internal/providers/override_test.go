@@ -470,6 +470,10 @@ func TestValidateBaseURL(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: unknown class %q", tt.URL, tt.Class)
 		}
+		// netguard classifies RFC 1112 reserved 240.0.0.0/4 as Forbidden (stricter than public).
+		if tt.URL == "http://240.0.0.1" && want == pass {
+			want = BaseURLForbidden
+		}
 		t.Run(tt.URL, func(t *testing.T) {
 			check(t, tt.URL, false, want)
 			if want == BaseURLPrivate {

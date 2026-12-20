@@ -15,12 +15,12 @@ import (
 
 type normalizationPricer struct{ calls int }
 
-func (p *normalizationPricer) TokenCost(context.Context, string, string, int32, int32) (float64, bool) {
+func (p *normalizationPricer) TokenCost(context.Context, string, string, int32, int32, string) (float64, bool) {
 	p.calls++
 	return 0.5, true
 }
-func (p *normalizationPricer) OpenRouterTokenCost(ctx context.Context, org, model string, in, out int32) (float64, bool) {
-	return p.TokenCost(ctx, org, model, in, out)
+func (p *normalizationPricer) OpenRouterTokenCost(ctx context.Context, org, model string, in, out int32, projectID string) (float64, bool) {
+	return p.TokenCost(ctx, org, model, in, out, projectID)
 }
 
 func copilotFixture(t *testing.T) ptrace.Traces {
@@ -110,6 +110,25 @@ func TestCopilotSplitBatchAndEqualCalls(t *testing.T) {
 	}
 	if total != 42925+14095 {
 		t.Fatalf("equal-value independent call lost: %d", total)
+	}
+}
+
+func TestReportedChargeOverridesIncomingEstimatedKind(t *testing.T) {
+	td := copilotFixture(t)
+	spans := td.ResourceSpans().At(0).ScopeSpans().At(0).Spans()
+	id := spans.At(1).SpanID()
+	spans.RemoveIf(func(sp ptrace.Span) bool { return sp.SpanID() != id })
+	attrs := spans.At(0).Attributes()
+	attrs.PutDouble("gen_ai.cost.total", 0.25)
+	attrs.PutStr("fi.cost.kind", "estimated")
+	price := &normalizationPricer{}
+	rows, _, err := ConvertWithIdentities(context.Background(), td, price)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("convert: rows=%d err=%v", len(rows), err)
+	}
+	kind := rows[0]["attrs_string"].(map[string]string)["fi.cost.kind"]
+	if price.calls != 0 || rows[0]["cost"] != 0.25 || kind != "provider_reported" {
+		t.Fatalf("pricer calls=%d cost=%v kind=%q", price.calls, rows[0]["cost"], kind)
 	}
 }
 

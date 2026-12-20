@@ -74,10 +74,10 @@ export const CustomCompareColumnHeader = (props) => {
     } else if (col.dataType === "integer") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (col.dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (col.dataType === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:settings-minimalistic-linear" sx={iconStyle} />
       );
     } else if (col.dataType === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
@@ -112,7 +112,7 @@ export const CustomCompareColumnHeader = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={600} fontSize="13px" color={"text.secondary"}>
+        <Typography fontWeight={600} fontSize="12px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>

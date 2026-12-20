@@ -1,8 +1,8 @@
 import { Box, IconButton, Skeleton } from "@mui/material";
 import React, { useState } from "react";
 import CustomAgentTabs from "src/sections/agents/CustomAgentTabs";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
-import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import SyntaxHighlighter from "src/utils/snippet-syntax-highlighter";
+import EmptyState from "src/components/empty-state";
 import SvgColor from "src/components/svg-color";
 import { primaryFont } from "src/theme/typography";
 import axios, { endpoints } from "src/utils/axios";
@@ -30,11 +30,11 @@ const MetricEmptyState = () => {
   };
 
   return (
-    <EmptyLayout
+    <EmptyState
       title="Add prompt to begin monitoring performance indicators"
-      link="https://docs.futureagi.com/docs/prompt/features/linked-traces"
-      linkText="Check docs"
-      icon="/assets/icons/agent/performance_analytics.svg"
+      docsHref="https://docs.futureagi.com/docs/prompt/features/linked-traces"
+      docsLabel="Check docs"
+      icon="solar:graph-up-linear"
       sx={{ mt: 8 }}
       action={
         <Box

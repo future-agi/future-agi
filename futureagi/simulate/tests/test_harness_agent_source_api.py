@@ -17,6 +17,7 @@ from simulate.services.harness_agent_versions import (
     resnapshot_version,
 )
 from simulate.services.hosted_harness_gateway import _source_object_key
+from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_harness_agent_receiver import _owned
 from simulate.tests.test_harness_agent_versions import (
     _a1,
@@ -97,6 +98,42 @@ def _refused(response, code, status=422):
 
 
 class TestUpload:
+    @pytest.mark.parametrize("same", [True, False])
+    def test_stored_fingerprints_avoid_archive_downloads(
+        self, user, workspace, storage, scheduled, same
+    ):
+        environment = _environment(
+            user, workspace, "src-fingerprints", storage, edit=_archive
+        )
+        parent = _a1(environment)
+        runtime = _side(parent)
+        runtime.source_fingerprint = "a" * 64
+        runtime.save(update_fields=["source_fingerprint"])
+        artifact = _uploaded(storage, user)
+        with (
+            patch(
+                "simulate.services.harness_agent_changes.uploaded_fingerprint",
+                return_value=("a" if same else "b") * 64,
+            ),
+            patch(
+                "simulate.services.harness_versioning.archives.get_archive",
+                side_effect=AssertionError("archive download"),
+            ),
+            patch(
+                "simulate.services.harness_agent_changes._made", return_value=parent
+            ) as made,
+        ):
+            assert (
+                change_agent_source(
+                    environment, archive_artifact_id=artifact, make_default=False
+                )
+                == parent
+            )
+        if same:
+            made.assert_not_called()
+        else:
+            assert made.call_args.kwargs["source_fingerprint"] == "b" * 64
+
     def test_a_new_upload(self, auth_client, user, workspace, storage, scheduled):
         environment = _environment(user, workspace, "src-up", storage, edit=_archive)
         new = uuid.uuid4()
@@ -128,10 +165,10 @@ class TestUpload:
             _post(auth_client, environment, {"archive_artifact_id": str(elsewhere)}),
             "archive_source_not_found",
         )
-        _refused(
+        _, unchanged = _made(
             _post(auth_client, environment, {"archive_artifact_id": str(UPLOADED)}),
-            "agent_unchanged",
         )
+        assert unchanged.id == _a1(environment).id
         body = _refused(
             _post(auth_client, github, {"archive_artifact_id": str(UPLOADED)}),
             "agent_change_unsupported",
@@ -217,7 +254,10 @@ class TestCandidate:
             {"expected_default_id": str(a1.id)},
             format="json",
         )
-        assert shipped.status_code == 200, shipped.content
+        # Shipping by hand checks the pairing first; the default moves when it passes.
+        assert shipped.status_code == 202, shipped.content
+        assert _defaults(environment) == [a1.id]
+        settle_validations(environment)
         assert _defaults(environment) == [version.id]
 
     def test_a_repeated_candidate_checks_its_pending_twin(
@@ -276,6 +316,7 @@ class TestCandidate:
         assert _side(change).parent.agent_version_id == a1.id
         assert _preflight(change).status == "passed"
         assert _preflight(candidate).status == "passed"
+        settle_validations(environment)
 
         assert _defaults(environment) == [change.id]
         assert _outcomes(change) == {str(environment.id): "activated"}
@@ -611,6 +652,7 @@ def _two_phone_environments(user, workspace, storage, key):
     assert _create(a1, environments[1], secret_values={"OPENAI_API_KEY": "v2"}).id == (
         a2.id
     )
+    settle_validations()
     assert _defaults(*environments) == [a2.id, a2.id]
     return environments
 
@@ -623,6 +665,7 @@ def test_only_the_asking_environment_moves(
 
     _, version = _made(_post(auth_client, first, {"prompt": "Be friendly."}))
     assert _preflight(version).status == "passed"
+    settle_validations()
 
     assert _defaults(first, second) == [version.id, a2_id]
     assert _outcomes(version) == {
@@ -679,6 +722,7 @@ class TestRead:
             assert (item["source"], item["prompt"]) == (None, None)
 
         assert _preflight(version).status == "passed"
+        settle_validations(environment)
         [default] = [
             item
             for item in _listed(auth_client, environment)["agent"]
@@ -746,3 +790,101 @@ class TestRead:
             "example",
         ):
             assert hidden not in text
+
+
+def test_upload_and_credentials_keep_outstanding_replacement(
+    auth_client,
+    user,
+    workspace,
+    storage,
+    scheduled,
+):
+    from simulate.services.harness_agent_versions import (
+        change_credentials,
+        credential_set,
+    )
+
+    environment = _environment(user, workspace, "src-inherit", storage, edit=_archive)
+    _store_secrets(user.organization, environment)
+    replacement = change_credentials(
+        environment, secret_values={"OPENAI_API_KEY": "replacement"}
+    )
+    _, uploaded = _made(
+        _post(
+            auth_client,
+            environment,
+            {
+                "archive_artifact_id": str(_uploaded(storage, user)),
+            },
+        )
+    )
+    assert _side(uploaded).parent.agent_version_id == replacement.id
+    assert credential_set(_side(uploaded)).env["OPENAI_API_KEY"] == "replacement"
+    response = auth_client.post(
+        f"{BASE}/{environment.id}/secrets/compare/",
+        {"values": {"OPENAI_API_KEY": "replacement"}},
+        format="json",
+    )
+    assert response.json() == {"OPENAI_API_KEY": "unchanged"}
+    changed = change_credentials(
+        environment, secret_values={"EXTRA": "added"}, activate=False
+    )
+    assert credential_set(_side(changed)).env["OPENAI_API_KEY"] == "replacement"
+
+
+@pytest.mark.parametrize("state", ["default", "pending", "credentials"])
+def test_identical_archive_reuses_latest_without_scheduling(
+    auth_client,
+    user,
+    workspace,
+    storage,
+    scheduled,
+    django_capture_on_commit_callbacks,
+    state,
+):
+    from simulate.services.harness_agent_versions import change_credentials
+
+    environment = _environment(user, workspace, "src-dedupe", storage, edit=_archive)
+    _store_secrets(user.organization, environment)
+    with django_capture_on_commit_callbacks(execute=True):
+        _, latest = _made(
+            _post(
+                auth_client,
+                environment,
+                {
+                    "archive_artifact_id": str(_uploaded(storage, user)),
+                },
+            )
+        )
+        if state == "credentials":
+            latest = change_credentials(
+                environment, secret_values={"OPENAI_API_KEY": "new"}
+            )
+    if state == "default":
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=latest
+        )
+    before = AgentVersion._base_manager.count()
+    scheduled.reset_mock()
+    with django_capture_on_commit_callbacks(execute=True):
+        response = _post(
+            auth_client,
+            environment,
+            {
+                "archive_artifact_id": str(_uploaded(storage, user)),
+            },
+        )
+        _, repeated = _made(response)
+    assert repeated.id == latest.id
+    assert set(response.json()) == {"agent_version"}
+    assert AgentVersion._base_manager.count() == before
+    scheduled.assert_not_called()
+
+    different = _uploaded(storage, user)
+    storage.objects[_source_object_key(user.organization.id, different)] = (
+        b"changed tar"
+    )
+    _, changed = _made(
+        _post(auth_client, environment, {"archive_artifact_id": str(different)})
+    )
+    assert changed.id != latest.id

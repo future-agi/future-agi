@@ -1,0 +1,636 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.appdynamics.com/appd/24.x/latest/en/extend-appdynamics/appdynamics-apis",
+    "sha256": "f140e0941446871203f02cf1f8b5d8b4bcb36597406d8683b234ea6e574dfa6b"
+  },
+  "tools": [
+    {
+      "name": "list_appd_applications",
+      "title": "List Cisco AppDynamics appd applications",
+      "description": "Retrieve a paginated list of appd applications from Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appd applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appd_application",
+      "title": "Get Cisco AppDynamics appd application",
+      "description": "Fetch full details for one Cisco AppDynamics appd application by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/applications/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appd_tiers",
+      "title": "List Cisco AppDynamics appd tiers",
+      "description": "Retrieve a paginated list of appd tiers from Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/applications/{app_id}/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "AppDynamics application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appd tiers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appd_tier",
+      "title": "Get Cisco AppDynamics appd tier",
+      "description": "Fetch full details for one Cisco AppDynamics appd tier by tier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/applications/{app_id}/tiers/{tier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "AppDynamics application ID"
+          },
+          "tier_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd tier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "tier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appd_health_rules",
+      "title": "List Cisco AppDynamics appd health rules",
+      "description": "Retrieve a paginated list of appd health rules from Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/health-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appd health rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appd_health_rule",
+      "title": "Get Cisco AppDynamics appd health rule",
+      "description": "Fetch full details for one Cisco AppDynamics appd health rule by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/health-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd health rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appd_health_rule",
+      "title": "Create Cisco AppDynamics appd health rule",
+      "description": "Create a new appd health rule record in Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/health-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Health rule name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Rule active flag"
+          },
+          "affects": {
+            "type": "object",
+            "description": "Target entity scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "name",
+          "enabled",
+          "affects"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_appd_health_rule",
+      "title": "Update Cisco AppDynamics appd health rule",
+      "description": "Update fields on an existing Cisco AppDynamics appd health rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/health-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd health rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Health rule name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Rule active flag"
+          },
+          "affects": {
+            "type": "object",
+            "description": "Target entity scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_appd_health_rule",
+      "title": "Delete Cisco AppDynamics appd health rule",
+      "description": "Permanently delete a appd health rule from Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/health-rules/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd health rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appd_actions",
+      "title": "List Cisco AppDynamics appd actions",
+      "description": "Retrieve a paginated list of appd actions from Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum appd actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_appd_action",
+      "title": "Get Cisco AppDynamics appd action",
+      "description": "Fetch full details for one Cisco AppDynamics appd action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_appd_action",
+      "title": "Create Cisco AppDynamics appd action",
+      "description": "Create a new appd action record in Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Remediation action name"
+          },
+          "actionType": {
+            "type": "string",
+            "description": "HTTP_REQUEST or EMAIL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "name",
+          "actionType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_appd_action",
+      "title": "Delete Cisco AppDynamics appd action",
+      "description": "Permanently delete a appd action from Cisco AppDynamics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/controller/rest/alerting/rest/v1/applications/{app_id}/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "Cisco AppDynamics appd action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_appd_metric_data",
+      "title": "Query AppDynamics metric tree",
+      "description": "Read metric time-series data for a business transaction or JVM node.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/applications/{app_id}/metric-data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "metric-path": {
+            "type": "string",
+            "description": "Pipe-delimited metric path"
+          },
+          "time-range-type": {
+            "type": "string",
+            "description": "BEFORE_NOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "metric-path",
+          "time-range-type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_appd_violations",
+      "title": "List AppDynamics health violations",
+      "description": "Fetch active and historical health rule policy violations for an app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/controller/rest/applications/{app_id}/problems/healthrule-violations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "time-range-type": {
+            "type": "string",
+            "description": "BEFORE_NOW"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "app_id",
+          "time-range-type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_appd_historical",
+      "title": "Mark AppDynamics nodes historical",
+      "description": "Decommission offline nodes so they no longer consume APM licenses.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/controller/rest/mark-nodes-historical"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application-component-node-ids": {
+            "type": "string",
+            "description": "Comma-separated node IDs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.appdynamics.com",
+        "required": [
+          "application-component-node-ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

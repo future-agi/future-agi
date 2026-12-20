@@ -1,5 +1,6 @@
 eval_id: 201
 name: dead_air_detection
+display_name: "Dead Air Detection"
 description: Detects dead air (silence) in conversation audio using RMS energy analysis. Fails if either the total dead-air percentage or the longest single silence gap exceeds the configured threshold.
 criteria: Check whether the conversation audio stays below the configured dead-air budget (total silence %) and the single-gap budget (longest continuous silence in ms). Return Passed if both budgets hold; otherwise return Failed.
 eval_tags:

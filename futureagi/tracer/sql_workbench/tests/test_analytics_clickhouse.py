@@ -218,12 +218,40 @@ def build_tenant(base, *, scale, prefix):
             }
         )
     for day, value in enumerate([0.8, 0.75, 0.9]):
+        window_start = days[day] - timedelta(minutes=30)
+        window_end = days[day] + timedelta(minutes=30)
+        run_id = uuid4()
+        # One committed run writes an overall row plus session rollups that
+        # share its as_of; only the overall row is the metric-level value.
+        for rollup, rollup_value in [
+            ("overall", value * scale),
+            ("session", 0.0),
+            ("session", 1.0),
+        ]:
+            tenant.metrics.append(
+                {
+                    "run_id": run_id,
+                    "rollup": rollup,
+                    "window_start": window_start,
+                    "window_end": window_end,
+                    "as_of": window_end,
+                    "value": rollup_value,
+                    "numerator": rollup_value * 10,
+                    "denominator": 10.0,
+                }
+            )
+    # A later committed run for the first window supersedes the earlier one.
+    rerun_id = uuid4()
+    for rollup, rollup_value in [("overall", 0.6 * scale), ("session", 1.0)]:
         tenant.metrics.append(
             {
-                "window_start": days[day] - timedelta(minutes=30),
-                "window_end": days[day] + timedelta(minutes=30),
-                "value": value * scale,
-                "numerator": value * scale * 10,
+                "run_id": rerun_id,
+                "rollup": rollup,
+                "window_start": days[0] - timedelta(minutes=30),
+                "window_end": days[0] + timedelta(minutes=30),
+                "as_of": days[0] + timedelta(minutes=90),
+                "value": rollup_value,
+                "numerator": rollup_value * 10,
                 "denominator": 10.0,
             }
         )
@@ -341,9 +369,9 @@ def insert_tenant(client, database, tenant, eval_table):
                 tenant.project,
                 tenant.metric,
                 1,
+                item["run_id"],
                 uuid4(),
-                uuid4(),
-                "day",
+                item["rollup"],
                 "",
                 item["value"],
                 item["numerator"],
@@ -355,10 +383,20 @@ def insert_tenant(client, database, tenant, eval_table):
                 0,
                 item["window_start"],
                 item["window_end"],
-                item["window_end"],
+                item["as_of"],
                 "",
                 "hash",
                 "all",
+                # Uncertainty columns (029): no interval was computed.
+                None,
+                None,
+                None,
+                None,
+                None,
+                "",
+                "",
+                "",
+                "",
             )
             for item in tenant.metrics
         ],
@@ -1115,8 +1153,22 @@ def _gallery_oracles(tenant):
     oracles["derived-metric-over-time"] = (
         ["metric_id", "window_start", "latest_value", "attempts"],
         [
-            [str(tenant.metric), m["window_start"], m["value"], 1]
-            for m in sorted(tenant.metrics, key=lambda m: m["window_start"])
+            [
+                str(tenant.metric),
+                start,
+                max(group, key=lambda m: m["as_of"])["value"],
+                len(group),
+            ]
+            for start, group in sorted(
+                {
+                    start: [
+                        m
+                        for m in tenant.metrics
+                        if m["rollup"] == "overall" and m["window_start"] == start
+                    ]
+                    for start in {m["window_start"] for m in tenant.metrics}
+                }.items()
+            )
         ],
         True,
     )

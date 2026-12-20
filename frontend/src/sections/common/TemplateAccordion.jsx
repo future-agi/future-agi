@@ -4,8 +4,8 @@ import { Badge, Box, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { copyToClipboard } from "src/utils/utils";
 import { enqueueSnackbar } from "src/components/snackbar";
-import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
+import Markdown from "src/utils/safe-markdown";
 import { grey } from "@mui/material/colors";
 
 const TemplateRow = ({ template, idx, count, isOutlined }) => {
@@ -85,9 +85,6 @@ const TemplateRow = ({ template, idx, count, isOutlined }) => {
                     p: ({ node, ...props }) => (
                       <span style={{ display: "inline" }} {...props} />
                     ),
-                    a: ({ node, ...props }) => (
-                      <a target="_blank" rel="noopener noreferrer" {...props} />
-                    ),
                   }}
                 >
                   {template}
@@ -150,7 +147,7 @@ const TemplateAccordion = ({ templates, mode }) => {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: "14px" }}>
         {/* <Iconify icon="solar:calendar-linear" /> */}
-        <Typography fontWeight={500} fontSize="13px">
+        <Typography fontWeight={500} fontSize="12px">
           {templates?.length > 1
             ? `Top ${templates?.length} Templates`
             : "Top Template"}

@@ -15,6 +15,8 @@ import {
 } from "./DrawerRightRenderer/getSpanData";
 import PropTypes from "prop-types";
 import StatusChip from "../custom-status-chip/CustomStatusChip";
+import ContentUnavailableChip from "./ContentUnavailableChip";
+import { isSideUnavailable } from "./contentUnavailable";
 
 const DrawerRightSkeleton = () => {
   const theme = useTheme();
@@ -187,7 +189,12 @@ const DrawerRight = ({
         };
       });
 
-    if (parsedMessages.length === 0 && span?.input) {
+    // An unavailable input is only a stored preview; never draft from it.
+    if (
+      parsedMessages.length === 0 &&
+      span?.input &&
+      !isSideUnavailable(span, "input")
+    ) {
       let inputContent =
         typeof span.input === "string"
           ? span.input
@@ -265,6 +272,9 @@ const DrawerRight = ({
         }}
       >
         <StatusChip status={observationSpan?.observation_span?.status} />
+        <ContentUnavailableChip
+          sides={observationSpan?.observation_span?.content_unavailable}
+        />
         {/* Total Cost */}
 
         {(selectedNode?.trace !== null || selectedNode?.trace_id !== null) && (

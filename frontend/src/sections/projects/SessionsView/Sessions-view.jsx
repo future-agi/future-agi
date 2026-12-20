@@ -48,6 +48,13 @@ const AddToQueueDialog = lazy(
 );
 
 const SESSION_BULK_ACTIONS = [
+  // First, and shown to every organization: an environment-only one builds
+  // its tests through its environments, not the legacy Replay.
+  {
+    id: EVIDENCE_ACTION_ID,
+    label: EVIDENCE_COPY.action,
+    icon: "solar:test-tube-linear",
+  },
   {
     id: REPLAY_ACTION_ID,
     label: "Replay Sessions",
@@ -71,6 +78,14 @@ import {
 } from "./ReplaySessions/store";
 import { REPLAY_ACTION_ID, REPLAY_TYPES } from "./ReplaySessions/constants";
 import { withoutReplayForRestrictedOrgs } from "./ReplaySessions/replayAccess";
+import ObserveHandoff from "src/sections/simulate/environments/evidence/ObserveHandoff";
+import {
+  EVIDENCE_ACTION_ID,
+  EVIDENCE_COPY,
+} from "src/sections/simulate/environments/evidence/evidence.constants";
+import { HANDOFF_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { useCreateReplaySessions } from "src/api/project/replay-sessions";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -91,6 +106,10 @@ import { useCursorAttributeInventory } from "../LLMTracing/useCursorAttributeInv
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
+import {
+  startObserveDateRangeTimer,
+  startObserveFilterTimer,
+} from "../LLMTracing/observeActionTimers";
 
 const getLiveSessionGridApi = (gridRef) => {
   const api = gridRef?.current?.api;
@@ -798,6 +817,20 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // clicked; reset on select-all clear, project change, or filter change.
   const [sessionFilterSelectionMode, setSessionFilterSelectionMode] =
     useState(false);
+  // The environment test's hand-off, anchored on the bulk action.
+  const [evidenceAnchor, setEvidenceAnchor] = useState(null);
+  const { canEdit: canAddScenarios } = useSimulationAccess();
+  // Any selection goes, select-all included: drafting runs 20 at a time.
+  const bulkActions = useMemo(() => {
+    let disabledReason = null;
+    if (!observeId) disabledReason = EVIDENCE_COPY.actionNoProject;
+    else if (!canAddScenarios) disabledReason = HANDOFF_COPY.viewer;
+    return sessionBulkActions.map((one) =>
+      one.id === EVIDENCE_ACTION_ID
+        ? { ...one, disabled: Boolean(disabledReason), disabledReason }
+        : one,
+    );
+  }, [sessionBulkActions, observeId, canAddScenarios]);
   useEffect(() => {
     if (!selectAll) setSessionFilterSelectionMode(false);
   }, [selectAll]);
@@ -810,7 +843,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
 
   const handleBulkAction = useCallback(
     (action, event) => {
-      if (action === REPLAY_ACTION_ID) {
+      if (action === EVIDENCE_ACTION_ID) {
+        setEvidenceAnchor(event?.currentTarget || null);
+      } else if (action === REPLAY_ACTION_ID) {
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
@@ -1020,7 +1055,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         // Date
         dateLabel={getDateLabel(dateFilter)}
         dateFilter={dateFilter}
-        setDateFilter={setDateFilter}
+        setDateFilter={(update) => {
+          startObserveDateRangeTimer();
+          setDateFilter(update);
+        }}
         // Filter
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
@@ -1035,7 +1073,10 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           setIsFilterOpen(!isFilterOpen);
         }}
         filterFields={sessionFilterFields}
-        onApplyExtraFilters={setExtraFilters}
+        onApplyExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setExtraFilters(filters);
+        }}
         // Columns
         columns={displayColumns}
         onColumnVisibilityChange={(e) => {
@@ -1102,13 +1143,33 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           });
         }}
         onBulkAction={handleBulkAction}
-        bulkActions={sessionBulkActions}
+        bulkActions={bulkActions}
         onAddEvals={handleAddEvals}
         onAddCustomColumn={() => setOpenCustomColumn(true)}
         onInstantEval={observeId ? openAsk : undefined}
         onInsights={observeId ? openInsights : undefined}
       />
 
+      {evidenceAnchor ? (
+        // Header select-all inverts toggledNodes into the rows left out, so
+        // it travels as the grid's filter, as the queue's filter mode does.
+        <ObserveHandoff
+          anchorEl={evidenceAnchor}
+          onClose={() => setEvidenceAnchor(null)}
+          projectId={observeId}
+          kind="session"
+          {...(selectAll || sessionFilterSelectionMode
+            ? {
+                selection: observeSelection(
+                  "session",
+                  observeId,
+                  toBackendFilters(finalFilters),
+                  (toggledNodes || []).filter(Boolean),
+                ),
+              }
+            : { ids: (toggledNodes || []).filter(Boolean) })}
+        />
+      ) : null}
       <Suspense fallback={null}>
         <AddToQueueDialog
           anchorEl={queueAnchorEl}

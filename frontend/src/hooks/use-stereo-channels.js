@@ -51,6 +51,15 @@ export function assistantChannelIndex(layout, isInbound, provider) {
   return isInbound && !isLiveKitProvider(provider) ? 0 : 1;
 }
 
+const EMPTY_CHANNELS = {
+  assistantUrl: "",
+  customerUrl: "",
+  assistantPeaks: null,
+  customerPeaks: null,
+  loading: false,
+  error: null,
+};
+
 /**
  * Splits a stereo audio URL into two mono blob URLs, one per speaker.
  *
@@ -82,52 +91,57 @@ export default function useStereoChannels(
     ? `${stereoUrl}|${isStereoLayout(layout) ? assistantIndex : "fallback"}`
     : "";
   const [state, setState] = useState({
-    assistantUrl: "",
-    customerUrl: "",
-    assistantPeaks: null,
-    customerPeaks: null,
+    ...EMPTY_CHANNELS,
     loading: !!stereoUrl,
-    error: null,
   });
-  const prevKey = useRef("");
-  const blobUrls = useRef([]);
   // Read when a split starts, not as a dependency: a fallback input changing
-  // mid-download would cancel the split and the guard would never restart it.
+  // mid-download should not restart the split.
   const assistantIndexRef = useRef(assistantIndex);
   assistantIndexRef.current = assistantIndex;
 
   useEffect(() => {
-    if (!stereoUrl || splitKey === prevKey.current) return;
-    prevKey.current = splitKey;
+    if (!stereoUrl) {
+      setState(EMPTY_CHANNELS);
+      return;
+    }
     const assistantIndexAtStart = assistantIndexRef.current;
+    const blobUrls = [];
+    const controller = new AbortController();
+    const { signal } = controller;
+    let audioCtx;
 
-    // Revoke old blob URLs
-    blobUrls.current.forEach((u) => URL.revokeObjectURL(u));
-    blobUrls.current = [];
-
-    let cancelled = false;
+    // Teardown can run while decode is pending. Only the first caller owns close.
+    const closeContext = async () => {
+      if (!audioCtx) return;
+      const context = audioCtx;
+      audioCtx = null;
+      try {
+        await context.close();
+      } catch {
+        // A cleanup failure must not replace the decode result or error.
+      }
+    };
 
     const split = async () => {
-      setState({
-        assistantUrl: "",
-        customerUrl: "",
-        assistantPeaks: null,
-        customerPeaks: null,
-        loading: true,
-        error: null,
-      });
+      setState({ ...EMPTY_CHANNELS, loading: true });
 
       try {
-        const response = await fetch(stereoUrl);
+        const response = await fetch(stereoUrl, { signal });
+        if (signal.aborted) return;
         if (!response.ok)
           throw new Error(`Failed to fetch stereo audio: ${response.status}`);
         const arrayBuffer = await response.arrayBuffer();
 
-        const audioCtx = new AudioContext();
-        const decoded = await audioCtx.decodeAudioData(arrayBuffer);
-        await audioCtx.close();
+        if (signal.aborted) return;
+        audioCtx = new AudioContext();
+        let decoded;
+        try {
+          decoded = await audioCtx.decodeAudioData(arrayBuffer);
+        } finally {
+          void closeContext();
+        }
 
-        if (cancelled) return;
+        if (signal.aborted) return;
 
         const numChannels = decoded.numberOfChannels;
         const sampleRate = decoded.sampleRate;
@@ -153,21 +167,20 @@ export default function useStereoChannels(
           numChannels >= 2 ? encodeWav(cData, sampleRate) : assistantBlob;
 
         const assistantBlobUrl = URL.createObjectURL(assistantBlob);
+        blobUrls.push(assistantBlobUrl);
         const customerBlobUrl = URL.createObjectURL(customerBlob);
-        blobUrls.current = [assistantBlobUrl, customerBlobUrl];
+        blobUrls.push(customerBlobUrl);
 
-        if (!cancelled) {
-          setState({
-            assistantUrl: assistantBlobUrl,
-            customerUrl: customerBlobUrl,
-            assistantPeaks,
-            customerPeaks,
-            loading: false,
-            error: null,
-          });
-        }
+        setState({
+          assistantUrl: assistantBlobUrl,
+          customerUrl: customerBlobUrl,
+          assistantPeaks,
+          customerPeaks,
+          loading: false,
+          error: null,
+        });
       } catch (err) {
-        if (!cancelled) {
+        if (!signal.aborted) {
           setState((prev) => ({
             ...prev,
             loading: false,
@@ -180,16 +193,11 @@ export default function useStereoChannels(
     split();
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      void closeContext();
+      blobUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [stereoUrl, splitKey]);
-
-  // Cleanup blob URLs on unmount
-  useEffect(() => {
-    return () => {
-      blobUrls.current.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, []);
 
   return state;
 }

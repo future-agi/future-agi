@@ -1,3 +1,5 @@
+import { palette } from "src/theme/palette";
+import { buildChartSeriesColorMap } from "../chartColors";
 import React from "react";
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "src/utils/test-utils";
@@ -1034,6 +1036,84 @@ describe("WidgetChart — bounded dashboard read state", () => {
     );
     expect(screen.queryByText(PREPARING_MESSAGE)).not.toBeInTheDocument();
   });
+
+  it("keeps the last exact chart on a relative-range manual refresh when the refresh read is not exact", async () => {
+    const exactResponse = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 42 },
+    ]);
+    const sampledResponse = {
+      data: {
+        result: {
+          metrics: [
+            {
+              name: "Latency",
+              aggregation: "avg",
+              query_complete: false,
+              query_status: "sampled",
+              series: [
+                {
+                  name: "total",
+                  data: [{ timestamp: "2026-07-09T00:00:00Z", value: 999 }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    let response = exactResponse;
+    h.query.data = exactResponse;
+    h.query.mutate.mockImplementation((_request, options) => {
+      options?.onSuccess?.(response);
+    });
+
+    const initialRange = {
+      start: "2026-07-02T10:00:00.000Z",
+      end: "2026-07-09T10:00:00.000Z",
+    };
+    const refreshedRange = {
+      start: "2026-07-02T10:05:00.000Z",
+      end: "2026-07-09T10:05:00.000Z",
+    };
+    const switchedRange = {
+      start: "2026-06-09T10:05:00.000Z",
+      end: "2026-07-09T10:05:00.000Z",
+    };
+
+    const { rerender } = render(
+      <WidgetChart
+        widget={baseWidget}
+        globalDateRange={initialRange}
+        refreshRequestId={0}
+      />,
+    );
+    expect(h.apex.mock.calls.at(-1)[0].series[0].data[0].y).toBe(42);
+
+    // Manual refresh moves the relative preset window forward and increments refreshRequestId.
+    response = sampledResponse;
+    rerender(
+      <WidgetChart
+        widget={baseWidget}
+        globalDateRange={refreshedRange}
+        refreshRequestId={1}
+      />,
+    );
+
+    await waitFor(() => expect(h.query.mutate).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId("apex-line")).toBeInTheDocument();
+    expect(h.apex.mock.calls.at(-1)[0].series[0].data[0].y).toBe(42);
+
+    // Switching to a different range without a manual refresh must NOT keep the old chart.
+    rerender(
+      <WidgetChart
+        widget={baseWidget}
+        globalDateRange={switchedRange}
+        refreshRequestId={1}
+      />,
+    );
+    await waitFor(() => expect(h.query.mutate).toHaveBeenCalledTimes(3));
+    expect(screen.queryByTestId("apex-line")).toBeNull();
+  });
 });
 
 // A pie must never combine unrelated metrics into one donut. With a breakdown
@@ -1866,5 +1946,409 @@ describe("WidgetChart — line interpolation", () => {
     render(<WidgetChart widget={baseWidget} globalDateRange={null} />);
 
     expect(h.apex.mock.calls.at(-1)[0].options.stroke.curve).toBe("smooth");
+  });
+});
+
+describe("WidgetChart — derived-metric interval on a metric card", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.isPending = false;
+    h.query.isError = false;
+  });
+
+  const metricWidget = {
+    ...baseWidget,
+    chart_config: { chart_type: "metric" },
+  };
+
+  it("keeps the value heading and adds the persisted 95% interval as text", () => {
+    h.query.data = queryResult([
+      {
+        timestamp: "2026-07-09T00:00:00Z",
+        value: 0.5,
+        ci_low: 0.25,
+        ci_high: 0.75,
+        ci_reason: "",
+      },
+    ]);
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(
+      screen.getByRole("heading", { name: /^0\.50*$/ }),
+    ).toBeInTheDocument();
+    const interval = screen.getByTestId("metric-card-interval");
+    expect(interval).toHaveTextContent(/^95% interval 0\.250* – 0\.750*$/);
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+  });
+
+  it("says why no interval exists instead of inventing one", () => {
+    h.query.data = queryResult([
+      {
+        timestamp: "2026-07-09T00:00:00Z",
+        value: 3,
+        ci_low: null,
+        ci_high: null,
+        ci_reason: "single_unit_stratum",
+      },
+    ]);
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(screen.getByTestId("metric-card-interval")).toHaveTextContent(
+      /^No 95% interval: single unit stratum$/,
+    );
+    // The reason itself contains "95% interval". Only a range label starts
+    // with that phrase; an unanchored match contradicts the assertion above.
+    expect(screen.queryByText(/^95% interval /)).not.toBeInTheDocument();
+  });
+
+  it("shows nothing extra for ordinary metric cards", () => {
+    h.query.data = queryResult([
+      { timestamp: "2026-07-09T00:00:00Z", value: 7 },
+    ]);
+    render(<WidgetChart widget={metricWidget} globalDateRange={null} />);
+
+    expect(
+      screen.queryByTestId("metric-card-interval"),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("WidgetChart — breakdown and metric color encoding", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = {
+      data: {
+        result: {
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          query_completed_at: "2026-07-09T01:00:00Z",
+          metrics: [
+            {
+              id: "latency",
+              name: "Latency",
+              aggregation: "avg",
+              query_complete: true,
+              query_status: "complete",
+              query_sampled: false,
+              series: [
+                {
+                  name: "alpha",
+                  data: [{ timestamp: "2026-07-09T00:00:00Z", value: 10 }],
+                },
+                {
+                  name: "beta",
+                  data: [{ timestamp: "2026-07-09T00:00:00Z", value: 20 }],
+                },
+              ],
+            },
+            {
+              id: "tokens",
+              name: "Tokens",
+              aggregation: "sum",
+              query_complete: true,
+              query_status: "complete",
+              query_sampled: false,
+              series: [
+                {
+                  name: "alpha",
+                  data: [{ timestamp: "2026-07-09T00:00:00Z", value: 30 }],
+                },
+                {
+                  name: "beta",
+                  data: [{ timestamp: "2026-07-09T00:00:00Z", value: 40 }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+  });
+
+  it("passes the same breakdown-aware colors to the chart and legend", () => {
+    render(
+      <WidgetChart
+        widget={{
+          id: "w-breakdown",
+          query_config: {
+            metrics: [
+              { id: "latency", name: "Latency", aggregation: "avg" },
+              { id: "tokens", name: "Tokens", aggregation: "sum" },
+            ],
+            breakdowns: [{ name: "project" }],
+          },
+          chart_config: { chart_type: "line" },
+        }}
+        globalDateRange={null}
+      />,
+    );
+
+    const chart = screen.getByTestId("apex-line");
+    const legend = screen.getByTestId("chart-legend");
+    const chartColors = JSON.parse(chart.getAttribute("data-colors"));
+    const legendColors = JSON.parse(legend.getAttribute("data-colors"));
+    const series = [
+      {
+        name: "Latency / alpha (avg)",
+        breakdownName: "alpha",
+        metricIndex: 0,
+      },
+      {
+        name: "Latency / beta (avg)",
+        breakdownName: "beta",
+        metricIndex: 0,
+      },
+      {
+        name: "Tokens / alpha (sum)",
+        breakdownName: "alpha",
+        metricIndex: 1,
+      },
+      {
+        name: "Tokens / beta (sum)",
+        breakdownName: "beta",
+        metricIndex: 1,
+      },
+    ];
+    const expectedMap = buildChartSeriesColorMap(
+      series,
+      palette("light").data,
+      "light",
+      "line",
+    );
+
+    expect(chartColors).toEqual(series.map((item) => expectedMap[item.name]));
+    expect(legendColors).toEqual(chartColors);
+  });
+});
+
+// A distribution query answers with score buckets, not time buckets, and the
+// widget draws them as a histogram of evaluations per score range.
+describe("WidgetChart — eval score distribution", () => {
+  const RETRY_MESSAGE = "We couldn't load this data. Please retry in a moment.";
+
+  const distributionWidget = {
+    id: "w-scores",
+    query_config: {
+      query_mode: "distribution",
+      metrics: [
+        {
+          name: "quality-template",
+          type: "eval_metric",
+          output_type: "SCORE",
+          aggregation: "count",
+        },
+      ],
+    },
+    chart_config: { chart_type: "distribution" },
+  };
+
+  // Shaped like the backend's distribution response: bucket bounds instead of
+  // timestamps, and rows without a numeric score counted apart.
+  const distributionResult = (data, unscoredCount = 0) => ({
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-08-03T02:00:00Z",
+        metrics: [
+          {
+            id: "quality",
+            name: "Quality",
+            aggregation: "count",
+            unit: "",
+            unscored_count: unscoredCount,
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [{ name: "total", data }],
+          },
+        ],
+      },
+    },
+  });
+
+  const buckets = [
+    { bucket_start: 0, bucket_end: 0.1, value: 2 },
+    { bucket_start: 0.1, bucket_end: 0.2, value: 0 },
+    // Edges arrive unrounded.
+    { bucket_start: 0.2, bucket_end: 0.30000000000000004, value: 5 },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Earlier suites leave response implementations on the shared mock.
+    h.query.mutate.mockReset();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = null;
+  });
+
+  it("draws each score bucket as a bar labelled by its range", () => {
+    h.query.data = distributionResult(buckets, 1);
+
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    expect(screen.getByTestId("apex-bar")).toBeInTheDocument();
+    expect(screen.queryByTestId("apex-line")).not.toBeInTheDocument();
+    const { options, series } = h.apex.mock.calls.at(-1)[0];
+    expect(options.xaxis.type).toBe("category");
+    expect(options.xaxis.categories).toEqual(["0–0.1", "0.1–0.2", "0.2–0.3"]);
+    expect(series).toEqual([{ name: "Quality (count)", data: [2, 0, 5] }]);
+    expect(
+      screen.getByText("1 evaluation without a numeric score is not shown."),
+    ).toBeInTheDocument();
+    expect(h.query.mutate.mock.calls[0][0].queryConfig).toEqual(
+      distributionWidget.query_config,
+    );
+  });
+
+  it("gives the histogram a text alternative naming each bucket's count", () => {
+    h.query.data = distributionResult(buckets, 1);
+
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    // Read from the same bars the chart draws: the series, then each range.
+    const chart = screen.getByRole("img", {
+      name: "Quality (count) score distribution: 0–0.1, 2 evaluations; 0.1–0.2, 0 evaluations; 0.2–0.3, 5 evaluations",
+    });
+    expect(chart).toContainElement(screen.getByTestId("apex-bar"));
+    // The unscored note stays readable text outside the image.
+    expect(chart).not.toContainElement(
+      screen.getByText("1 evaluation without a numeric score is not shown."),
+    );
+  });
+
+  it("explains an empty histogram, naming evaluations that had no numeric score", () => {
+    h.query.data = distributionResult([], 3);
+    const { unmount } = render(
+      <WidgetChart widget={distributionWidget} globalDateRange={null} />,
+    );
+
+    expect(
+      screen.getByText("No numeric scores in this period."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("3 evaluations without a numeric score are not shown."),
+    ).toBeInTheDocument();
+    expect(h.apex).not.toHaveBeenCalled();
+    unmount();
+
+    // With nothing unscored either, it is the ordinary empty range.
+    h.query.data = distributionResult([], 0);
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    expect(screen.getByText(NO_DATA_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(/without a numeric score/)).toBeNull();
+    expect(h.apex).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last histogram beside the retry message when a read fails", () => {
+    h.query.data = distributionResult(buckets);
+    h.query.mutate.mockImplementation((_request, options) =>
+      options?.onError?.(new Error("transport failed")),
+    );
+    const { unmount } = render(
+      <WidgetChart widget={distributionWidget} globalDateRange={null} />,
+    );
+
+    expect(screen.getByText(RETRY_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByTestId("apex-bar")).toBeInTheDocument();
+    expect(h.apex.mock.calls.at(-1)[0].series[0].data).toEqual([2, 0, 5]);
+    unmount();
+
+    // With no earlier histogram, the retry message stands alone; it is never
+    // presented as an empty distribution.
+    h.apex.mockClear();
+    h.query.data = null;
+    render(<WidgetChart widget={distributionWidget} globalDateRange={null} />);
+
+    expect(screen.getByText(RETRY_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByText(NO_DATA_MESSAGE)).toBeNull();
+    expect(screen.queryByText("No numeric scores in this period.")).toBeNull();
+    expect(h.apex).not.toHaveBeenCalled();
+  });
+});
+
+describe("WidgetChart — bar vs stacked_bar horizontal rendering", () => {
+  const multiBreakdownResult = {
+    data: {
+      result: {
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_completed_at: "2026-08-03T02:00:00Z",
+        metrics: [
+          {
+            name: "Requests",
+            aggregation: "sum",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              { name: "prod", data: [{ x: 1, y: 60 }] },
+              { name: "staging", data: [{ x: 1, y: 40 }] },
+            ],
+          },
+          {
+            name: "Errors",
+            aggregation: "sum",
+            query_complete: true,
+            query_status: "complete",
+            query_sampled: false,
+            series: [
+              { name: "prod", data: [{ x: 1, y: 10 }] },
+              { name: "staging", data: [{ x: 1, y: 5 }] },
+            ],
+          },
+        ],
+      },
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.query.isPending = false;
+    h.query.isError = false;
+    h.query.data = multiBreakdownResult;
+  });
+
+  it("renders one row per series for bar and segmented per-metric rows for stacked_bar", () => {
+    const barWidget = {
+      id: "w-bar",
+      query_config: {
+        metrics: [
+          { name: "Requests", aggregation: "sum" },
+          { name: "Errors", aggregation: "sum" },
+        ],
+      },
+      chart_config: { chart_type: "bar" },
+    };
+    const { unmount } = render(
+      <WidgetChart widget={barWidget} globalDateRange={null} />,
+    );
+    expect(screen.getByTestId("horizontal-bar-chart")).toHaveAttribute(
+      "data-stacked",
+      "false",
+    );
+    expect(screen.getAllByTestId("horizontal-bar-row")).toHaveLength(4);
+    expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
+    unmount();
+
+    const stackedWidget = {
+      ...barWidget,
+      id: "w-stacked-bar",
+      chart_config: { chart_type: "stacked_bar" },
+    };
+    render(<WidgetChart widget={stackedWidget} globalDateRange={null} />);
+    expect(screen.getByTestId("horizontal-bar-chart")).toHaveAttribute(
+      "data-stacked",
+      "true",
+    );
+    expect(screen.getAllByTestId("horizontal-bar-row")).toHaveLength(2);
+    expect(screen.getAllByTestId("horizontal-bar-segment")).toHaveLength(4);
   });
 });

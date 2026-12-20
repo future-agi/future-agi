@@ -369,15 +369,21 @@ func startCollector(t *testing.T, cfg chwriter.Config, sc server.Config) *collec
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpAddr, grpcAddr := freeAddr(t), freeAddr(t)
-	sc.HTTPAddr, sc.GRPCAddr = httpAddr, grpcAddr
+	sc.HTTPAddr, sc.GRPCAddr = "127.0.0.1:0", "127.0.0.1:0"
 	if sc.BatchMaxRows == 0 {
 		sc.BatchMaxRows, sc.BatchMaxAge = 8, 20*time.Millisecond
 	}
 	srv := server.New(sc, writer, nil, nil, nil, server.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	ready := make(chan *collectorFixture, 1)
+	done := make(chan struct{})
+	var runErr error
+	go func() {
+		defer close(done)
+		runErr = srv.RunWithReady(ctx, func(httpAddr, grpcAddr string) {
+			ready <- &collectorFixture{httpURL: "http://" + httpAddr + "/v1/traces", grpcURL: "http://" + grpcAddr}
+		})
+	}()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -387,21 +393,16 @@ func startCollector(t *testing.T, cfg chwriter.Config, sc server.Config) *collec
 		}
 		writer.Close()
 	})
-	deadline := time.Now().Add(2 * time.Second)
-	for _, addr := range []string{httpAddr, grpcAddr} {
-		for {
-			conn, err := net.DialTimeout("tcp", addr, 20*time.Millisecond)
-			if err == nil {
-				conn.Close()
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("collector did not start")
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
+	select {
+	case fixture := <-ready:
+		return fixture
+	case <-done:
+		t.Fatalf("collector did not start: %v", runErr)
+		return nil
+	case <-time.After(2 * time.Second):
+		t.Fatal("collector did not start within 2s")
+		return nil
 	}
-	return &collectorFixture{httpURL: "http://" + httpAddr + "/v1/traces", grpcURL: "http://" + grpcAddr}
 }
 
 func (f *collectorFixture) endpoint(encoding string) string {

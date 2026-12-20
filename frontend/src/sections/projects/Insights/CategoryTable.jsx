@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -20,9 +20,16 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { alpha, useTheme } from "@mui/material/styles";
+import { alpha, keyframes, useTheme } from "@mui/material/styles";
+import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
+import {
+  CategoryTracking,
+  InTopicsChip,
+  TrackCategoryMenuItem,
+} from "src/sections/topics/explore/track/TrackCategoryMenuItem";
 import { formatPts } from "./insightsChanges";
 import {
   availableColumns,
@@ -50,6 +57,15 @@ import { NotableChip, Swatch } from "./parts";
 const MOSTLY_ONE_USER = 0.5;
 const NOTABLE_IN_ROW = 2;
 const CATEGORY_MIN_WIDTH = 260;
+// The row's ⋯ cell, while Topics can take its categories.
+const MENU_CELL_WIDTH = 44;
+const FLASH_MS = 1400;
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+// A row picked from elsewhere on the page lights up, then fades back.
+const rowFlash = keyframes`
+  from { background-color: var(--insights-row-flash); }
+`;
 const SORTABLE = new Set([
   "share",
   "count",
@@ -107,13 +123,13 @@ function ShareCell({ stats, color }) {
       </Box>
       <Typography
         variant="body2"
-        sx={{ fontSize: 13, fontVariantNumeric: "tabular-nums" }}
+        sx={{ typography: "m3", fontVariantNumeric: "tabular-nums" }}
       >
         {formatPercent(share)}
         {Number.isFinite(stats?.count) && (
           <Box
             component="span"
-            sx={{ ml: 0.75, color: "text.secondary", fontSize: 12 }}
+            sx={{ ml: 0.75, color: "text.secondary", typography: "s1" }}
           >
             {formatCount(stats.count)}
           </Box>
@@ -145,8 +161,8 @@ function ChangeCell({ change }) {
         size="small"
         label="New"
         sx={{
-          color: "info.dark",
-          bgcolor: "info.lighter",
+          color: "text.secondary",
+          bgcolor: "action.selected",
         }}
       />
     );
@@ -154,10 +170,10 @@ function ChangeCell({ change }) {
   const strong = change.significant && Math.abs(change.delta) >= 0.005;
   const icon =
     change.delta > 0
-      ? "mdi:arrow-up"
+      ? "solar:arrow-up-linear"
       : change.delta < 0
-        ? "mdi:arrow-down"
-        : "mdi:minus";
+        ? "solar:arrow-down-linear"
+        : "solar:minus-linear";
   return (
     <Tooltip
       arrow
@@ -201,7 +217,7 @@ function Muted({ children }) {
       variant="body2"
       component="span"
       color="text.disabled"
-      sx={{ fontSize: 13 }}
+      sx={{ typography: "m3" }}
     >
       {children}
     </Typography>
@@ -244,9 +260,9 @@ function cellValue(column, category, ctx) {
               title={`Mostly one user: ${formatPercent(stats.top_user_share)} of this category comes from a single user.`}
             >
               <Iconify
-                icon="mdi:account-alert-outline"
+                icon="solar:user-block-linear"
                 width={15}
-                sx={{ color: "warning.dark" }}
+                sx={{ color: "status.warning.fg" }}
                 aria-label="Mostly one user"
               />
             </Tooltip>
@@ -294,6 +310,56 @@ function cellValue(column, category, ctx) {
   }
 }
 
+// Clicks and keys inside the ⋯ cell, its portalled menu's included, stay
+// there: they never open the row.
+const stopRow = (event) => event.stopPropagation();
+
+/** A row's ⋯ menu: track the category as a topic. */
+function RowMenu({ category, run, reportId, tracking }) {
+  const report = useReport();
+  const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
+  return (
+    <>
+      <IconButton
+        size="small"
+        aria-label={`More actions for ${category.name}`}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchor)}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
+        <Iconify icon="solar:menu-dots-bold" width={18} />
+      </IconButton>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={close}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        <TrackCategoryMenuItem
+          projectId={report.projectId}
+          config={{ id: reportId }}
+          run={run}
+          category={category}
+          lensId={tracking.lensId}
+          lensName={tracking.lensName}
+          unitOne={tracking.unitOne}
+          tracked={tracking.byCategory.get(String(category.id)) || null}
+          onClose={close}
+        />
+      </Menu>
+    </>
+  );
+}
+
+RowMenu.propTypes = {
+  category: PropTypes.object.isRequired,
+  run: PropTypes.object.isRequired,
+  reportId: PropTypes.string,
+  tracking: PropTypes.object.isRequired,
+};
+
 function CategoryRow({
   category,
   child,
@@ -303,12 +369,18 @@ function CategoryRow({
   expanded,
   onToggle,
   onOpen,
+  flash,
+  run,
+  reportId,
+  tracking = null,
 }) {
+  const theme = useTheme();
   const report = useReport();
   const stats = category.stats || {};
   const muted = isMutedCategory(category);
   const open = () => onOpen(category.id);
   const ctx = { color, change: report.changes.get(category.id) };
+  const tracked = tracking?.byCategory.get(String(category.id)) || null;
 
   return (
     <TableRow
@@ -328,18 +400,27 @@ function CategoryRow({
           onToggle(category.id);
       }}
       aria-label={`${category.name}: ${formatCount(stats.count)} (${formatPercent(stats.share)})`}
+      data-flash={flash ? "true" : undefined}
       sx={{
         cursor: "pointer",
         bgcolor: child ? "background.neutral" : undefined,
+        ...(flash && {
+          "--insights-row-flash": theme.palette.action.selected,
+          animation: `${rowFlash} ${FLASH_MS}ms ease-out`,
+          "@media (prefers-reduced-motion: reduce)": {
+            animation: "none",
+            bgcolor: "var(--insights-row-flash)",
+          },
+        }),
         "& > td": {
           color: muted ? "text.secondary" : undefined,
-          fontSize: 13,
+          typography: "m3",
           py: 1.25,
         },
         "&:hover .open-hint": { opacity: 1 },
         "&:focus-visible": {
           outline: "2px solid",
-          outlineColor: "primary.main",
+          outlineColor: "border.focus",
           outlineOffset: -2,
         },
       }}
@@ -356,7 +437,11 @@ function CategoryRow({
             }}
           >
             <Iconify
-              icon={expanded ? "mdi:chevron-down" : "mdi:chevron-right"}
+              icon={
+                expanded
+                  ? "solar:alt-arrow-down-linear"
+                  : "solar:alt-arrow-right-linear"
+              }
               width={18}
             />
           </IconButton>
@@ -376,7 +461,7 @@ function CategoryRow({
                 variant="body2"
                 title={category.name}
                 sx={{
-                  fontSize: 13,
+                  typography: "m3",
                   fontWeight: child ? 500 : 600,
                   display: "-webkit-box",
                   WebkitLineClamp: 2,
@@ -396,11 +481,18 @@ function CategoryRow({
                     size="small"
                     label="New"
                     sx={{
-                      color: "info.dark",
-                      bgcolor: "info.lighter",
+                      color: "text.secondary",
+                      bgcolor: "action.selected",
                     }}
                   />
                 </Tooltip>
+              )}
+              {tracked && (
+                <InTopicsChip
+                  item={tracked}
+                  lensName={tracking.lensName}
+                  unitOne={tracking.unitOne}
+                />
               )}
             </Stack>
             {category.description && (
@@ -417,7 +509,7 @@ function CategoryRow({
           </Box>
           <Iconify
             className="open-hint"
-            icon="mdi:arrow-top-right"
+            icon="solar:arrow-right-up-linear"
             width={14}
             sx={{ color: "text.disabled", opacity: 0, flexShrink: 0 }}
           />
@@ -432,6 +524,22 @@ function CategoryRow({
           {cellValue(column, category, ctx)}
         </TableCell>
       ))}
+      {tracking && (
+        <TableCell
+          padding="none"
+          align="right"
+          onClick={stopRow}
+          onKeyDown={stopRow}
+          sx={{ width: MENU_CELL_WIDTH, pr: 0.5 }}
+        >
+          <RowMenu
+            category={category}
+            run={run}
+            reportId={reportId}
+            tracking={tracking}
+          />
+        </TableCell>
+      )}
     </TableRow>
   );
 }
@@ -445,6 +553,12 @@ CategoryRow.propTypes = {
   expanded: PropTypes.bool,
   onToggle: PropTypes.func,
   onOpen: PropTypes.func.isRequired,
+  flash: PropTypes.bool,
+  // The run and report a category is tracked from, and the tracking state
+  // while Topics can take it (null hides the ⋯ cell).
+  run: PropTypes.object,
+  reportId: PropTypes.string,
+  tracking: PropTypes.object,
 };
 
 function ColumnsMenu({ columns, prefs, onChange }) {
@@ -456,7 +570,7 @@ function ColumnsMenu({ columns, prefs, onChange }) {
         size="small"
         variant="outlined"
         color="inherit"
-        startIcon={<Iconify icon="mdi:view-column-outline" width={16} />}
+        startIcon={<Iconify icon="solar:columns-3-linear" width={16} />}
         onClick={(event) => setAnchor(event.currentTarget)}
         aria-haspopup="menu"
       >
@@ -468,7 +582,12 @@ function ColumnsMenu({ columns, prefs, onChange }) {
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
-        MenuListProps={{ dense: true, "aria-label": "Columns" }}
+        MenuListProps={{
+          dense: true,
+          "aria-label": "Columns",
+          // Lets the arrow keys reach a column that says why it is off.
+          disabledItemsFocusable: columns.some((column) => column.disabled),
+        }}
         PaperProps={{ sx: { maxHeight: 420, minWidth: 220 } }}
       >
         <MenuItem disabled sx={{ opacity: "1 !important" }}>
@@ -480,7 +599,12 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             key={column.key}
             role="menuitemcheckbox"
             aria-checked={shown.has(column.key)}
-            onClick={() => onChange(toggleColumn(columns, prefs, column.key))}
+            disabled={column.disabled}
+            onClick={
+              column.disabled
+                ? undefined
+                : () => onChange(toggleColumn(columns, prefs, column.key))
+            }
             divider={
               Boolean(column.attribute) === false &&
               Boolean(columns[index + 1]?.attribute)
@@ -489,12 +613,16 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             <Checkbox
               size="small"
               checked={shown.has(column.key)}
+              disabled={column.disabled}
               tabIndex={-1}
               sx={{ p: 0.5, mr: 1 }}
             />
             <ListItemText
               primary={column.label}
-              secondary={column.attribute ? "Attribute" : undefined}
+              secondary={
+                column.disabledReason ||
+                (column.attribute ? "Attribute" : undefined)
+              }
               secondaryTypographyProps={{ variant: "caption" }}
             />
           </MenuItem>
@@ -514,22 +642,42 @@ ColumnsMenu.propTypes = {
  * The categories of a run: one row per category with its share, users and
  * what sets it apart; subcategories expand inline and a row opens the
  * category explorer. Columns are chosen from a menu and kept per report.
+ *
+ * In the Insights hub, `focus` ({id}, a new object per pick) is a category
+ * picked on the share card: its row opens, scrolls into view and flashes.
+ * There, a report with one completed run (`singleRun`) lists Change in the
+ * Columns menu as needing a second run, and while Topics is live each row
+ * has a ⋯ menu that tracks its category as a topic in the Topics lens its
+ * report's lens (`reportLens`) runs as.
  */
-export default function CategoryTable({ reportId, run, attributes }) {
+export default function CategoryTable({
+  reportId,
+  run,
+  attributes,
+  focus,
+  singleRun = false,
+  reportLens,
+}) {
   const report = useReport();
+  const { inHub } = useInsightsHub();
   const unit = run.unit;
   const totals = run.result?.totals || {};
   const [expanded, setExpanded] = useState(() => new Set());
   const [sort, setSort] = useState({ key: "share", direction: "desc" });
   const [prefs, setPrefs] = useState(() => readColumnPrefs(reportId));
+  const [flash, setFlash] = useState(null);
+  // A pick made before this table was on screen is not one to act on.
+  const handledFocus = useRef(focus);
+  const changeNeedsRun = inHub && singleRun;
   const columns = useMemo(
     () =>
       availableColumns({
         unit,
         attributes,
         hasChanges: Boolean(run.result?.changes),
+        changeNeedsRun,
       }),
-    [unit, attributes, run.result?.changes],
+    [unit, attributes, run.result?.changes, changeNeedsRun],
   );
   const shown = visibleColumns(columns, prefs);
   const rows = useMemo(
@@ -542,6 +690,41 @@ export default function CategoryTable({ reportId, run, attributes }) {
   const allOpen =
     expandable.length > 0 && expandable.every((id) => expanded.has(id));
   const plural = (UNITS[unit] || UNITS.traces).plural;
+
+  // Open the picked category (or the parent of a subcategory), then flash it.
+  useEffect(() => {
+    if (!inHub || !focus?.id || handledFocus.current === focus) return;
+    handledFocus.current = focus;
+    const top = report.tree.find(
+      (row) =>
+        row.id === focus.id ||
+        row.childRows?.some((child) => child.id === focus.id),
+    );
+    // Not a row of this table: open it in the explorer, as on Observe.
+    if (!top) {
+      report.openCategory(focus.id);
+      return;
+    }
+    if (top.expandable)
+      setExpanded((current) =>
+        current.has(top.id) ? current : new Set(current).add(top.id),
+      );
+    setFlash({ id: focus.id });
+  }, [inHub, focus, report.tree, report.openCategory]);
+
+  // Runs once the row is rendered, an opened parent's subcategories included.
+  useEffect(() => {
+    if (!flash) return undefined;
+    const row = document.getElementById(categoryRowId(flash.id));
+    const still = window.matchMedia?.(REDUCED_MOTION)?.matches;
+    row?.scrollIntoView?.({
+      behavior: still ? "auto" : "smooth",
+      block: "center",
+    });
+    row?.focus?.({ preventScroll: true });
+    const timer = setTimeout(() => setFlash(null), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [flash]);
 
   const toggle = (id) =>
     setExpanded((current) => {
@@ -571,6 +754,140 @@ export default function CategoryTable({ reportId, run, attributes }) {
     notable: [],
   };
 
+  // `tracking` is null unless Topics can take the categories (the hub, with
+  // Topics live): then each row ends in a ⋯ cell.
+  const renderTable = (tracking) => (
+    <Box sx={{ overflowX: "auto" }}>
+      <Table
+        size="small"
+        id="insights-categories"
+        sx={{
+          tableLayout: "fixed",
+          minWidth:
+            CATEGORY_MIN_WIDTH +
+            36 +
+            (tracking ? MENU_CELL_WIDTH : 0) +
+            shown.reduce((sum, column) => sum + (column.width || 96), 0),
+          "& td, & th": { borderColor: "divider" },
+          // The theme styles the header (type, colour, height, no fill).
+          "& thead th": { whiteSpace: "nowrap" },
+        }}
+      >
+        <TableHead>
+          <TableRow>
+            <TableCell padding="none" sx={{ width: 36 }} />
+            <TableCell sx={{ pl: 0.5 }}>Category</TableCell>
+            {shown.map((column) => {
+              const sortable = SORTABLE.has(column.key);
+              const label = sortable ? (
+                <TableSortLabel
+                  active={sort.key === column.key}
+                  direction={sort.key === column.key ? sort.direction : "desc"}
+                  onClick={() => sortBy(column.key)}
+                >
+                  {column.label}
+                </TableSortLabel>
+              ) : (
+                column.label
+              );
+              return (
+                <TableCell
+                  key={column.key}
+                  align={column.align}
+                  sx={{ width: column.width }}
+                  sortDirection={
+                    sort.key === column.key ? sort.direction : false
+                  }
+                >
+                  {column.help ? (
+                    <Tooltip describeChild arrow title={column.help}>
+                      <span>{label}</span>
+                    </Tooltip>
+                  ) : (
+                    label
+                  )}
+                </TableCell>
+              );
+            })}
+            {tracking && (
+              <TableCell padding="none" sx={{ width: MENU_CELL_WIDTH }}>
+                <Box component="span" sx={visuallyHidden}>
+                  Actions
+                </Box>
+              </TableCell>
+            )}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((row) => {
+            const isOpen = expanded.has(row.id);
+            const color = report.colorOf(row.id);
+            return (
+              <React.Fragment key={row.id}>
+                <CategoryRow
+                  category={row}
+                  color={color}
+                  columns={shown}
+                  expandable={row.expandable}
+                  expanded={isOpen}
+                  onToggle={toggle}
+                  onOpen={report.openCategory}
+                  flash={flash?.id === row.id}
+                  run={run}
+                  reportId={reportId}
+                  tracking={tracking}
+                />
+                {row.expandable &&
+                  isOpen &&
+                  row.childRows.map((child) => (
+                    <CategoryRow
+                      key={child.id}
+                      category={child}
+                      child
+                      color={color}
+                      columns={shown}
+                      onOpen={report.openCategory}
+                      flash={flash?.id === child.id}
+                      run={run}
+                      reportId={reportId}
+                      tracking={tracking}
+                    />
+                  ))}
+              </React.Fragment>
+            );
+          })}
+        </TableBody>
+        <TableFooter>
+          <TableRow
+            sx={{
+              "& td": {
+                borderBottom: 0,
+                color: "text.secondary",
+                typography: "s1",
+                fontVariantNumeric: "tabular-nums",
+                whiteSpace: "nowrap",
+                py: 1,
+              },
+            }}
+          >
+            <TableCell padding="none" />
+            <TableCell sx={{ pl: 0.5 }}>
+              {totalsRow.name}: {formatCount(totals.count)}
+            </TableCell>
+            {shown.map((column) => (
+              <TableCell key={column.key} align={column.align}>
+                {["share", "notable", "change"].includes(column.key)
+                  ? ""
+                  : cellValue(column, totalsRow, {})}
+              </TableCell>
+            ))}
+            {tracking && <TableCell padding="none" />}
+          </TableRow>
+        </TableFooter>
+      </Table>
+    </Box>
+  );
+
   return (
     <Box component="section" aria-labelledby="insights-categories-title">
       <Stack
@@ -581,9 +898,9 @@ export default function CategoryTable({ reportId, run, attributes }) {
       >
         <Typography
           id="insights-categories-title"
-          variant="subtitle1"
+          variant="m3"
           component="h2"
-          sx={{ fontSize: 15 }}
+          fontWeight={500}
         >
           Categories
         </Typography>
@@ -604,133 +921,13 @@ export default function CategoryTable({ reportId, run, attributes }) {
         )}
         <ColumnsMenu columns={columns} prefs={prefs} onChange={changePrefs} />
       </Stack>
-      <Box
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-          overflowX: "auto",
-        }}
+      <CategoryTracking
+        projectId={report.projectId}
+        configId={reportId}
+        reportLens={reportLens}
       >
-        <Table
-          size="small"
-          id="insights-categories"
-          sx={{
-            tableLayout: "fixed",
-            minWidth:
-              CATEGORY_MIN_WIDTH +
-              36 +
-              shown.reduce((sum, column) => sum + (column.width || 96), 0),
-            "& td, & th": { borderColor: "divider" },
-            "& thead th": {
-              bgcolor: "background.neutral",
-              color: "text.secondary",
-              fontSize: 12,
-              fontWeight: 500,
-              py: 0.75,
-              whiteSpace: "nowrap",
-            },
-          }}
-        >
-          <TableHead>
-            <TableRow>
-              <TableCell padding="none" sx={{ width: 36 }} />
-              <TableCell sx={{ pl: 0.5 }}>Category</TableCell>
-              {shown.map((column) => {
-                const sortable = SORTABLE.has(column.key);
-                const label = sortable ? (
-                  <TableSortLabel
-                    active={sort.key === column.key}
-                    direction={
-                      sort.key === column.key ? sort.direction : "desc"
-                    }
-                    onClick={() => sortBy(column.key)}
-                  >
-                    {column.label}
-                  </TableSortLabel>
-                ) : (
-                  column.label
-                );
-                return (
-                  <TableCell
-                    key={column.key}
-                    align={column.align}
-                    sx={{ width: column.width }}
-                    sortDirection={
-                      sort.key === column.key ? sort.direction : false
-                    }
-                  >
-                    {column.help ? (
-                      <Tooltip describeChild arrow title={column.help}>
-                        <span>{label}</span>
-                      </Tooltip>
-                    ) : (
-                      label
-                    )}
-                  </TableCell>
-                );
-              })}
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.map((row) => {
-              const isOpen = expanded.has(row.id);
-              const color = report.colorOf(row.id);
-              return (
-                <React.Fragment key={row.id}>
-                  <CategoryRow
-                    category={row}
-                    color={color}
-                    columns={shown}
-                    expandable={row.expandable}
-                    expanded={isOpen}
-                    onToggle={toggle}
-                    onOpen={report.openCategory}
-                  />
-                  {row.expandable &&
-                    isOpen &&
-                    row.childRows.map((child) => (
-                      <CategoryRow
-                        key={child.id}
-                        category={child}
-                        child
-                        color={color}
-                        columns={shown}
-                        onOpen={report.openCategory}
-                      />
-                    ))}
-                </React.Fragment>
-              );
-            })}
-          </TableBody>
-          <TableFooter>
-            <TableRow
-              sx={{
-                "& td": {
-                  borderBottom: 0,
-                  color: "text.secondary",
-                  fontSize: 12,
-                  fontVariantNumeric: "tabular-nums",
-                  whiteSpace: "nowrap",
-                  py: 1,
-                },
-              }}
-            >
-              <TableCell padding="none" />
-              <TableCell sx={{ pl: 0.5 }}>
-                {totalsRow.name}: {formatCount(totals.count)}
-              </TableCell>
-              {shown.map((column) => (
-                <TableCell key={column.key} align={column.align}>
-                  {["share", "notable", "change"].includes(column.key)
-                    ? ""
-                    : cellValue(column, totalsRow, {})}
-                </TableCell>
-              ))}
-            </TableRow>
-          </TableFooter>
-        </Table>
-      </Box>
+        {renderTable}
+      </CategoryTracking>
     </Box>
   );
 }
@@ -739,4 +936,9 @@ CategoryTable.propTypes = {
   reportId: PropTypes.string,
   run: PropTypes.object.isRequired,
   attributes: PropTypes.array,
+  focus: PropTypes.shape({ id: PropTypes.string }),
+  singleRun: PropTypes.bool,
+  // The report's lens ("usage", "failures"...): the Topics lens a tracked
+  // category goes to.
+  reportLens: PropTypes.string,
 };

@@ -11,13 +11,17 @@ from __future__ import annotations
 
 import hashlib
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection, transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.instant_eval import InstantEvalRun
 from tracer.services import instant_eval_rows as rows_service
@@ -146,6 +150,17 @@ def _question(config) -> dict:
         "answer_type": "category" if answer_type == "category" else "yes_no",
         "labels": labels,
     }
+
+
+def with_primary_evals(tasks):
+    """``tasks`` with each task's questions prefetched from the primary.
+
+    ``_view``, ``_unit_of`` and the Instant check read this prefetch. A task
+    asked through the plain eval-task API may be read seconds after it was
+    created, before a replica has its question links."""
+    return tasks.prefetch_related(
+        Prefetch("evals", queryset=CustomEvalConfig.objects.using("default"))
+    )
 
 
 def _run_of(task):
@@ -309,11 +324,20 @@ def _failure(task, view) -> dict | None:
     from tracer.ee_boundary import jev_key_messages
     from tracer.models.observation_span import EvalLogger
 
-    failed = EvalLogger.objects.filter(
-        eval_task_id=str(task.id),
-        deleted=False,
-        custom_eval_config_id__in=view.config_ids,
-    ).filter(Q(error=True) | (~Q(skipped_reason__isnull=True) & ~Q(skipped_reason="")))
+    # Primary: the summary counts these failures from the primary, and a
+    # finished run's payload is kept a day, so a replica that has not applied
+    # the last failures would leave the run saying nothing about why.
+    failed = (
+        EvalLogger.objects.using("default")
+        .filter(
+            eval_task_id=str(task.id),
+            deleted=False,
+            custom_eval_config_id__in=view.config_ids,
+        )
+        .filter(
+            Q(error=True) | (~Q(skipped_reason__isnull=True) & ~Q(skipped_reason=""))
+        )
+    )
     found = (
         failed.annotate(
             reason=Left(
@@ -432,6 +456,18 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
     next_size = (
         min(remaining, run.sample_size or DEFAULT_SAMPLE, under_cap) if is_sample else 0
     )
+    # A topic's run asked about the topic, not its ids: the reference is
+    # echoed instead of up to a run's rows of ids on every read.
+    topic = (task.filters or {}).get("instant_topic")
+    if not isinstance(topic, dict):
+        topic = None
+    asked_ids: list[str] | None = None
+    if topic is None:
+        asked_ids = (
+            (task.filters or {}).get("instant_ids")
+            or _task_ids(task, view.unit)
+            or None
+        )
     return {
         "status": status,
         "unit": view.unit,
@@ -483,9 +519,8 @@ def _summary_payload(task, run, view, questions, price: float | None) -> dict:
             "label": run.label,
             "search": run.search or None,
             "sample_size": run.sample_size,
-            "ids": (task.filters or {}).get("instant_ids")
-            or _task_ids(task, view.unit)
-            or None,
+            "ids": asked_ids,
+            "topic": topic,
         },
         "questions": questions,
     }
@@ -495,10 +530,9 @@ def _checked_key(run) -> str:
     return f"ie-answers-checked:{run.eval_task_id}:{run.answers_version}"
 
 
-def compute_summary(task, run, view, questions, price: float | None) -> dict:
-    """Count a run, copying its answers over first if they weren't recorded
-    as they landed (or, once it has finished, if any were missed), and keep
-    the result: for a day once the run has finished."""
+def _sync_before_count(task, run) -> None:
+    """Copy a run's answers over first if they weren't recorded as they
+    landed (or, once it has finished, if any were missed)."""
     from tracer.services.instant_eval_answers import ensure_synced
 
     status = _status(task, run)
@@ -508,22 +542,69 @@ def compute_summary(task, run, view, questions, price: float | None) -> dict:
     ensure_synced(run, check=check)
     if check:
         cache.set(_checked_key(run), 1, ANSWERS_CHECKED_TTL)
-    payload = _summary_payload(task, run, view, questions, price)
-    finished = payload["status"] not in (*ACTIVE, STALLED, PAUSING)
+
+
+def summary_finished(status: str) -> bool:
+    """Whether a summary counted in ``status`` stays right until the run's
+    answers version moves: not while answers may still land."""
+    return status not in (*ACTIVE, STALLED, PAUSING)
+
+
+def _keep_summary(task, run, view, payload) -> float:
+    """Keep a counted summary; returns when it was counted."""
+    at = time.time()
     cache.set(
         _summary_key(task, run, payload["status"], view),
-        {"payload": payload, "at": time.time()},
+        {"payload": payload, "at": at},
         # A finished run never changes until something bumps its answers
         # version; a live or stalled one is counted again shortly.
-        FINISHED_SUMMARY_TTL if finished else 60,
+        FINISHED_SUMMARY_TTL if summary_finished(payload["status"]) else 60,
     )
+    return at
+
+
+def compute_summary(task, run, view, questions, price: float | None) -> dict:
+    """Count a run, copying its answers over first if they weren't recorded
+    as they landed (or, once it has finished, if any were missed), and keep
+    the result: for a day once the run has finished."""
+    _sync_before_count(task, run)
+    payload = _summary_payload(task, run, view, questions, price)
+    _keep_summary(task, run, view, payload)
     return payload
+
+
+@contextmanager
+def _one_snapshot():
+    """Every read inside sees the same rows and answers: one transaction at
+    REPEATABLE READ, or the caller's own transaction."""
+    if connection.in_atomic_block:
+        # Its isolation can't change after its first statement.
+        yield
+        return
+    with transaction.atomic():
+        with connection.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        yield
+
+
+def compute_split(
+    task, run, view, questions, price: float | None, split, *, versions: bool
+) -> tuple[dict, dict, float]:
+    """``compute_summary`` and the run's answers split by ``split``, both
+    counted from one snapshot of its rows and answers: ``(summary, split,
+    when the summary was counted)``. The summary is kept as
+    ``compute_summary`` keeps it."""
+    _sync_before_count(task, run)
+    with _one_snapshot():
+        payload = _summary_payload(task, run, view, questions, price)
+        found = summary_service.split_summary(view, split, versions=versions)
+    return payload, found, _keep_summary(task, run, view, payload)
 
 
 def prewarm_summary(task_id) -> None:
     """Count a run that just finished in the time zone it was last viewed
     in, so whoever opens it next reads the count instead of waiting for it."""
-    task = EvalTask.objects.filter(id=task_id).prefetch_related("evals").first()
+    task = with_primary_evals(EvalTask.objects.filter(id=task_id)).first()
     run = _run_of(task) if task else None
     if run is None:
         return

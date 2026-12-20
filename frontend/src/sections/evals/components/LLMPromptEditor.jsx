@@ -10,12 +10,14 @@ import {
   Typography,
   ButtonBase,
 } from "@mui/material";
+import { useSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useCallback, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import axios, { endpoints } from "src/utils/axios";
+import { getThrottledMessage } from "src/utils/errorUtils";
 import MessageEditor from "./MessageEditor";
 
 const TEMPLATE_FORMATS = [
@@ -56,6 +58,7 @@ const LLMPromptEditor = ({
   outputType,
   choiceCount,
 }) => {
+  const { enqueueSnackbar } = useSnackbar();
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
@@ -96,12 +99,17 @@ const LLMPromptEditor = ({
             content: m.content || "",
           }));
       } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn("LLM-as-a-Judge AI: request failed", err?.message);
+        const limitMessage = getThrottledMessage(err);
+        if (limitMessage) {
+          enqueueSnackbar(limitMessage, { variant: "error" });
+        } else {
+          // eslint-disable-next-line no-console
+          console.warn("LLM-as-a-Judge AI: request failed", err?.message);
+        }
         return null;
       }
     },
-    [messages, templateFormat],
+    [messages, templateFormat, enqueueSnackbar],
   );
 
   const handleSubmit = useCallback(
@@ -171,7 +179,7 @@ const LLMPromptEditor = ({
             <Typography
               variant="body2"
               color="text.secondary"
-              sx={{ fontSize: "13px" }}
+              sx={{ fontSize: "12px" }}
             >
               Generating messages...
             </Typography>
@@ -201,7 +209,7 @@ const LLMPromptEditor = ({
                 }
                 if (e.key === "Escape") handleClose();
               }}
-              sx={{ fontSize: "13px" }}
+              sx={{ fontSize: "12px" }}
             />
             <IconButton
               size="small"
@@ -222,7 +230,7 @@ const LLMPromptEditor = ({
             variant="body2"
             sx={{
               flex: 1,
-              fontSize: "13px",
+              fontSize: "12px",
               color: "text.secondary",
               fontStyle: "italic",
             }}
@@ -290,7 +298,7 @@ const LLMPromptEditor = ({
               if (e.key === "Escape") handleClose();
             }}
             sx={{
-              fontSize: "13px",
+              fontSize: "12px",
               borderTop: "1px solid",
               borderColor: "divider",
               pt: 0.75,
@@ -379,7 +387,7 @@ const LLMPromptEditor = ({
               >
                 <Typography
                   sx={{
-                    fontSize: "13px",
+                    fontSize: "12px",
                     fontWeight: 600,
                     fontFamily: "monospace",
                     width: 40,
@@ -395,7 +403,7 @@ const LLMPromptEditor = ({
                 <Box>
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "13px", fontWeight: 600 }}
+                    sx={{ fontSize: "12px", fontWeight: 600 }}
                   >
                     {fmt.label}
                   </Typography>

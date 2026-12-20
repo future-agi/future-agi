@@ -6,7 +6,7 @@ import {
   Avatar,
   Divider,
 } from "@mui/material";
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import SVGColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import SelectWorkspace from "./SelectWorkspace";
@@ -19,13 +19,19 @@ import {
   useCreateOrganizationModal,
 } from "../states";
 import { useAuthContext } from "src/auth/hooks";
+import { signOutToSignIn } from "src/auth/sign-out";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useLocation, useNavigate } from "react-router";
-import AllActionForm from "src/pages/dashboard/settings/UserManagementV2/AllActionForm";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The invite dialog loads the first time it is opened.
+const AllActionForm = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/UserManagementV2/AllActionForm"),
+);
 
 // --- Section header with optional + button -----------------------------------
 
@@ -211,8 +217,11 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   const [orgPopperAnchorEl, setOrgPopperAnchorEl] = useState(null);
   const [themePopperOpen, setThemePopperOpen] = useState(false);
   const [themePopperAnchorEl, setThemePopperAnchorEl] = useState(null);
+  // Opened by a click, the Theme submenu stays open when the pointer leaves.
+  const [themePinned, setThemePinned] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [inviteUser, setInviteUser] = useState(false);
+  const [inviteFormMounted, setInviteFormMounted] = useState(false);
   const anchorEl = useRef(null);
   const wsPopperTimeoutRef = useRef(null);
   const orgPopperTimeoutRef = useRef(null);
@@ -247,9 +256,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     ) || allowedToInvite.includes(currentOrganizationRole);
 
   const onLogoutClick = () => {
-    logout();
     trackEvent(Events.logoutConfirmed, { [PropertyName.click]: "click" });
-    navigate("/", { replace: true });
+    signOutToSignIn(logout, navigate);
   };
 
   // Close all sub-poppers
@@ -258,6 +266,18 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     setOrgPopperOpen(false);
     setThemePopperOpen(false);
   };
+
+  useEffect(() => {
+    if (!themePopperOpen) setThemePinned(false);
+  }, [themePopperOpen]);
+
+  // Every way the menu closes takes its submenus with it, a pinned one too.
+  useEffect(() => {
+    if (open) return;
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  }, [open]);
 
   // Cleanup timeouts on unmount
   useEffect(() => {
@@ -269,6 +289,11 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         clearTimeout(themePopperTimeoutRef.current);
     };
   }, []);
+
+  // Fetch the invite dialog while the menu is open, so it opens at once.
+  useEffect(() => {
+    if (open && canInvite) AllActionForm.preload();
+  }, [open, canInvite]);
 
   return (
     <Box sx={{ px: 0.5, width: collapsed ? "48px" : "auto" }}>
@@ -347,8 +372,6 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           paper: {
             sx: {
               borderRadius: "8px",
-              border: "1px solid",
-              borderColor: "divider",
               mt: 0.5,
               width: 240,
               py: 0.5,
@@ -412,6 +435,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
               trackEvent(Events.workspaceInviteMembersClicked, {
                 [PropertyName.click]: "click",
               });
+              setInviteFormMounted(true);
               setInviteUser(true);
               setOpen(false);
             }}
@@ -576,6 +600,17 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           }
           title="Theme"
           hasSubmenu
+          onClick={(e) => {
+            if (themePopperTimeoutRef.current) {
+              clearTimeout(themePopperTimeoutRef.current);
+              themePopperTimeoutRef.current = null;
+            }
+            setThemePopperAnchorEl(e.currentTarget);
+            setThemePopperOpen(true);
+            setThemePinned(true);
+            setWsPopperOpen(false);
+            setOrgPopperOpen(false);
+          }}
           onMouseEnter={(e) => {
             if (themePopperTimeoutRef.current) {
               clearTimeout(themePopperTimeoutRef.current);
@@ -587,6 +622,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             setOrgPopperOpen(false);
           }}
           onMouseLeave={() => {
+            if (themePinned) return;
             themePopperTimeoutRef.current = setTimeout(
               () => setThemePopperOpen(false),
               100,
@@ -630,6 +666,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         open={themePopperOpen}
         anchorEl={themePopperAnchorEl}
         setOpen={setThemePopperOpen}
+        pinned={themePinned}
         ref={themePopperTimeoutRef}
       />
 
@@ -654,12 +691,16 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           </Button>
         }
       />
-      <AllActionForm
-        openActionForm={inviteUser ? { action: "invite-user" } : null}
-        onClose={() => setInviteUser(false)}
-        requiredKeys={{ email: true, role: true }}
-        showInviteLinks
-      />
+      {inviteFormMounted && (
+        <Suspense fallback={null}>
+          <AllActionForm
+            openActionForm={inviteUser ? { action: "invite-user" } : null}
+            onClose={() => setInviteUser(false)}
+            requiredKeys={{ email: true, role: true }}
+            showInviteLinks
+          />
+        </Suspense>
+      )}
       <CreateOrganizationModal />
     </Box>
   );

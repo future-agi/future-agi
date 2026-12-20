@@ -1,10 +1,10 @@
 import type { Response } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
+import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
-
 // ModelSelector.jsx ordinary-model query and useDecisionModels.js catalog query.
 const MODELS = '/model-hub/api/models_list/';
-// EvalCreatePage drafts on mount; KeysDrawer/KeyCard read status and write keys.
+// EvalCreatePage drafts lazily on first edit; KeysDrawer/KeyCard read status and write keys.
 const TEMPLATES = '/model-hub/eval-templates/';
 const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
 const API_KEYS = '/model-hub/api-keys/';
@@ -68,22 +68,25 @@ test('EVAL-E2E-013: a Jev choice stays under the pointer while ordinary model se
     try {
       await page.route(url => url.pathname === MODELS && url.searchParams.get('model_type') === 'llm' &&
         url.searchParams.get('search') === 'Jev' && url.searchParams.get('page') === '1', async route => {
-        const response = await route.fetch();
+        const response = await fetchRoute(route);
         await responseGate;
         // Delay only delivery: status, body and headers are the real backend's.
         await route.fulfill({ response });
       });
       await test.step(`draft at ${height}px`, async () => {
+        await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+        const llmTab = page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true });
+        await ui(llmTab).toBeVisible();
         const draft = page.waitForResponse(response => response.request().method() === 'POST' &&
           new URL(response.url()).pathname === `${TEMPLATES}create-v2/`, { timeout: UI_READY });
-        await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+        await llmTab.click();
+        await page.getByPlaceholder('Eg: Hallucination detector').fill(`e2e-picker-${height}-${testInfo.workerIndex}`);
         const response = await draft;
         expect(response.status()).toBe(200);
         const draftId = ((await response.json()) as { result: { id: string } }).result.id;
         await testInfo.attach(`draft-${height}`, { contentType: 'application/json',
           body: JSON.stringify({ draftId, organizationId: actor.organizationId, height }) });
         await ui(page).toHaveURL(new RegExp(`/dashboard/evaluations/create/${draftId}$`));
-        await page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true }).click();
       }, { timeout: UI_READY });
 
       const search = page.getByPlaceholder('Search models...');
@@ -114,7 +117,7 @@ test('EVAL-E2E-013: a Jev choice stays under the pointer while ordinary model se
             const row = Array.from(paper?.querySelectorAll('[role="menuitem"]') ?? [])
               .find(element => element.textContent?.startsWith('Jev latest'));
             if ((input as HTMLInputElement).value === 'Jev' && row &&
-              !paper?.textContent?.includes('FutureAGI Models')) {
+              !Array.from(paper?.querySelectorAll('div') ?? []).some(label => label.textContent === 'Future AGI')) {
               const { x, y, width, height: rowHeight } = row.getBoundingClientRect();
               win.pickerSamples.push({ x, y, width, height: rowHeight,
                 loading: Boolean(paper?.querySelector('[role="progressbar"]')) });
@@ -173,12 +176,13 @@ test('EVAL-E2E-013: a Jev choice stays under the pointer while ordinary model se
         await ui(drawer).toHaveCount(1);
         await ui(drawer).toBeVisible();
         await ui(drawer.locator('form').nth(0).getByText('TypeSafe', { exact: true })).toBeVisible();
-        // The modal drawer aria-hides the editor, but its model pill must still
-        // carry the unselected value underneath it.
-        await ui(page.getByRole('button', { name: 'Evaluation model: Select model', exact: true,
-          includeHidden: true })).toBeVisible();
-        await ui(page.getByText('Jev latest', { exact: true })).toHaveCount(0);
         await testInfo.attach(`drawer-${height}`, { contentType: 'image/png', body: await page.screenshot() });
+        // KeysDrawer registers with useDrawerCovered, which hides the editor drawer behind it.
+        // Close the keys drawer before verifying the underlying model pill stayed unselected.
+        await drawer.getByRole('button', { name: 'Close API key configuration', exact: true }).click();
+        await ui(drawer).toBeHidden();
+        await ui(page.getByRole('button', { name: 'Evaluation model: Select model', exact: true })).toBeVisible();
+        await ui(page.getByText('Jev latest', { exact: true })).toHaveCount(0);
       }, { timeout: UI_READY });
       expectNoKey(await actor.api.get<ProviderStatus>(PROVIDER_STATUS));
       expect(keyWrites).toEqual([]);

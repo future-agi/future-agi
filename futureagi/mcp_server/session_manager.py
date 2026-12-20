@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db.models import Q
 from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
@@ -14,6 +15,13 @@ _active_heartbeats: dict[str, asyncio.Task] = {}
 
 HEARTBEAT_INTERVAL = 30  # seconds
 STALE_SESSION_HOURS = 24  # mark sessions stale after this long
+
+
+def active_session_filter(now) -> Q:
+    return Q(
+        status="active",
+        last_activity_at__gte=now - timedelta(hours=STALE_SESSION_HOURS),
+    )
 
 
 async def start_heartbeat(session_id: str) -> asyncio.Task:

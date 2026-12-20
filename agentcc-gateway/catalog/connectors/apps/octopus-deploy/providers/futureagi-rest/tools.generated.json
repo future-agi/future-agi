@@ -1,0 +1,767 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://octopus.com/docs/octopus-rest-api",
+    "sha256": "97c0f13a18479508e35fa746f6ff5da93d0da508b9606d9cb1147826570fd047"
+  },
+  "tools": [
+    {
+      "name": "list_octo_releases",
+      "title": "List Octopus Deploy octo releases",
+      "description": "Retrieve a paginated list of octo releases from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Octopus Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum octo releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_octo_release",
+      "title": "Get Octopus Deploy octo release",
+      "description": "Fetch full details for one Octopus Deploy octo release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Octopus Space ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_octo_release",
+      "title": "Create Octopus Deploy octo release",
+      "description": "Create a new octo release record in Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{space_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Octopus Space ID"
+          },
+          "ProjectId": {
+            "type": "string",
+            "description": "Octopus project ID"
+          },
+          "Version": {
+            "type": "string",
+            "description": "Release semver"
+          },
+          "SelectedPackages": {
+            "type": "array",
+            "description": "Pinned package versions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "ProjectId",
+          "Version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_octo_release",
+      "title": "Delete Octopus Deploy octo release",
+      "description": "Permanently delete a octo release from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{space_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Octopus Space ID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_octo_deployments",
+      "title": "List Octopus Deploy octo deployments",
+      "description": "Retrieve a paginated list of octo deployments from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum octo deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_octo_deployment",
+      "title": "Get Octopus Deploy octo deployment",
+      "description": "Fetch full details for one Octopus Deploy octo deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "deployment_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_octo_deployment",
+      "title": "Create Octopus Deploy octo deployment",
+      "description": "Create a new octo deployment record in Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{space_id}/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "ReleaseId": {
+            "type": "string",
+            "description": "Release ID"
+          },
+          "EnvironmentId": {
+            "type": "string",
+            "description": "Target environment ID"
+          },
+          "TenantId": {
+            "type": "string",
+            "description": "Optional tenant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "ReleaseId",
+          "EnvironmentId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_octo_targets",
+      "title": "List Octopus Deploy octo targets",
+      "description": "Retrieve a paginated list of octo targets from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/machines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum octo targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_octo_target",
+      "title": "Get Octopus Deploy octo target",
+      "description": "Fetch full details for one Octopus Deploy octo target by machine_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/machines/{machine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "machine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_octo_target",
+      "title": "Create Octopus Deploy octo target",
+      "description": "Create a new octo target record in Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{space_id}/machines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Deployment target name"
+          },
+          "EnvironmentIds": {
+            "type": "array",
+            "description": "Environment IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "Roles": {
+            "type": "array",
+            "description": "Target roles",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "Name",
+          "EnvironmentIds",
+          "Roles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_octo_target",
+      "title": "Update Octopus Deploy octo target",
+      "description": "Update fields on an existing Octopus Deploy octo target.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/{space_id}/machines/{machine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo target identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Deployment target name"
+          },
+          "EnvironmentIds": {
+            "type": "array",
+            "description": "Environment IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "Roles": {
+            "type": "array",
+            "description": "Target roles",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "machine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_octo_target",
+      "title": "Delete Octopus Deploy octo target",
+      "description": "Permanently delete a octo target from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{space_id}/machines/{machine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo target identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "machine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_octo_runbooks",
+      "title": "List Octopus Deploy octo runbooks",
+      "description": "Retrieve a paginated list of octo runbooks from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/runbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum octo runbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_octo_runbook",
+      "title": "Get Octopus Deploy octo runbook",
+      "description": "Fetch full details for one Octopus Deploy octo runbook by runbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/{space_id}/runbooks/{runbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "runbook_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo runbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "runbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_octo_runbook",
+      "title": "Create Octopus Deploy octo runbook",
+      "description": "Create a new octo runbook record in Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{space_id}/runbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Operations runbook name"
+          },
+          "ProjectId": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "Name",
+          "ProjectId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_octo_runbook",
+      "title": "Delete Octopus Deploy octo runbook",
+      "description": "Permanently delete a octo runbook from Octopus Deploy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/{space_id}/runbooks/{runbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "runbook_id": {
+            "type": "string",
+            "description": "Octopus Deploy octo runbook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "runbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_octo_runbook",
+      "title": "Execute Octopus operations runbook",
+      "description": "Trigger a published Octopus Deploy operational runbook in an environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{space_id}/runbookRuns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "RunbookId": {
+            "type": "string",
+            "description": "Runbook ID"
+          },
+          "EnvironmentId": {
+            "type": "string",
+            "description": "Target environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "RunbookId",
+          "EnvironmentId"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_octo_target_health",
+      "title": "Run Octopus target health check",
+      "description": "Verify Tentacle, SSH, or Kubernetes agent connectivity on deployment targets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/{space_id}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {
+            "type": "string",
+            "description": "Space ID"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Health"
+          },
+          "Arguments": {
+            "type": "object",
+            "description": "MachineIds list"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.octopus.app",
+        "required": [
+          "space_id",
+          "Name",
+          "Arguments"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

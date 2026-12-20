@@ -221,8 +221,6 @@ const ResponseFormatSelector = ({
               mt: 0.5,
               minWidth: 200,
               borderRadius: "8px",
-              border: "1px solid",
-              borderColor: "border.default",
             },
           },
         }}
@@ -242,8 +240,6 @@ const ResponseFormatSelector = ({
           >
             <ListItemIcon
               sx={{
-                minWidth: "20px !important",
-                mr: 1,
                 color: "text.secondary",
               }}
             >
@@ -271,8 +267,6 @@ const ResponseFormatSelector = ({
             >
               <ListItemIcon
                 sx={{
-                  minWidth: "20px !important",
-                  mr: 1,
                   color: "primary.main",
                 }}
               >

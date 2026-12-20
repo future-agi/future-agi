@@ -4,8 +4,9 @@ import { TracerTraceAgentGraphResponse } from "src/generated/api-contracts/api.z
  * Validate the complete Agent Graph HTTP response at the network boundary.
  *
  * Presentation code consumes the canonical snake_case result returned by the
- * generated contract. ``path_edges`` is retained as an empty compatibility
- * field until telemetry records authoritative execution-path transitions.
+ * generated contract. ``path_edges`` link adjacent children of one parent in
+ * observed start order (``ordering_basis: "observed_start_order"``): sibling
+ * order, not recorded causality, and they carry no usage metrics.
  * Missing metrics and legacy aliases are contract failures; none are repaired
  * or defaulted in the browser.
  */

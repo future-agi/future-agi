@@ -1,9 +1,15 @@
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({ allowed: true }),
+}));
 
 const history = vi.hoisted(() => ({ runs: [], error: null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -16,7 +22,17 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     error: history.error,
     refetch: vi.fn(),
   }),
+  // The hub's live questions (AskLiveGroup): none here, so the group hides.
+  useLiveQuestions: () => ({
+    tasks: [],
+    hasMore: false,
+    isError: false,
+    isLoading: false,
+  }),
 }));
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { setWhyExplainerOverride } from "src/sections/topics/why/whyExplainerFlag";
 import AskRail from "../AskRail";
 import { historyRun } from "../../useInstantEval";
 
@@ -42,22 +58,32 @@ const item = (extra = {}) => ({
   counts: {},
   ...extra,
 });
-function renderRail(onRecreate = vi.fn(), props = {}) {
+function renderRail(onRecreate = vi.fn(), props = {}, inHub = false, hub = {}) {
   const onOpen = vi.fn();
+  // The hub's live group reads its tasks through a query client.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <MemoryRouter>
-      <ThemeProvider theme={theme}>
-        <AskRail
-          projectId="p1"
-          configsById={{}}
-          onToggle={vi.fn()}
-          onNew={vi.fn()}
-          onOpen={onOpen}
-          onRecreate={onRecreate}
-          {...props}
-        />
-      </ThemeProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <InsightsHubContext.Provider
+            value={{ inHub, projectId: "p1", ...hub }}
+          >
+            <AskRail
+              projectId="p1"
+              configsById={{}}
+              onToggle={vi.fn()}
+              onNew={vi.fn()}
+              onOpen={onOpen}
+              onRecreate={onRecreate}
+              {...props}
+            />
+          </InsightsHubContext.Provider>
+        </ThemeProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   return onOpen;
 }
@@ -67,6 +93,15 @@ beforeEach(() => {
 });
 
 describe("history recovery", () => {
+  it.each([
+    [true, "Questions"],
+    [false, "Instant eval"],
+  ])("uses the correct history title in the hub (%s)", (inHub, title) => {
+    renderRail(vi.fn(), {}, inHub);
+    expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New question" })).toBeEnabled();
+  });
+
   it("names a failure before any answers and links directly to fixing the evaluator", () => {
     history.runs = [
       historyRun(
@@ -232,6 +267,37 @@ describe("the open run's card while it is answered", () => {
   });
 });
 
+describe("the change template under the history", () => {
+  beforeEach(() => {
+    setTopicsTabOverride(true);
+    setWhyExplainerOverride(true);
+  });
+  afterEach(() => {
+    setTopicsTabOverride(null);
+    setWhyExplainerOverride(null);
+  });
+
+  it("sits under its own heading in the hub, as the Reports rail writes it", () => {
+    renderRail(vi.fn(), {}, true, { hasReports: true });
+    expect(
+      screen.getByRole("heading", { name: "Start from a template" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Why did a number change?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no template outside the hub", () => {
+    renderRail(vi.fn(), {}, false, { hasReports: true });
+    expect(
+      screen.queryByRole("heading", { name: "Start from a template" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Why did a number change?" }),
+    ).toBeNull();
+  });
+});
+
 describe("History that can't be read", () => {
   it("offers no retry for a project that is gone", () => {
     history.error = { statusCode: 404, result: "Project not found" };
@@ -282,13 +348,13 @@ describe("where a run that isn't done stands", () => {
       },
     });
     const open = card("Resolved?");
-    expect(within(open).getByText(/Stopped · 8 of 49 answered/)).toBeTruthy();
+    // The state is a status badge; the line beside it says how far it got.
+    expect(within(open).getByText("Interrupted")).toBeInTheDocument();
+    expect(within(open).getByText(/8 of 49 answered/)).toBeInTheDocument();
     expect(
-      within(open).getByRole("img", { name: "Stopped before finishing" }),
+      within(open).getByTitle("Interrupted before finishing"),
     ).toBeInTheDocument();
-    expect(
-      within(open).queryByRole("img", { name: "Still being answered" }),
-    ).toBeNull();
+    expect(within(open).queryByTitle("Still being answered")).toBeNull();
   });
 
   it("says another live run hasn't moved, from when it last did", () => {
@@ -298,18 +364,16 @@ describe("where a run that isn't done stands", () => {
     ];
     renderRail();
     const quiet = card("Quiet?");
-    expect(
-      within(quiet).getByText(/No progress lately · 8 of 49 answered/),
-    ).toBeInTheDocument();
-    expect(
-      within(quiet).getByRole("img", { name: "No progress lately" }),
-    ).toBeInTheDocument();
+    expect(within(quiet).getByTitle("No progress lately")).toHaveTextContent(
+      "No progress lately",
+    );
+    expect(within(quiet).getByText(/8 of 49 answered/)).toBeInTheDocument();
     const busy = card("Busy?");
     expect(within(busy).getByText(/8 of 49 answered/)).toBeInTheDocument();
     expect(within(busy).queryByText(/No progress lately/)).toBeNull();
-    expect(
-      within(busy).getByRole("img", { name: "Still being answered" }),
-    ).toBeInTheDocument();
+    expect(within(busy).getByTitle("Still being answered")).toHaveTextContent(
+      "Running",
+    );
   });
 
   it("turns quiet as time passes, with no new poll", () => {
@@ -317,13 +381,13 @@ describe("where a run that isn't done stands", () => {
     history.runs = [liveRun("busy-task", "Busy?", ago(80_000))];
     renderRail();
     expect(
-      within(card("Busy?")).getByRole("img", { name: "Still being answered" }),
+      within(card("Busy?")).getByTitle("Still being answered"),
     ).toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(15_000);
     });
     expect(
-      within(card("Busy?")).getByRole("img", { name: "No progress lately" }),
+      within(card("Busy?")).getByTitle("No progress lately"),
     ).toBeInTheDocument();
   });
 });

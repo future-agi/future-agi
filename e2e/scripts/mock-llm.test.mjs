@@ -117,8 +117,9 @@ test('existing OpenAI model list, chat usage, streaming echo and embedding wire 
   const stream = call('POST', '/v1/chat/completions', { messages, stream: true });
   const chunks = stream.raw.split('\n\n').filter(line => line && line !== 'data: [DONE]')
     .map(line => JSON.parse(line.slice(6)));
-  assert.equal(chunks.map(chunk => chunk.choices[0].delta.content ?? '').join(''), chat.body.choices[0].message.content);
-  assert.equal(chunks.at(-1).choices[0].finish_reason, 'stop');
+  assert.equal(chunks.map(chunk => chunk.choices[0]?.delta.content ?? '').join(''), chat.body.choices[0].message.content);
+  assert.equal(chunks.at(-2).choices[0].finish_reason, 'stop');
+  assert.deepEqual(chunks.at(-1).usage, { prompt_tokens: 7, completion_tokens: 7, total_tokens: 14 });
   assert.ok(stream.raw.endsWith('data: [DONE]\n\n'));
   assert.deepEqual(call('POST', '/v1/embeddings', { input: ['a', 'b'] }).body, {
     object: 'list', model: 'text-embedding-3-small', data: [0, 1].map(index => ({ object: 'embedding', index,

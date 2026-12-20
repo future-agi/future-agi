@@ -1,4 +1,4 @@
-/* Future AGI Design System v0.2.4 — MUI v5 mapping.
+/* Future AGI Design System v0.2.5 — MUI v5 mapping.
    Generated from frontend/design-system/tokens/tokens.json by `yarn tokens:build`.
    Do not edit by hand: change tokens.json and rebuild.
 
@@ -73,6 +73,7 @@ const palettes = {
       "400": "#A1A1AA",
       "450": "#8B8B94",
       "500": "#71717A",
+      "550": "#6D6D76",
       "600": "#52525B",
       "700": "#3F3F46",
       "750": "#303036",
@@ -90,10 +91,10 @@ const palettes = {
     "text": {
       "primary": "#18181B",
       "secondary": "#52525B",
-      "tertiary": "#71717A",
-      "subtitle": "#71717A",
+      "tertiary": "#6D6D76",
+      "subtitle": "#6D6D76",
       "muted": "#52525B",
-      "disabled": "#A1A1AA",
+      "disabled": "#71717A",
       "link": "#573FCC"
     },
     "background": {
@@ -116,7 +117,7 @@ const palettes = {
       "selected": "#7857FC"
     },
     "action": {
-      "active": "#71717A",
+      "active": "#6D6D76",
       "hover": "rgba(24, 24, 27, 0.04)",
       "selected": "rgba(24, 24, 27, 0.06)",
       "focus": "rgba(24, 24, 27, 0.08)",
@@ -190,6 +191,12 @@ const palettes = {
       "#32247F",
       "#684BE3"
     ],
+    "dataBrand": [
+      "#7857FC",
+      "#22C55E",
+      "#EF4444",
+      "#F59E0B"
+    ],
     "control": {
       "checked": "#7857FC",
       "onChecked": "#FFFFFF",
@@ -257,6 +264,7 @@ const palettes = {
       "400": "#A1A1AA",
       "450": "#8B8B94",
       "500": "#71717A",
+      "550": "#6D6D76",
       "600": "#52525B",
       "700": "#3F3F46",
       "750": "#303036",
@@ -274,10 +282,10 @@ const palettes = {
     "text": {
       "primary": "#EFEFF1",
       "secondary": "#A1A1AA",
-      "tertiary": "#8B8B94",
-      "subtitle": "#8B8B94",
+      "tertiary": "#A1A1AA",
+      "subtitle": "#A1A1AA",
       "muted": "#A1A1AA",
-      "disabled": "#52525B",
+      "disabled": "#A1A1AA",
       "link": "#B8AFFF"
     },
     "background": {
@@ -374,6 +382,12 @@ const palettes = {
       "#B8AFFF",
       "#684BE3"
     ],
+    "dataBrand": [
+      "#A792FD",
+      "#22C55E",
+      "#EF4444",
+      "#F59E0B"
+    ],
     "control": {
       "checked": "#EFEFF1",
       "onChecked": "#09090B",
@@ -416,13 +430,13 @@ export const dsTypography = {
     "fontWeight": 600
   },
   "h5": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px",
+    "fontSize": "0.75rem",
+    "lineHeight": "18px",
     "fontWeight": 500
   },
   "h6": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px",
+    "fontSize": "0.75rem",
+    "lineHeight": "18px",
     "fontWeight": 500
   },
   "subtitle1": {
@@ -436,8 +450,8 @@ export const dsTypography = {
     "fontWeight": 500
   },
   "body1": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px",
+    "fontSize": "0.75rem",
+    "lineHeight": "18px",
     "fontWeight": 400
   },
   "body2": {
@@ -487,13 +501,13 @@ export const dsTypography = {
     "fontWeight": 600
   },
   "title_xs": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px",
+    "fontSize": "0.75rem",
+    "lineHeight": "18px",
     "fontWeight": 500
   },
   "body_md": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px",
+    "fontSize": "0.75rem",
+    "lineHeight": "18px",
     "fontWeight": 400
   },
   "body_sm": {
@@ -539,8 +553,8 @@ export const dsTypography = {
     "lineHeight": "18px"
   },
   "s1_2": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px"
+    "fontSize": "0.75rem",
+    "lineHeight": "18px"
   },
   "s2": {
     "fontSize": "0.6875rem",
@@ -563,8 +577,8 @@ export const dsTypography = {
     "lineHeight": "22px"
   },
   "m3": {
-    "fontSize": "0.8125rem",
-    "lineHeight": "20px"
+    "fontSize": "0.75rem",
+    "lineHeight": "18px"
   },
   "l1": {
     "fontSize": "1.5rem",

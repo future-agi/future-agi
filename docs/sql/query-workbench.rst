@@ -480,6 +480,24 @@ existing users without matching policies depending on ClickHouse server policy
 configuration: review/test on an isolated instance before production. Do not claim
 this command has changed a running installation; it prints DDL only.
 
+The workbench principals (service, estimator and direct reader) rely on the
+ClickHouse server setting ``access_control_improvements.select_from_system_db_requires_grant``
+being ``true``: system tables other than the few ClickHouse always allows (such
+as ``system.one`` and ``system.settings``), including ``system.query_log`` and
+``system.processes``, then need an explicit grant. ``true`` is the
+ClickHouse 25.3 default. The bundled Helm ClickHouse and the CI and development
+ClickHouse servers set it explicitly in
+``deploy/clickhouse/config.d/zz-access-control.xml``, together with the other
+three ``access_control_improvements`` defaults
+(``users_without_row_policies_can_read_rows``,
+``on_cluster_queries_require_cluster_grant`` and
+``select_from_information_schema_requires_grant``, all ``true``). The Standalone
+and Distributed Compose installs rely on the ClickHouse 25.3 default until the
+pin ships for them as a separate update-qualified change. ClickHouse
+reads these settings only at server start. An external ClickHouse server must
+keep ``select_from_system_db_requires_grant`` at ``true``. Never grant a
+workbench principal any privilege on ``system.*``.
+
 Result retrieval and rollback
 -----------------------------
 

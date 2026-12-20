@@ -1,4 +1,12 @@
-import { Autocomplete, Box, Chip, TextField, Typography } from "@mui/material";
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  Chip,
+  TextField,
+  Typography,
+} from "@mui/material";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
@@ -17,7 +25,13 @@ const FewShotExamples = ({
   isJevModel = false,
   modelLabel = "Jev",
 }) => {
-  const { data: datasets = [], isLoading } = useQuery({
+  const {
+    data: datasets = [],
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: ["datasets-for-fewshot"],
     queryFn: async () => {
       const { data } = await axios.get(endpoints.develop.getDatasets());
@@ -38,6 +52,24 @@ const FewShotExamples = ({
         </Typography>
       </Box>
 
+      {isError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 1 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              disabled={isFetching}
+              onClick={() => refetch()}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Datasets could not be loaded.
+        </Alert>
+      )}
       <Autocomplete
         multiple
         size="small"
@@ -71,7 +103,7 @@ const FewShotExamples = ({
             }
             sx={{
               "& .MuiInputBase-root": {
-                fontSize: "13px",
+                fontSize: "12px",
                 ...((disabled || isJevModel) && { cursor: "not-allowed" }),
               },
             }}
@@ -105,7 +137,7 @@ const FewShotExamples = ({
               />
               <Typography
                 variant="body2"
-                sx={{ fontSize: "13px", flex: 1 }}
+                sx={{ fontSize: "12px", flex: 1 }}
                 noWrap
               >
                 {option.name}
@@ -122,7 +154,7 @@ const FewShotExamples = ({
             </Box>
           </li>
         )}
-        noOptionsText="No datasets found"
+        noOptionsText={isError ? "Datasets unavailable" : "No datasets found"}
       />
 
       {selectedDatasets.length > 0 && !isJevModel && (

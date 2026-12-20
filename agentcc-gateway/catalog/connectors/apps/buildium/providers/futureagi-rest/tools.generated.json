@@ -1,0 +1,694 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.buildium.com/",
+    "sha256": "4bbe6ea926a8aabfbf2d0de68f06aa067845239703e5ea8d5ab0170365a318e4"
+  },
+  "tools": [
+    {
+      "name": "list_rental_buildings",
+      "title": "List Buildium rental buildings",
+      "description": "Retrieve a paginated list of rental buildings from Buildium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rentals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rental buildings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rental_building",
+      "title": "Get Buildium rental building",
+      "description": "Fetch full details for one Buildium rental building by rental_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/rentals/{rental_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rental_id": {
+            "type": "string",
+            "description": "Buildium rental building identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "rental_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rental_building",
+      "title": "Create Buildium rental building",
+      "description": "Create a new rental building record in Buildium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/rentals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rental building name"
+          },
+          "address": {
+            "type": "object",
+            "description": "Property street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rental_building",
+      "title": "Update Buildium rental building",
+      "description": "Update fields on an existing Buildium rental building.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/rentals/{rental_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rental_id": {
+            "type": "string",
+            "description": "Buildium rental building identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rental building name"
+          },
+          "address": {
+            "type": "object",
+            "description": "Property street address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "rental_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_active_leases",
+      "title": "List Buildium active leases",
+      "description": "Retrieve a paginated list of active leases from Buildium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum active leases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_active_lease",
+      "title": "Get Buildium active lease",
+      "description": "Fetch full details for one Buildium active lease by lease_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leases/{lease_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "description": "Buildium active lease identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "lease_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_active_lease",
+      "title": "Create Buildium active lease",
+      "description": "Create a new active lease record in Buildium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unit_id": {
+            "type": "integer",
+            "description": "Buildium rental unit ID"
+          },
+          "lease_from_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD lease start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "unit_id",
+          "lease_from_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_active_lease",
+      "title": "Update Buildium active lease",
+      "description": "Update fields on an existing Buildium active lease.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leases/{lease_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "description": "Buildium active lease identifier"
+          },
+          "unit_id": {
+            "type": "integer",
+            "description": "Buildium rental unit ID"
+          },
+          "lease_from_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD lease start"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "lease_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_resident_tasks",
+      "title": "List Buildium resident tasks",
+      "description": "Retrieve a paginated list of resident tasks from Buildium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/residentrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum resident tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_resident_task",
+      "title": "Get Buildium resident task",
+      "description": "Fetch full details for one Buildium resident task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tasks/residentrequests/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Buildium resident task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_resident_task",
+      "title": "Create Buildium resident task",
+      "description": "Create a new resident task record in Buildium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tasks/residentrequests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Resident repair request title"
+          },
+          "unit_id": {
+            "type": "integer",
+            "description": "Rental unit ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "title",
+          "unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_resident_task",
+      "title": "Update Buildium resident task",
+      "description": "Update fields on an existing Buildium resident task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tasks/residentrequests/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Buildium resident task identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Resident repair request title"
+          },
+          "unit_id": {
+            "type": "integer",
+            "description": "Rental unit ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_resident_task",
+      "title": "Delete Buildium resident task",
+      "description": "Permanently delete a resident task from Buildium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tasks/residentrequests/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Buildium resident task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hoa_associations",
+      "title": "List Buildium hoa associations",
+      "description": "Retrieve a paginated list of hoa associations from Buildium.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/associations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hoa associations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hoa_association",
+      "title": "Get Buildium hoa association",
+      "description": "Fetch full details for one Buildium hoa association by association_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/associations/{association_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "association_id": {
+            "type": "string",
+            "description": "Buildium hoa association identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "association_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hoa_association",
+      "title": "Create Buildium hoa association",
+      "description": "Create a new hoa association record in Buildium.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/associations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Condo or HOA community name"
+          },
+          "operating_bank_id": {
+            "type": "integer",
+            "description": "Trust bank account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "name",
+          "operating_bank_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hoa_association",
+      "title": "Update Buildium hoa association",
+      "description": "Update fields on an existing Buildium hoa association.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/associations/{association_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "association_id": {
+            "type": "string",
+            "description": "Buildium hoa association identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Condo or HOA community name"
+          },
+          "operating_bank_id": {
+            "type": "integer",
+            "description": "Trust bank account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "association_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_lease_charge",
+      "title": "Post Buildium lease charge",
+      "description": "Record a monthly rent, utility, or parking charge onto a tenant ledger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leases/{lease_id}/transactions/charges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "description": "Buildium lease ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Charge amount USD"
+          },
+          "gl_account_id": {
+            "type": "integer",
+            "description": "Income GL account ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "lease_id",
+          "amount",
+          "gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lease_balance",
+      "title": "Check Buildium tenant balance",
+      "description": "Retrieve current outstanding balance and recent payment history on a lease.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leases/{lease_id}/outstandingbalances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lease_id": {
+            "type": "string",
+            "description": "Buildium lease ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.buildium.com",
+        "required": [
+          "lease_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

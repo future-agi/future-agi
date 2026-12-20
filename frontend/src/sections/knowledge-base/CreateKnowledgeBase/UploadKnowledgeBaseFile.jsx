@@ -5,6 +5,11 @@ import { RHFUpload } from "src/components/hook-form";
 import Iconify from "src/components/iconify";
 import { useController } from "react-hook-form";
 import { useSnackbar } from "src/components/snackbar";
+import {
+  KB_SUPPORTED_ACCEPT,
+  KB_UNSUPPORTED_FILE_MESSAGE,
+  KB_UPLOADER_FORMATS_COPY,
+} from "../supportedFormats";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
@@ -20,7 +25,8 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
 
     const safeRejected = Array.isArray(rejected) ? rejected : [];
 
-    // Show SDK info dialog if any file is too large
+    // Show SDK info dialog if any file is too large (the drawer makes this
+    // a no-op in prototype builds, which have no SDK: the toast below stays).
     if (
       safeRejected.some((r) =>
         (r?.errors || []).some((e) => e?.code === "file-too-large"),
@@ -51,10 +57,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
           { variant: "error" },
         );
       } else if (isInvalidType) {
-        enqueueSnackbar(
-          "Unsupported file type. Please upload a PDF, DOCX, RTF, or TXT file.",
-          { variant: "error" },
-        );
+        enqueueSnackbar(KB_UNSUPPORTED_FILE_MESSAGE, { variant: "error" });
       } else if (isTooLarge) {
         enqueueSnackbar(
           "File size is too large. Please upload a file under 5 MB.",
@@ -99,7 +102,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         heading="Choose a file or drag & drop it here"
         description={[
           "Add documents up to 5 MB each (1 GB total storage).",
-          "File formats supported: PDF, DOCX, RTF, TXT",
+          KB_UPLOADER_FORMATS_COPY,
         ]}
         actionButton={
           <Button
@@ -118,13 +121,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         }
         multiple={true}
         showIllustration={false}
-        accept={{
-          "application/pdf": [".pdf"],
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-            [".docx"],
-          "text/plain": [".txt"],
-          "text/rtf": [".rtf"],
-        }}
+        accept={KB_SUPPORTED_ACCEPT}
         maxSize={MAX_FILE_SIZE}
         minSize={1}
         sx={{ paddingY: 3 }}

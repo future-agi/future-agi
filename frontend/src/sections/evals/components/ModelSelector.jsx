@@ -1,3 +1,4 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
 /* eslint-disable react/prop-types */
 import {
   Checkbox,
@@ -6,6 +7,7 @@ import {
   CircularProgress,
   Divider,
   IconButton,
+  InputBase,
   Menu,
   MenuItem,
   Popover,
@@ -31,6 +33,10 @@ import React, {
 } from "react";
 import Iconify from "src/components/iconify";
 import KeysDrawer from "src/components/custom-model-dropdown/KeysDrawer";
+import NoUsableModelNotice from "src/components/custom-model-dropdown/NoUsableModelNotice";
+import { useFutureAgiCreditsRoute } from "src/components/custom-model-dropdown/noUsableModel";
+import { getModelEligibility } from "src/sections/develop-detail/Common/modelAccess";
+
 import { useApiKeysStatus } from "src/api/model/api-keys";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
@@ -41,9 +47,14 @@ import {
 } from "src/hooks/useCapabilities";
 import { useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
+import ConnectedModelsPickerSection from "src/sections/gateway/providers/ConnectedModelsPickerSection";
+import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
+import ConnectedAccountTestDialog from "src/sections/gateway/providers/ConnectedAccountTestDialog";
 import { getProviderLogoFilterSx } from "./modelLogo";
 import DecisionModelSection from "./DecisionModelSection";
+import { FagiMark, PickerRow, PickerSectionLabel } from "./ModelPickerParts";
 import useDecisionModels from "src/api/evaluations/decision-models";
+import { useDecisionJudgesEnabled } from "src/sections/common/DecisionJudges/DecisionJudgesContext";
 import {
   decisionModelLabel,
   filterDecisionGroups,
@@ -52,8 +63,30 @@ import {
   isJevDecisionModel,
   isNativeJevModel,
   legacyDecisionGroups,
-  NATIVE_JEV_LABELS,
 } from "../utils/decisionModels";
+import {
+  evaluatorModelLabel,
+  FAGI_MODELS,
+  FAGI_MODEL_VALUES,
+} from "./evaluatorModels";
+import { isPrototypeMode } from "src/utils/prototype";
+import { providerDisplayName } from "src/utils/providerDisplayName";
+import { paths } from "src/routes/paths";
+
+// A Your Models row the workspace cannot call yet (models_list
+// is_available false) names the key it needs; clicking it opens the Keys
+// drawer, as the decision-model rows do. A provider is named as its key card
+// names it (src/utils/providerDisplayName.js); Google models are Gemini.
+const PROVIDER_NAMES = {
+  google: "Google Gemini",
+  custom: "custom model",
+};
+const addKeyHint = (provider) => {
+  const id = String(provider ?? "").toLowerCase();
+  if (id === "custom") return "Add the custom model's base URL";
+  const name = PROVIDER_NAMES[id] ?? providerDisplayName(id);
+  return name ? `Add your ${name} key` : "Add a provider key";
+};
 
 // ---------------------------------------------------------------------------
 // Modes — how the evaluator runs
@@ -180,38 +213,40 @@ const SUMMARY_OPTIONS = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// FAGI built-in models — shown in a featured section at the top
-// ---------------------------------------------------------------------------
-const FAGI_MODELS = [
-  {
-    value: "turing_large",
-    label: "Turing Large",
-    description: "Best accuracy for complex evaluations",
-    icon: "solar:star-bold",
-  },
-  {
-    value: "turing_small",
-    label: "Turing Small",
-    description: "Balanced accuracy, lower cost",
-    icon: "solar:star-2-linear",
-  },
-  {
-    value: "turing_flash",
-    label: "Turing Flash",
-    description: "Fast, low-latency evaluations",
-    icon: "solar:bolt-linear",
-  },
-];
+// Future AGI's Turing models (a featured section at the top) and Jev: the
+// lists and their names live in evaluatorModels.js.
+export {
+  FAGI_MODEL_VALUES,
+  JEV_MODELS,
+  JEV_MODEL_VALUES,
+} from "./evaluatorModels";
 
-export const FAGI_MODEL_VALUES = new Set(FAGI_MODELS.map((m) => m.value));
+const qualifiedModelId = (m) => {
+  const name = String(m?.model_name || "");
+  const provider = String(m?.providers || "").trim();
+  if (!name || !provider || name.includes("/")) return name;
+  return `${provider}/${name}`;
+};
 
-export const JEV_MODEL_VALUES = new Set(Object.keys(NATIVE_JEV_LABELS));
+const isModelRowSelected = (m, selected) => {
+  if (!selected || !m?.model_name) return false;
+  const target = String(selected).trim().toLowerCase();
+  return (
+    m.model_name.toLowerCase() === target ||
+    qualifiedModelId(m).toLowerCase() === target
+  );
+};
 
 const FAGI_MODEL_LOCKED_TOOLTIP =
   "Turing models aren't enabled for this workspace. Select your own model.";
 
-// Turing and Jev rows share the same layout and selection affordances.
+// A decision group that one of the native Jev models connects to.
+const isNativeJevGroup = (group) =>
+  group.connections?.some((connection) =>
+    isNativeJevModel(connection.model_name),
+  );
+
+// Turing rows: the Future AGI mark, the name and what the model is for.
 const EvaluatorModelRow = ({
   m,
   selected,
@@ -220,61 +255,16 @@ const EvaluatorModelRow = ({
   secondaryText,
   onSelect,
 }) => (
-  <Tooltip title={locked ? lockedTooltip : ""} placement="right" arrow>
-    <span>
-      <MenuItem
-        selected={selected}
-        disabled={locked}
-        onClick={onSelect}
-        sx={{
-          mx: 0.5,
-          borderRadius: "6px",
-          py: 0.75,
-          gap: 1,
-          width: "auto",
-        }}
-      >
-        <Iconify
-          icon={m.icon || "solar:star-bold"}
-          width={20}
-          sx={{
-            color: selected ? "primary.main" : "text.secondary",
-            flexShrink: 0,
-          }}
-        />
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography
-            variant="body2"
-            sx={{ fontSize: "13px", fontWeight: 500 }}
-          >
-            {m.label}
-          </Typography>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ fontSize: "12px" }}
-          >
-            {secondaryText}
-          </Typography>
-        </Box>
-        {locked ? (
-          <Iconify
-            icon="solar:lock-linear"
-            width={16}
-            sx={{ color: "text.disabled", flexShrink: 0 }}
-          />
-        ) : (
-          selected && (
-            <Iconify
-              icon="solar:check-linear"
-              width={16}
-              sx={{ color: "primary.main", flexShrink: 0 }}
-            />
-          )
-        )}
-      </MenuItem>
-    </span>
-  </Tooltip>
+  <PickerRow
+    icon={<FagiMark />}
+    label={m.label}
+    meta={secondaryText}
+    selected={selected}
+    disabled={locked}
+    tooltip={locked ? lockedTooltip : ""}
+    trailing={locked ? "lock" : selected ? "check" : undefined}
+    onClick={onSelect}
+  />
 );
 EvaluatorModelRow.propTypes = {
   m: PropTypes.object.isRequired,
@@ -435,7 +425,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
           onChange={(e) => setEditName(e.target.value)}
           sx={{
             mb: 1,
-            "& .MuiInputBase-root": { fontSize: "13px", height: 30 },
+            "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
           }}
         />
         <TextField
@@ -446,7 +436,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
           placeholder="Summary criteria — e.g. 'Provide a concise 2-3 sentence summary focusing on accuracy issues and suggested fixes'"
           value={editCriteria}
           onChange={(e) => setEditCriteria(e.target.value)}
-          sx={{ mb: 1, "& .MuiInputBase-root": { fontSize: "13px" } }}
+          sx={{ mb: 1, "& .MuiInputBase-root": { fontSize: "12px" } }}
         />
         <Box sx={{ display: "flex", gap: 0.5, justifyContent: "flex-end" }}>
           <IconButton
@@ -464,7 +454,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
             size="small"
             onClick={handleSave}
             disabled={
-              !editName.trim() || !editCriteria.trim() || saveMutation.isLoading
+              !editName.trim() || !editCriteria.trim() || saveMutation.isPending
             }
             sx={{ color: "primary.main" }}
           >
@@ -493,7 +483,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
         <Box>
           <Typography
             variant="body2"
-            sx={{ fontSize: "13px", fontWeight: 500 }}
+            sx={{ fontSize: "12px", fontWeight: 500 }}
           >
             None
           </Typography>
@@ -530,7 +520,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
             <Box>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "13px", fontWeight: 500 }}
+                sx={{ fontSize: "12px", fontWeight: 500 }}
               >
                 {opt.label}
               </Typography>
@@ -586,7 +576,7 @@ function SummarySubmenu({ activeSummary, onSelect }) {
                   <Typography
                     variant="body2"
                     noWrap
-                    sx={{ fontSize: "13px", fontWeight: 500 }}
+                    sx={{ fontSize: "12px", fontWeight: 500 }}
                   >
                     {tmpl.name}
                   </Typography>
@@ -739,6 +729,9 @@ const ModelSelector = ({
 
   const [modeAnchor, setModeAnchor] = useState(null);
   const [modelAnchor, setModelAnchor] = useState(null);
+  // A Connected Accounts row opens a real test run in its own dialog; eval
+  // runs keep using the catalog models.
+  const [connectedTest, setConnectedTest] = useState(null);
   const modelPillRef = useRef(null);
 
   useEffect(() => {
@@ -851,6 +844,10 @@ const ModelSelector = ({
   // Jev runs on the org's own TypeSafe key (Settings -> AI Providers).
   const { data: providerStatuses } = useApiKeysStatus();
   const decisionCatalog = useDecisionModels(Boolean(modelAnchor) || isJevModel);
+  // The native Jev models are listed on every screen. The rest of the
+  // decision catalog is listed where the screen enables it (DecisionJudgesContext).
+  const decisionJudges = useDecisionJudgesEnabled();
+  const decisionCatalogShown = decisionJudges;
   const decisionGroups = useMemo(() => {
     // Catalog readiness uses the backend's exact workspace key resolver.
     // The older provider-status list is only a fallback for legacy Jev rows.
@@ -871,30 +868,41 @@ const ModelSelector = ({
     }));
   }, [decisionCatalog.data, providerStatuses]);
   const fagiModelsDenied = fagiModelsLocked && !capabilitiesLoading;
-  const { allowed: falconAllowed } = useFeatureAllowed(CAPABILITY.FALCON_AI);
+  const {
+    allowed: falconAllowed,
+    isLoading: falconLoading,
+    isError: falconError,
+  } = useFeatureAllowed(CAPABILITY.FALCON_AI);
+  const falconConnectorsAvailable =
+    falconAllowed && !falconLoading && !falconError;
 
   const effectiveMode = isJevModel ? "quick" : mode;
   const currentMode = MODES.find((m) => m.value === effectiveMode) || MODES[1];
 
-  // Fetch real MCP connectors from Falcon AI API. Falcon AI needs a
-  // license/plan; skip the call when locked so the 402 doesn't fire a
-  // snackbar.
-  const { data: connectorsData } = useInfiniteQuery({
-    queryKey: ["falcon-mcp-connectors"],
-    queryFn: () => axios.get(endpoints.falconAI.connectors),
-    getNextPageParam: () => null,
-    initialPageParam: 1,
+  // Load Gateway connectors without a Falcon license gate; only include
+  // legacy Falcon connector rows when the Falcon capability is allowed so
+  // unlicensed deployments do not trigger 402 responses.
+  const { data: connectorsData } = useQuery({
+    queryKey: ["eval-mcp-connectors", falconConnectorsAvailable],
+    queryFn: () =>
+      fetchConnectors({ includeLegacy: falconConnectorsAvailable }),
     staleTime: 60000,
-    enabled: falconAllowed,
+    enabled: !isPrototypeMode(),
+    placeholderData: (previousData) => previousData,
   });
 
   const connectors = useMemo(() => {
-    const results =
-      connectorsData?.pages?.[0]?.data?.results ||
-      connectorsData?.pages?.[0]?.data ||
-      [];
+    const results = connectorsData?.results || [];
     return Array.isArray(results) ? results : [];
   }, [connectorsData]);
+
+  const connectorsById = useMemo(() => {
+    const map = connectorsData?.byId;
+    return map && typeof map === "object" ? map : {};
+  }, [connectorsData]);
+
+  const connectorsAvailable =
+    !isPrototypeMode() && (falconConnectorsAvailable || connectors.length > 0);
 
   const {
     data: kbData,
@@ -965,17 +973,31 @@ const ModelSelector = ({
         !isDecisionModel(m.model_name) &&
         m.type !== "decision" &&
         (!query ||
-          [m.model_name, m.providers].some((value) =>
+          [m.model_name, m.providers, qualifiedModelId(m)].some((value) =>
             value?.toLowerCase().includes(query),
           )),
     );
   }, [modelPages, modelSearch]);
 
-  // Determine display name for the current model. Match on the full
-  // canonical value first (e.g. "turing_small"); fall back to a suffix
-  // match so a stray bare value ("small", "large", "flash") — which the
-  // backend's eval-list endpoint sometimes returns for built-in templates
-  // — still resolves to its FAGI label instead of rendering as "small".
+  // Every Your Models row is unusable here (for example Future AGI credits
+  // on and no provider key): one line under the header says what works.
+  const noApiModelUsable = useMemo(
+    () =>
+      !modelsLoading &&
+      apiModels.length > 0 &&
+      apiModels.every(
+        (m) => !getModelEligibility(m, m.is_available !== false).selectable,
+      ),
+    [apiModels, modelsLoading],
+  );
+  const creditsRoute = useFutureAgiCreditsRoute({
+    enabled: Boolean(modelAnchor) && noApiModelUsable,
+  });
+
+  // Determine display name for the current model: a decision model by its
+  // catalog label (with its connection), any other model by its label
+  // (evaluatorModelLabel, which other screens name models by, also resolves
+  // a stray bare value such as "small" to its FAGI label).
   const modelDisplayName = useMemo(() => {
     if (!model) return "Select model";
     if (isDecisionModel(model)) {
@@ -988,11 +1010,7 @@ const ModelSelector = ({
         ? label
         : `${label} · ${connection.label}`;
     }
-    const exact = FAGI_MODELS.find((m) => m.value === model);
-    if (exact) return exact.label;
-    const suffix = FAGI_MODELS.find((m) => m.value.endsWith(`_${model}`));
-    if (suffix) return suffix.label;
-    return model;
+    return evaluatorModelLabel(model) ?? model;
   }, [model, decisionGroups]);
 
   const handleToggleConnector = useCallback((id) => {
@@ -1016,8 +1034,14 @@ const ModelSelector = ({
   }, [modelSearch]);
 
   const filteredDecisionModels = useMemo(
-    () => filterDecisionGroups(decisionGroups, modelSearch),
-    [decisionGroups, modelSearch],
+    () =>
+      filterDecisionGroups(
+        decisionCatalogShown
+          ? decisionGroups
+          : decisionGroups.filter(isNativeJevGroup),
+        modelSearch,
+      ),
+    [decisionCatalogShown, decisionGroups, modelSearch],
   );
 
   // When Turing models aren't enabled, callers still seed `model` with
@@ -1072,7 +1096,7 @@ const ModelSelector = ({
           />
           <Typography
             variant="body2"
-            sx={{ fontSize: "13px", fontWeight: 500 }}
+            sx={{ fontSize: "12px", fontWeight: 500 }}
           >
             {currentMode.label}
           </Typography>
@@ -1112,7 +1136,7 @@ const ModelSelector = ({
       >
         <Typography
           variant="body2"
-          sx={{ fontSize: "13px", color: "text.secondary" }}
+          sx={{ fontSize: "12px", color: "text.secondary" }}
         >
           {modelDisplayName}
         </Typography>
@@ -1186,8 +1210,10 @@ const ModelSelector = ({
       )}
       {showPlus &&
         activeConnectorIds.map((cId) => {
-          const conn = connectors.find((c) => c.id === cId);
-          if (!conn) return null;
+          const conn =
+            connectors.find((c) => c.id === cId) || connectorsById[cId];
+          const chipLabel = conn?.name || cId;
+          const isVerified = Boolean(conn?.is_verified);
           return (
             <Chip
               key={cId}
@@ -1201,13 +1227,13 @@ const ModelSelector = ({
                     // eslint-disable-next-line no-restricted-syntax -- ds: status dot size
                     borderRadius: "50%",
                     ml: 0.5,
-                    backgroundColor: conn.is_verified
+                    backgroundColor: isVerified
                       ? "status.success.solid"
                       : "text.disabled",
                   }}
                 />
               }
-              label={conn.name}
+              label={chipLabel}
               disabled={isJevModel || disabled}
               onDelete={() =>
                 setActiveConnectorIds((p) => p.filter((x) => x !== cId))
@@ -1338,7 +1364,7 @@ const ModelSelector = ({
             <Box sx={{ flex: 1 }}>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "13px", fontWeight: 500 }}
+                sx={{ fontSize: "12px", fontWeight: 500 }}
               >
                 {m.label}
               </Typography>
@@ -1374,7 +1400,7 @@ const ModelSelector = ({
         slotProps={{
           paper: {
             sx: {
-              width: 440,
+              width: 360,
               maxWidth: "calc(100vw - 32px)",
               // Keep asynchronous results below decision rows from moving the
               // popover under a pointer gesture. MUI's paper maxHeight still
@@ -1389,35 +1415,47 @@ const ModelSelector = ({
           },
         }}
       >
-        {/* Search */}
+        {/* Search: an inline field on the menu, not a box inside the box */}
         <Box
           sx={{
-            p: 1,
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            px: 1.5,
+            height: 36,
             flexShrink: 0,
             borderBottom: "1px solid",
             borderColor: "divider",
           }}
         >
-          <TextField
-            size="small"
+          <Iconify
+            icon="solar:magnifer-linear"
+            width={16}
+            sx={{ color: "text.disabled", flexShrink: 0 }}
+          />
+          <InputBase
             fullWidth
             autoFocus
             placeholder="Search models..."
             inputProps={{ "aria-label": "Search models" }}
             value={modelSearch}
             onChange={(e) => setModelSearch(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <Iconify
-                  icon="solar:magnifier-linear"
-                  width={16}
-                  sx={{ mr: 0.5, color: "text.disabled" }}
-                />
-              ),
-              sx: { fontSize: "13px", height: 32 },
-            }}
+            sx={{ fontSize: 12, "& input": { p: 0 } }}
           />
         </Box>
+
+        {/* Connected Accounts: test the user's own pooled accounts. Above
+            the scrolling list so paging the catalog never pushes it away. */}
+        <ConnectedModelsPickerSection
+          enabled={Boolean(modelAnchor)}
+          search={modelSearch}
+          onManage={closeModelMenu}
+          onTest={(m, models) => {
+            closeModelMenu();
+            setConnectedTest({ model: m, models });
+          }}
+          sx={{ flexShrink: 0, maxHeight: 168, overflowY: "auto", px: 0.75 }}
+        />
 
         <Box
           role="menu"
@@ -1438,25 +1476,10 @@ const ModelSelector = ({
             }
           }}
         >
-          {/* Section 1: FutureAGI Models */}
+          {/* Section 1: Future AGI */}
           {filteredFagiModels.length > 0 && (
             <>
-              <Typography
-                variant="caption"
-                sx={{
-                  px: 1.5,
-                  pt: 1.5,
-                  pb: 0.5,
-                  display: "block",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  textTransform: "none",
-                  letterSpacing: "0.5px",
-                  color: "primary.main",
-                }}
-              >
-                FutureAGI Models
-              </Typography>
+              <PickerSectionLabel>Future AGI</PickerSectionLabel>
               {filteredFagiModels.map((m) => (
                 <EvaluatorModelRow
                   key={m.value}
@@ -1482,129 +1505,80 @@ const ModelSelector = ({
             jevLocked={jevModelsLocked}
             loading={decisionCatalog.isLoading}
             error={decisionCatalog.isError}
+            hasCatalog={Boolean(decisionCatalog.data?.length)}
             onRetry={decisionCatalog.refetch}
             onSelect={selectModel}
             onAddKey={openKeysDrawer}
           />
 
-          {/* Divider between sections */}
-          {(filteredFagiModels.length > 0 ||
-            filteredDecisionModels.length > 0) &&
-            apiModels.length > 0 && <Divider sx={{ my: 0.5 }} />}
-
           {/* Section 2: Your LLM Models (BYOK) */}
           {(apiModels.length > 0 || modelsLoading) && (
             <>
-              <Typography
-                variant="caption"
-                sx={{
-                  px: 1.5,
-                  pt: 1,
-                  pb: 0.5,
-                  display: "block",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  textTransform: "none",
-                  letterSpacing: "0.5px",
-                  color: "text.disabled",
-                }}
-              >
-                Your Models
-              </Typography>
+              <PickerSectionLabel>Your models</PickerSectionLabel>
+              {noApiModelUsable && (
+                <NoUsableModelNotice
+                  creditsRoute={creditsRoute}
+                  onLinkClick={() => setModelAnchor(null)}
+                  sx={{ px: 1.5, pb: 0.5 }}
+                />
+              )}
               {apiModels.map((m) => {
-                const available = m.is_available !== false;
-                const logoUrl = m.logo_url;
+                // Rows funded by Future AGI credits need no provider key; BYOK
+                // and pre-contract rows keep the is_available !== false gate.
+                const {
+                  selectable: available,
+                  payerLabel,
+                  needsProviderSetup,
+                } = getModelEligibility(m, m.is_available !== false);
+                const caption = !available
+                  ? needsProviderSetup
+                    ? addKeyHint(m.providers)
+                    : "Model access unavailable. Refresh or choose another model."
+                  : payerLabel
+                    ? [m.providers, payerLabel].filter(Boolean).join(" · ")
+                    : m.providers;
+                const logoUrl = localProviderLogo(m);
                 return (
-                  <MenuItem
+                  <PickerRow
                     key={m.model_name}
-                    selected={m.model_name === model}
+                    icon={
+                      logoUrl ? (
+                        <Box
+                          component="img"
+                          src={logoUrl}
+                          alt=""
+                          sx={{
+                            width: 16,
+                            height: 16,
+                            borderRadius: "4px",
+                            flexShrink: 0,
+                            ...getProviderLogoFilterSx(m.providers),
+                          }}
+                        />
+                      ) : (
+                        "solar:box-linear"
+                      )
+                    }
+                    label={m.model_name}
+                    meta={caption}
+                    selected={isModelRowSelected(m, model)}
+                    trailing={
+                      !available
+                        ? "key"
+                        : isModelRowSelected(m, model)
+                          ? "check"
+                          : undefined
+                    }
                     onClick={() => {
                       if (!available) {
                         // Open keys drawer for this model; close the picker
                         // so its backdrop doesn't cover the drawer.
-                        openKeysDrawer(m);
+                        if (needsProviderSetup) openKeysDrawer(m);
                         return;
                       }
                       selectModel(m.model_name);
                     }}
-                    sx={{
-                      mx: 0.5,
-                      borderRadius: "6px",
-                      py: 0.75,
-                      gap: 1,
-                      ...(!available && {
-                        opacity: 0.8,
-                        "&:hover": { backgroundColor: "status.danger.bg" },
-                      }),
-                    }}
-                  >
-                    {logoUrl ? (
-                      <Box
-                        component="img"
-                        src={logoUrl}
-                        sx={{
-                          width: 18,
-                          height: 18,
-                          borderRadius: "4px",
-                          flexShrink: 0,
-                          ...getProviderLogoFilterSx(m.providers),
-                        }}
-                      />
-                    ) : (
-                      <Iconify
-                        icon="solar:box-linear"
-                        width={20}
-                        sx={{
-                          color: available
-                            ? "text.secondary"
-                            : "status.danger.fg",
-                          flexShrink: 0,
-                        }}
-                      />
-                    )}
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography
-                        variant="body2"
-                        noWrap
-                        sx={{
-                          fontSize: "13px",
-                          fontWeight: 500,
-                          color: available
-                            ? "text.primary"
-                            : "status.danger.fg",
-                        }}
-                      >
-                        {m.model_name}
-                      </Typography>
-                      {m.providers && (
-                        <Typography
-                          variant="caption"
-                          noWrap
-                          sx={{
-                            fontSize: "12px",
-                            color: available
-                              ? "text.secondary"
-                              : "status.danger.fg",
-                          }}
-                        >
-                          {m.providers}
-                        </Typography>
-                      )}
-                    </Box>
-                    {!available ? (
-                      <Iconify
-                        icon="solar:key-linear"
-                        width={16}
-                        sx={{ color: "status.danger.fg", flexShrink: 0 }}
-                      />
-                    ) : m.model_name === model ? (
-                      <Iconify
-                        icon="solar:check-linear"
-                        width={16}
-                        sx={{ color: "primary.main", flexShrink: 0 }}
-                      />
-                    ) : null}
-                  </MenuItem>
+                  />
                 );
               })}
               {(modelsLoading || isFetchingNextPage) && (
@@ -1625,9 +1599,12 @@ const ModelSelector = ({
             filteredDecisionModels.length === 0 &&
             apiModels.length === 0 && (
               <Typography
-                variant="body2"
-                color="text.disabled"
-                sx={{ py: 3, textAlign: "center", fontSize: "13px" }}
+                sx={{
+                  py: 3,
+                  textAlign: "center",
+                  fontSize: 12,
+                  color: "text.disabled",
+                }}
               >
                 No models found
               </Typography>
@@ -1667,7 +1644,7 @@ const ModelSelector = ({
             <Box sx={{ flex: 1 }}>
               <Typography
                 variant="body2"
-                sx={{ fontSize: "13px", fontWeight: 500 }}
+                sx={{ fontSize: "12px", fontWeight: 500 }}
               >
                 Use Internet
               </Typography>
@@ -1712,12 +1689,19 @@ const ModelSelector = ({
           <Divider sx={{ my: 0.5 }} />
 
           {[
-            {
-              key: "connectors",
-              icon: "solar:widget-linear",
-              label: "Connectors",
-              desc: "Connect external tools to enhance evaluations.",
-            },
+            // Offer Connectors whenever Gateway connections are available or
+            // Falcon AI is allowed (settings management link stays gated on
+            // Falcon AI capability below).
+            ...(connectorsAvailable
+              ? [
+                  {
+                    key: "connectors",
+                    icon: "solar:widget-linear",
+                    label: "Connectors",
+                    desc: "Connect external tools to enhance evaluations.",
+                  },
+                ]
+              : []),
             {
               key: "knowledge",
               icon: "solar:book-linear",
@@ -1737,7 +1721,11 @@ const ModelSelector = ({
               desc: "Control how detailed or brief the evaluation output should be",
             },
           ]
-            .filter((item) => !isJevModel || item.key !== "summary")
+            .filter(
+              (item) =>
+                (item.key !== "connectors" || connectorsAvailable) &&
+                (!isJevModel || item.key !== "summary"),
+            )
             .map((item) => (
               <MenuItem
                 key={item.key}
@@ -1756,7 +1744,7 @@ const ModelSelector = ({
                 <Box sx={{ flex: 1 }}>
                   <Typography
                     variant="body2"
-                    sx={{ fontSize: "13px", fontWeight: 500 }}
+                    sx={{ fontSize: "12px", fontWeight: 500 }}
                   >
                     {item.label}
                   </Typography>
@@ -1789,7 +1777,7 @@ const ModelSelector = ({
               pl: 0.5,
             }}
           >
-            {plusSubmenu === "connectors" && (
+            {plusSubmenu === "connectors" && connectorsAvailable && (
               <>
                 {connectors.length > 3 && (
                   <Box sx={{ p: 1 }}>
@@ -1807,7 +1795,7 @@ const ModelSelector = ({
                             sx={{ mr: 0.5, color: "text.disabled" }}
                           />
                         ),
-                        sx: { fontSize: "13px", height: 30 },
+                        sx: { fontSize: "12px", height: 30 },
                       }}
                     />
                   </Box>
@@ -1837,7 +1825,7 @@ const ModelSelector = ({
                               : "text.disabled",
                           }}
                         />
-                        <Typography variant="body2" sx={{ fontSize: "13px" }}>
+                        <Typography variant="body2" sx={{ fontSize: "12px" }}>
                           {conn.name}
                         </Typography>
                       </Box>
@@ -1854,7 +1842,7 @@ const ModelSelector = ({
                   <MenuItem disabled sx={{ py: 1 }}>
                     <Typography
                       sx={{
-                        fontSize: 13,
+                        fontSize: 12,
                         fontStyle: "italic",
                         color: "text.disabled",
                       }}
@@ -1863,24 +1851,28 @@ const ModelSelector = ({
                     </Typography>
                   </MenuItem>
                 )}
-                <Divider sx={{ my: 0.5 }} />
-                <MenuItem
-                  onClick={() => {
-                    setPlusAnchor(null);
-                    setPlusSubmenu(null);
-                    navigate("/dashboard/settings/falcon-ai-connectors");
-                  }}
-                  sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
-                >
-                  <Iconify
-                    icon="solar:settings-linear"
-                    width={16}
-                    sx={{ color: "text.secondary" }}
-                  />
-                  <Typography variant="body2" sx={{ fontSize: "13px" }}>
-                    Manage connectors
-                  </Typography>
-                </MenuItem>
+                {falconConnectorsAvailable && (
+                  <>
+                    <Divider sx={{ my: 0.5 }} />
+                    <MenuItem
+                      onClick={() => {
+                        setPlusAnchor(null);
+                        setPlusSubmenu(null);
+                        navigate(paths.dashboard.gateway.connectors);
+                      }}
+                      sx={{ borderRadius: "6px", py: 0.75, gap: 1 }}
+                    >
+                      <Iconify
+                        icon="solar:settings-linear"
+                        width={16}
+                        sx={{ color: "text.secondary" }}
+                      />
+                      <Typography variant="body2" sx={{ fontSize: "12px" }}>
+                        Manage connectors
+                      </Typography>
+                    </MenuItem>
+                  </>
+                )}
               </>
             )}
             {/* ══ Knowledge Base submenu ══ */}
@@ -2170,8 +2162,15 @@ const ModelSelector = ({
             (isJevDecisionModel(pending.model_name) && jevModelsLocked)
           )
             return;
-          selectModel(pending.model_name);
+          selectModel(pending.selectionId || pending.model_name);
         }}
+      />
+      <ConnectedAccountTestDialog
+        open={Boolean(connectedTest)}
+        onClose={() => setConnectedTest(null)}
+        models={connectedTest?.models}
+        initialModelKey={connectedTest?.model?.id}
+        showManageLink
       />
     </Box>
   );
@@ -2183,6 +2182,18 @@ ModelSelector.propTypes = {
   disabled: PropTypes.bool,
   showMode: PropTypes.bool,
   showPlus: PropTypes.bool,
+  mode: PropTypes.string,
+  onModeChange: PropTypes.func,
+  useInternet: PropTypes.bool,
+  onUseInternetChange: PropTypes.func,
+  activeSummary: PropTypes.string,
+  onActiveSummaryChange: PropTypes.func,
+  activeConnectorIds: PropTypes.arrayOf(PropTypes.string),
+  onActiveConnectorIdsChange: PropTypes.func,
+  selectedKBs: PropTypes.array,
+  onSelectedKBsChange: PropTypes.func,
+  activeContextOptions: PropTypes.arrayOf(PropTypes.string),
+  onActiveContextOptionsChange: PropTypes.func,
   hideDatasetContextToggle: PropTypes.bool,
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,

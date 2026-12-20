@@ -1,10 +1,12 @@
 import { formatDate } from "src/utils/report-utils";
 import { OBSERVE_LINK_FILTER_PARAM } from "src/sections/projects/LLMTracing/common";
-import { UNIT_TAB } from "src/sections/projects/observeHandoff";
+import { ASK_NEW_PARAM, UNIT_TAB } from "src/sections/projects/observeHandoff";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { buildAnswerFilter } from "../useInstantEval";
 
-// Where the Ask page leads: back to the view its rows came from, into the
-// Traces list filtered to some of them, or to one row.
+// Where the Ask page leads: back to the view its rows came from (or, inside
+// the Insights hub, to a new question on the hub's Ask tab), into the Traces
+// list filtered to some of them, or to one row.
 
 export const ASK_RUN_PARAM = "run";
 export const ASK_UNIT_PARAM = "unit";
@@ -28,6 +30,19 @@ export function sourceViewLink(projectId, unit) {
 
 export const sourceViewTitle = (unit) =>
   ({ sessions: "Sessions", users: "Users", spans: "Spans" })[unit] || "Traces";
+
+/**
+ * Inside the Insights hub, a run's way back: a new question about the same
+ * unit on the hub's Ask tab, so the page never leaves the hub. `new=1` keeps
+ * the Ask page on its composer; without it the page reopens the latest run.
+ */
+export function hubAskLink(projectId, unit) {
+  const params = new URLSearchParams({
+    [ASK_NEW_PARAM]: "1",
+    [ASK_UNIT_PARAM]: UNIT_TAB[unit] ? unit : "sessions",
+  });
+  return `${hubPath(projectId, HUB_TABS.ASK)}?${params.toString()}`;
+}
 
 function dateParam(times) {
   const valid = times

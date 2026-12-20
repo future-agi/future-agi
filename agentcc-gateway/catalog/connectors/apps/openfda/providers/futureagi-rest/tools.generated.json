@@ -1,0 +1,538 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://open.fda.gov/apis/",
+    "sha256": "462cb19317819e50678abab07a7e5f0b8e893ea575bf3f9fb62c84109e2d5c51"
+  },
+  "tools": [
+    {
+      "name": "list_faers_events",
+      "title": "List openFDA faers events",
+      "description": "Retrieve a paginated list of faers events from openFDA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/event.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum faers events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_faers_event",
+      "title": "Get openFDA faers event",
+      "description": "Fetch full details for one openFDA faers event by safetyreportid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/event.json/{safetyreportid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "safetyreportid": {
+            "type": "string",
+            "description": "openFDA faers event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "safetyreportid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_faers_events",
+      "title": "Search openFDA faers events",
+      "description": "Search and filter openFDA faers events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/event.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for faers events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drug_labels",
+      "title": "List openFDA drug labels",
+      "description": "Retrieve a paginated list of drug labels from openFDA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/label.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drug labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drug_label",
+      "title": "Get openFDA drug label",
+      "description": "Fetch full details for one openFDA drug label by set_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/label.json/{set_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "set_id": {
+            "type": "string",
+            "description": "openFDA drug label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "set_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_drug_labels",
+      "title": "Search openFDA drug labels",
+      "description": "Search and filter openFDA drug labels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/label.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for drug labels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_device_clearances",
+      "title": "List openFDA device clearances",
+      "description": "Retrieve a paginated list of device clearances from openFDA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/device/510k.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum device clearances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_device_clearance",
+      "title": "Get openFDA device clearance",
+      "description": "Fetch full details for one openFDA device clearance by k_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/device/510k.json/{k_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "k_number": {
+            "type": "string",
+            "description": "openFDA device clearance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "k_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_device_clearances",
+      "title": "Search openFDA device clearances",
+      "description": "Search and filter openFDA device clearances by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/device/510k.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for device clearances"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fda_recalls",
+      "title": "List openFDA fda recalls",
+      "description": "Retrieve a paginated list of fda recalls from openFDA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/enforcement.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fda recalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fda_recall",
+      "title": "Get openFDA fda recall",
+      "description": "Fetch full details for one openFDA fda recall by recall_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/enforcement.json/{recall_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "recall_number": {
+            "type": "string",
+            "description": "openFDA fda recall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "recall_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fda_recalls",
+      "title": "Search openFDA fda recalls",
+      "description": "Search and filter openFDA fda recalls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/enforcement.json/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fda recalls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "count_adverse_reactions",
+      "title": "Aggregate FAERS reaction counts",
+      "description": "Compute top reported MedDRA adverse reactions for a medicinal product.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/event.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Drug filter expression"
+          },
+          "count": {
+            "type": "string",
+            "description": "Field to aggregate e.g. patient.reaction.reactionmeddrapt.exact"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "search",
+          "count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ndc_directory",
+      "title": "Search FDA NDC drug directory",
+      "description": "Look up active pharmaceutical ingredients, dosage forms, and packagers by NDC.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/ndc.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "NDC or generic name query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "search"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_maude_incidents",
+      "title": "Query FDA MAUDE device reports",
+      "description": "Search medical device malfunction and adverse event reports.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/device/event.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Device brand or manufacturer query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "search"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_orange_book_nda",
+      "title": "Search Drugs@FDA approvals",
+      "description": "Inspect FDA NDA/ANDA approval history and therapeutic equivalence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drug/drugsfda.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "Application number or sponsor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.fda.gov",
+        "required": [
+          "search"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

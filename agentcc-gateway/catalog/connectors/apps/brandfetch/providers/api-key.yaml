@@ -1,0 +1,42 @@
+# Brandfetch's hosted MCP server with an MCP token as a bearer token, for
+# clients without OAuth.
+# Pages cited (saved bytes):
+#   https://docs.brandfetch.com/mcp/overview.md  sha256 142527a357431c191676d336e27ba58f0ed40534dc7823524bdcccac2773f610  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: brandfetch
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.brandfetch.io/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Brandfetch MCP token
+      help: "An MCP token generated in the Keys and MCP section of the Brandfetch developer dashboard."
+      helpUrl: https://docs.brandfetch.com/mcp/overview.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.brandfetch.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.brandfetch.com/mcp/overview.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.brandfetch.com/mcp/overview.md
+    fetchedAt: 2026-11-21
