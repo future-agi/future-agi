@@ -3337,6 +3337,7 @@ export const endpoints = {
   },
   orgPolicy: {
     twoFactor: apiPath("/accounts/organization/2fa-policy/"),
+    affectedKeys: apiPath("/accounts/organization/2fa-policy/affected-keys/"),
   },
   falconAI: {
     conversations: apiPath("/falcon-ai/conversations/"),

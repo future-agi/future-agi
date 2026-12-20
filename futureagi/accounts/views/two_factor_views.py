@@ -14,6 +14,7 @@ from webauthn.helpers import base64url_to_bytes
 
 from accounts.middleware.refresh_cookie import clear_refresh_cookie
 from accounts.middleware.require_2fa import org_2fa_grace_end
+from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import OrgApiKey, User
@@ -48,6 +49,7 @@ from accounts.serializers.two_factor import (
     TwoFactorStatusSerializer,
     TwoFactorVerifySerializer,
 )
+from accounts.services.api_key_user import TWO_FACTOR_EXEMPT_KEY_TYPES
 from accounts.services.handoff_exchange import binder_cookie_name
 from accounts.services.recovery_service import (
     generate_recovery_codes,
@@ -881,11 +883,153 @@ class OrgTwoFactorAffectedKeysView(APIView):
                 }
             )
 
+        is_active_minter_member = OrganizationMembership.no_workspace_objects.filter(
+            user_id=OuterRef("minted_by_id"),
+            organization=org,
+            is_active=True,
+            deleted=False,
+        )
+        machine_candidates = list(
+            OrgApiKey.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                enabled=True,
+                type__in=TWO_FACTOR_EXEMPT_KEY_TYPES,
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .filter(
+                Q(type="system")
+                | (Q(minted_by__is_active=True) & Exists(is_active_minter_member))
+            )
+            .select_related("minted_by", "workspace")
+            .order_by("created_at", "id")[:AFFECTED_KEYS_MAX_ROWS]
+        )
+
+        active_system_key = next(
+            (key for key in machine_candidates if key.type == "system"),
+            None,
+        )
+        has_active_system_key = active_system_key is not None
+
+        candidate_ids = [key.id for key in machine_candidates]
+        mint_audit_2fa: dict[object, bool] = {}
+        if candidate_ids:
+            for target_id, changes in (
+                AuditLog.objects.filter(
+                    organization=org,
+                    action__in=(
+                        AuditAction.API_KEY_CREATED,
+                        AuditAction.SYSTEM_KEY_ROTATED,
+                    ),
+                    target_id__in=candidate_ids,
+                )
+                .order_by("created_at")
+                .values_list("target_id", "changes")
+            ):
+                if not isinstance(changes, dict):
+                    continue
+                minted_with_2fa = changes.get("minted_with_2fa")
+                if isinstance(minted_with_2fa, bool):
+                    mint_audit_2fa[target_id] = minted_with_2fa
+
+        fallback_minter_ids = {
+            key.minted_by_id
+            for key in machine_candidates
+            if key.id not in mint_audit_2fa and key.minted_by_id is not None
+        }
+        earliest_2fa_by_user: dict[object, object] = {}
+        if fallback_minter_ids:
+            for user_id, created_at in UserTOTPDevice.objects.filter(
+                user_id__in=fallback_minter_ids, confirmed=True
+            ).values_list("user_id", "created_at"):
+                prev = earliest_2fa_by_user.get(user_id)
+                if prev is None or created_at < prev:
+                    earliest_2fa_by_user[user_id] = created_at
+            for user_id, created_at in WebAuthnCredential.objects.filter(
+                user_id__in=fallback_minter_ids
+            ).values_list("user_id", "created_at"):
+                prev = earliest_2fa_by_user.get(user_id)
+                if prev is None or created_at < prev:
+                    earliest_2fa_by_user[user_id] = created_at
+
+        system_key_read_rows: list[dict[str, object]] = []
+        if active_system_key is not None:
+            masked_system_key = mask_key(active_system_key.api_key)
+            read_logs = (
+                AuditLog.objects.filter(
+                    organization=org,
+                    action=AuditAction.SYSTEM_KEY_READ,
+                    target_id=active_system_key.id,
+                    changes__had_2fa=False,
+                )
+                .select_related("actor")
+                .order_by("-created_at", "-id")[:AFFECTED_KEYS_MAX_ROWS]
+            )
+            for entry in read_logs:
+                actor = entry.actor
+                system_key_read_rows.append(
+                    {
+                        "id": entry.id,
+                        "key_id": active_system_key.id,
+                        "api_key": masked_system_key,
+                        "read_at": entry.created_at,
+                        "user_id": actor.id if actor is not None else None,
+                        "user_name": actor.name if actor is not None else None,
+                        "user_email": actor.email if actor is not None else None,
+                    }
+                )
+
+        machine_rows: list[dict[str, object]] = []
+        for key in machine_candidates:
+            has_audit = key.id in mint_audit_2fa
+            if has_audit:
+                minted_without_2fa = not mint_audit_2fa[key.id]
+            elif key.minted_by_id is None:
+                minted_without_2fa = False
+            else:
+                earliest = earliest_2fa_by_user.get(key.minted_by_id)
+                minted_without_2fa = earliest is None or earliest > key.created_at
+
+            reason: str | None = None
+            if minted_without_2fa:
+                reason = "minted_without_2fa"
+            elif key.type == "system":
+                if system_key_read_rows:
+                    reason = "read_without_2fa"
+                elif not has_audit:
+                    reason = "untraced_history"
+
+            if reason is None:
+                continue
+
+            minter = key.minted_by
+            workspace = key.workspace
+            machine_rows.append(
+                {
+                    "id": key.id,
+                    "name": key.name,
+                    "type": key.type,
+                    "api_key": mask_key(key.api_key),
+                    "workspace_id": key.workspace_id,
+                    "workspace_name": workspace.name if workspace is not None else None,
+                    "created_at": key.created_at,
+                    "expires_at": key.expires_at,
+                    "minted_by_id": minter.id if minter is not None else None,
+                    "minted_by_name": minter.name if minter is not None else None,
+                    "minted_by_email": minter.email if minter is not None else None,
+                    "reason": reason,
+                    "can_rotate": key.type == "system",
+                }
+            )
+
         return Response(
             {
                 "require_2fa": org.require_2fa,
                 "status": policy_status,
                 "grace_ends_at": grace_end,
                 "keys": rows,
+                "machine_keys": machine_rows,
+                "system_key_reads": system_key_read_rows,
+                "has_active_system_key": has_active_system_key,
             }
         )

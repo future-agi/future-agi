@@ -640,16 +640,53 @@ class OrgTwoFactorAffectedKeySerializer(serializers.Serializer):
     user_email = serializers.CharField()
 
 
-class OrgTwoFactorAffectedKeysResponseSerializer(serializers.Serializer):
-    """The personal API keys the organization's Require-2FA policy stops.
+class OrgTwoFactorAffectedMachineKeySerializer(serializers.Serializer):
+    """A machine API key minted or read without two-factor authentication."""
 
-    Keys are listed whatever the policy's state, so admins can preview it.
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+    type = serializers.ChoiceField(choices=["system", "coding_agent", "rl_trainer"])
+    api_key = serializers.CharField(help_text="The key's public part, masked.")
+    workspace_id = serializers.UUIDField(allow_null=True)
+    workspace_name = serializers.CharField(allow_null=True, allow_blank=True)
+    created_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+    minted_by_id = serializers.UUIDField(allow_null=True)
+    minted_by_name = serializers.CharField(allow_null=True, allow_blank=True)
+    minted_by_email = serializers.CharField(allow_null=True, allow_blank=True)
+    reason = serializers.ChoiceField(
+        choices=["minted_without_2fa", "read_without_2fa", "untraced_history"]
+    )
+    can_rotate = serializers.BooleanField()
+
+
+class OrgTwoFactorSystemKeyReadSerializer(serializers.Serializer):
+    """A recorded read of the active system key by a user without 2FA."""
+
+    id = serializers.UUIDField()
+    key_id = serializers.UUIDField()
+    api_key = serializers.CharField(help_text="The key's public part, masked.")
+    read_at = serializers.DateTimeField()
+    user_id = serializers.UUIDField(allow_null=True)
+    user_name = serializers.CharField(allow_null=True, allow_blank=True)
+    user_email = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class OrgTwoFactorAffectedKeysResponseSerializer(serializers.Serializer):
+    """API keys relevant to the organization's Require-2FA policy.
+
+    Personal keys are listed whatever the policy's state, so admins can preview
+    it; machine keys minted without 2FA and recorded non-2FA reads of the active
+    system key are included alongside them.
     """
 
     require_2fa = serializers.BooleanField()
     status = serializers.ChoiceField(choices=["off", "grace", "enforced"])
     grace_ends_at = serializers.DateTimeField(allow_null=True)
     keys = OrgTwoFactorAffectedKeySerializer(many=True)
+    machine_keys = OrgTwoFactorAffectedMachineKeySerializer(many=True)
+    system_key_reads = OrgTwoFactorSystemKeyReadSerializer(many=True)
+    has_active_system_key = serializers.BooleanField()
 
 
 class PasskeyRegisterVerifyResponseSerializer(serializers.Serializer):
@@ -675,6 +712,19 @@ class SecretKeyDataResponseSerializer(serializers.Serializer):
 class SecretKeysResponseSerializer(serializers.Serializer):
     status = serializers.CharField()
     data = SecretKeyDataResponseSerializer()
+
+
+class SystemKeyRotateDataSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    api_key = serializers.CharField()
+    secret_key = serializers.CharField()
+    previous_key_id = serializers.UUIDField()
+    rotated_at = serializers.DateTimeField()
+
+
+class SystemKeyRotateResponseSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    data = SystemKeyRotateDataSerializer()
 
 
 class SecretKeyListMetadataSerializer(serializers.Serializer):
