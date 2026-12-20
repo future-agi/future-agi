@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import functools
 import json
 import os
 from collections.abc import Callable
@@ -32,9 +33,6 @@ def _parse_bool_flag(raw: Any) -> bool:
     return str(raw or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-_default_write_unavailable_warned = False
-
-
 def explicit_write_fernet_choice() -> bool | None:
     """Return the operator's explicit Fernet-write choice, or None when unset.
 
@@ -57,11 +55,9 @@ def fernet_writes_opted_out() -> bool:
     return explicit_write_fernet_choice() is False
 
 
+@functools.cache
 def _warn_default_write_unavailable() -> None:
-    global _default_write_unavailable_warned
-    if _default_write_unavailable_warned:
-        return
-    _default_write_unavailable_warned = True
+    """Warn once per process (``cache_clear()`` re-arms it) that Fernet is unavailable."""
     logger.warning(
         "model_hub_credential_fernet_default_unavailable",
         setting="INTEGRATION_ENCRYPTION_KEY",

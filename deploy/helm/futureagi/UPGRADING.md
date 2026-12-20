@@ -91,8 +91,8 @@ Review four release changes before upgrading an existing release:
      `INTEGRATION_ENCRYPTION_KEY`, credentials keep the legacy encoding and the
      backend logs `model_hub_credential_fernet_default_unavailable`. Setting
      the flag to `true` instead refuses to save a credential without a key.
-   - **Rollback and repair:** if rolling back to an earlier release after
-     Phase 2 writes or backfill have produced `enc::` rows, first set
+   - **Rollback and repair:** before rolling back to an earlier release that
+     cannot read `enc::` (v1.68.0 and older), with the writers stopped, set
      `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` and run
      `python manage.py encrypt_provider_credentials --reverse` so all `enc::`
      credentials are converted back to legacy salted-base64 readable by old
@@ -396,6 +396,16 @@ migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
 `["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`;
 with the operator environment its post-migrate reconciliation runs only the
 expand step.
+
+**Model Hub credentials.** This release writes Model Hub provider and BYOK keys,
+dataset secrets and custom model credentials as `enc::` Fernet ciphertext and
+its `<release>-post-upgrade` Job converts older ones. Earlier releases (v1.68.0
+and older) cannot read `enc::`, so before step 3 also run step 2 again with
+the command `["python", "manage.py", "encrypt_provider_credentials", "--reverse"]`
+and `{name: "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", value: "false"}` added to
+its `env` list. It converts them back to the legacy encoding and prints one
+JSON line; continue only when `mode` is `reverse` and `skipped_undecryptable`
+is `0`. Running it again reports `reversed: 0`.
 
 ## Argo CD
 

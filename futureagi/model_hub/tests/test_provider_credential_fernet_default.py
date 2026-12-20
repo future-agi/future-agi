@@ -82,9 +82,9 @@ def _no_key_overrides(env_type: str, key: str):
 def _flag_unset(monkeypatch):
     """Run every test with the operator flag unset (the default install)."""
     monkeypatch.delenv(WRITE_FERNET_SETTING, raising=False)
-    monkeypatch.setattr(
-        credential_encryption, "_default_write_unavailable_warned", False
-    )
+    credential_encryption._warn_default_write_unavailable.cache_clear()
+    yield
+    credential_encryption._warn_default_write_unavailable.cache_clear()
 
 
 @pytest.fixture
@@ -397,3 +397,69 @@ def test_explicit_opt_out_skips_reconcile_and_keeps_legacy_writes(ctx, monkeypat
     assert reconcile_model_hub_credentials()["status"] == "encrypted"
     assert _raw("model_hub_apikey", "key", ak.id).startswith(ENCRYPTED_PREFIX)
     assert ApiKey.objects.get(id=ak.id).actual_key == "sk-opt-out"
+
+
+def test_rollback_reverse_restores_legacy_rows_after_default_fernet(ctx, monkeypatch):
+    """Default enc:: rows convert back to the legacy encoding an older release reads."""
+    from io import StringIO
+
+    from django.core.management import call_command
+
+    ak = _ak(ctx, "openai", key="sk-rollback-new")
+    ak_cfg = _ak(ctx, "azure", config_json={"api_key": "sk-rollback-cfg"})
+    sec = _sec(ctx, "RollbackSec", secret_type=SecretType.TOKEN, key="sec-rollback")
+    cm = _cm(ctx, "rollback-cm", key_config={"api_key": "sk-rollback-cm"})
+    legacy_row = _ak(ctx, "anthropic")
+    _set("model_hub_apikey", legacy_row.id, key=_legacy("sk-rollback-legacy"))
+    assert reconcile_model_hub_credentials()["status"] == "encrypted"
+    assert _raw("model_hub_apikey", "key", legacy_row.id).startswith(ENCRYPTED_PREFIX)
+
+    monkeypatch.setenv(WRITE_FERNET_SETTING, "false")
+    out, again = StringIO(), StringIO()
+    with capture_logs() as logs:
+        call_command("encrypt_provider_credentials", "--reverse", stdout=out)
+    res = json.loads(out.getvalue())
+    assert res["mode"] == "reverse" and res["skipped_undecryptable"] == 0
+    assert res["api_keys_reversed"] >= 3 and res["secrets_reversed"] >= 1
+    assert res["custom_models_reversed"] >= 1
+
+    expected = {
+        _raw("model_hub_apikey", "key", ak.id): "sk-rollback-new",
+        _raw("model_hub_apikey", "config_json", ak_cfg.id)["api_key"]: (
+            "sk-rollback-cfg"
+        ),
+        _raw("secrets", "key", sec.id): "sec-rollback",
+        _raw("model_hub_customaimodel", "key_config", cm.id)["api_key"]: (
+            "sk-rollback-cm"
+        ),
+        _raw("model_hub_apikey", "key", legacy_row.id): "sk-rollback-legacy",
+    }
+    for raw, plain in expected.items():
+        # Exactly what an older release stores and reads: base64(SECRET_KEY[:16] + key).
+        assert not raw.startswith(ENCRYPTED_PREFIX)
+        assert raw == _legacy(plain)
+        salt = str(django_settings.SECRET_KEY)[:16].encode("utf-8")
+        assert base64.b64decode(raw)[len(salt) :].decode("utf-8") == plain
+
+    # New code still reads every reversed row.
+    assert ApiKey.objects.get(id=ak.id).actual_key == "sk-rollback-new"
+    assert ApiKey.objects.get(id=ak_cfg.id).actual_json == {
+        "api_key": "sk-rollback-cfg"
+    }
+    assert SecretModel.objects.get(id=sec.id).actual_key == "sec-rollback"
+    assert CustomAIModel.objects.get(id=cm.id).actual_json == {
+        "api_key": "sk-rollback-cm"
+    }
+    assert ApiKey.objects.get(id=legacy_row.id).actual_key == "sk-rollback-legacy"
+
+    call_command("encrypt_provider_credentials", "--reverse", stdout=again)
+    assert json.loads(again.getvalue())["reversed"] == 0
+    # With the opt-out still set, the post-rollout pass does not re-encrypt them.
+    assert (
+        reconcile_model_hub_credentials()["status"] == "skipped_write_fernet_disabled"
+    )
+    assert _raw("model_hub_apikey", "key", ak.id) == _legacy("sk-rollback-new")
+
+    text = _logs_text(logs) + out.getvalue()
+    for plain in expected.values():
+        assert plain not in text

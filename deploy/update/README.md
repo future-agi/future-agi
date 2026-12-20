@@ -250,6 +250,15 @@ values first, while this release's compose files are still checked out and
    (an application container refuses it). It prints one JSON line. Continue
    only when `status` is `unsealed` or `clean` and `undecryptable` is `0`.
    Undecryptable rows mean the configured key is not the one that sealed them.
+3. Run `encrypt_provider_credentials --reverse` with the same operator
+   environment and `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false`. This release
+   writes Model Hub provider and BYOK keys, dataset secrets and custom model
+   credentials as `enc::` Fernet ciphertext and converts older ones after the
+   update, and earlier releases (v1.68.0 and older) cannot read `enc::`, so
+   without this step every saved provider key stops working after the
+   rollback. It converts them back to the legacy encoding those releases read
+   and prints one JSON line. Continue only when `mode` is `reverse` and
+   `skipped_undecryptable` is `0`; running it again reports `reversed: 0`.
 
 Distributed. For production, use the same commands with `$COMPOSE` from
 [deploy/README.md](../README.md#upgrading-a-production-install):
@@ -262,6 +271,10 @@ docker compose run --rm --no-deps \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand \
   --entrypoint python post-rollout-reconcile manage.py seal_org_api_keys --reverse
+docker compose run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
+  --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
 ```
 
 On Distributed this runs in `post-rollout-reconcile`, the job that seals the
@@ -280,6 +293,10 @@ docker compose run --rm -w /app/backend \
   -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
   -e FI_UPGRADE_RECONCILE_PHASE=expand \
   app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py seal_org_api_keys --reverse'
+docker compose run --rm -w /app/backend \
+  -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false \
+  -e FI_UPGRADE_RECONCILE_PHASE=expand -e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false \
+  app bash -c 'export INTEGRATION_ENCRYPTION_KEY="${INTEGRATION_ENCRYPTION_KEY:-$(cat /data/.integration-encryption-key)}"; exec python manage.py encrypt_provider_credentials --reverse'
 ```
 
 Here `run --rm` starts only the databases `app` needs. To also reverse
@@ -287,7 +304,8 @@ Here `run --rm` starts only the databases `app` needs. To also reverse
 with `migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` in
 place of `seal_org_api_keys --reverse`. With
 `FI_UPGRADE_RECONCILE_PHASE=expand`, the post-migrate reconciliation runs only
-its expand step, so it does not seal again. Then run
+its expand step, so it neither seals the API key secrets nor encrypts the
+Model Hub credentials again. Then run
 `./bin/update rollback --yes` (`./bin/update --production rollback --yes` for
 production). For Helm, see
 [UPGRADING.md](../helm/futureagi/UPGRADING.md#restoring-api-key-secrets-before-a-rollback).
