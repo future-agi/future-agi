@@ -304,7 +304,10 @@ def _merge_allowed_models(
     if len(merged) > ALLOWED_MODELS_MAX:
         raise HostedHarnessError(
             "fix_verify_too_many_models",
-            f"Too many distinct allowed models ({len(merged)}, max {ALLOWED_MODELS_MAX}).",
+            (
+                f"Too many distinct allowed models ({len(merged)},"
+                f" max {ALLOWED_MODELS_MAX})."
+            ),
             status_code=422,
         )
     return merged
