@@ -748,8 +748,15 @@ def diagnose_build_failure(
     harness_failure: Mapping[str, Any] = (
         raw_harness if isinstance(raw_harness, Mapping) else {}
     )
+    raw_process_logs = details.get("process_logs")
+    if isinstance(raw_process_logs, Mapping):
+        process_logs_text = "\n".join(
+            v for v in raw_process_logs.values() if isinstance(v, str) and v
+        )
+    else:
+        process_logs_text = str(raw_process_logs or "")
     raw_sources = [
-        str(details.get("process_logs") or ""),
+        process_logs_text,
         str(harness_failure.get("message") or ""),
         str(harness_failure.get("detail") or ""),
         raw_message,
@@ -893,6 +900,31 @@ def diagnose_build_failure(
             "evidence_excerpt": excerpt,
             "cause": cause,
             "code": code or cause,
+        }
+
+    from simulate.services.harness_failure_attribution import (
+        render_code_sentence,
+        seed_decision,
+    )
+
+    stored_public_code = str(failure.get("public_code") or "").strip()
+    seed_fields = (
+        None
+        if stored_public_code and stored_public_code != "world_seed_failed"
+        else seed_decision(failure)
+    )
+    if seed_fields is not None:
+        return {
+            "owner": "environment",
+            "title": "The world's starting data couldn't be loaded",
+            "message": render_code_sentence("world_seed_failed", seed_fields),
+            "action_hint": (
+                "Update the starting data for this environment so all values match "
+                "the expected column types, then rebuild."
+            ),
+            "evidence_excerpt": None,
+            "cause": "world_seed_failed",
+            "code": "world_seed_failed",
         }
 
     combined_raw_lower = "\n".join(raw_sources).lower()

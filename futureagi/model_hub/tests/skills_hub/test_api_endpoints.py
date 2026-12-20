@@ -29,6 +29,7 @@ from model_hub.serializers.skills_hub import (
     SkillLibraryQuery,
     SkillsConflictError,
 )
+from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.packages import manifest_digest
 from model_hub.services.skills_hub.versions import create_skill
 from model_hub.views import skills_hub as views
@@ -1422,6 +1423,184 @@ def test_library_facets_intersect_before_paging_and_leave_stats_alone(
     assert filtered["count"] == filtered["total_pages"] == 1
     assert filtered["results"][0]["id"] == str(hub_skill.pk)
     assert filtered["stats"] == plain["stats"]
+
+
+def test_library_query_takes_one_value_or_several():
+    from django.http import QueryDict
+
+    for data, expected in (
+        # A JSON string, as MCP sends, is one value.
+        ({"tag": "approved", "label": "production"}, (["approved"], ["production"])),
+        ({"tag": ["a", "b", "a"], "label": ["latest", ""]}, (["a", "b"], ["latest"])),
+        (QueryDict("tag=a&tag=b&label=production"), (["a", "b"], ["production"])),
+        # A blank value filters nothing, as a blank single value did.
+        (QueryDict("tag=&label="), ([], [])),
+    ):
+        query = LibraryQuery(data=data)
+        assert query.is_valid(), query.errors
+        assert (query.validated_data["tag"], query.validated_data["label"]) == expected
+    omitted = LibraryQuery(data=QueryDict("page=1"))
+    assert omitted.is_valid() and "tag" not in omitted.validated_data
+    regressed = SkillLibraryQuery(
+        data={
+            "regressed_after_last_label_move": True,
+            "label": ["production", "staging"],
+        }
+    )
+    assert not regressed.is_valid() and set(regressed.errors) == {"label"}
+
+
+def test_library_tag_and_label_take_several_values(
+    client, organization, workspace, hub_actor, hub_skill, publish_skill
+):
+    # help-desk holds both labels, so a join on labels would list it twice.
+    publish_skill(hub_skill, labels=["production", "staging"])
+    guide = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="a-guide",
+        description=hub_skill.description,
+        tags=["billing"],
+    )
+    publish_skill(guide, labels=["staging"], expected_release_revision=0)
+    # Never published: no label, and not latest.
+    create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="b-draft",
+        description=hub_skill.description,
+        tags=["billing", "ops"],
+    )
+
+    def fetch(**params):
+        return result(client.get(BASE, {"sort": "name", "order": "asc", **params}))
+
+    def names(**params):
+        listed = fetch(**params)
+        assert listed["count"] == len(listed["results"]), params
+        return [row["name"] for row in listed["results"]]
+
+    everything = ["a-guide", "b-draft", "help-desk"]
+    # One value keeps its meaning.
+    assert names(tag="support") == ["help-desk"]
+    assert names(label="production") == ["help-desk"]
+    assert names(label="latest") == ["a-guide", "help-desk"]
+    assert names(tag="") == everything
+    # Repeated keys match any of the values; different fields still all apply.
+    assert names(tag=["support", "billing"]) == everything
+    assert names(tag=["support", "missing"]) == ["help-desk"]
+    assert names(tag=["ops", "billing"]) == ["a-guide", "b-draft"]
+    assert names(tag=["support", "", "support"]) == ["help-desk"]
+    assert names(label=["production", "missing"]) == ["help-desk"]
+    assert names(label=["production", "staging"]) == ["a-guide", "help-desk"]
+    # The virtual latest label is OR'd with the stored ones.
+    assert names(label=["latest", "production"]) == ["a-guide", "help-desk"]
+    assert names(tag=["support", "billing"], label="production") == ["help-desk"]
+    assert names(tag="ops", label=["latest", "staging"]) == []
+    # Each skill appears once, on one page, and the count agrees.
+    both = {"label": ["production", "staging"], "page_size": 1}
+    pages = [fetch(**both, page=number) for number in (1, 2)]
+    assert [(item["count"], item["total_pages"]) for item in pages] == [(2, 2)] * 2
+    assert [row["name"] for item in pages for row in item["results"]] == [
+        "a-guide",
+        "help-desk",
+    ]
+    alone = fetch(**both, tag="support")
+    assert alone["count"] == alone["total_pages"] == 1
+
+
+def test_library_value_caps_and_one_label_for_regressions(
+    client, hub_skill, publish_skill
+):
+    publish_skill(hub_skill, labels=["production"])
+    tag_cap, label_cap = limits.MAX_TAGS, limits.MAX_LABELS
+    full = {
+        "tag": ["support"] + [f"tag-{index}" for index in range(tag_cap - 1)],
+        "label": ["production"] + [f"label-{i}" for i in range(label_cap - 1)],
+    }
+    assert result(client.get(BASE, full))["count"] == 1
+    with patch(
+        "model_hub.services.skills_hub.runtime_api.library_evidence_ids",
+        return_value=[hub_skill.pk],
+    ) as runtime:
+        for invalid in (
+            {"tag": full["tag"] + ["one-more"]},
+            {"label": full["label"] + ["one-more"]},
+            # The regression check reads one label's last move.
+            {
+                "regressed_after_last_label_move": "true",
+                "label": ["production", "staging"],
+            },
+            # Bracket keys are not the repeated-key form.
+            {"tag[]": ["support"]},
+        ):
+            response = client.get(BASE, invalid)
+            assert (
+                response.status_code == 400
+                and response.data["code"] == "invalid_selector"
+            ), invalid
+        runtime.assert_not_called()
+        # Repeats of one label are one label.
+        regressed = {
+            "regressed_after_last_label_move": "true",
+            "label": ["production", "production"],
+        }
+        assert result(client.get(BASE, regressed))["count"] == 1
+        assert runtime.call_args.kwargs["label"] == "production"
+        runtime.reset_mock()
+        unchecked = {
+            "regressed_after_last_label_move": "false",
+            "label": ["production", "staging"],
+        }
+        assert result(client.get(BASE, unchecked))["count"] == 1
+        runtime.assert_not_called()
+
+
+def test_context_list_takes_several_tags_and_labels(
+    client, organization, workspace, hub_actor, hub_skill, publish_skill
+):
+    publish_skill(hub_skill, labels=["production", "staging"])
+    guide = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="a-guide",
+        description=hub_skill.description,
+        tags=["billing"],
+    )
+    publish_skill(guide, labels=["staging"], expected_release_revision=0)
+    # Published agent contexts, made as the shared usage tests make them.
+    HubSkill.no_workspace_objects.filter(pk__in=[hub_skill.pk, guide.pk]).update(
+        kind=HubSkill.Kind.AGENT_CONTEXT
+    )
+
+    def listed(**params):
+        page = result(
+            client.get(BASE + "contexts/", {"sort": "name", "order": "asc", **params})
+        )
+        return page["count"], [row["name"] for row in page["results"]]
+
+    assert listed(tag="support") == (1, ["help-desk"])
+    assert listed(label="production") == (1, ["help-desk"])
+    assert listed(tag=["support", "billing"]) == (2, ["a-guide", "help-desk"])
+    assert listed(tag=["missing", "billing"]) == (1, ["a-guide"])
+    assert listed(label=["production", "missing"]) == (1, ["help-desk"])
+    assert listed(tag="billing", label=["production", "staging"]) == (1, ["a-guide"])
+    # help-desk holds both labels and is listed once, on one page.
+    both = {"label": ["production", "staging"], "page_size": 1}
+    assert listed(**both) == (2, ["a-guide"])
+    assert listed(**both, page=2) == (2, ["help-desk"])
+    assert listed(**both, tag="support") == (1, ["help-desk"])
+    for invalid in (
+        {"tag": [f"tag-{index}" for index in range(limits.MAX_TAGS + 1)]},
+        {"label": [f"label-{index}" for index in range(limits.MAX_LABELS + 1)]},
+    ):
+        response = client.get(BASE + "contexts/", invalid)
+        assert (
+            response.status_code == 400 and response.data["code"] == "invalid_selector"
+        ), invalid
 
 
 def test_library_search_does_not_match_sensitive_values(

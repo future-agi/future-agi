@@ -1155,6 +1155,65 @@ def test_history_and_context_reads_are_inspection_only(user, organization, works
 
 
 @pytest.mark.django_db
+def test_list_tools_take_one_tag_and_label_or_several(user, organization, workspace):
+    """One string or a list sent as repeated keys; any of the values matches."""
+    registry = GeneratedToolRegistry.from_manifest()
+    executor = DjangoAPIExecutor()
+    context = MCPRequestContext(
+        user=user, organization=organization, workspace=workspace
+    )
+    for name in ("list_skills", "list_agent_contexts"):
+        properties = required_tool(registry, name).input_schema["properties"]
+        for field in ("tag", "label"):
+            branches = [branch["type"] for branch in properties[field]["anyOf"]]
+            assert branches == ["string", "array", "null"], (name, field)
+    published = publish_by_name(
+        organization=organization,
+        workspace=workspace,
+        actor=Actor(user=user, api_key=None),
+        files=[
+            {
+                "path": "SKILL.md",
+                "content": (
+                    "---\nname: tagged-skill\ndescription: Use when a workspace "
+                    "needs reusable instructions for reviewing a request.\n"
+                    "---\n\nRead the request.\n"
+                ),
+            }
+        ],
+        note="",
+        labels=["production"],
+        expected_release_revision=0,
+        tags=["approved"],
+        acknowledge_warnings=True,
+    )
+    skill_id = str(published.version.skill_id)
+    for arguments, expected in (
+        ({"tag": "approved"}, [skill_id]),
+        ({"label": "production"}, [skill_id]),
+        ({"tag": ["missing", "approved"]}, [skill_id]),
+        ({"label": ["staging", "production"]}, [skill_id]),
+        ({"tag": ["approved"], "label": ["latest", "staging"]}, [skill_id]),
+        ({"tag": ["missing", "other"]}, []),
+    ):
+        listed = executor.execute_sync(
+            required_tool(registry, "list_skills"), arguments, context
+        )
+        assert [row["id"] for row in listed["results"]] == expected, arguments
+    agent_context, _ = _publish_context(
+        user,
+        organization,
+        workspace,
+        [{"path": "AGENTS.md", "content": "# Instructions\n\nBe precise.\n"}],
+    )
+    for tag in ("support", ["missing", "support"]):
+        listed = executor.execute_sync(
+            required_tool(registry, "list_agent_contexts"), {"tag": tag}, context
+        )
+        assert [row["id"] for row in listed["results"]] == [str(agent_context.pk)]
+
+
+@pytest.mark.django_db
 def test_usage_and_load_reads_never_report_a_fetch_as_a_load(
     user, organization, workspace, monkeypatch
 ):
