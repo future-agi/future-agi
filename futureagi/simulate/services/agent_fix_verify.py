@@ -743,9 +743,7 @@ def start_verify_change(
     seen_models = models_called(source_usage)
     constraints = read_epoch_constraints(base_version.agent_definition)
     approved_models = (
-        list(constraints.model.approved)
-        if constraints.model.mode == "approved"
-        else []
+        list(constraints.model.approved) if constraints.model.mode == "approved" else []
     )
     allowed_models = list(dict.fromkeys([*seen_models, *approved_models]))
     spread_pts = _baseline_spread_pts(target_keys, base_by_key)
