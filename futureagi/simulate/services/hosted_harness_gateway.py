@@ -10544,10 +10544,9 @@ class HostedHarnessGateway:
             attempt_number = (
                 latest_attempt.attempt_number if latest_attempt is not None else 1
             )
-            sandbox_ref = (
-                str(provider_ref or getattr(sandbox, "id", "") or "").strip()
-                or str(conversation_id)
-            )
+            sandbox_ref = str(
+                provider_ref or getattr(sandbox, "id", "") or ""
+            ).strip() or str(conversation_id)
             target = SimpleNamespace(
                 id=f"chat-{conversation_id}",
                 job_id=target_job.id,
