@@ -60,6 +60,9 @@ class FakeFacts:
     def values_list(self, field, flat=True):
         return [r[field] for r in self.rows]
 
+    def values(self, *_fields):
+        return list(self.rows)
+
 
 class FakeStore:
     def __init__(self, topic_ids, facts, truncated=False):
@@ -67,6 +70,10 @@ class FakeStore:
         self.rows = list(facts)
         self.truncated = truncated
         self.calls = []
+
+    @staticmethod
+    def canonical_unit_id(unit_id):
+        return str(unit_id)
 
     def unit_ids_for_topic(self, project, lens, topic_id, *, window, limit=10000):
         self.calls.append(("unit_ids_for_topic", lens, topic_id, window, limit))
@@ -90,14 +97,16 @@ def fake_split(attrs, calls=None):
 
 
 def fake_measures(unit="pct", hib=True):
-    def value(measure_id, facts_qs):
-        rows = facts_qs.rows
+    def reduce_python(measure_id, rows):
         if not rows:
             return None
         return sum(1 for r in rows if r["ok"]) / len(rows)
 
     return SimpleNamespace(
-        value=value,
+        reduce_python=reduce_python,
+        parse_id=lambda measure_id: measure_id,
+        EVAL_PREFIX="eval:",
+        ATTR_PREFIX="attr:",
         unit_of=lambda measure_id: unit,
         higher_is_better=lambda measure_id: hib,
     )
@@ -475,6 +484,18 @@ def test_filters_narrow_the_topics_units(monkeypatch):
     assert all(set(ids) <= keep for _unit, ids, _key in split_calls)
     assert fake.calls[0][0] == "unit_ids_for_topic"
     assert cell(result, "B", "Q")["sessions"] == 55
+
+
+def test_the_cells_read_the_topics_facts_once(monkeypatch):
+    """Every cell and margin is reduced from one read of the topic's facts,
+    not one read per cell that sends the topic's ids each time (a support
+    topic of 12k sessions took over 30 s that way)."""
+    fake, _ = install(monkeypatch, measure_topic())
+    result = run_grid()
+    assert [call for call in fake.calls if call[0] == "facts"] == [
+        ("facts", "sessions", {r["unit_id"] for r in measure_topic()})
+    ]
+    assert cell(result, "A", "Q")["value"] == 0.7
 
 
 def test_a_capped_topic_says_so(monkeypatch):
