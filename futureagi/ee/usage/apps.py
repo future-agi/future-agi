@@ -1,7 +1,7 @@
 import structlog
 from django.apps import AppConfig
 from django.db import DatabaseError
-from django.db.models.signals import post_migrate
+from django.db.models.signals import post_migrate, pre_migrate
 
 logger = structlog.get_logger(__name__)
 
@@ -16,6 +16,15 @@ class UsageConfig(AppConfig):
         Register signal handlers when the app is ready.
         """
         post_migrate.connect(self.create_usage_entries_after_migrate, sender=self)
+
+        from ee.usage.migration_preconditions import dedupe_before_unique_defaults
+
+        # Duplicate live plan defaults would fail 0043's partial unique index.
+        pre_migrate.connect(
+            dedupe_before_unique_defaults,
+            sender=self,
+            dispatch_uid="usage_dedupe_before_unique_defaults",
+        )
 
         from ee.usage.signals import connect_signals
 
