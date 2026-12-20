@@ -641,6 +641,15 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         change = change_points.split_at(timed, _at(split_at), same_weekday=same_weekday)
     else:
         change = change_points.detect(closed, same_weekday=same_weekday)
+        onset = change.get("onset")
+        if onset and metric["type"] == series.ASK_ANSWER:
+            # A break found in an Ask answer's share stands only by the Ask
+            # page's rule on the rows' counts across it: day buckets of a
+            # sparse question make a 1-SE wobble look like a step to a
+            # test that weighs each day the same.
+            change = change_points.share_split(
+                closed, onset["t"], same_weekday=same_weekday
+            )
     kept = {**found, "points": closed, "as_of": _bucket_start(now, bucket)}
     if pending:
         kept["pending_n"] = pending

@@ -610,6 +610,60 @@ def test_a_share_split_holds_only_by_the_ask_pages_rule():
     assert change_points.share_split(points(0.0, 100.0, 5), at)["onset"] is None
 
 
+@pytest.mark.django_db
+def test_a_break_found_in_a_sparse_share_stands_only_by_the_ask_pages_rule(
+    observe_project, eval_template, monkeypatch
+):
+    """Read by whole days, a question answered once an hour wobbles from
+    about 15% "No" to about 8%: a break the series test finds there (each
+    day weighed the same) is checked on the rows across it, as the Ask
+    page's own split is, and on 48 rows a side it is noise, not a drop."""
+    config = _question(observe_project, eval_template, "Was the refund done?")
+    task = _ask_run(
+        observe_project,
+        config,
+        per_hour=lambda hour: (
+            1,
+            int(hour % 7 == 0) if hour < 48 else int(hour % 12 == 0),
+        ),
+    )
+    asked = explanations.request_for(
+        _metric(task, config), "“No” answers", T0, END, "day"
+    )
+    explanation = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        request=asked,
+    )
+
+    def detect(points, same_weekday=True):
+        # A break at the middle day, as a test on the days' own shares
+        # can find one.
+        return {
+            "onset": {
+                "t": points[len(points) // 2]["t"],
+                "direction": "down",
+                "delta": -7.0,
+                "p": 0.003,
+            },
+            "segments": [],
+            "normal_band": change_points.NO_BAND,
+            "is_noise": False,
+        }
+
+    monkeypatch.setattr(change_points, "detect", detect)
+    explanations.read_series(str(explanation.id))
+    explanation.refresh_from_db()
+
+    change = explanation.result["change"]
+    assert change["onset"] is None
+    assert change["is_noise"] is True
+    # Each side's share is read from its rows: 7 of 48, then 4 of 48.
+    means = [segment["mean"] for segment in change["segments"]]
+    assert means == [pytest.approx(100 * 7 / 48), pytest.approx(100 * 4 / 48)]
+
+
 def _quiet_end(rows: int):
     """10% "No" over 20 rows an hour before the onset and 30% over 100 rows
     an hour after it, then no "No" in the run's last three hours, which hold
