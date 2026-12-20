@@ -30,10 +30,10 @@ const searchValues = (r: Request): string[] => {
 interface ListRow { trace_id: string; span_id?: string }
 
 test.use({ viewport: { width: 1600, height: 1100 } });
-test('OBS-E2E-078: search traces and spans by input or output text from the toolbar', {
+test('OBS-E2E-079: search traces and spans by input or output text from the toolbar', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'OBS-E2E-078', area: 'observe',
+    id: 'OBS-E2E-079', area: 'observe',
     userGoal: 'A developer finds traces and spans by what went in or came out, without building a filter',
     steps: [
       'seed three traces: text in a root input, text in a child output, text only in a trace name',
@@ -50,7 +50,7 @@ test('OBS-E2E-078: search traces and spans by input or output text from the tool
   test.setTimeout(600_000);
   const req = await request.newContext();
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-  const projectName = `e2e-obs78-${suffix}`;
+  const projectName = `e2e-obs79-${suffix}`;
   const common = `CoMmOn-${suffix}`, inputOnly = `InPuT-${suffix}`, outputOnly = `OuTpUt-${suffix}`;
   const matrix = [
     { names: [`A-root-${suffix}`, `A-child-${suffix}`], inputs: [`${common} ${inputOnly}`, 'child A input'], outputs: ['root A output', 'child A output'] },
