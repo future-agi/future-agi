@@ -69,9 +69,7 @@ def test_dashboard_tag_breakdown_skips_saved_tags_when_flag_off():
 
 
 def test_dashboard_non_tag_query_skips_saved_tags_even_when_flag_on():
-    config = _dashboard_config(
-        breakdowns=[{"type": "system_metric", "name": "model"}]
-    )
+    config = _dashboard_config(breakdowns=[{"type": "system_metric", "name": "model"}])
     with patch(
         "tracer.services.clickhouse.v2.query_builders.dashboard.saved_tags_joinable",
         return_value=True,
