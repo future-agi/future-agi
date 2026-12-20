@@ -1607,6 +1607,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 			"control_plane":        "pre-733",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
 		}
+		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
@@ -1622,7 +1623,8 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		// to no blocking budget are still served, every blocking budget
 		// already fails closed (503 budget_state_unavailable) on its own,
 		// and every replica of one control plane would drop out together.
-		// /readyz names the hold and its reason instead ("budgets").
+		// /readyz names the hold and its reason instead ("budgets_held",
+		// "budgets"; addBudgetHold).
 		body := map[string]any{
 			"status":               "ready",
 			"admission_cap_ledger": s.admissionCapLedgerStatus(r.Context()),
@@ -1630,9 +1632,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if n := admission.SaturatedEntries(); n > 0 {
 			body["saturated_provider_entries"] = n
 		}
-		if hold := s.budgetHoldSummary(); hold != "" {
-			body["budgets"] = hold
-		}
+		s.addBudgetHold(body)
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
