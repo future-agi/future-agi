@@ -222,10 +222,40 @@ test('AGENT-E2E-023: moving a node on a saved Agent Playground agent keeps its p
 
   const draftCanvasNode = page.locator(`.react-flow__node[data-id="${draftNodeId}"]`);
 
-  await test.step('reload Agent Builder and confirm the moved draft node persists', async () => {
+  await test.step('reload Agent Builder and confirm the moved draft node persists at its moved coordinates', async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(draftCanvasNode).toBeVisible({ timeout: UI_READY });
     await expect(draftCanvasNode).toContainText(nodeName, { timeout: UI_READY });
+
+    // React Flow positions nodes via inline transform: translate(Xpx, Ypx) in flow coordinates.
+    let renderedPosition: NodePosition | null = null;
+    await expect
+      .poll(
+        async () => {
+          const transform = await draftCanvasNode.evaluate(
+            (el) => (el as HTMLElement).style.transform,
+          );
+          const match = /translate(?:3d)?\(\s*(-?\d+(?:\.\d+)?)px,\s*(-?\d+(?:\.\d+)?)px/.exec(
+            transform,
+          );
+          if (!match) return null;
+          renderedPosition = { x: Number(match[1]), y: Number(match[2]) };
+          return (
+            Math.abs(renderedPosition.x - movedPosition.x) <= 2 &&
+            Math.abs(renderedPosition.y - movedPosition.y) <= 2
+          );
+        },
+        { timeout: UI_READY },
+      )
+      .toBe(true);
+
+    expect(renderedPosition).not.toBeNull();
+    expect(
+      Math.hypot(
+        renderedPosition!.x - INITIAL_POSITION.x,
+        renderedPosition!.y - INITIAL_POSITION.y,
+      ),
+    ).toBeGreaterThan(20);
   }, { timeout: UI_READY });
 
   await test.step('drag the node again on the draft and verify direct PATCH persistence', async () => {
