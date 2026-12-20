@@ -53406,8 +53406,6 @@ export interface HarnessReadyReleaseApi {
 
 export interface HarnessLockedVersionApi {
   id: string;
-  /** @minLength 1 */
-  label: string;
   environment_version_id: string;
   environment_label: string | null;
   suite_version_id: string;
@@ -53420,6 +53418,8 @@ export interface HarnessLockedVersionApi {
   test: number;
   ready_release: HarnessReadyReleaseApi | null;
   comparable_with_ready: boolean | null;
+  /** @minLength 1 */
+  label: string;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };

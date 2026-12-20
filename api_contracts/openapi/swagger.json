@@ -315120,7 +315120,6 @@
         "HarnessLockedVersion": {
             "required": [
                 "id",
-                "label",
                 "environment_version_id",
                 "environment_label",
                 "suite_version_id",
@@ -315132,7 +315131,8 @@
                 "train",
                 "test",
                 "ready_release",
-                "comparable_with_ready"
+                "comparable_with_ready",
+                "label"
             ],
             "type": "object",
             "properties": {
@@ -315140,11 +315140,6 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
                 },
                 "environment_version_id": {
                     "title": "Environment version id",
@@ -315201,6 +315196,11 @@
                     "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
