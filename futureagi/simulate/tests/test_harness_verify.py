@@ -66,6 +66,10 @@ from simulate.services.hosted_harness_gateway import (
     FailureCause,
 )
 from simulate.services.run_compare import wilson_interval
+from simulate.services.run_reliability_v3 import (
+    MIN_INTERVAL_SCENARIOS,
+    scenario_interval,
+)
 from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -794,14 +798,13 @@ class TestVerifyApi:
         assert read.status_code == 200, read.content
         body = read.json()
         assert set(body) == VERIFY_FIELDS
-        low, high = wilson_interval(1, 2)
         assert body == {
             "state": "completed",
             "passed": 1,
             "failed": 1,
             "total": 2,
             "trials": 2,
-            "held_back_pass_rate": [round(low, 4), round(high, 4)],
+            "held_back_pass_rate": None,
             "limited_validation": True,
             "held_back_by": "sample",
             "locked_version": None,
@@ -811,6 +814,84 @@ class TestVerifyApi:
         names = executions[0].source_scenario.scenario.name
         for hidden in (key, names, "refunded"):
             assert hidden not in text
+
+    def test_held_back_range_treats_case_as_sampling_unit_and_hides_below_min(self):
+        def _exec(case_id, passed_verdict):
+            if passed_verdict is None:
+                meta = {}
+            else:
+                meta = {
+                    "hosted_harness_receipt": {
+                        "status": "passed" if passed_verdict else "failed",
+                        "sub_goals": [{"name": "ok", "passed": passed_verdict}],
+                    }
+                }
+            return SimpleNamespace(
+                source_scenario_id=case_id,
+                call_execution=SimpleNamespace(call_metadata=meta),
+            )
+
+        def _run_with(execs, case_count, trials):
+            run = SimpleNamespace(
+                state=HostedHarnessJob.State.COMPLETED,
+                run_test_id=None,
+                payload={
+                    "metadata": {
+                        "selected_scenario_keys": [f"c-{i}" for i in range(case_count)],
+                        "trials": trials,
+                    }
+                },
+            )
+            qs = SimpleNamespace(
+                select_related=lambda *_a, **_kw: SimpleNamespace(
+                    only=lambda *_oa, **_okw: execs
+                )
+            )
+            with patch.object(
+                HostedHarnessExecution.no_workspace_objects,
+                "filter",
+                return_value=qs,
+            ):
+                return verify_result(run)
+
+        # Two cases × 5 trials = 10 decided trials, still below MIN_INTERVAL_SCENARIOS.
+        small_execs = [
+            _exec(f"case-{c}", True) for c in range(2) for _ in range(5)
+        ]
+        small = _run_with(small_execs, 2, 5)
+        assert (small["passed"], small["failed"], small["total"]) == (10, 0, 10)
+        assert small["held_back_pass_rate"] is None
+
+        # MIN_INTERVAL_SCENARIOS decided cases × 2 trials + 1 undecided case.
+        large_execs = []
+        clusters = []
+        for idx in range(MIN_INTERVAL_SCENARIOS):
+            if idx < MIN_INTERVAL_SCENARIOS - 2:
+                outcomes = (True, True)
+                clusters.append((2, 2))
+            elif idx == MIN_INTERVAL_SCENARIOS - 2:
+                outcomes = (True, False)
+                clusters.append((1, 2))
+            else:
+                outcomes = (False, False)
+                clusters.append((0, 2))
+            for outcome in outcomes:
+                large_execs.append(_exec(f"case-{idx}", outcome))
+        large_execs.append(_exec("case-undecided", None))
+
+        large = _run_with(large_execs, MIN_INTERVAL_SCENARIOS + 1, 2)
+        expected = scenario_interval(clusters)
+        assert expected is not None
+        expected_rate = [
+            round(expected["low"] / 100, 4),
+            round(expected["high"] / 100, 4),
+        ]
+        assert large["held_back_pass_rate"] == expected_rate
+        decided = large["passed"] + large["failed"]
+        trial_rate = [
+            round(bound, 4) for bound in wilson_interval(large["passed"], decided)
+        ]
+        assert large["held_back_pass_rate"] != trial_rate
 
     def test_a_trial_the_run_results_fail_on_a_required_eval_counts_as_failed(
         self, settings, environment
