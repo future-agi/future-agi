@@ -545,9 +545,9 @@ def test_v2_eval_only_update_is_refused_while_a_run_is_going(
         assert refused.status_code == 400, refused.data
         assert "still running" in str(refused.data)
         mock_wf.assert_not_called()
-        assert list(
-            experiment.user_eval_template_ids.values_list("id", flat=True)
-        ) == [old_metric.id]
+        assert list(experiment.user_eval_template_ids.values_list("id", flat=True)) == [
+            old_metric.id
+        ]
         assert not UserEvalMetric.objects.filter(name="Added While Running").exists()
         experiment.refresh_from_db()
         assert experiment.status == state
