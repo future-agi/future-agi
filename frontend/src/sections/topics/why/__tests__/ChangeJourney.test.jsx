@@ -202,7 +202,7 @@ describe("Failure and recovery", () => {
     const before = screen.getByRole("region", { name: "Failure and recovery" });
     expect(before).toHaveTextContent("No verified version difference");
     unmount();
-    view([none], { result, rescore });
+    const second = view([none], { result, rescore });
     const panel = screen.getByRole("region", { name: "Failure and recovery" });
     expect(panel).not.toHaveTextContent("cannot establish cause");
     expect(panel).not.toHaveTextContent("Too many records");
@@ -210,6 +210,12 @@ describe("Failure and recovery", () => {
     expect(panel).toHaveTextContent(
       "checked by scoring the same sessions with both versions of the eval",
     );
+    second.unmount();
+    // A re-score of the project's traces says traces, as its grid does.
+    view([none], { result, rescore: { ...rescore, unit: "traces" } });
+    expect(
+      screen.getByRole("region", { name: "Failure and recovery" }),
+    ).toHaveTextContent("Re-scored on the same traces");
   });
 
   it("says the cause was compared beside one observed version change", () => {

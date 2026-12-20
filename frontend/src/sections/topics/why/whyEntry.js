@@ -94,6 +94,28 @@ export function unfilteredTip(ref, units = "sessions") {
     .join(" ");
 }
 
+// The explanation page's "Unfiltered" chip, opened from a filtered view.
+const UNFILTERED_CHIP_TIP = "Uses all sessions. Your filter is not applied.";
+
+/**
+ * The "Unfiltered" chip's tooltip, naming the Topics filters the page was
+ * opened from, as the design writes it: "Your Topics filter (Status is
+ * ERROR) stays on in Topics. This explanation uses every session in the
+ * scope." Without their words, the plain note.
+ */
+export function unfilteredChipTip(words) {
+  const named = (Array.isArray(words) ? words : [])
+    .filter(isText)
+    .map((word) => word.trim());
+  if (!named.length) return UNFILTERED_CHIP_TIP;
+  const one = named.length === 1;
+  return (
+    `Your Topics ${one ? "filter" : "filters"} (${named.join(", ")}) ` +
+    `${one ? "stays" : "stay"} on in Topics. ` +
+    "This explanation uses every session in the scope."
+  );
+}
+
 // "Opens the explanation for all sessions. Your filters are not applied
 // there."
 function unfilteredNote(units) {

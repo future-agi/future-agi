@@ -1582,6 +1582,19 @@ describe("The scope", () => {
     );
   });
 
+  it("names the Topics filter that stays on in the Unfiltered chip's tooltip", async () => {
+    // The design: "Your Topics filter (<filter>) stays on in Topics. This
+    // explanation uses every session in the scope."
+    renderPage({
+      ...FILTERED,
+      state: { ...FILTERED.state, filterWords: ["Status is ERROR"] },
+    });
+    fireEvent.mouseOver(screen.getByTestId("why-scope-unfiltered"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Your Topics filter (Status is ERROR) stays on in Topics. This explanation uses every session in the scope.",
+    );
+  });
+
   it("does not say Unfiltered when the explanation has its own filters", () => {
     state.query = loaded(scopedExplanation());
     renderPage(FILTERED);

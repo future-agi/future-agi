@@ -220,6 +220,75 @@ describe("groupExplanations", () => {
     expect(ids(groups[GROUP.MOVED])).toEqual(["dec16"]);
   });
 
+  it("joins runs that name one change by ids read at different hours", () => {
+    // A change's id carries the hour it was read at: a Custom split at
+    // Dec 16 read Prompt v2.4 as ...T0000, the run from the onset as
+    // ...T2359. Both name Prompt v2.4, so they are one card.
+    const at = (id, t, cause) =>
+      explanation({
+        id,
+        result: {
+          change: {
+            ...explanation().result.change,
+            onset: { ...explanation().result.change.onset, t },
+          },
+          cause_event_id: cause,
+          events: [{ id: cause, kind: "prompt", label: "Prompt v2.4", at: t }],
+        },
+      });
+    const groups = groupExplanations(
+      [row({ id: "custom" }), row({ id: "onset" })],
+      null,
+      new Map([
+        ["custom", at("custom", "2026-12-16T00:00:00+00:00", "p:T0000")],
+        ["onset", at("onset", "2026-12-13T00:00:00+00:00", "p:T2359")],
+      ]),
+    );
+    expect(ids(groups[GROUP.MOVED])).toEqual(["custom"]);
+  });
+
+  it("shows one noise card for one number over days ending a day apart", () => {
+    const noise = (id, end, metric = { type: "topic_measure", id: "x" }) =>
+      row({
+        id,
+        family: "noise",
+        metric,
+        window: { start: "2026-12-06T00:00:00+00:00", end },
+      });
+    const groups = groupExplanations([
+      noise("newest", "2026-12-20T00:00:00+00:00"),
+      noise("same", "2026-12-20T00:00:00+00:00"),
+      noise("day-before", "2026-12-19T00:00:00+00:00"),
+      noise("week-before", "2026-12-13T00:00:00+00:00"),
+      noise("other", "2026-12-20T00:00:00+00:00", {
+        type: "system_metric",
+        id: "error_rate",
+      }),
+    ]);
+    expect(ids(groups[GROUP.NOISE])).toEqual([
+      "newest",
+      "week-before",
+      "other",
+    ]);
+  });
+
+  it("keeps the saved noise run over a newer unsaved one of the same number", () => {
+    const noise = (id, end, saved_at = null) =>
+      row({
+        id,
+        family: "noise",
+        saved_at,
+        metric: { type: "topic_measure", id: "x" },
+        window: { start: "2026-12-06T00:00:00+00:00", end },
+      });
+    const groups = groupExplanations([
+      noise("newer", "2026-12-20T00:00:00+00:00"),
+      noise("saved", "2026-12-19T12:00:00+00:00", "2026-12-19T13:00:00Z"),
+      noise("older", "2026-12-19T00:00:00+00:00"),
+    ]);
+    expect(ids(groups[GROUP.NOISE])).toEqual(["saved"]);
+  });
+
   it("names the group of working and failed runs for both", () => {
     expect(GROUP_TITLE[GROUP.UNFINISHED]).toBe("In progress or failed");
   });

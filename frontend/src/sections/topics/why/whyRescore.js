@@ -131,16 +131,21 @@ function points(value) {
   return String(Number(size.toFixed(digits)));
 }
 
-// The split in words: the new version's part of the change, then how the
-// old version scores the sessions on both sides.
-function splitSentence(split, before, after, oldLabel, newLabel) {
+// The split in words: the new version's part of the change, on the days
+// the re-score read (its own windows, which can differ from the headline's,
+// so its points need not match the headline's change), then how the old
+// version scores them on both sides. `noun` is what was re-scored, in the
+// re-score's own word ("traces"), as its sign test and flip bar say it.
+function splitSentence(split, before, after, labels, noun, days) {
   if (!isRow(split) || !isNumber(split.eval) || !isNumber(split.reported)) {
     return "";
   }
   const unit = "%";
   const part = points(split.eval);
   const whole = formatAmount(split.reported, unit);
-  const lead = `${newLabel} took ${part} of the ${whole} on the same sessions.`;
+  const read = days.before && days.after;
+  const over = read ? `, re-scored ${days.before} and ${days.after}` : "";
+  const lead = `${labels.new} took ${part} of the ${whole} on the same ${noun}${over}.`;
   if (!isNumber(before.old) || !isNumber(after.old)) return lead;
   const was = formatValue(before.old, unit);
   const now = formatValue(after.old, unit);
@@ -148,7 +153,7 @@ function splitSentence(split, before, after, oldLabel, newLabel) {
     was === now
       ? `${now} both before and after`
       : `${was} before, ${now} after`;
-  return `${lead} Under ${oldLabel} the sessions score ${scored}.`;
+  return `${lead} Under ${labels.old} the ${noun} score ${scored}.`;
 }
 
 /**
@@ -171,6 +176,9 @@ export function rescoreModel(explanation) {
   if (!isRow(rescore) || !isText(rescore.id)) return null;
   const oldLabel = rescore.old?.label || "Old version";
   const newLabel = rescore.new?.label || "New version";
+  // What it scored, in its own word: "traces" for the project's number,
+  // "sessions" for a topic's.
+  const noun = isText(rescore.unit) ? rescore.unit.trim() : "sessions";
   const scores = rescore.scores ?? {};
   const before = scores.before ?? {};
   const after = scores.after ?? {};
@@ -210,7 +218,18 @@ export function rescoreModel(explanation) {
     grid,
     rulers,
     split,
-    sentence: splitSentence(split, before, after, oldLabel, newLabel),
+    noun,
+    sentence: splitSentence(
+      split,
+      before,
+      after,
+      { old: oldLabel, new: newLabel },
+      noun,
+      {
+        before: windowText(rescore.windows?.before),
+        after: windowText(rescore.windows?.after),
+      },
+    ),
     // One trace the old version passed and the new one failed.
     example,
   };
@@ -312,7 +331,7 @@ export function rescoredResult(explanation) {
     split.reported !== 0 &&
     split.eval / split.reported >= BACKED_SHARE;
   const text =
-    `Before the change, sessions score ${formatValue(before.old, "%")} ` +
+    `Before the change, ${model.noun} score ${formatValue(before.old, "%")} ` +
     `under ${model.old} and ${formatValue(before.new, "%")} under ` +
     `${model.new}.`;
   const checks = (Array.isArray(result.checks) ? result.checks : []).map(

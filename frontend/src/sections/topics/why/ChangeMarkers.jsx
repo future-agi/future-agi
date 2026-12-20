@@ -21,6 +21,7 @@ import {
   STATE_ORDER,
   STATE_WORD,
   formatWhen,
+  landedAt,
   leadEventId,
   originText,
   timeOf,
@@ -123,17 +124,16 @@ function rolesByEvent(result) {
   return roles;
 }
 
-// When a change reached the agent, in ms: a version folded with the release
-// that shipped it (`release`) landed with that release when the release
-// came first, as its dot, its hover and Compare date it ("Dec 12, 23:59",
-// not the minute the spans first showed it). `also` is the same change as
-// another copy saved it.
+// When a change reached the agent, in ms, as every title on the page dates
+// it (landedAt): a version folded with the release of the same name that
+// shipped it just before landed with that release ("Dec 12, 23:59", not the
+// minute the spans first showed it). `also` is the same change as another
+// copy saved it, whose release counts the same way.
 function shippedAt(event, also = null) {
-  const times = [event?.at, event?.release?.at, also?.release?.at]
-    .map(timeOf)
-    .filter((t) => t !== null);
-  const own = timeOf(event?.at);
-  return own === null ? null : Math.min(...times);
+  const own = timeOf(landedAt(event));
+  if (own === null || !also?.release) return own;
+  const other = timeOf(landedAt({ ...event, release: also.release }));
+  return other === null ? own : Math.min(own, other);
 }
 
 // The changes a run with no single cause says moved the number together
@@ -251,8 +251,9 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
   const leadId = leadEventId(result);
   const roles = rolesByEvent(result);
   const joint = causeId ? new Set() : jointIds(result);
+  // Each change where its chip, its row and the list date it (shippedAt).
   const events = changesOf(result, roles)
-    .map((event) => ({ event, at: timeOf(event?.at) }))
+    .map((event) => ({ event, at: shippedAt(event) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .map(({ event, at }) => {
       const role = roles.get(event.id) ?? null;

@@ -7,7 +7,7 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { askStep, askStepWords, askWhyAnswer } from "./askWhy";
+import { askAnswered, askStep, askStepWords, askWhyAnswer } from "./askWhy";
 import { askExplanationRequest, startExplanation } from "./whyApi";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
@@ -58,6 +58,8 @@ export default function AskWhyLink({
           from,
           to,
           at: step.at,
+          // A question answered only a few times an hour is read by day.
+          rows: askAnswered(summary?.timeline, question.configId),
         }),
       );
       if (started?.id) {

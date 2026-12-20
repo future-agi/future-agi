@@ -422,15 +422,19 @@ export function shownChecks(result) {
 const RESCORED_CHECK = "Re-scored old sessions";
 // The check the server names first for normal ups and downs.
 const OUTSIDE_RANGE_CHECK = "Outside the normal range";
+// Its name in the ⓘ when the number stayed inside (the design's words).
+const INSIDE_RANGE_CHECK = "Inside normal range";
 
 // A check's name in the ⓘ, which no first-time reader can take for a
 // control: "Timing fits", "Same-day check", "Re-scored old sessions",
 // "Replay agrees" or "Replay not run".
 function checkName(check) {
   if (check.id === "timing") {
-    return check.label === OUTSIDE_RANGE_CHECK
-      ? OUTSIDE_RANGE_CHECK
-      : "Timing fits";
+    if (check.label !== OUTSIDE_RANGE_CHECK) return "Timing fits";
+    // A number that stayed inside its range is named by where it is, as
+    // the design's checkLabel does, so the row never reads "Outside the
+    // normal range · It stays within its normal range".
+    return check.state === "pass" ? OUTSIDE_RANGE_CHECK : INSIDE_RANGE_CHECK;
   }
   if (check.id === "same_days") {
     return check.label === RESCORED_CHECK ? RESCORED_CHECK : "Same-day check";
@@ -857,7 +861,30 @@ export function rolloutOf(ramp, until) {
   const from = compared[0].t;
   // A change at its peak in its first hour still gets that hour's width.
   const to = Math.max(reached.t, from + HOUR_MS);
-  return { from, to, share: peak };
+  return { from, to, share: settledShare(compared) ?? peak };
+}
+
+// The hours of a UTC day a settled share is read from.
+const SETTLED_MIN_HOURS = 12;
+
+// Where the rollout settled: the mean share of the last UTC day with
+// SETTLED_MIN_HOURS hours or more, as the readout's day-by-day share reads
+// it (one busy hour's 91% is not where a rollout settled at 87%). Null
+// without such a day, or one under MIN_SHARE (a change rolled back), whose
+// label keeps the peak it reached.
+function settledShare(hours) {
+  const days = new Map();
+  hours.forEach(({ t, share }) => {
+    const day = Math.floor(t / (24 * HOUR_MS));
+    days.set(day, [...(days.get(day) ?? []), share]);
+  });
+  const full = [...days.entries()]
+    .filter(([, shares]) => shares.length >= SETTLED_MIN_HOURS)
+    .sort(([a], [b]) => b - a);
+  if (!full.length) return null;
+  const [, shares] = full[0];
+  const mean = shares.reduce((sum, s) => sum + s, 0) / shares.length;
+  return mean >= MIN_SHARE ? mean : null;
 }
 
 /**
@@ -1892,6 +1919,9 @@ export function formatPart(value, unit, digits, fixed = false) {
 }
 
 const STEP_KINDS = ["step", "joint"];
+// The decimals a rate split by kind of request is written with, as its
+// title writes a move under 10 points.
+const MIX_DECIMALS = 1;
 const LEAD_STATES = [STATE.NOT_TESTED, STATE.AFTER];
 const isRow = (row) => Boolean(row) && typeof row === "object";
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -1984,7 +2014,12 @@ export function waterfallModel(result) {
   // the whole percents the title writes, as the design's waterfall does
   // ("92% → −30 → −1 → 61%").
   const whole = wholePoints(before, after, unit);
-  const digits = whole === null ? waterfallDigits(delta, explained) : 0;
+  // A rate split by kind of request counts no points in its headline
+  // ("explains 58%"), so its bars take the title's tenth ("↓5.1"): "75.2%
+  // −3.0 −2.2 +0.1 70.1%", as the design writes "−2.5" and "−1.9".
+  const mix = result?.verdict?.kind === "mix" && unit === "%";
+  const digits =
+    whole !== null ? 0 : mix ? MIX_DECIMALS : waterfallDigits(delta, explained);
   const total = whole ?? roundLikeHeadline(delta, digits);
   // In whole points every part, the cause too, shares the rounding, so a
   // cause of −31.5 in a 31-point change reads −31, not −32 beside a "+1"
@@ -2811,8 +2846,9 @@ export function releaseTools(event) {
 }
 
 // The marker metadata that only says what the release is, which its row's
-// name already says ("Agent 1.9", from "Agent 1.8"): not a note.
-const BOOKKEEPING_KEYS = ["current", "previous", "component"];
+// name already says ("Agent 1.9", from "Agent 1.8"): not a note. A marker
+// sent by CI may name its `version` too ("v2.4"), which the name holds.
+const BOOKKEEPING_KEYS = ["current", "previous", "component", "version"];
 // The notes that are prose, listed as their text alone.
 const PROSE_KEYS = ["summary", "notes", "description"];
 
@@ -2845,11 +2881,12 @@ export function releaseNotes(event) {
     }));
 }
 
-// When the first and the last of some changes landed, as the snapshot
-// writes them, `{ at, until }`. Both are null unless every one has a time.
+// When the first and the last of some changes landed, each as its own line
+// dates it (landedAt), `{ at, until }`. Both are null unless every one has a
+// time.
 function landedSpan(result, eventIds) {
   const times = eventIds.map((id) => {
-    const at = eventById(result, id)?.at;
+    const at = landedAt(eventById(result, id));
     return { t: timeOf(at), at };
   });
   if (!times.length || times.some(({ t }) => t === null)) {
@@ -2886,8 +2923,10 @@ export function causeRows(
       const single = column.kind === "step";
       const eventId = single ? column.eventIds[0] ?? null : null;
       const event = eventById(result, eventId);
+      // The time its chip's title gives it (the release's, when one shipped
+      // this version).
       const landed = single
-        ? { at: event?.at ?? null, until: null }
+        ? { at: landedAt(event) ?? null, until: null }
         : landedSpan(result, column.eventIds);
       return {
         key: column.key,
@@ -2922,8 +2961,29 @@ export function causeRows(
         shares: single ? mixShares(result, eventId) : [],
         // The part's own explanation (a topic's), to open from its row.
         explanationId: column.explanationId ?? null,
+        // Changes that landed together: each one, so their shared row
+        // opens to what each changed and when.
+        members: single ? [] : jointMembers(result, column.eventIds),
       };
     });
+}
+
+// The changes one row of changes that landed together stands for, in the
+// order the server named them: `{ id, label, lane, at, detail, notes }`,
+// each with its gateway rule or document (laneDetail) and its release
+// notes. A change the snapshot does not hold is left out.
+function jointMembers(result, eventIds) {
+  return listOf(eventIds)
+    .map((id) => eventById(result, id))
+    .filter((event) => isRow(event) && isText(event.id))
+    .map((event) => ({
+      id: event.id,
+      label: textOf(event.label) || LANE_LABEL[event.kind] || "This change",
+      lane: LANES.includes(event.kind) ? event.kind : null,
+      at: landedAt(event),
+      detail: laneDetail(event),
+      notes: releaseNotes(event),
+    }));
 }
 
 // ---- Different requests: a number over every topic, split by who asked ---
@@ -3078,20 +3138,49 @@ export function releasedAs(event) {
   if (!isRow(release) || !isText(release.label)) return "";
   const when = formatWhen(release.at);
   const name = release.label.trim();
-  if (when === formatWhen(event.at) && name === textOf(event.label)) return "";
+  if (when === formatWhen(landedAt(event)) && name === textOf(event.label)) {
+    return "";
+  }
   return when ? `Released as ${name} · ${when}` : `Released as ${name}`;
+}
+
+// How long before a change's own time the release of the same name may
+// land and still be that change: the change's time is the start of the
+// bucket it was read in (Dec 13, 00:00 for a release at Dec 12, 23:59).
+const RELEASE_BUCKET_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a change landed, as every title on the page writes it: the release
+ * of the same name when it shipped it within the bucket before the
+ * change's own time (a version read by the hour or day starts its bucket
+ * after the release), else the change's time. So a chip, its row and the
+ * markers give the change one time.
+ */
+export function landedAt(event) {
+  const at = event?.at ?? null;
+  const release = event?.release;
+  if (!isRow(release) || !isText(release.label)) return at;
+  const own = timeOf(at);
+  const shipped = timeOf(release.at);
+  if (own === null || shipped === null) return at;
+  const same = release.label.trim() === textOf(event.label);
+  const gap = own - shipped;
+  return same && gap >= 0 && gap <= RELEASE_BUCKET_MS ? release.at : at;
 }
 
 // A version's own name at the end of a prompt change's label: "v2.4" from
 // "Prompt v2.4" or "support-agent system prompt v2.4".
 const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
+// The longest release name a paired bar's label holds as it is.
+const RELEASE_SHORT_CHARS = 12;
 
 /**
  * The paired bars' short names in a row that already names the change: a
  * prompt version's own version ("v2.4") beside "Earlier" (the template's
  * other versions), a model by its own name ("claude-haiku-5-5", without its
- * provider) beside "Other models", as the design names the bars; else
- * "With" and "Without".
+ * provider) beside "Other models", a release by its name ("Agent 1.9", or
+ * its version alone when the name is long) beside "Earlier", as the design
+ * names the bars; else "With" and "Without".
  */
 export function compactNames(lane, label) {
   const text = String(label ?? "").trim();
@@ -3099,6 +3188,11 @@ export function compactNames(lane, label) {
   if (version) return { with: version[1], without: "Earlier" };
   const model = lane === "model" ? text.split("/").pop().trim() : "";
   if (model) return { with: model, without: OTHER_GROUP.model };
+  if (lane === "agent" && text) {
+    const tail = VERSION_TAIL.exec(text);
+    const name = text.length > RELEASE_SHORT_CHARS && tail ? tail[1] : text;
+    return { with: name, without: "Earlier" };
+  }
   return { with: "With", without: "Without" };
 }
 
@@ -3114,10 +3208,15 @@ export function notItReason(result, eventId, lane) {
   }
   const unit = unitOf(result);
   // One rule for a rate, as the design writes it: whole percent, so the
-  // two sides read alike on every page ("75% with it, 74% ...").
+  // two sides read alike on every page ("75% with it, 74% ..."). A small
+  // rate, both sides under 10%, keeps one decimal, as its grid and bars
+  // write it: "1.0% with it, 1.3%", not "1% with it, 1%".
+  const small = Math.max(cmp.withoutValue, cmp.withValue) < 10;
   const [withoutText, withText] =
     unit === "%"
-      ? [cmp.withoutValue, cmp.withValue].map((v) => formatValue(v, unit, 0))
+      ? [cmp.withoutValue, cmp.withValue].map((v) =>
+          inUnit(v, unit, (n) => trim(n, small ? 1 : 0, small)),
+        )
       : formatPair(cmp.withoutValue, cmp.withValue, unit);
   const others = (OTHER_GROUP[lane] ?? "The rest").toLowerCase();
   const sides = [
@@ -3138,8 +3237,17 @@ export function ruledOutRows(result, sources = stripSources(result)) {
       )
       .map((source) => {
         const event = eventById(result, source.eventId);
-        const at = event?.at ?? null;
         const after = state === STATE.AFTER;
+        // The time its chip and its dot give it (landedAt), unless that
+        // puts one the run found came after before the onset: its reason
+        // then keeps the time the run read it at.
+        const landed = landedAt(event);
+        const onset = timeOf(result?.change?.onset?.t);
+        const shipped = timeOf(landed);
+        const early =
+          after && onset !== null && shipped !== null && shipped < onset;
+        const read = event?.at ?? null;
+        const at = early ? read : landed;
         // The strip's word for one that came after ends "after it started",
         // which its reason already says.
         const word = after ? "" : source.word;
@@ -3246,10 +3354,14 @@ function controlPoints(result, leadId) {
  * the sessions without the leading change held: `text` gives the level the
  * run saved for them after the step (its reason when it saved none),
  * `points` their observed hours ([] when the run kept none) and `range` the
- * size of the change explained. null for any other change, or with neither
+ * size of the change explained. With the explained `measure` ("Resolution
+ * rate"), `held.caption` names it after the group ("Other versions,
+ * resolution rate") and `held.reason` is the design's sentence: "Other
+ * versions held at 91% while the tool was slower, so the slower tool is not
+ * what dropped resolution rate." null for any other change, or with neither
  * hours to draw nor a before and after.
  */
-export function toolProofOf(result, eventId) {
+export function toolProofOf(result, eventId, measure = "") {
   const event = eventById(result, eventId);
   const diff = event?.kind === "tool" ? event.diff : null;
   if (!isRow(diff) || typeof TOOL_TITLE[diff.metric] !== "string") {
@@ -3299,8 +3411,18 @@ export function toolProofOf(result, eventId) {
         ? formatValue(row.held_value, unitOf(result))
         : null;
       const delta = changeOf(result)?.delta;
+      const named = isText(measure) ? measure.trim().toLowerCase() : "";
+      const moved = isNumber(delta) && delta < 0 ? "dropped" : "raised";
+      const culprit = latency ? "the slower tool" : "the tool's errors";
       held = {
         label,
+        caption: named ? `${label}, ${named}` : label,
+        reason:
+          value && named
+            ? `${label} held at ${value} ${TOOL_HELD_WHILE[diff.metric]}, ` +
+              `so ${culprit} ${latency ? "is" : "are"} not what ${moved} ` +
+              `${named}.`
+            : null,
         text: value
           ? `Held at ${value} ${TOOL_HELD_WHILE[diff.metric]}`
           : row.reason.trim(),
@@ -3622,6 +3744,13 @@ function factorValues(key, factor) {
   return `${before} → ${after} tokens`;
 }
 
+// One of what a topic's measure counts: "trace" for a topic of traces,
+// else "session".
+function topicUnitOne(metric) {
+  const unit = isText(metric?.unit) ? metric.unit.trim().toLowerCase() : "";
+  return unit === "traces" || unit === "trace" ? "trace" : "session";
+}
+
 /**
  * The cost split for changes that landed together on the cost metric, from
  * the saved split's factors (`result.decompose.split.factors`): `{ rows,
@@ -3637,7 +3766,10 @@ function factorValues(key, factor) {
  * tokens a run takes. Null when the server named none. The tooltip says
  * which change it moved with. `width` is its bar's share of the track, by
  * the size of the factor's log ratio, so the factor that moved cost per run
- * more has the longer bar even when the two pull apart.
+ * more has the longer bar even when the two pull apart. `per` is what the
+ * cost is counted per: one of the topic's own unit ("session" or "trace",
+ * as the server counts its facts) for a topic, "run" for the project's;
+ * the tokens row says it ("Tokens per session").
  */
 export function costFactorsModel(explanation) {
   const result = explanation?.result;
@@ -3670,7 +3802,11 @@ export function costFactorsModel(explanation) {
   const sizes = read.map(({ factor }) => Math.abs(Math.log1p(factor.change)));
   const whole = Math.abs(Math.log1p(total));
   const scale = Math.max(isNumber(whole) ? whole : 0, ...sizes) || 1;
-  const rows = read.map(({ key, label, factor }, i) => {
+  const metric = explanation?.request?.metric ?? explanation?.metric;
+  const per = metric?.type === "topic_measure" ? topicUnitOne(metric) : "run";
+  const rows = read.map(({ key, label: named, factor }, i) => {
+    const label =
+      key === "tokens_per_trace" ? named.replace(/run$/, per) : named;
     const event = isText(factor.event_id)
       ? eventById(result, factor.event_id)
       : null;
@@ -3691,7 +3827,7 @@ export function costFactorsModel(explanation) {
       tip: tip.filter(Boolean).join(" · "),
     };
   });
-  return { rows, total, totalText: formatPercentChange(total) };
+  return { rows, total, totalText: formatPercentChange(total), per };
 }
 
 // ---------------------------------------------------------------- hand-offs
@@ -4162,9 +4298,23 @@ export function splitErrorText(error) {
   return "Could not load this split";
 }
 
+// Attributes a split cannot use, by the design's rule (attrs.js
+// splitReason): an ID holds one value per session or user ("session.id",
+// "user.id", "shop.store_id"), a date one per moment ("created_at",
+// "shop.account_created"). Read from the name, as the catalog says no more.
+const ID_NAME = /(?:^|[._])(?:id|uuid|[a-z0-9]+_id)$/i;
+const DATE_NAME =
+  /(?:^|[._])(?:[a-z0-9]+_)?(?:created|updated|date|time|timestamp)(?:_at)?$|_at$/i;
+
+/** Whether a split by the attribute `name` can say anything. */
+export const splittableName = (name) =>
+  !ID_NAME.test(name) && !DATE_NAME.test(name);
+
 /**
  * The keys the picker lists, `{ key, label }`: the service, then each
- * attribute the property catalog names, once each, as `attr:<name>`.
+ * attribute the property catalog names, once each, as `attr:<name>`, by
+ * its raw key as tracing names it (the design's attrs.js). IDs and dates
+ * are left out: one value per session splits nothing.
  */
 export function splitOptions(metrics) {
   const options = [{ key: SERVICE_NAME, label: segmentWord(SERVICE_NAME) }];
@@ -4178,6 +4328,7 @@ export function splitOptions(metrics) {
     if (typeof name !== "string" || name === "") return;
     if (!Array.isArray(types) || types.length !== 1) return;
     if (types[0] !== "string") return;
+    if (!splittableName(name)) return;
     const key = ATTRIBUTE_PREFIX + name;
     if (seen.has(key)) return;
     seen.add(key);
@@ -5296,8 +5447,13 @@ export const MAX_WINDOW_HOURS = 42 * 24;
  * The body that explains a step in an Ask answer's share: the run's own
  * window in whole UTC hours, so asking twice sends the same question. A
  * run longer than the explainer reads keeps the stretch around `at`, the
- * day the share stepped.
+ * day the share stepped. A question answered fewer than ASK_DAY_BUCKET_BELOW
+ * times an hour on average (`rows` over the window) is read by whole UTC
+ * days instead: hours of one to three answers make a share that jumps
+ * from 0% to 50% and back, and a five-row first hour reads as a "rise".
  */
+export const ASK_DAY_BUCKET_BELOW = 3;
+
 export function askExplanationRequest({
   projectId,
   taskId,
@@ -5306,10 +5462,19 @@ export function askExplanationRequest({
   from,
   to,
   at,
+  rows,
 }) {
-  let start = Math.floor(from / HOUR_MS);
-  let end = Math.ceil(to / HOUR_MS);
-  if (end <= start) end = start + 1;
+  const hours = Math.max(
+    1,
+    Math.ceil(to / HOUR_MS) - Math.floor(from / HOUR_MS),
+  );
+  const daily =
+    Number.isFinite(rows) && rows > 0 && rows / hours < ASK_DAY_BUCKET_BELOW;
+  // In whole days, the window is still counted in hours below.
+  const grain = daily ? DAY_MS / HOUR_MS : 1;
+  let start = Math.floor(from / HOUR_MS / grain) * grain;
+  let end = Math.ceil(to / HOUR_MS / grain) * grain;
+  if (end <= start) end = start + grain;
   if (end - start > MAX_WINDOW_HOURS) {
     const middle = Number.isFinite(at)
       ? Math.floor(at / HOUR_MS)
@@ -5318,9 +5483,10 @@ export function askExplanationRequest({
       start,
       Math.min(middle - MAX_WINDOW_HOURS / 2, end - MAX_WINDOW_HOURS),
     );
+    start = Math.floor(start / grain) * grain;
     end = start + MAX_WINDOW_HOURS;
   }
-  const iso = (hours) => new Date(hours * HOUR_MS).toISOString();
+  const iso = (hour) => new Date(hour * HOUR_MS).toISOString();
   const body = {
     project_id: projectId,
     metric: {
@@ -5331,7 +5497,7 @@ export function askExplanationRequest({
     },
     start: iso(start),
     end: iso(end),
-    bucket: "hour",
+    bucket: daily ? "day" : "hour",
   };
   // The explainer reads the change across the step this page found, by the
   // same rule, rather than looking for one of its own.

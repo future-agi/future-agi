@@ -16,6 +16,7 @@ import {
   timeOf,
   verdictSentence,
 } from "./whyApi";
+import { rescoredResult } from "./whyRescore";
 
 // A project's saved change explanations: the list read, the start of a new
 // one, and the pure readers that sort the list into the page's groups. A
@@ -312,16 +313,17 @@ export function groupExplanations(rows, since = null, snapshots = null) {
     } else if (snapshot && !readMove(snapshot)) {
       groups[GROUP.UNFINISHED].push(row);
     } else {
-      const cause = snapshot?.result?.cause_event_id;
+      const cause = causeName(snapshot);
       moved.push({
         row,
         key: numberKey(row, snapshot),
         day: moveDay(at),
-        cause: isText(cause) ? cause : null,
-        rank: (row.saved_at ? 2 : 0) + (isText(cause) || row.family ? 1 : 0),
+        cause,
+        rank: (row.saved_at ? 2 : 0) + (cause || row.family ? 1 : 0),
       });
     }
   });
+  groups[GROUP.NOISE] = oneNoiseCard(groups[GROUP.NOISE], snapshots);
   // One card a move: runs of one number whose onsets are a day apart or
   // less, or that name the same change as the cause, read the same move.
   // The card shows the saved run, else one that named a cause (a newer
@@ -364,6 +366,53 @@ export function groupExplanations(rows, since = null, snapshots = null) {
   return groups;
 }
 
+// The change a run named as its cause, by its kind and name ("prompt ·
+// Prompt v2.4"): a change's id carries the hour it was read at, so two
+// runs that split the days apart name the same change by different ids.
+// Null with no cause.
+function causeName(snapshot) {
+  const result = snapshot?.result;
+  const id = result?.cause_event_id;
+  if (!isText(id)) return null;
+  const events = Array.isArray(result?.events) ? result.events : [];
+  const event = events.find((one) => one?.id === id);
+  return isText(event?.label) ? `${event.kind} · ${event.label.trim()}` : id;
+}
+
+// "Not a real change": runs of one number over days that end within a day
+// of each other found the same normal range, and show once, as a move's
+// card does: the one saved to the project's changes, else the newest (the
+// list's first). The list keeps its order.
+function oneNoiseCard(rows, snapshots) {
+  const cards = new Map();
+  const shown = new Set();
+  rows.forEach((row) => {
+    const snapshot = snapshots?.get?.(String(row.id));
+    const end = timeOf(snapshot?.request?.window?.end ?? row?.window?.end);
+    const key = numberOf(row, snapshot);
+    const day = moveDay(end);
+    if (day === null) {
+      shown.add(row);
+      return;
+    }
+    const held = cards.get(key) ?? [];
+    const card = held.find((one) =>
+      one.days.some((d) => Math.abs(d - day) <= SAME_MOVE),
+    );
+    if (!card) {
+      cards.set(key, [...held, { row, days: [day] }]);
+      shown.add(row);
+      return;
+    }
+    if (row.saved_at && !card.row.saved_at) {
+      shown.delete(card.row);
+      card.row = row;
+      shown.add(row);
+    }
+  });
+  return rows.filter((row) => shown.has(row));
+}
+
 // A run's measure, as the same number's runs share it: its kind, id,
 // topic and lens (and a saved report's run).
 const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
@@ -392,6 +441,11 @@ function moveDay(at) {
 export function numberKey(row, snapshot = null) {
   const at = movedAt(row, snapshot);
   if (at === null) return JSON.stringify(["run", String(row?.id ?? "")]);
+  return numberOf(row, snapshot);
+}
+
+// The number itself: its measure, scope and filters.
+function numberOf(row, snapshot) {
   const metric = snapshot?.request?.metric ?? row?.metric ?? {};
   const request = snapshot?.request ?? {};
   return JSON.stringify([
@@ -549,8 +603,10 @@ export function shareLines(explanation, link) {
   // row's summary.
   const snapshot = hasSnapshot(result);
   const headline = snapshot ? result.verdict?.headline : explanation?.headline;
+  // A finished re-score that backs an eval change says "Likely" on the
+  // page (rescoredResult); Share copies the word the page shows.
   const confidence = snapshot
-    ? shownConfidence(result)
+    ? shownConfidence(rescoredResult(explanation) ?? result)
     : explanation?.confidence;
   const word = CONFIDENCE_WORD[confidence] ?? "";
   const sentence = snapshot ? verdictSentence(explanation) : "";

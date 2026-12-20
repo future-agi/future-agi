@@ -218,6 +218,23 @@ describe("costFactorsModel", () => {
     const model = costFactorsModel(topic);
     expect(model.rows.map((row) => row.changeText)).toEqual(["+9%", "+12%"]);
     expect(model.totalText).toBe("+22%");
+    // A topic's cost is per session, and the tokens row says so.
+    expect(model.per).toBe("session");
+    expect(model.rows.map((row) => row.label)).toEqual([
+      "Tokens per session",
+      "Price per token",
+    ]);
+    expect(costFactorsModel(base).per).toBe("run");
+    // A topic that counts traces costs per trace, as the server divides it.
+    const traces = costFactorsModel({
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, unit: "traces" },
+      },
+    });
+    expect(traces.per).toBe("trace");
+    expect(traces.rows[0].label).toBe("Tokens per trace");
     // Another of a topic's measures has no cost split.
     const rate = costOverlapExplanation({
       request: {
@@ -378,24 +395,27 @@ describe("FactorBars", () => {
       screen.getAllByTestId("why-factor-lane").map((chip) => chip.textContent),
     ).toEqual(["Prompt", "Gateway"]);
     expect(rows[0]).toHaveAccessibleName("Tokens per run, Prompt, +9%");
-    // The names keep room beside their chips, every track starting level.
+    // The names keep room beside their chips, every track starting level;
+    // the room holds "Tokens per session" beside a chip.
     for (const name of screen.getAllByTestId("why-factor-name")) {
-      expect(name).toHaveStyle({ flexBasis: "184px" });
+      expect(name).toHaveStyle({ flexBasis: "208px" });
     }
   });
 
   it("keeps a name alone to its own room when no row has a chip", () => {
+    // Room for "Tokens per session" whole (it was cut at 104 px).
     renderBars(costFactorsModel(costOverlapExplanation()));
     for (const name of screen.getAllByTestId("why-factor-name")) {
-      expect(name).toHaveStyle({ flexBasis: "104px" });
+      expect(name).toHaveStyle({ flexBasis: "124px" });
     }
   });
 
   it("keeps to the word budget: a short title, no caption, short rows", () => {
     renderBars(costFactorsModel(costOverlapExplanation()));
     const block = screen.getByTestId("why-factors");
+    // The design's title (overlapPicture: "Cost split").
     expect(within(block).getByRole("heading")).toHaveTextContent(
-      /^Cost per run$/,
+      /^Cost split$/,
     );
     factorRows().forEach((row) => expect(wordsIn(row)).toBeLessThanOrEqual(5));
     expect(wordsIn(block)).toBeLessThanOrEqual(12);
@@ -403,11 +423,11 @@ describe("FactorBars", () => {
 
   it("says in the title's ⓘ that the parts multiply into cost per run", async () => {
     renderBars(costFactorsModel(costOverlapExplanation()));
-    expect(screen.getByRole("region", { name: "Cost per run" })).toBe(
+    expect(screen.getByRole("region", { name: "Cost split" })).toBe(
       screen.getByTestId("why-factors"),
     );
     const help = screen.getByRole("button", {
-      name: "How to read cost per run",
+      name: "How to read the cost split",
     });
     fireEvent.mouseOver(help);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -446,7 +466,7 @@ describe("FactorBars", () => {
     );
     // The ⓘ is the block's only way to its explanation: active ink.
     expect(
-      screen.getByRole("button", { name: "How to read cost per run" }),
+      screen.getByRole("button", { name: "How to read the cost split" }),
     ).toHaveStyle({ color: theme.palette.text.secondary });
   });
 
@@ -471,7 +491,7 @@ describe("FactorBars", () => {
     factorRows().forEach((row) => {
       // No room is held for a chip that is not there.
       const name = within(row).getByTestId("why-factor-name");
-      expect(name).toHaveStyle({ flexShrink: "1", flexBasis: "104px" });
+      expect(name).toHaveStyle({ flexShrink: "1", flexBasis: "124px" });
       expect(name.children).toHaveLength(1);
       expect(within(row).getByTestId("why-factor-track")).toHaveStyle({
         minWidth: "32px",

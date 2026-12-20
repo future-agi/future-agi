@@ -4,6 +4,7 @@ import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { causeRowOf } from "./ChangeMarkers";
 import {
   LANE_WORD,
+  STATE,
   STATE_WORD,
   changeDayWindows,
   formatAmount,
@@ -11,6 +12,7 @@ import {
   formatPart,
   formatPartSize,
   rolloutText,
+  stripSources,
 } from "./whyApi";
 
 // The change split by cause, as vertical steps: Before, one bar per
@@ -31,6 +33,7 @@ const BAR = 60;
  * "The 31-point drop, split by cause.", with how to reach a part's row when
  * a part names a change. "" with no model.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function waterfallCaption(model) {
   if (!model) return "";
   const { total, unit, digits } = model;
@@ -108,19 +111,38 @@ const valueText = (column, model) =>
     ? formatLevel(column.shown, model.unit, model.digits)
     : formatPart(column.shown, model.unit, model.partDecimals, true);
 
-function LeadLink({ leads, onOpen }) {
+/**
+ * The lead link's tooltip, as the design writes it: each open source's
+ * strip words ("Default model: claude-sonnet-5-5, Dec 12, not checked"),
+ * joined by " · ", and "Click to check it." for sources not yet checked.
+ * The lane's own name stands in for a source with no words.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function leadTip(leads, result) {
+  const sources = stripSources(result);
+  const words = leads.lanes.map((lane) => {
+    const word = sources.find((source) => source.lane === lane)?.word;
+    return word || LANE_WORD[lane] || lane;
+  });
+  const check = leads.state === STATE.NOT_TESTED ? ". Click to check it." : "";
+  return `${words.join(" · ")}${check}`;
+}
+
+function LeadLink({ leads, onOpen, result = null }) {
   const words = leads.lanes.map((lane) => LANE_WORD[lane] ?? lane).join(", ");
   return (
-    <Link
-      component="button"
-      type="button"
-      variant="s3"
-      underline="hover"
-      data-testid="why-waterfall-lead"
-      onClick={(event) => onOpen?.(leads.lanes[0], event.currentTarget)}
-    >
-      {`${STATE_WORD[leads.state]}: ${words}`}
-    </Link>
+    <Tooltip title={leadTip(leads, result)} describeChild arrow>
+      <Link
+        component="button"
+        type="button"
+        variant="s3"
+        underline="hover"
+        data-testid="why-waterfall-lead"
+        onClick={(event) => onOpen?.(leads.lanes[0], event.currentTarget)}
+      >
+        {`${STATE_WORD[leads.state]}: ${words}`}
+      </Link>
+    </Tooltip>
   );
 }
 
@@ -130,6 +152,8 @@ LeadLink.propTypes = {
     lanes: PropTypes.arrayOf(PropTypes.string).isRequired,
   }).isRequired,
   onOpen: PropTypes.func,
+  /** The explanation's result, for the sources' words. */
+  result: PropTypes.object,
 };
 
 export default function Waterfall({
@@ -303,7 +327,11 @@ export default function Waterfall({
                 </Tooltip>
               )}
               {column.leads && (
-                <LeadLink leads={column.leads} onOpen={onOpenLead} />
+                <LeadLink
+                  leads={column.leads}
+                  onOpen={onOpenLead}
+                  result={explanation?.result ?? null}
+                />
               )}
             </Stack>
           ))}

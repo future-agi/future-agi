@@ -36,6 +36,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { RULER_ROLES, withRulers } from "../ForkChart";
 import { RescoreDialog, RescoreFindings, RulersLegend } from "../Rescore";
 import { RESCORE_POLL_MS, pollInterval } from "../whyApi";
+import { shareLines } from "../whyList";
 import {
   RULERS_CAPTION,
   exampleTurns,
@@ -214,9 +215,13 @@ describe("What the re-score found", () => {
     expect(gridNote(model.grid)).toBe(
       "The score moves along the columns, not down the rows.",
     );
+    // In the re-score's own word for what it scored, and on its own days,
+    // which can differ from the headline's (14 of 16 points on these days
+    // beside a ↓13 headline).
     expect(model.sentence).toBe(
-      "Tone v4 took 12 of the 12 points on the same sessions. Under Tone v3 the sessions score 91% both before and after.",
+      "Tone v4 took 12 of the 12 points on the same traces, re-scored Nov 22 – Nov 24 and Nov 25 – Nov 27. Under Tone v3 the traces score 91% both before and after.",
     );
+    expect(model.noun).toBe("traces");
     expect(model.rulers).toHaveLength(2);
     expect(rescoreModel(measured())).toBeNull();
   });
@@ -286,9 +291,13 @@ describe("What the re-score found", () => {
       },
     });
     const { unmount } = render(withTheme(<RescoreFindings model={running} />));
+    // The re-score's own word for what it scores (this one, traces).
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Re-scoring: 150 of 400 sessions scored by both versions",
+      "Re-scoring: 150 of 400 traces scored by both versions",
     );
+    expect(
+      screen.getByText("The same traces, scored both ways"),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("why-rescore-grid")).toBeNull();
     unmount();
     const done = rescoreModel({ ...measured(), rescore: RESCORE });
@@ -324,9 +333,16 @@ describe("What the re-score found", () => {
     const done = rescoredResult({ ...saved, rescore: RESCORE });
     expect(done.checks[1]).toMatchObject({
       state: "pass",
-      text: "Before the change, sessions score 91% under Tone v3 and 79% under Tone v4.",
+      // In the re-score's own word for what it scored (traces here).
+      text: "Before the change, traces score 91% under Tone v3 and 79% under Tone v4.",
     });
     expect(done.confidence).toBe("likely");
+    // Share copies the word the page shows, not the saved "Only timing so
+    // far" the page has moved on from.
+    const shared = shareLines({ ...saved, rescore: RESCORE }, "link");
+    expect(shared[1]).toMatch(/Likely/);
+    expect(shared[1]).not.toMatch(/Only timing so far/);
+    expect(shareLines(saved, "link")[1]).toMatch(/Only timing so far/);
     // The new version took under half the change: the check fails.
     const small = rescoredResult({
       ...saved,

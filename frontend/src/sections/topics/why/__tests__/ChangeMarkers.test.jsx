@@ -969,11 +969,42 @@ describe("A release saved beside the change it names", () => {
     const row = allChanges(result).find((c) => c.id === PROMPT_EVENT);
     expect(row.when).toBe("Nov 24, 23:59 UTC");
     expect(row.day).toBe("Nov 24");
+    // Its dot's hover gives the same time as the list and its chip.
+    const dot = changeMarkers(result, RANGE).find((m) =>
+      m.events.some((e) => e.id === PROMPT_EVENT),
+    );
+    expect(dot.events.find((e) => e.id === PROMPT_EVENT).when).toBe(
+      "Nov 24, 23:59 UTC",
+    );
     // The project's list reads the change without its release: the run's
     // own copy dates it.
     const prompt = result.events.find((e) => e.id === PROMPT_EVENT);
     const listed = projectChanges(result, [{ ...prompt, release: null }]);
     expect(listed.find((c) => c.id === PROMPT_EVENT).day).toBe("Nov 24");
+  });
+
+  it("keeps a change's own time beside a release of another name", () => {
+    // A release named otherwise is not this version shipping, as its chip
+    // reads it (landedAt), so the list keeps the spans' time.
+    const base = explanation().result;
+    const result = explanation({
+      result: {
+        events: base.events.map((event) =>
+          event.id === PROMPT_EVENT
+            ? {
+                ...event,
+                at: "2026-11-25T00:00:00+00:00",
+                release: {
+                  label: "Agent 1.9",
+                  at: "2026-11-24T20:00:00+00:00",
+                },
+              }
+            : event,
+        ),
+      },
+    }).result;
+    const row = allChanges(result).find((c) => c.id === PROMPT_EVENT);
+    expect(row.when).toBe("Nov 25, 00:00 UTC");
   });
 
   it("keeps a release of the same name days away", () => {

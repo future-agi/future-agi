@@ -134,6 +134,22 @@ describe("The behaviour rows", () => {
     );
   });
 
+  it("names the paths, not rows it does not show, in a topic's caption", () => {
+    // Rows that say nothing are left out; the caption names what is left.
+    state.query = withResult({
+      behaviour: behaviour({
+        across: "project",
+        pairs_across: "topic",
+        summary: { rows: [] },
+      }),
+    });
+    renderPage();
+    expect(section()).toHaveTextContent(
+      "Paths across every topic's runs; pairs from this topic",
+    );
+    expect(section()).not.toHaveTextContent("Rows across");
+  });
+
   it("colours only the row with the largest standardised change", () => {
     // Out of order: the page finds the largest change itself.
     state.query = withResult({

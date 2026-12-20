@@ -290,6 +290,21 @@ const PROOF = {
   },
 };
 
+// The proof's title and note; a re-score's name what it scored by its own
+// word ("traces" for the project's number, "sessions" for a topic's).
+function proofText(proof, rescore) {
+  const words = PROOF[proof];
+  const unit = rescore?.unit;
+  if (proof !== "rescore" || typeof unit !== "string" || !unit.trim()) {
+    return words;
+  }
+  const noun = unit.trim();
+  return {
+    title: `Re-scored on the same ${noun}`,
+    note: `The cause above was checked by scoring the same ${noun} with both versions of the eval.`,
+  };
+}
+
 function Changes({ items, quality, compared = false }) {
   if (!items.length && compared) return null;
   if (!items.length)
@@ -405,6 +420,9 @@ export default function ChangeJourney({
       : null;
   const sameDays = Boolean(proof);
   const compared = !changes.length && sameDays;
+  // A re-score says what it scored in its own word ("traces"), as its
+  // grid, flip bar and sign test do.
+  const proofWords = proof ? proofText(proof, explanation?.rescore) : null;
   const title =
     tool &&
     tool.after.n === tool.after.total &&
@@ -419,7 +437,7 @@ export default function ChangeJourney({
           ? dimensions[changes[0].key] + " changed"
           : changes.length + " changes observed together"
         : compared
-          ? PROOF[proof].title
+          ? proofWords.title
           : notes.length
             ? "Recorded near the change"
             : "No verified version difference";
@@ -429,7 +447,7 @@ export default function ChangeJourney({
       : concurrent
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
         : sameDays
-          ? PROOF[proof].note
+          ? proofWords.note
           : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad
     ? "status.danger.fg"

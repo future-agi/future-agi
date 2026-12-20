@@ -16,6 +16,7 @@ vi.mock("react-apexcharts", () => ({
 import ForkChart, {
   END_LABEL_ROOM,
   MARKED_NOTE,
+  MARKED_NOTE_DROP,
   chartLabel,
   cohortDays,
   counterfactualLevel,
@@ -23,6 +24,7 @@ import ForkChart, {
   forkChartModel,
   heldRateSeries,
   labelInk,
+  markedNoteCrowded,
   placeEndLabels,
   plotScale,
   readoutAt,
@@ -1812,6 +1814,29 @@ describe("Each version's days", () => {
 });
 
 // Eval version breaks and the expected note (mark-expected).
+describe("markedNoteCrowded", () => {
+  const DAY = 24 * 3600 * 1000;
+  const from = Date.parse("2026-12-06T00:00:00Z");
+  const model = (breakAt, markedAt = from + 10 * DAY) => ({
+    from,
+    to: from + 13 * DAY,
+    markedAt,
+    breaks: [{ t: breakAt, label: "Eval v4" }],
+  });
+
+  it("drops the note under an eval break's label that reaches into it", () => {
+    // Tone: "Eval v4" at Dec 15 10:30 ran into "Marked as expected" drawn
+    // left of Dec 16 on a 1,100 px plot.
+    const crowded = model(from + 9.4 * DAY);
+    expect(markedNoteCrowded(crowded, 1100)).toBe(true);
+    // A break days before, or right of the note's line, leaves it be.
+    expect(markedNoteCrowded(model(from + 2 * DAY), 1100)).toBe(false);
+    expect(markedNoteCrowded(model(from + 11 * DAY), 1100)).toBe(false);
+    expect(markedNoteCrowded({ ...crowded, markedAt: null }, 1100)).toBe(false);
+    expect(MARKED_NOTE_DROP).toBeGreaterThan(0);
+  });
+});
+
 describe("Eval breaks and the expected note", () => {
   const METRIC = {
     type: "eval_metric",

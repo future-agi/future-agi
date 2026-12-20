@@ -17,6 +17,7 @@ import {
   formatSpan,
   httpLink,
   keptWhereModel,
+  landedAt,
   largestRemainder,
   notItReason,
   partDigits,
@@ -439,6 +440,38 @@ describe("waterfallModel", () => {
     expect(parts.map((c) => text(c.shown))).toEqual(["−10.45", "+0.65"]);
   });
 
+  it("writes a rate split by kind of request in the title's tenths", () => {
+    // All topics: 75.17% → 70.06% beside the title's "↓5.1" read
+    // "75.17% −2.98 −2.18 +0.05 70.06%"; one rounding now, a tenth.
+    const model = waterfallModel(
+      resultWith({
+        verdict: { kind: "mix" },
+        cause_event_id: "traffic:cancel",
+        waterfall: waterfall(
+          75.17,
+          70.06,
+          [
+            step("Cancel subscription", -2.98, "traffic:cancel", "traffic"),
+            step("Refund status", -2.18, "traffic:refund", "traffic"),
+          ],
+          0.05,
+        ),
+      }),
+    );
+    expect(model.digits).toBe(1);
+    const text = (c) =>
+      c.kind === "anchor"
+        ? formatLevel(c.shown, model.unit, model.digits)
+        : formatPart(c.shown, model.unit, model.partDecimals, true);
+    const shown = model.columns.map(text);
+    expect(shown[0]).toBe("75.2%");
+    expect(shown[1]).toBe("−3.0");
+    expect(shown.at(-1)).toBe("70.1%");
+    // Every part at one decimal, adding up to the title's −5.1.
+    shown.slice(1, -1).forEach((part) => expect(part).toMatch(/^[−+]\d\.\d$/));
+    expect(model.total).toBe(-5.1);
+  });
+
   it("pads a part to the decimals another part needs", () => {
     // −10.4 beside +0.65: "−10.40", not "−10.4".
     const model = waterfallModel(
@@ -775,6 +808,54 @@ describe("causeRows", () => {
     expect(row.until).toBe("2026-11-26T09:00:00+00:00");
   });
 
+  it("lists each change that landed together, so their row can open", () => {
+    // The joint row had no body: its bar and name opened nothing.
+    const row = jointRow([PROMPT_EVENT, MODEL_EVENT, "missing:1"]);
+    expect(row.members.map((m) => [m.id, m.label, m.lane, m.at])).toEqual([
+      [PROMPT_EVENT, "Prompt v2.4", "prompt", "2026-11-24T22:10:00+00:00"],
+      [MODEL_EVENT, "claude-haiku-5-5", "model", "2026-11-26T09:00:00+00:00"],
+    ]);
+    expect(causeRows(resultWith({}))[0].members).toEqual([]);
+  });
+
+  it("dates changes that landed together as their own lines do", () => {
+    // The version read at Nov 24, 23:00 was shipped by its release of the
+    // same name at 22:10: the row's header and its member line give 22:10.
+    const events = breakdownExplanation().result.events.map((event) =>
+      event.id === PROMPT_EVENT
+        ? {
+            ...event,
+            at: "2026-11-24T23:00:00+00:00",
+            release: {
+              kind: "agent",
+              label: event.label,
+              at: "2026-11-24T22:10:00+00:00",
+            },
+          }
+        : event,
+    );
+    const [row] = causeRows(
+      resultWith({
+        events,
+        cause_event_id: null,
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 92 },
+          {
+            kind: "joint",
+            label: "Prompt v2.4 + claude-haiku-5-5",
+            d: -31,
+            event_ids: [PROMPT_EVENT, MODEL_EVENT],
+            sources: ["prompt", "model"],
+          },
+          { kind: "rest", label: "Not explained", d: 0, leads: null },
+          { kind: "anchor", label: "After", value: 61 },
+        ],
+      }),
+    );
+    expect(row.at).toBe("2026-11-24T22:10:00+00:00");
+    expect(row.members[0].at).toBe(row.at);
+  });
+
   it("leaves changes that landed together undated when none is saved", () => {
     expect(jointRow(["missing:1", "missing:2"])).toMatchObject({
       at: null,
@@ -1064,6 +1145,8 @@ describe("releaseNotes", () => {
         current: "Agent 1.9",
         previous: "Agent 1.8",
         component: "code",
+        // A CI marker's version only names the release too.
+        version: "v2.4",
         commit: "abc123",
         summary: "Swaps docs_lookup for code_search",
       }),
@@ -1241,6 +1324,35 @@ describe("ruledOutRows", () => {
     ).toBe("");
   });
 
+  it("gives a change the time of the release that shipped it, within its bucket", () => {
+    // The version read by the hour starts its bucket at Dec 13, 00:00; its
+    // release of the same name shipped it at Dec 12, 23:59. Every title
+    // gives the one time, and "Released as" is not said twice.
+    const event = {
+      kind: "prompt",
+      label: "Prompt v2.4",
+      at: "2026-12-13T00:00:00+00:00",
+      release: {
+        kind: "agent",
+        label: "Prompt v2.4",
+        at: "2026-12-12T23:59:00+00:00",
+      },
+    };
+    expect(landedAt(event)).toBe("2026-12-12T23:59:00+00:00");
+    expect(releasedAs(event)).toBe("");
+    // A release of another name, or days earlier, keeps the change's time.
+    expect(
+      landedAt({ ...event, release: { ...event.release, label: "v9" } }),
+    ).toBe(event.at);
+    expect(
+      landedAt({
+        ...event,
+        release: { ...event.release, at: "2026-12-10T23:59:00+00:00" },
+      }),
+    ).toBe(event.at);
+    expect(landedAt({ ...event, release: null })).toBe(event.at);
+  });
+
   it("says why a compared change is not it, and only the sides when nothing moved", () => {
     const base = explanation().result;
     expect(notItReason(base, MODEL_EVENT, "model")).toBe(
@@ -1268,6 +1380,38 @@ describe("ruledOutRows", () => {
     expect(notItReason(close, MODEL_EVENT, "model")).toBe(
       "On the same days: 74% with it, 74% for other models. It does not show the drop.",
     );
+  });
+
+  it("keeps one decimal when both sides of a rate are under 10%", () => {
+    // An error rate of 1.0% against 1.3%, as its grid writes it, would
+    // read "1% with it, 1%" in whole percent and hide the gap.
+    const base = explanation().result;
+    const small = {
+      ...base,
+      comparisons: {
+        ...base.comparisons,
+        [MODEL_EVENT]: {
+          ...base.comparisons[MODEL_EVENT],
+          with: { ...base.comparisons[MODEL_EVENT].with, value: 1.0 },
+          without: { ...base.comparisons[MODEL_EVENT].without, value: 1.3 },
+        },
+      },
+    };
+    expect(notItReason(small, MODEL_EVENT, "model")).toBe(
+      "On the same days: 1.0% with it, 1.3% for other models. It does not show the drop.",
+    );
+  });
+
+  it("names a release's bars by the release beside Earlier", () => {
+    expect(compactNames("agent", "Agent 1.9")).toEqual({
+      with: "Agent 1.9",
+      without: "Earlier",
+    });
+    // A long release name keeps its version alone.
+    expect(compactNames("agent", "Concierge voice agent 3.2")).toEqual({
+      with: "3.2",
+      without: "Earlier",
+    });
   });
 
   it("names a model's bars by the model, without its provider", () => {
@@ -1306,6 +1450,39 @@ describe("ruledOutRows", () => {
       comparison: null,
       reason: "Landed Nov 27, after it started Nov 24",
     });
+  });
+
+  it("dates a change that came after by the release that shipped it", () => {
+    // Read at Nov 27, 10:00; its release of the same name shipped at 09:30.
+    const base = explanation().result;
+    const shipped = {
+      ...AGENT_AFTER_EVENT,
+      release: {
+        kind: "agent",
+        label: AGENT_AFTER_EVENT.label,
+        at: "2026-11-27T09:30:00+00:00",
+      },
+    };
+    const [row] = ruledOutRows({
+      ...base,
+      events: [...base.events, shipped],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(row.at).toBe("2026-11-27T09:30:00+00:00");
+    // A release before the onset (Nov 24, 22:00) does not make one that
+    // came after read as landing before it started.
+    const early = {
+      ...shipped,
+      at: "2026-11-25T08:00:00+00:00",
+      release: { ...shipped.release, at: "2026-11-24T21:00:00+00:00" },
+    };
+    const [kept] = ruledOutRows({
+      ...base,
+      events: [...base.events, early],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(kept.at).toBe("2026-11-25T08:00:00+00:00");
+    expect(kept.reason).toBe("Landed Nov 25, after it started Nov 24");
   });
 
   it("writes the day once with both times for a change that came after on the day it started", () => {

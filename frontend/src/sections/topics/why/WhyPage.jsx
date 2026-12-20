@@ -81,6 +81,7 @@ import {
   alertPlan,
   useAlertEvals,
 } from "./whyAlerts";
+import { unfilteredChipTip } from "./whyEntry";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { rescoreOffer } from "./whyRescore";
 import { shareText, subjectHint } from "./whyList";
@@ -839,8 +840,6 @@ function LicenseSettings() {
 }
 
 const FILTER_ICON = "solar:filter-linear";
-// The same words as the Why link's tooltip on a filtered view.
-const UNFILTERED_TIP = "Uses all sessions. Your filter is not applied.";
 
 // What a comparison's groups count: a topic's own unit ("sessions",
 // "traces"), else the traces the whole project's comparison reads.
@@ -886,7 +885,12 @@ function topicFilterItems(explanation, filterWords) {
 // opened from but none on the explanation, an "Unfiltered" chip says so.
 // Filter keys and values are the project's own text; a long one is cut
 // short, and its tooltip shows it whole.
-function scopeItems(explanation, filtered, filterWords = null) {
+function scopeItems(
+  explanation,
+  filtered,
+  filterWords = null,
+  openedWords = null,
+) {
   const topicFilters = topicFilterItems(explanation, filterWords);
   if (topicFilters.length > 0) return topicFilters;
   const filters = scopeFilters(explanation);
@@ -906,7 +910,7 @@ function scopeItems(explanation, filtered, filterWords = null) {
     whole,
     {
       key: "unfiltered",
-      tip: UNFILTERED_TIP,
+      tip: unfilteredChipTip(openedWords),
       text: "Unfiltered",
       icon: FILTER_ICON,
       focusable: true,
@@ -938,14 +942,14 @@ function ScopeRow({
   onAddMarker,
   filtered = false,
   filterWords = null,
+  openedWords = null,
   link,
   onSaved,
 }) {
   const topic = isTopic(explanation);
-  const items = scopeItems(explanation, filtered, filterWords).filter(
-    // A topic's Scope is its own control.
-    (item) => !(topic && item.key === "scope"),
-  );
+  const all = scopeItems(explanation, filtered, filterWords, openedWords);
+  // A topic's Scope is its own control.
+  const items = all.filter((item) => !(topic && item.key === "scope"));
   const baseline = baselineWord(explanation);
   const notes = snapshotNotes(explanation);
   return (
@@ -1051,6 +1055,8 @@ ScopeRow.propTypes = {
   filtered: PropTypes.bool,
   /** The Topics filters this explanation was started with, in words. */
   filterWords: PropTypes.arrayOf(PropTypes.string),
+  /** The Topics filters on where the page was opened from, in words. */
+  openedWords: PropTypes.arrayOf(PropTypes.string),
   /** The page's own link, which Share copies. */
   link: PropTypes.string.isRequired,
   /** Called once Save keeps it in the project's changes, or stops. */
@@ -1707,6 +1713,7 @@ export default function WhyPage() {
             ? location.state?.filterWords
             : null
         }
+        openedWords={location.state?.filterWords ?? null}
         projectId={projectId ?? undefined}
         onAddMarker={addMarker}
         link={link}
