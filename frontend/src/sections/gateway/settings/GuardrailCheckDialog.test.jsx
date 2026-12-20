@@ -179,6 +179,7 @@ describe("GuardrailCheckDialog action", () => {
     renderDialog({
       ...pii,
       onSave,
+      selectedPolicyEditor: true,
       initialData: {
         enabled: false,
         action: "block",
@@ -193,6 +194,33 @@ describe("GuardrailCheckDialog action", () => {
 
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave.mock.calls[0][1]).toMatchObject({
+      enabled: false,
+      action: "warn",
+      config: { remediation: "redact" },
+    });
+  });
+
+  it("preserves config.remediation on org/provider saves when providerMeta defines fields", async () => {
+    const onSave = vi.fn();
+    renderDialog({
+      checkName: "pii-detection",
+      providerMeta: { label: "PII Detection", fields: [] },
+      onSave,
+      initialData: {
+        enabled: false,
+        action: "block",
+        confidence_threshold: 0.8,
+        config: { remediation: "redact" },
+      },
+    });
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      enabled: false,
       action: "warn",
       config: { remediation: "redact" },
     });
