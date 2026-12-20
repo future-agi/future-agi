@@ -257,10 +257,10 @@ def derive_function_params_schema(
     Returns ``None`` when ``evaluate(...)`` cannot be parsed, so callers keep
     whatever is stored. Otherwise the result holds the derived static params
     (keeping extra metadata, such as a description, from the stored entry).
-    A stored entry for a name the signature does not declare is kept only when
-    the signature takes ``**kwargs``/``...rest``; otherwise passing it would
-    make ``evaluate`` fail with an unexpected argument. A stored entry for a
-    name that is now a row variable is dropped so it is mapped, not fixed.
+    Other stored entries are kept while the code still declares their name,
+    or for any name when the signature takes ``**kwargs``/``...rest``. Only an
+    entry the code can no longer accept is dropped, because passing it would
+    make ``evaluate`` fail with an unexpected argument.
     """
     signature = parse_evaluate_signature(code, language)
     if signature is None:
@@ -270,9 +270,9 @@ def derive_function_params_schema(
     names = signature.names
     result: dict[str, dict[str, Any]] = {}
     for name, entry in stored.items():
-        if name in names:
+        if name in derived:
             continue
-        if signature.accepts_extra:
+        if name in names or signature.accepts_extra:
             result[name] = entry
     for name, entry in derived.items():
         previous = stored.get(name)

@@ -106,13 +106,15 @@ def test_stored_schema_merge_rules():
         "removed": {"type": "integer", "default": 5},
     }
     code = "def evaluate(question, threshold=3):\n    return True\n"
-    # Derived default wins, stored metadata is kept; a param that is now a row
-    # input is dropped; an undeclared one is dropped without **kwargs.
+    # Derived default wins and stored metadata is kept; a stored entry for a
+    # still-declared name is kept; an undeclared one is dropped without **kwargs.
     assert derive_function_params_schema(code, "python", stored) == {
-        "threshold": {"type": "integer", "default": 3, "description": "Cutoff"}
+        "question": {"default": None, "required": True},
+        "threshold": {"type": "integer", "default": 3, "description": "Cutoff"},
     }
     code_kwargs = "def evaluate(question, threshold=3, **kwargs):\n    return True\n"
     assert derive_function_params_schema(code_kwargs, "python", stored) == {
+        "question": {"default": None, "required": True},
         "removed": {"type": "integer", "default": 5},
         "threshold": {"type": "integer", "default": 3, "description": "Cutoff"},
     }

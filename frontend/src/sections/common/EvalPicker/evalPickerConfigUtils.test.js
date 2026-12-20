@@ -469,6 +469,7 @@ describe("mergeCodeFunctionParamsSchema", () => {
       "python",
     );
     expect(mergeCodeFunctionParamsSchema(split, stored)).toEqual({
+      question: { default: null, required: true },
       threshold: { type: "integer", default: 3, description: "Cutoff" },
     });
     const withKwargs = splitCodeEvaluateParams(
@@ -476,6 +477,7 @@ describe("mergeCodeFunctionParamsSchema", () => {
       "python",
     );
     expect(mergeCodeFunctionParamsSchema(withKwargs, stored)).toEqual({
+      question: { default: null, required: true },
       removed: { type: "integer", default: 5 },
       threshold: { type: "integer", default: 3, description: "Cutoff" },
     });

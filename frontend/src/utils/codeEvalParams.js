@@ -171,7 +171,8 @@ export const splitCodeEvaluateParams = (code, language) => {
 // Mirrors derive_function_params_schema in code_eval_signature.py: returns the
 // stored schema unchanged when the code can't be parsed; otherwise the live
 // static params (keeping stored metadata such as a description) plus stored
-// entries for undeclared names when the signature takes **kwargs / ...rest.
+// entries the code can still accept: a still-declared name, or any name when
+// the signature takes **kwargs / ...rest.
 export const mergeCodeFunctionParamsSchema = (split, storedSchema) => {
   const stored =
     storedSchema && typeof storedSchema === "object" ? storedSchema : {};
@@ -179,7 +180,8 @@ export const mergeCodeFunctionParamsSchema = (split, storedSchema) => {
   const declared = new Set([...split.mappingVars, ...split.configParams]);
   const result = {};
   for (const [name, entry] of Object.entries(stored)) {
-    if (!declared.has(name) && split.acceptsExtra) result[name] = entry;
+    if (name in split.functionParamsSchema) continue;
+    if (declared.has(name) || split.acceptsExtra) result[name] = entry;
   }
   for (const [name, entry] of Object.entries(split.functionParamsSchema)) {
     const previous = stored[name];
