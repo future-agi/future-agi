@@ -58,6 +58,9 @@ on:
       - ".github/workflows/model-serving-ci.yml"
       - ".github/workflows/fi-collector-ci.yml"
       - ".github/workflows/agentcc-gateway-ci.yml"
+      # Read by scripts/workflow-load-hygiene.test.mjs (job caps, cron literals).
+      - ".github/workflows/frontend-main.yml"
+      - ".github/workflows/reviewer-assigner.yml"
       # Merge-group landed-base selection (scripts/merge-group-landed-scope.test.mjs)
       # reads update-ci.yml and fi-collector-ci.yml above, and what its
       # collector input guard reads:
@@ -117,6 +120,8 @@ on:
       - ".github/workflows/model-serving-ci.yml"
       - ".github/workflows/fi-collector-ci.yml"
       - ".github/workflows/agentcc-gateway-ci.yml"
+      - ".github/workflows/frontend-main.yml"
+      - ".github/workflows/reviewer-assigner.yml"
       - "fi-collector/**/*_test.go"
       - "fi-collector/benchmark/ci-compose.yml"
       - "fi-collector/test/observed-catalog/*.yml"

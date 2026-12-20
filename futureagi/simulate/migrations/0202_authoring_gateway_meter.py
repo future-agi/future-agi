@@ -8,7 +8,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0199_backfill_harness_release_workspace"),
+        ("simulate", "0201_backfill_simulateevalconfig_harness_managed"),
     ]
 
     operations = [
