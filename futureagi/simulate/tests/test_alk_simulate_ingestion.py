@@ -8891,9 +8891,7 @@ class TestHostedRunnerActivityHelpers:
             )
         ]
 
-    def test_lease_argv_adds_carrier_only_for_non_default_provider(
-        self, monkeypatch
-    ):
+    def test_lease_argv_adds_carrier_only_for_non_default_provider(self, monkeypatch):
         import asyncio
 
         from simulate.temporal.activities import hosted_runner as hr

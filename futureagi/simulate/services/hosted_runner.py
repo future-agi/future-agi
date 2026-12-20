@@ -931,10 +931,14 @@ def _build_voice_job(
             "provider": provider,
             "transport": transport_kind,
             "secret_env": secret_env,
+            # Phone jobs only: the runner picks the lease pool from it.
+            **(
+                {"telephony_provider": telephony_provider}
+                if telephony_provider is not None
+                else {}
+            ),
         },
     }
-    if telephony_provider is not None:
-        job["metadata"]["telephony_provider"] = telephony_provider
     return job
 
 
