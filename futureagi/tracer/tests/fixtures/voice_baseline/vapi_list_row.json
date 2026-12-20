@@ -74,7 +74,6 @@
   "ended_reason": "customer-ended-call",
   "endpointingLatencyAverage": 146.7,
   "fi.span.kind": "CONVERSATION",
-  "gen_ai.provider.name": "openai",
   "gen_ai.request.model": "gpt-4o-mini",
   "gen_ai.span.kind": "CONVERSATION",
   "gen_ai.system": "vapi",

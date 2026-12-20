@@ -223,8 +223,11 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        workspace = request_workspace(request)
         progress = FitProgress.for_request(
-            organization, data.get("progress_id") or None
+            organization,
+            data.get("progress_id") or None,
+            workspace=workspace,
         )
         try:
             from simulate.services.ready_agent_reading import (
@@ -236,7 +239,7 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
             )
             version = organization_agent_version(
                 organization,
-                request_workspace(request),
+                workspace,
                 data["agent_version_id"],
                 for_adaptation=True,
             )
