@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Programs the libraries may start. Any other program is not on PATH, so a
 # new external call fails the run instead of going unrecorded.
 TOOLS = (
-    "awk", "base64", "cat", "cut", "grep", "head", "mktemp", "mv", "openssl",
+    "awk", "base64", "cat", "cmp", "cut", "grep", "head", "iconv", "mktemp", "mv", "openssl",
     "python3", "rm", "sed", "tail", "tr", "uname", "wc",
 )
 
@@ -36,6 +36,8 @@ GENERATED = (
     "REDIS_PASSWORD",
     "SQL_WORKBENCH_CH_PASSWORD",
     "FI_API_SECRET_PEPPER",
+    "AGENTCC_MCP_STATE_KEYS",
+    "FI_COLLECTOR_MEDIA_SECRET",
 )
 
 FRESH_ENV = (
@@ -57,6 +59,8 @@ FRESH_ENV = (
     "SQL_WORKBENCH_CH_PASSWORD=\n"
     "FI_API_SECRET_PEPPER=\n"
     "FI_API_SECRET_PEPPERS_RETIRED=\n"
+    "AGENTCC_MCP_STATE_KEYS=\n"
+    "FI_COLLECTOR_MEDIA_SECRET=\n"
     "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"
 )
 
@@ -181,6 +185,27 @@ class InstallEnvWriterTests(unittest.TestCase):
                      "LITERAL_LINE=  spaced \\ value | & / $HOME #  \n"):
             self.assertTrue(kept in lines, kept)
         self.assert_private_and_clean()
+
+    def test_media_secret_is_replaced_only_when_the_collector_would_refuse_it(self):
+        usable = "operator-media-secret-0123456789abcdef"
+        cases = (
+            ("FI_COLLECTOR_MEDIA_SECRET=\n", True),
+            ("", True),
+            ("FI_COLLECTOR_MEDIA_SECRET=CHANGEME-media\n", True),
+            ("FI_COLLECTOR_MEDIA_SECRET=local-dev-only-collector-media-secret-replace-me\n", True),
+            ("FI_COLLECTOR_MEDIA_SECRET=short-operator-value\n", True),
+            (f"FI_COLLECTOR_MEDIA_SECRET={usable}\n", False),
+        )
+        for text, replaced in cases:
+            with self.subTest(text=text):
+                self.write_env("COMPOSE_PROJECT_NAME=env-test\n" + text)
+                result = self.run_bash(
+                    'set -uo pipefail\ncd "$1"\n'
+                    'source "$2/bin/lib/env.sh"\nsource "$2/bin/lib/secrets.sh"\n'
+                    "media_secret_needs_value\n"
+                )
+                self.assertEqual(result.returncode == 0, replaced, result.stderr.decode(errors="replace"))
+        self.assertEqual(self.env_value("FI_COLLECTOR_MEDIA_SECRET"), usable.encode())
 
     def test_special_characters_replace_every_line_with_one_that_reads_back(self):
         for index, (value, written) in enumerate(SPECIAL_VALUES):
