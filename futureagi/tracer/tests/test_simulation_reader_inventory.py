@@ -2355,6 +2355,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "one is passed, and a hidden project has no session row to pass it"
             ),
         ),
+        "CHSpanReader.recent_ids_with_filters": filed(
+            PROJECT_SET,
+            why=(
+                "recent span ids for the project it is given, used only by the eval "
+                "task mapping preflight, which passes the task's project after the "
+                "project manager check of the organization"
+            ),
+        ),
         "CHSpanReader.source_arrivals_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.activity_by_trace_ids": filed(
             BY_ID_ALONE,
