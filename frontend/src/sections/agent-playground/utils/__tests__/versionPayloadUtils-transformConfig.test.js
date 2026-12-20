@@ -127,7 +127,8 @@ describe("buildPromptTemplateForApi – via buildVersionPayload", () => {
     expect(pt.prompt_version_id).toBeNull();
     expect(pt.response_format).toBe("json_schema");
     expect(pt.response_schema).toEqual(responseSchema);
-    expect(pt.output_format).toBe("json");
+    // Kept in the editor config, but the engine only accepts "string" here.
+    expect(pt.output_format).toBe("string");
     expect(pt.template_format).toBe("jinja");
     expect(pt.max_tokens).toBe(256);
     expect(pt.top_p).toBe(0.8);

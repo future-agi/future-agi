@@ -4,7 +4,10 @@ import {
   resolveResponseSchema,
   resolveResponseFormatForApi,
 } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
-import { normalizePromptOutputPorts } from "./promptPortUtils";
+import {
+  normalizePromptOutputPorts,
+  toEngineOutputFormat,
+} from "./promptPortUtils";
 
 function isValidNodePosition(position) {
   return (
@@ -203,11 +206,8 @@ function buildPromptTemplateForApi(formConfig) {
         configuration?.response_format ||
         "text",
     response_schema: responseSchema ?? null,
-    output_format:
-      formConfig.outputFormat ||
-      configuration?.outputFormat ||
-      configuration?.output_format ||
-      "string",
+    // Always a value the engine accepts; see toEngineOutputFormat.
+    output_format: toEngineOutputFormat(),
     temperature: configuration?.temperature ?? null,
     max_tokens: configuration?.maxTokens ?? configuration?.max_tokens ?? null,
     top_p: configuration?.topP ?? configuration?.top_p ?? null,

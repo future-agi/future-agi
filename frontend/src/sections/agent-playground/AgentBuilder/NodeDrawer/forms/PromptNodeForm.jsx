@@ -111,7 +111,7 @@ export default function PromptNodeForm({ nodeId }) {
       {isUnsupportedOutputFormat && (
         <Alert severity="error" sx={{ mb: 1 }}>
           This prompt uses an unsupported output format. Agent Builder supports
-          string and JSON prompt outputs.
+          text prompts; use the response format for JSON output.
         </Alert>
       )}
 

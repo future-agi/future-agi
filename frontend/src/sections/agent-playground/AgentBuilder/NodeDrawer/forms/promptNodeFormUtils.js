@@ -6,7 +6,10 @@ import {
 } from "../nodeFormUtils";
 
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
-import { normalizePromptOutputPorts } from "../../../utils/promptPortUtils";
+import {
+  normalizePromptOutputPorts,
+  toEngineOutputFormat,
+} from "../../../utils/promptPortUtils";
 
 /**
  * Extract variables from content blocks
@@ -200,10 +203,10 @@ export function buildPatchPayload(nodeUpdate, config) {
       response_format:
         responseFormat ?? resolveResponseFormatForApi(cfg.modelConfig),
       response_schema: responseSchema ?? null,
-      output_format:
-        readConfigValue(promptPayloadConfig, "outputFormat", "output_format") ||
-        cfg.outputFormat ||
-        "string",
+      // The engine runs Agent Builder prompts as text; JSON output comes from
+      // response_format / response_schema. Sending the imported value (e.g.
+      // "json" or "json_object") would fail the node at run time.
+      output_format: toEngineOutputFormat(),
       temperature: readConfigValue(promptPayloadConfig, "temperature") ?? null,
       max_tokens:
         readConfigValue(promptPayloadConfig, "maxTokens", "max_tokens") ?? null,

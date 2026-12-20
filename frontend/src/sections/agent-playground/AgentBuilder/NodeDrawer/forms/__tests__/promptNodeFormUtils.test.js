@@ -286,7 +286,7 @@ describe("buildPatchPayload", () => {
     expect(patch.prompt_template.messages).toEqual(formData.messages);
   });
 
-  it("uses config outputFormat when payload configuration omits output_format", () => {
+  it("sends output_format string for an imported JSON prompt", () => {
     const patch = buildPatchPayload(
       {
         label: "imported_prompt",
@@ -321,9 +321,42 @@ describe("buildPatchPayload", () => {
       },
     );
 
-    expect(patch.prompt_template.output_format).toBe("json");
+    // "json" is rejected by the engine at run time; JSON output comes from
+    // response_format, which is kept as "json".
+    expect(patch.prompt_template.output_format).toBe("string");
+    expect(patch.prompt_template.response_format).toBe("json");
     expect(patch.prompt_template.template_format).toBe("jinja");
   });
+
+  it.each(["json", "json_object", "audio"])(
+    "never forwards an imported %s output format on the wire",
+    (outputFormat) => {
+      const patch = buildPatchPayload(
+        {
+          config: {
+            outputFormat,
+            modelConfig: { model: "gpt-4o-mini", responseFormat: "text" },
+            messages: [
+              { id: "m-0", role: "user", content: [{ type: "text", text: "x" }] },
+            ],
+            payload: {
+              promptConfig: [
+                {
+                  configuration: {
+                    outputFormat,
+                    output_format: outputFormat,
+                  },
+                },
+              ],
+            },
+          },
+        },
+        { prompt_template_id: null, prompt_version_id: null },
+      );
+
+      expect(patch.prompt_template.output_format).toBe("string");
+    },
+  );
 
   it("preserves separate response_schema for schema-backed PATCH payloads", () => {
     const patch = buildPatchPayload(
@@ -365,7 +398,7 @@ describe("buildPatchPayload", () => {
 
     expect(patch.prompt_template.response_format).toBe("json_schema");
     expect(patch.prompt_template.response_schema).toEqual(responseSchema);
-    expect(patch.prompt_template.output_format).toBe("json");
+    expect(patch.prompt_template.output_format).toBe("string");
     expect(patch.prompt_template.template_format).toBe("jinja");
   });
 });
@@ -415,6 +448,8 @@ describe("mapPatchResponseToStoreData", () => {
     expect(
       mapped.config.payload.promptConfig[0].configuration.response_schema,
     ).toEqual(responseSchema);
-    expect(mapped.ports[0].data_schema).toEqual(responseSchema);
+    // The port follows the response format the same way at create, PATCH
+    // and version save; "json_schema" runs as text, so it stays a string.
+    expect(mapped.ports[0].data_schema).toEqual({ type: "string" });
   });
 });

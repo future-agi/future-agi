@@ -133,12 +133,15 @@ describe("usePromptNodeForm", () => {
     expect(result.current.isModelSelected).toBe(false);
   });
 
-  it("allows JSON output format in the prompt drawer", () => {
-    setupWatch({ model: "gpt-4", maxTokens: 1000 }, [], "json");
-    const { result } = renderHook(() => usePromptNodeForm());
+  it.each(["json", "json_object"])(
+    "allows the %s output format in the prompt drawer",
+    (outputFormat) => {
+      setupWatch({ model: "gpt-4", maxTokens: 1000 }, [], outputFormat);
+      const { result } = renderHook(() => usePromptNodeForm());
 
-    expect(result.current.isUnsupportedOutputFormat).toBe(false);
-  });
+      expect(result.current.isUnsupportedOutputFormat).toBe(false);
+    },
+  );
 
   it("marks non-textual output formats as unsupported", () => {
     setupWatch({ model: "gpt-4", maxTokens: 1000 }, [], "image");

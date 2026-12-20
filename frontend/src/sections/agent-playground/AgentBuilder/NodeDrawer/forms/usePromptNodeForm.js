@@ -5,7 +5,14 @@ import { usePromptNodeQueries } from "./usePromptNodeQueries";
 import { useModelParameters } from "./useModelParameters";
 import { savePromptNode } from "./promptNodeFormUtils";
 
-const SUPPORTED_AGENT_BUILDER_OUTPUT_FORMATS = new Set(["string", "json"]);
+// Text-based output formats. The node runs as text either way; JSON output
+// is set with the response format, so only audio/image prompts are refused.
+const SUPPORTED_AGENT_BUILDER_OUTPUT_FORMATS = new Set([
+  "string",
+  "text",
+  "json",
+  "json_object",
+]);
 
 /**
  * Main custom hook for PromptNodeForm component

@@ -253,7 +253,9 @@ describe("useAddNodeOptimistic", () => {
               providers: "openai",
             },
             response_format: "text",
-            output_format: "json",
+            // Imported "json" is not an engine output format; the node runs
+            // as text and JSON output comes from response_format.
+            output_format: "string",
             temperature: 0.2,
             max_tokens: 512,
             top_p: 0.9,
@@ -282,7 +284,7 @@ describe("useAddNodeOptimistic", () => {
     );
   });
 
-  it("draft path: derives JSON output port schema from prompt config", async () => {
+  it("draft path: keeps a string output port when only the output format is JSON", async () => {
     const responseSchema = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -322,7 +324,7 @@ describe("useAddNodeOptimistic", () => {
           ports: [
             expect.objectContaining({
               key: "response",
-              data_schema: responseSchema,
+              data_schema: { type: "string" },
             }),
           ],
         }),
