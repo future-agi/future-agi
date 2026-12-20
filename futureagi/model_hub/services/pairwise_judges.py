@@ -258,7 +258,7 @@ def _worker_version(job):
         .count()
         != 2
         or job.run_a.dataset_version_id != job.dataset_version_id
-        or job.run_b.dataset_version_id != job.dataset_version_id
+        or not same_dataset_snapshot(job.run_a, job.run_b)
     ):
         raise ValidationError("Judge scope is no longer available.")
     return require_version(job.judge_version_id, job.organization, job.workspace)
@@ -291,7 +291,11 @@ def execute_item(item_id):
     if item is None:
         return
     with transaction.atomic():
-        job = PairwiseJudgeJob.objects.select_for_update().get(pk=item.job_id)
+        job = (
+            PairwiseJudgeJob.objects.select_for_update(of=("self",))
+            .select_related("run_a__dataset_version", "run_b__dataset_version")
+            .get(pk=item.job_id)
+        )
         item = PairwiseJudgeItem.objects.select_for_update().get(pk=item_id)
         if job.status not in ACTIVE or item.status != "queued":
             return
