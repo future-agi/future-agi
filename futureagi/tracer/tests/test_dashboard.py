@@ -6760,10 +6760,23 @@ class TestDashboardQueryBuilder:
         assert "ev0.organization_id" not in join
         assert "usage_ev0_scan.workspace_id = toUUID(%(workspace_id)s) " in join
         assert "usage_ev0_scan.organization_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert "usage_ev0_scan.created_at <" not in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["workspace_id"] == workspace_id
         assert params["organization_id"] == org_id
+        assert "start_date" in params
 
         join, params = _breakdown_join({"organization_id": org_id})
         assert project_and_trace in join
@@ -6771,9 +6784,22 @@ class TestDashboardQueryBuilder:
         assert "ev0.workspace_id" not in join
         assert "usage_ev0_scan.organization_id = toUUID(%(organization_id)s) " in join
         assert "usage_ev0_scan.workspace_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in join
+        )
+        assert "usage_ev0_scan.created_at <" not in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["organization_id"] == org_id
+        assert "start_date" in params
 
     def test_eval_metric_breakdown_join_reads_project_from_eval_config_sql(self):
         """SQL shape only: the eval side of the join names its project with the
@@ -6812,11 +6838,12 @@ class TestDashboardQueryBuilder:
         # with toUUIDOrZero.
         assert (
             f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
-            "FROM usage_apicalllog AS usage_ev0_scan FINAL "
+            "FROM usage_apicalllog AS usage_ev0_scan PREWHERE "
         ) in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
         assert (
-            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
-            in join
+            "AND usage_ev0_latest.eval_project_id != "
+            "toUUID('00000000-0000-0000-0000-000000000000')" in join
         )
         assert (
             " AS ev0 ON ev0.eval_project_id = s.project_id "
@@ -7010,8 +7037,9 @@ class TestDashboardQueryBuilder:
             "if(ifNull(ev0.eval_matched, 0) = 0, '(not set)', "
         )
         assert "ev0.id IS NULL" not in info["expr"]
-        assert "toUInt8(1) AS eval_matched, " in info["join"]
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL " in info["join"]
+        assert "toUInt8(1) AS eval_matched, usage_ev0_latest.* " in info["join"]
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in info["join"]
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in info["join"]
 
     @pytest.mark.integration
     def test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans(
@@ -7113,6 +7141,78 @@ class TestDashboardQueryBuilder:
             assert labels["other trace"] == "(not set)", output_type
             assert labels["matched"] != "(not set)", output_type
         assert labels_by_output_type["PASS_FAIL"]["matched"] in {"Passed", "Failed"}
+
+    @pytest.mark.integration
+    def test_eval_metric_breakdown_keeps_eval_written_after_window_end(
+        self, isolated_eval_usage_analytics
+    ):
+        """An eval written after the span window closes still labels its span.
+
+        For breakdowns the outer query filters spans to the requested window and
+        the eval row only supplies the label. Evals finish after their spans
+        (for example, on the ``yesterday`` preset, past custom ranges, or later
+        eval runs over older traces), so the eval breakdown subquery keeps the
+        ``created_at >= start_date`` lower bound without a ``created_at < end_date``
+        upper bound.
+        """
+        ch = isolated_eval_usage_analytics
+        organization_id = str(uuid.uuid4())
+        workspace_id = str(uuid.uuid4())
+        template_id = str(uuid.uuid4())
+        project_id = str(uuid.uuid4())
+        trace_id = str(uuid.uuid4())
+
+        ch.ch_client.execute(
+            f"INSERT INTO {ch.usage_table} "
+            "(id, log_id, organization_id, workspace_id, status, config, "
+            "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+            "_peerdb_is_deleted, _peerdb_version) "
+            "SELECT 1, generateUUIDv4(), toUUID(%(organization_id)s), "
+            "toUUID(%(workspace_id)s), 'success', %(config)s, 'tracer', "
+            "%(template_id)s, now64(6), now64(6), now64(6), 0, 1",
+            {
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "config": json.dumps(
+                    {
+                        "output": {"output": "Passed"},
+                        "trace_id": trace_id,
+                        "project_id": project_id,
+                    }
+                ),
+                "template_id": template_id,
+            },
+        )
+
+        builder = DashboardQueryBuilder(
+            {
+                "project_ids": [project_id],
+                "organization_id": organization_id,
+                "workspace_id": workspace_id,
+                "granularity": "day",
+                "time_range": {"preset": "yesterday"},
+                "metrics": [],
+                "breakdowns": [
+                    {
+                        "name": "labelled_eval",
+                        "type": "eval_metric",
+                        "config_id": template_id,
+                        "output_type": "PASS_FAIL",
+                    }
+                ],
+            }
+        )
+        params = {}
+        [info] = builder._resolve_all_breakdowns(params)
+        params.update({"span_project_id": project_id, "span_trace_id": trace_id})
+        sql = (
+            f"SELECT {info['expr']} AS label "
+            "FROM (SELECT toUUID(%(span_project_id)s) AS project_id, "
+            "toString(%(span_trace_id)s) AS trace_id) AS s "
+            f"{info['join']}"
+        )
+        result = ch.execute_ch_query(sql, params)
+        assert [row["label"] for row in result.data] == ["Passed"]
 
     def test_eval_metric_combines_project_and_dataset_breakdowns(self):
         config = {
@@ -8515,6 +8615,189 @@ class TestDashboardQueryExecution:
         ]
         assert charted == [pytest.approx(expected_pass_rate, abs=1e-6)]
 
+    @pytest.mark.integration
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("filters", "expected_buckets", "expected_unscored"),
+        [
+            pytest.param([], {0: 1, 2: 1, 5: 1, 9: 1}, 3, id="every_source"),
+            pytest.param(
+                [_eval_dimension_filter("eval_source", "in", ["tracer"])],
+                {0: 1, 2: 1, 9: 1},
+                2,
+                id="eval_source_filter",
+            ),
+        ],
+    )
+    def test_eval_score_distribution_reconciles_with_count_series_on_real_ch(
+        self,
+        observe_project,
+        isolated_eval_usage_analytics,
+        filters,
+        expected_buckets,
+        expected_unscored,
+    ):
+        ch = isolated_eval_usage_analytics
+        workspace = observe_project.workspace
+        template_id = str(uuid.uuid4())
+        seeded_at = "now64(6) - toIntervalHour(1)"
+        # None = no output at all; {"score": "high"} = output with no number.
+        outputs = (
+            ("tracer", 0.0),
+            ("tracer", 0.25),
+            ("tracer", 1.0),
+            ("tracer", None),
+            ("tracer", {"score": "high"}),
+            ("dataset_evaluation", 0.5),
+            ("dataset_evaluation", None),
+        )
+        for row_id, (source, output) in enumerate(outputs, start=1):
+            config = {"output": {} if output is None else {"output": output}}
+            ch.ch_client.execute(
+                f"INSERT INTO {ch.usage_table} "
+                "(id, log_id, organization_id, workspace_id, status, config, "
+                "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+                "_peerdb_is_deleted, _peerdb_version) "
+                f"SELECT {row_id}, generateUUIDv4(), "
+                f"toUUID('{workspace.organization_id}'), toUUID('{workspace.id}'), "
+                f"'success', toJSONString('{json.dumps(config)}'), '{source}', "
+                f"'{template_id}', {seeded_at}, {seeded_at}, {seeded_at}, 0, 1"
+            )
+
+        def run(**mode):
+            query_config = {
+                "project_ids": [str(observe_project.id)],
+                "granularity": "month",
+                "time_range": {"preset": "6M"},
+                "metrics": [
+                    {
+                        "id": template_id,
+                        "name": "quality",
+                        "type": "eval_metric",
+                        "source": "traces",
+                        "config_id": template_id,
+                        "output_type": "SCORE",
+                        "aggregation": "count",
+                    }
+                ],
+                "filters": filters,
+                **mode,
+            }
+            with patch(
+                "tracer.views.dashboard.V2AnalyticsQueryService", return_value=ch
+            ):
+                response = DashboardWidgetViewSet()._execute_ch_query_config(
+                    query_config,
+                    workspace,
+                    refresh=True,
+                    _exact_worker=True,
+                    cache_identity_override={
+                        "workspace_id": str(workspace.id),
+                        "query_config": query_config,
+                    },
+                )
+            assert response.status_code == 200, response.data
+            return response.data["result"]
+
+        [series_metric] = run()["metrics"]
+        distribution = run(query_mode="distribution")
+        [metric] = distribution["metrics"]
+        series_total = sum(
+            point["value"] or 0
+            for series in series_metric["series"]
+            for point in series["data"]
+        )
+        points = metric["series"][0]["data"]
+
+        counted = {i: p["value"] for i, p in enumerate(points) if p["value"]}
+
+        assert metric.get("error") is None
+        assert counted == expected_buckets
+        assert (points[0]["bucket_start"], points[-1]["bucket_end"]) == (0.0, 1.0)
+        assert metric["unscored_count"] == expected_unscored
+        # Scored buckets + "N without score" = the count series, same filters.
+        assert sum(counted.values()) + expected_unscored == series_total
+        assert metric["query_complete"] is True
+        assert metric["query_exact"] is True
+        assert distribution["query_provenance"] == "exact_snapshot"
+
+    @pytest.mark.integration
+    @pytest.mark.django_db
+    def test_eval_scores_on_bucket_edges_land_where_the_reported_edges_say_on_real_ch(
+        self, observe_project, isolated_eval_usage_analytics
+    ):
+        ch = isolated_eval_usage_analytics
+        workspace = observe_project.workspace
+        template_id = str(uuid.uuid4())
+        seeded_at = "now64(6) - toIntervalHour(1)"
+        # min 0.2, max 1.0: 0.6 is interior edge 5; 0.28 and 0.52 sit at or
+        # next to edges 1 and 4 depending on float rounding.
+        scores = (0.2, 0.28, 0.52, 0.6, 0.6, 1.0)
+        for row_id, score in enumerate(scores, start=1):
+            config = {"output": {"output": score}}
+            ch.ch_client.execute(
+                f"INSERT INTO {ch.usage_table} "
+                "(id, log_id, organization_id, workspace_id, status, config, "
+                "source, source_id, created_at, updated_at, _peerdb_synced_at, "
+                "_peerdb_is_deleted, _peerdb_version) "
+                f"SELECT {row_id}, generateUUIDv4(), "
+                f"toUUID('{workspace.organization_id}'), toUUID('{workspace.id}'), "
+                f"'success', toJSONString('{json.dumps(config)}'), 'tracer', "
+                f"'{template_id}', {seeded_at}, {seeded_at}, {seeded_at}, 0, 1"
+            )
+        query_config = {
+            "project_ids": [str(observe_project.id)],
+            "granularity": "month",
+            "time_range": {"preset": "6M"},
+            "query_mode": "distribution",
+            "metrics": [
+                {
+                    "id": template_id,
+                    "name": "quality",
+                    "type": "eval_metric",
+                    "source": "traces",
+                    "config_id": template_id,
+                    "output_type": "SCORE",
+                    "aggregation": "count",
+                }
+            ],
+            "filters": [],
+        }
+        with patch("tracer.views.dashboard.V2AnalyticsQueryService", return_value=ch):
+            response = DashboardWidgetViewSet()._execute_ch_query_config(
+                query_config,
+                workspace,
+                refresh=True,
+                _exact_worker=True,
+                cache_identity_override={
+                    "workspace_id": str(workspace.id),
+                    "query_config": query_config,
+                },
+            )
+        assert response.status_code == 200, response.data
+        [metric] = response.data["result"]["metrics"]
+        assert metric.get("error") is None
+        points = metric["series"][0]["data"]
+        last = len(points) - 1
+
+        def reported_bucket(score):
+            return next(
+                index
+                for index, point in enumerate(points)
+                if point["bucket_start"] <= score
+                and (score < point["bucket_end"] or index == last)
+            )
+
+        expected = {}
+        for score in scores:
+            index = reported_bucket(score)
+            expected[index] = expected.get(index, 0) + 1
+        counted = {i: p["value"] for i, p in enumerate(points) if p["value"]}
+        assert counted == expected
+        assert (points[0]["bucket_start"], points[-1]["bucket_end"]) == (0.2, 1.0)
+        assert points[5]["bucket_start"] == 0.6
+        assert expected[0] == 1 and expected[5] == 2 and expected[9] == 1
+
     @pytest.mark.django_db
     @patch("tracer.views.dashboard.AnalyticsQueryService")
     @patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True)
@@ -9756,7 +10039,10 @@ class TestFrontendPayloadSimulation:
         assert "annotation_s_filter_0.deleted = 0" in compact_sql
         assert "direct_annotation.trace_id IS NOT NULL" in compact_sql
         assert "observation_span_id AS observation_span_id" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert params["s_ann_org_id_0"] == organization_uuid
         assert params["s_label_id_0"] == label_uuid
         assert params["start_date"] == datetime(2026, 1, 1, tzinfo=UTC)
@@ -11216,10 +11502,22 @@ class TestDashboardV2RewriteRouting:
             "AS ev0 ON ev0.eval_project_id = s.project_id "
             "AND ev0.eval_trace_id = s.trace_id "
         ) in sql
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL" in sql
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in sql
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in sql
+        assert (
+            "AND usage_ev0_scan.created_at >= %(start_date)s " in sql
+            or "AND usage_ev0_scan.created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC') "
+            in sql
+        )
+        assert "usage_ev0_scan.created_at <" not in sql
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in sql
         # The usage table keeps its CDC column names under the v2 rewrite.
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in sql
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in sql
         assert "usage_ev0_scan.is_deleted" not in sql
+        assert "usage_ev0_latest.is_deleted" not in sql
         assert "ev0.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
@@ -11270,12 +11568,7 @@ class TestDashboardV2RewriteRouting:
 
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
-        outer = (
-            "(s.project_id, s.trace_id)"
-            if filter_type == "eval_metric"
-            else "s.trace_id"
-        )
-        assert f"{outer} IN (" in sql
+        assert "(s.project_id, s.trace_id) IN (" in sql
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -11283,6 +11576,10 @@ class TestDashboardV2RewriteRouting:
         assert params["s_0_val"] == 25
         if filter_type == "annotation_metric":
             assert "annotation_s_filter_0.trace_id AS trace_id" in compact_sql
+            assert (
+                "annotation_s_filter_0.tracer_project_id AS tracer_project_id"
+                in compact_sql
+            )
             assert "annotation_s_filter_0._peerdb_is_deleted = 0" in sql
             assert "annotation_s_filter_0.created_at >= %(start_date)s" in sql
             assert "annotation_s_filter_0.created_at < %(end_date)s" in sql
@@ -11293,15 +11590,21 @@ class TestDashboardV2RewriteRouting:
                     in compact_sql
                 )
                 assert "trace_project_scan.id AS trace_id" in compact_sql
+                assert "GROUP BY GROUPING SETS" in compact_sql
                 assert (
-                    "SELECT trace_id, tupleElement(latest_state, 1) AS project_id"
-                    in compact_sql
+                    "HAVING argMax(trace_project_scan.is_deleted, "
+                    "trace_project_scan._version) = 0"
+                ) in compact_sql
+                assert "OR uniqExact(trace_project_scan.project_id) = 1" in compact_sql
+                assert (
+                    "project_scoped_trace.owner_project_id AS project_id" in compact_sql
                 )
-                assert "WHERE project_identity_count = 1" in compact_sql
-                assert "AND tupleElement(latest_state, 2) = 0" in compact_sql
             else:
                 assert (
-                    "SELECT toString(direct_annotation.trace_id) AS trace_id"
+                    "dictHas('trace_dict', direct_annotation.trace_id)" in compact_sql
+                )
+                assert (
+                    "AS project_id, toString(direct_annotation.trace_id) AS trace_id"
                     in compact_sql
                 )
                 assert (
@@ -11363,8 +11666,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count("s.trace_id IN (") == 1
-        assert compact_sql.count("(s.project_id, s.trace_id) IN (") == 1
+        assert "s.trace_id IN (" not in compact_sql
+        assert compact_sql.count("(s.project_id, s.trace_id) IN (") == 2
         assert "s.project_id IN %(project_ids)s" in sql
         assert "s.start_time >= %(start_date)s" in sql
         assert "s.start_time < %(end_date)s" in sql
@@ -11378,7 +11681,10 @@ class TestDashboardV2RewriteRouting:
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
         assert "annotation_s_filter_1.trace_id AS trace_id" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert "annotation_s_span_filter_latest_1.identity_count = 1" in sql
         assert (
             "tupleElement( annotation_s_span_filter_latest_1.latest_state, 2 ) = 0"
@@ -11466,8 +11772,8 @@ class TestDashboardV2RewriteRouting:
             )
         compact_sql = " ".join(sql.split())
 
-        assert compact_sql.count(" AND trace_id IN (") == 1
-        assert compact_sql.count(" AND (project_id, trace_id) IN (") == 1
+        assert " AND trace_id IN (" not in compact_sql
+        assert compact_sql.count(" AND (project_id, trace_id) IN (") == 2
         assert "s.trace_id IN (" not in sql
         assert "LEFT JOIN model_hub_score AS ann0" not in sql
         assert "FROM model_hub_score AS ann0_score" not in sql
@@ -11479,7 +11785,10 @@ class TestDashboardV2RewriteRouting:
         assert "AS s.trace_id" not in sql
         assert "AS s.project_id" not in sql
         assert "annotation_s_filter_1.trace_id AS trace_id" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert "annotation_s_span_filter_latest_1.identity_count = 1" in sql
         assert (
             "tupleElement( annotation_s_span_filter_latest_1.latest_state, 2 ) = 0"
@@ -11777,8 +12086,8 @@ class TestDashboardV2RewriteRouting:
             "ifNull(nullIf(a.tracer_project_id, toUUID('00000000-0000-0000-0000-000000000000')), "
             f"if(a.trace_id IS NOT NULL, {trace_project}, annotation_subject_span.project_id))"
         )
-        assert f"({project_expr}, {subject_expr}) IN (" in compact_sql
-        assert f"{subject_expr} IN (" in compact_sql
+        assert compact_sql.count(f"({project_expr}, {subject_expr}) IN (") == 2
+        assert f"AND {subject_expr} IN (" not in compact_sql
         assert "FROM usage_apicalllog AS usage_ann_metric_eval_filter_scan_0" in sql
         assert "FROM model_hub_score AS annotation_ann_metric_filter_1 FINAL" in sql
         assert "created_at >= %(start_date)s" in sql
@@ -12145,15 +12454,16 @@ class TestDashboardV2RewriteRouting:
         assert "WITH annotation_ann_metric_candidates_0 AS" in compact_sql
         assert "observation_span_id AS observation_span_id" in compact_sql
         assert "UNION ALL" in compact_sql
-        assert "SELECT DISTINCT annotation_membership.trace_id" in compact_sql
+        assert (
+            "SELECT DISTINCT annotation_membership.project_id, "
+            "annotation_membership.trace_id"
+        ) in compact_sql
         assert "annotation_ann_metric_span_filter_latest_0.identity_count = 1" in (
             compact_sql
         )
-        assert (
-            "uniqExact(trace_project_scan.project_id) AS project_identity_count"
-            in compact_sql
-        )
-        assert "WHERE project_identity_count = 1" in compact_sql
+        assert "GROUP BY GROUPING SETS" in compact_sql
+        assert "OR uniqExact(trace_project_scan.project_id) = 1" in compact_sql
+        assert "project_scoped_trace.owner_project_id AS project_id" in compact_sql
 
     def test_v1_annotation_metric_preserves_trace_dictionary_scope(self):
         config = _single_metric_config(
@@ -13922,10 +14232,15 @@ class TestAnnotationMetricAggregation:
         return sql
 
     def test_thumbs_up_down_uses_up_percentage(self):
+        from tracer.services.clickhouse.query_builders.filters import (
+            thumbs_vote_sql_expr,
+        )
+
         sql = self._annotation_sql("thumbs_up_down")
-        assert "JSONExtract(a.value, 'value', 'Nullable(String)')" in sql
-        assert "= 'up') * 100.0 /" in sql
-        assert "greatest(countIf(" in sql
+        expected_expr = thumbs_vote_sql_expr("a.value")
+        assert expected_expr in sql
+        assert f"countIf({expected_expr} = 'up') * 100.0 /" in sql
+        assert f"greatest(countIf({expected_expr} IS NOT NULL), 1)" in sql
 
     def test_categorical_uses_count(self):
         sql = self._annotation_sql("categorical")

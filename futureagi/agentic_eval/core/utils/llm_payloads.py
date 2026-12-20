@@ -7,17 +7,19 @@ different LLM providers (OpenAI, Vertex AI, Bedrock, etc.).
 """
 
 import base64
+import copy
 import json
 import mimetypes
 import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Union
 
-import requests
 import structlog
 
 from agentic_eval.core.utils.model_config import LiteLlmProvider
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 from tfc.utils.storage import download_image_from_url
 
 logger = structlog.get_logger(__name__)
@@ -52,30 +54,62 @@ def extract_media_bytes(input_value: Any) -> Optional[bytes]:
     return None
 
 
-def normalize_to_bytes(input_value: Any) -> Optional[bytes]:
-    """
-    Convert various input types to raw bytes.
+def _is_local_filesystem_path(value: str) -> bool:
+    """Return True if value looks like a local filesystem path or file:// URI."""
+    s = value.strip()
+    if not s:
+        return False
+    lower = s.lower()
+    if lower.startswith("file://"):
+        return True
+    if any(s.startswith(prefix) for prefix in ("/", "./", "../", "~/", "\\")):
+        return True
+    if len(s) >= 3 and s[0].isalpha() and s[1] == ":" and s[2] in ("\\", "/"):
+        return True
+    return os.path.isabs(s)
 
-    Handles:
-    - Raw bytes/dict with bytes
-    - Local file paths (reads file content)
+
+def _safe_download_remote_bytes(url: str, *, key: str = "file_id") -> bytes:
+    """Download remote media bytes via SSRF-safe safe_fetch (validates redirects)."""
+    try:
+        resp = safe_fetch(url, method="GET", timeout=60)
+    except SsrfBlocked as exc:
+        logger.warning(
+            "llm_payload_ssrf_blocked",
+            key=key,
+            url=url[:200],
+            error=str(exc),
+        )
+        raise MediaNotAccessibleError(key=key) from exc
+    except Exception as exc:
+        logger.warning(
+            "llm_payload_fetch_failed",
+            key=key,
+            url=url[:200],
+            error=str(exc),
+        )
+        raise MediaNotAccessibleError(key=key) from exc
+    if resp.status_code < 200 or resp.status_code >= 300:
+        logger.warning(
+            "llm_payload_fetch_status_error",
+            key=key,
+            url=url[:200],
+            status_code=resp.status_code,
+        )
+        raise MediaNotAccessibleError(key=key)
+    return bytes(resp.content)
+
+
+def normalize_to_bytes(input_value: Any) -> bytes | None:
+    """
+    Convert raw bytes/dict inputs to raw bytes.
+
+    Local filesystem paths are intentionally NOT read from disk (C1202).
 
     Returns:
-        bytes or None if normalization fails
+        bytes or None if extraction fails
     """
-    # 1. Direct bytes/dict extraction
-    raw = extract_media_bytes(input_value)
-    if raw:
-        return raw
-
-    # 2. Local file path resolution
-    if isinstance(input_value, str):
-        path = input_value.strip()
-        if any(path.startswith(p) for p in ("/", "./", "../")) and os.path.isfile(path):
-            with open(path, "rb") as f:
-                return f.read()
-
-    return None
+    return extract_media_bytes(input_value)
 
 
 def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
@@ -85,8 +119,8 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
     Handles:
     - Raw bytes/bytearrays → data URI
     - Dicts with bytes → data URI
-    - Local file paths → reads and converts to data URI
-    - Existing data URIs or URLs → returns as-is
+    - Existing data URIs or remote URLs → returns as-is
+    - Rejects local filesystem paths and file:// URIs (C1202)
 
     Args:
         input_value: The input to standardize
@@ -95,25 +129,29 @@ def standardize_to_data_uri(input_value: Any, default_mime: str) -> str:
     Returns:
         A data URI or URL string
     """
-    # 1. Attempt to get raw bytes from input (handles dicts/paths too)
+    # 1. Attempt to get raw bytes from input (bytes/bytearray/dict only — never local files)
     raw_bytes = normalize_to_bytes(input_value)
     if raw_bytes:
-        # Determine mime type if it was a file path
-        mime = default_mime
-        if isinstance(input_value, str) and os.path.isfile(input_value.strip()):
-            mime = mimetypes.guess_type(input_value.strip())[0] or default_mime
-
         b64 = base64.b64encode(raw_bytes).decode("utf-8")
-        return f"data:{mime};base64,{b64}"
+        return f"data:{default_mime};base64,{b64}"
 
     if isinstance(input_value, str):
         s = input_value.strip()
 
-        # 2. Return as-is if it's already a URL or encoded data
-        if s.startswith(("http://", "https://", "data:", "gs://", "s3://")):
+        # 2. Explicitly reject cloud-storage bucket URIs (gs://, s3://) and local paths
+        lower_s = s.lower()
+        if lower_s.startswith(("gs://", "s3://")):
+            raise MediaNotAccessibleError(key="disallowed_uri_scheme")
+
+        # 3. Return as-is if it's already an HTTP(S) URL or encoded data URI
+        if lower_s.startswith(("http://", "https://", "data:")):
             return s
 
-        # 3. If it's a plain string that looks like base64, assume it needs a prefix
+        # 4. Explicitly reject local filesystem paths and file:// URIs
+        if _is_local_filesystem_path(s):
+            raise MediaNotAccessibleError(key="local_file_path")
+
+        # 4. If it's a plain string that looks like base64, assume it needs a prefix
         if len(s) > 100 and "," not in s and not s.startswith("http"):
             return f"data:{default_mime};base64,{s}"
 
@@ -215,18 +253,22 @@ def build_audio_content(
     raise NotImplementedError(f"Audio payload not supported for provider={p}")
 
 
-def _coerce_pdf_bytes(pdf_input: Union[str, bytes]) -> bytes:
+def _coerce_pdf_bytes(pdf_input: str | bytes) -> bytes:
     if isinstance(pdf_input, bytes):
         return pdf_input
 
     s = str(pdf_input).strip()
     if s.startswith("data:") and ";base64," in s:
         return base64.b64decode(s.split(",", 1)[1])
+    if _is_local_filesystem_path(s):
+        raise MediaNotAccessibleError(key="pdf_input")
     try:
         return base64.b64decode(s, validate=True)
-    except Exception:
-        with open(s, "rb") as f:
-            return f.read()
+    except Exception as exc:
+        raise ValueError(
+            "Invalid PDF input: expected raw bytes, data URI, or base64 string; "
+            "local filesystem paths are not allowed."
+        ) from exc
 
 
 def build_pdf_content(
@@ -306,12 +348,9 @@ def build_pdf_content(
             }
 
         if file_id and str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
-            r.raise_for_status()
+            pdf_bytes = _safe_download_remote_bytes(str(file_id), key="file_id")
             pdf_data_url = (
-                f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
+                f"data:{mime_type};base64,{base64.b64encode(pdf_bytes).decode('utf-8')}"
             )
             return {
                 "type": "file",
@@ -355,12 +394,9 @@ def build_file_reference_content(
     if p == LiteLlmProvider.AWS_BEDROCK_ANTHROPIC.value:
         # Prefer inlining for Bedrock Claude to avoid URL limitations.
         if str(file_id).startswith(("http://", "https://")):
-            import requests
-
-            r = requests.get(file_id, timeout=60)
-            r.raise_for_status()
+            raw_bytes = _safe_download_remote_bytes(str(file_id), key="file_id")
             data_url = (
-                f"data:{mime_type};base64,{base64.b64encode(r.content).decode('utf-8')}"
+                f"data:{mime_type};base64,{base64.b64encode(raw_bytes).decode('utf-8')}"
             )
             return {
                 "type": "file",
@@ -387,15 +423,13 @@ _IMAGE_EXT_PAT = re.compile(
 
 
 def is_url_like(value: Any) -> bool:
-    """Check if value is a remote reference or data URI."""
+    """Check if value is a remote HTTP(S) URL or data URI (never gs:// or s3://)."""
     if not isinstance(value, str):
         return False
     text = value.strip().lower()
     return (
         text.startswith("http://")
         or text.startswith("https://")
-        or text.startswith("s3://")
-        or text.startswith("gs://")
         or text.startswith("data:")
     )
 
@@ -447,9 +481,9 @@ def build_media_content_block(
                     logger.warning(
                         "media_download_failed",
                         key=key,
-                        url=img_str[:200],
+                        url=redact_media_url(img_str),
                         media_type="image",
-                        error=str(e),
+                        error=redact_media_error(e, raw_url=img_str),
                     )
                     raise MediaNotAccessibleError(key=key) from e
                 mime = mimetypes.guess_type(img_str)[0] or "image/jpeg"
@@ -484,9 +518,9 @@ def build_media_content_block(
                 logger.warning(
                     "media_download_failed",
                     key=key,
-                    url=val_str[:200],
+                    url=redact_media_url(val_str),
                     media_type="audio",
-                    error=str(e),
+                    error=redact_media_error(e, raw_url=val_str),
                 )
                 raise MediaNotAccessibleError(key=key) from e
             data_uri = f"data:audio/{audio_fmt};base64,{b64_data}"
@@ -594,6 +628,8 @@ def detect_and_build_media_blocks(
 
         try:
             detected = detect_input_type(remaining) or {}
+        except MediaNotAccessibleError:
+            raise
         except Exception:
             detected = {}
 
@@ -606,7 +642,7 @@ def detect_and_build_media_blocks(
                     logger.warning(
                         "media_unreachable_stage2",
                         key=key,
-                        url=val[:200],
+                        url=redact_media_url(val),
                     )
                     raise MediaNotAccessibleError(key=key)
 
@@ -629,6 +665,63 @@ def detect_and_build_media_blocks(
                 )
 
     return media_blocks, key_media_types
+
+
+def _enforce_strict_json_schema(node):
+    """Recursively enforce strict OpenAI json_schema rules on schema objects.
+
+    Strict structured-output endpoints require ``additionalProperties: False``
+    on every ``object`` schema and require ``required`` to name every property key.
+    """
+    if isinstance(node, list):
+        for item in node:
+            _enforce_strict_json_schema(item)
+        return node
+    if not isinstance(node, dict):
+        return node
+
+    properties = node.get("properties")
+    if node.get("type") == "object" or isinstance(properties, dict):
+        node["additionalProperties"] = False
+        if isinstance(properties, dict):
+            required = list(node.get("required") or [])
+            for key in properties:
+                if key not in required:
+                    required.append(key)
+            node["required"] = required
+            for prop_schema in properties.values():
+                _enforce_strict_json_schema(prop_schema)
+
+    for key in ("items", "additionalProperties"):
+        child = node.get(key)
+        if isinstance(child, (dict, list)):
+            _enforce_strict_json_schema(child)
+
+    for branch_key in ("anyOf", "oneOf", "allOf"):
+        branches = node.get(branch_key)
+        if isinstance(branches, list):
+            _enforce_strict_json_schema(branches)
+
+    for defs_key in ("$defs", "definitions"):
+        defs = node.get(defs_key)
+        if isinstance(defs, dict):
+            for def_schema in defs.values():
+                _enforce_strict_json_schema(def_schema)
+
+    return node
+
+
+def strict_json_schema_response_format(
+    name: str, schema: dict[str, Any]
+) -> dict[str, Any]:
+    """Build a strict OpenAI-compatible ``json_schema`` response_format dict."""
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": name,
+            "schema": _enforce_strict_json_schema(copy.deepcopy(schema)),
+        },
+    }
 
 
 def response_format_schema(
@@ -656,20 +749,17 @@ def response_format_schema(
     else:
         result_schema = {"type": "string"}
 
-    return {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "eval_result",
-            "schema": {
-                "type": "object",
-                "properties": {
-                    "result": result_schema,
-                    "explanation": {"type": "string"},
-                },
-                "required": ["result", "explanation"],
+    return strict_json_schema_response_format(
+        "eval_result",
+        {
+            "type": "object",
+            "properties": {
+                "result": result_schema,
+                "explanation": {"type": "string"},
             },
+            "required": ["result", "explanation"],
         },
-    }
+    )
 
 
 def choices_judge_instructions(

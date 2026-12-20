@@ -9,6 +9,7 @@ for another provider is refused.
 """
 
 import re
+import socket
 
 import pytest
 
@@ -42,6 +43,18 @@ ALL_OPTIMIZERS = (
     # A type added later is checked too, not skipped.
     "synthetic_new_optimizer",
 )
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "llm.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 def _no_dict_values(kwargs):

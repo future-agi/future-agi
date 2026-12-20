@@ -137,6 +137,7 @@ export function PreflightReport({
                 ? `Version ${versionLabel}`
                 : "Agent version check"
           }
+          backLabel="Back to the agent"
           focusLineId={focusLineId}
           emptyText="No sandbox log recorded for this check yet."
           onDownload={preflightLog ? logsQuery?.download : undefined}

@@ -116,7 +116,7 @@ func TestGRPCDecodeDiagnostic(t *testing.T) {
 	}
 }
 
-// Only Context and ReadHeader should be needed to refuse these messages.
+// Only Context and ReadMessageHeader should be needed to refuse these messages.
 // Leave the other stream methods unimplemented to catch an unexpected read.
 type diagnosticServerStream struct {
 	grpc.ServerStream
@@ -132,7 +132,7 @@ type diagnosticTransportStream struct {
 	err  error
 }
 
-func (s diagnosticTransportStream) ReadHeader(header []byte) error {
+func (s diagnosticTransportStream) ReadMessageHeader(header []byte) error {
 	header[0] = s.flag
 	return s.err
 }

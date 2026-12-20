@@ -12,6 +12,7 @@ Emits are no-ops where billing is off (OSS, self-hosted).
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 
 import structlog
 
@@ -20,6 +21,9 @@ from ee.agenthub.insights.llm import FAST, THINKING, call_cost, model_for
 logger = structlog.get_logger(__name__)
 
 EVENT = "insights_report"
+# Topics bills as part of Insights (same event, so it counts toward the
+# organization's Insights cap) on its own credit line: this source.
+TOPICS_SOURCE = "topics"
 # The billing consumer stores event ids as UUIDs; uuid5 keeps a report's id
 # the same on a retried finish, so it is charged once.
 _EVENT_NAMESPACE = uuid.UUID("5d0f3c9e-7f3a-4c1e-9b6a-2e8d4a1f6c70")
@@ -93,6 +97,12 @@ def _price(tier: str, tokens: tuple[int, int], models: dict | None = None) -> fl
     """``tokens`` at the price of the model that runs the step: the agent's
     for ``tier`` when the agent runs it (``models``), else this deployment's."""
     return call_cost((models or {}).get(tier) or model_for(tier), 0.0, *tokens)
+
+
+def price(tier: str, tokens: tuple[int, int], models: dict | None = None) -> float:
+    """``tokens`` at the price of the model that runs ``tier``, in USD: the
+    estimate other billed steps (Topics) build on."""
+    return _price(tier, tokens, models)
 
 
 def report_categories(sample_size: int, saved: bool = False) -> int:
@@ -223,13 +233,38 @@ class CreditCheckUnavailable(Exception):
     unchecked: an outage must not mean unlimited free reports."""
 
 
-def check(org, cost_usd: float):
+@dataclass(frozen=True)
+class ProjectCapRefusal:
+    """A project's own monthly credit cap (Topics) refusing a step, with the
+    fields billing's CheckResult carries for the same refusal."""
+
+    limit: float
+    current_usage: float
+    allowed: bool = False
+    error_code: str = "PROJECT_CAP"
+    reason: str = "This project's Topics credit cap is reached."
+
+
+def check(org, cost_usd: float, *, cap: float | None = None, used: float = 0.0):
     """The organization's credit cap and pause budgets against a step
     costing about ``cost_usd``: None when it may run (or this deployment has
     no billing), else billing's CheckResult. Read-only. Raises
-    CreditCheckUnavailable when billing can't answer, its config included."""
+    CreditCheckUnavailable when billing can't answer, its config included.
+
+    ``cap`` is a project's own monthly credits (Topics), of which ``used``
+    are spent: a step that would pass it is refused (ProjectCapRefusal)
+    before the organization is asked. No ``cap`` asks only the
+    organization."""
     if org is None:
         return None
+    if cap is not None:
+        try:
+            amount = _to_credits(cost_usd)
+        except Exception as exc:
+            logger.warning("insight_credit_check_unavailable", exc_info=True)
+            raise CreditCheckUnavailable() from exc
+        if float(used or 0) + amount > float(cap) + 1e-9:
+            return ProjectCapRefusal(limit=float(cap), current_usage=float(used or 0))
     try:
         from ee.usage.services.budgets import with_pause_budgets
         from ee.usage.services.metering import check_usage
@@ -259,23 +294,28 @@ def charge(
     event_id: str | None = None,
     unpriced: bool = False,
     models: dict | None = None,
+    properties: dict | None = None,
 ) -> float:
     """Emit the usage event for model calls that cost ``cost_usd``. Returns
     the credits charged (0 when nothing was spent). Never raises: the user's
     report must not fail because metering did. ``unpriced`` marks a cost
     partly at the ceiling price of a model nothing priced. ``models`` are the
     models the step ran on, by tier: the agent's for a step on the agent
-    (empty when it couldn't say), else (None) this deployment's."""
+    (empty when it couldn't say), else (None) this deployment's.
+    ``properties`` are extra event properties (a Topics project and its
+    units); the built-in keys always win over them."""
     amount = credits(cost_usd)
     if not org_id or amount <= 0:
         return 0.0
     if models is None:
         models = {FAST: model_for(FAST), THINKING: model_for(THINKING)}
+    extra = dict(properties or {})
     try:
         from ee.usage.schemas.events import UsageEvent
         from ee.usage.services.emitter import emit
 
         properties = {
+            **extra,
             "source": source,
             "source_id": str(source_id),
             "raw_cost_usd": str(cost_usd),

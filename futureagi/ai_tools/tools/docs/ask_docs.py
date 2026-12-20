@@ -17,6 +17,7 @@ class AskDocsInput(PydanticBaseModel):
 
 @register_tool
 class AskDocsTool(BaseTool):
+    uses_database = False
     name = "ask_docs"
     description = (
         "Ask a question about the Future AGI platform and get a detailed "

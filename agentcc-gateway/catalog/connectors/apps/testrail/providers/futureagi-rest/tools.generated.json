@@ -1,0 +1,788 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.testrail.com/hc/en-us/articles/7077083596436-Introduction-to-the-TestRail-API",
+    "sha256": "3c9cd94ccf6feae368c2db91b71ebc0d1a1422c410f19549802e9c1666018985"
+  },
+  "tools": [
+    {
+      "name": "list_tr_projects",
+      "title": "List TestRail tr projects",
+      "description": "Retrieve a paginated list of tr projects from TestRail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_project",
+      "title": "Get TestRail tr project",
+      "description": "Fetch full details for one TestRail tr project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TestRail tr project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_project",
+      "title": "Create TestRail tr project",
+      "description": "Create a new tr project record in TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "QA project name"
+          },
+          "suite_mode": {
+            "type": "integer",
+            "description": "1=single, 3=multi-suite"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tr_project",
+      "title": "Update TestRail tr project",
+      "description": "Update fields on an existing TestRail tr project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TestRail tr project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "QA project name"
+          },
+          "suite_mode": {
+            "type": "integer",
+            "description": "1=single, 3=multi-suite"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tr_project",
+      "title": "Delete TestRail tr project",
+      "description": "Permanently delete a tr project from TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "TestRail tr project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tr_cases",
+      "title": "List TestRail tr cases",
+      "description": "Retrieve a paginated list of tr cases from TestRail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/cases/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Test section ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_case",
+      "title": "Get TestRail tr case",
+      "description": "Fetch full details for one TestRail tr case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/cases/{section_id}/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Test section ID"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "TestRail tr case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "section_id",
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_case",
+      "title": "Create TestRail tr case",
+      "description": "Create a new tr case record in TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/cases/{section_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Test section ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test case title"
+          },
+          "priority_id": {
+            "type": "integer",
+            "description": "Priority level 1-4"
+          },
+          "custom_steps": {
+            "type": "string",
+            "description": "Execution steps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "section_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tr_case",
+      "title": "Update TestRail tr case",
+      "description": "Update fields on an existing TestRail tr case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/cases/{section_id}/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Test section ID"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "TestRail tr case identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Test case title"
+          },
+          "priority_id": {
+            "type": "integer",
+            "description": "Priority level 1-4"
+          },
+          "custom_steps": {
+            "type": "string",
+            "description": "Execution steps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "section_id",
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tr_case",
+      "title": "Delete TestRail tr case",
+      "description": "Permanently delete a tr case from TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/cases/{section_id}/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "integer",
+            "description": "Test section ID"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "TestRail tr case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "section_id",
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tr_runs",
+      "title": "List TestRail tr runs",
+      "description": "Retrieve a paginated list of tr runs from TestRail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/runs/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_run",
+      "title": "Get TestRail tr run",
+      "description": "Fetch full details for one TestRail tr run by run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/runs/{project_id}/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "TestRail tr run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_run",
+      "title": "Create TestRail tr run",
+      "description": "Create a new tr run record in TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/runs/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test run title"
+          },
+          "suite_id": {
+            "type": "integer",
+            "description": "Test suite ID"
+          },
+          "milestone_id": {
+            "type": "integer",
+            "description": "Milestone ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tr_run",
+      "title": "Delete TestRail tr run",
+      "description": "Permanently delete a tr run from TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/runs/{project_id}/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "TestRail tr run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id",
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tr_milestones",
+      "title": "List TestRail tr milestones",
+      "description": "Retrieve a paginated list of tr milestones from TestRail.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/milestones/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tr milestones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tr_milestone",
+      "title": "Get TestRail tr milestone",
+      "description": "Fetch full details for one TestRail tr milestone by milestone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/milestones/{project_id}/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "TestRail tr milestone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tr_milestone",
+      "title": "Create TestRail tr milestone",
+      "description": "Create a new tr milestone record in TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/milestones/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release milestone name"
+          },
+          "due_on": {
+            "type": "integer",
+            "description": "Due epoch seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tr_milestone",
+      "title": "Delete TestRail tr milestone",
+      "description": "Permanently delete a tr milestone from TestRail.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/milestones/{project_id}/{milestone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "milestone_id": {
+            "type": "string",
+            "description": "TestRail tr milestone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "project_id",
+          "milestone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_tr_results_for_cases",
+      "title": "Post bulk TestRail CI results",
+      "description": "Record automated pass/fail test outcomes for a TestRail test run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/add_results_for_cases/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "TestRail run ID"
+          },
+          "results": {
+            "type": "array",
+            "description": "Array of case_id and status_id results",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "run_id",
+          "results"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "close_tr_run",
+      "title": "Close TestRail test run",
+      "description": "Lock and archive a completed TestRail test run to prevent further edits.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/close_run/{run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "description": "TestRail run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.testrail.io",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

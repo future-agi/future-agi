@@ -84,25 +84,31 @@ func (a *Authenticator) AuthenticateGRPC(ctx context.Context) (context.Context, 
 		return ctx, nil
 	}
 
+	// With auth on, the server's tap handle refuses an Export call that lacks
+	// a credential before it gets here (CountMissingGRPCCredentials); these
+	// branches count the calls that reach the interceptor without one.
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
+		a.refuseMissing(transportGRPC, "", false)
 		return nil, status.Error(codes.Unauthenticated, "missing metadata")
 	}
 
 	apiKey := firstMD(md, "x-api-key")
 	secretKey := firstMD(md, "x-secret-key")
+	hasProject := ProjectNameMetadataValues(md).Present()
 	if apiKey == "" || secretKey == "" {
+		a.refuseMissing(transportGRPC, apiKey, hasProject)
 		return nil, status.Error(codes.Unauthenticated, "missing X-Api-Key or X-Secret-Key")
 	}
 
 	result, err := a.Authenticate(ctx, apiKey, secretKey)
 	if err != nil {
 		if errors.Is(err, ErrKeyExpired) {
-			a.log.Warn("grpc auth failed", "err", err)
+			a.refuseKey(transportGRPC, refusedExpiredKey, err, apiKey, hasProject)
 			return nil, status.Error(codes.Unauthenticated, ExpiredKeyMessage)
 		}
 		if errors.Is(err, ErrUnauthenticated) {
-			a.log.Warn("grpc auth failed", "err", err)
+			a.refuseKey(transportGRPC, refusedInvalidKey, err, apiKey, hasProject)
 			return nil, status.Error(codes.Unauthenticated, "authentication failed")
 		}
 		a.log.Error("grpc auth infrastructure error", "err", err)

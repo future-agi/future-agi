@@ -3,7 +3,12 @@ import ObservedUsageValue from "./ObservedUsageValue";
 import PropTypes from "prop-types";
 import { Box, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { fShortenNumber } from "src/utils/format-number";
+
+const compactCount = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const cellCount = (value) => compactCount.format(value).toLocaleLowerCase();
 
 const BreakdownTooltip = ({ promptTokens, completionTokens, totalTokens }) => (
   <Box sx={{ p: 0.5, minWidth: 160 }}>
@@ -77,21 +82,23 @@ BreakdownTooltip.propTypes = {
   totalTokens: PropTypes.number,
 };
 
-const TokenCell = ({ value, data }) => {
+const TokenCell = ({ value, data, colId = "total_tokens" }) => {
+  const isTotal = colId === "total_tokens";
   const promptTokens = data?.prompt_tokens ?? 0;
   const completionTokens = data?.completion_tokens ?? 0;
-  const totalTokens = value ?? data?.total_tokens ?? 0;
+  const totalTokens = data?.total_tokens ?? value ?? 0;
+  const tokenCount = isTotal ? totalTokens : value ?? data?.[colId] ?? 0;
 
   if (data?._captureCoverage?.coverage_unknown) {
     return (
       <ObservedUsageValue
         coverage={data._captureCoverage}
-        value={`${totalTokens.toLocaleString()} tokens`}
+        value={`${tokenCount.toLocaleString()} tokens`}
       />
     );
   }
 
-  if (!totalTokens && !promptTokens && !completionTokens) {
+  if (isTotal && !totalTokens && !promptTokens && !completionTokens) {
     return (
       <Typography
         variant="body2"
@@ -108,58 +115,20 @@ const TokenCell = ({ value, data }) => {
     );
   }
 
-  const hasBreakdown = promptTokens > 0 || completionTokens > 0;
+  const hasBreakdown = isTotal && (promptTokens > 0 || completionTokens > 0);
 
-  return (
-    <Box
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "flex-end",
-        width: "100%",
-        px: 1.5,
-        height: "100%",
-        gap: 0.5,
-      }}
-    >
-      {hasBreakdown ? (
-        <Box
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.25,
-            whiteSpace: "nowrap",
-            fontSize: 12,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          <Typography component="span" sx={{ fontSize: 12 }}>
-            {fShortenNumber(promptTokens)}
-          </Typography>
-          <Iconify
-            icon="solar:arrow-down-linear"
-            width={12}
-            sx={{ color: "text.secondary" }}
-          />
-          <Box component="span" sx={{ mx: 0.25 }}>
-            {" "}
-          </Box>
-          <Typography component="span" sx={{ fontSize: 12 }}>
-            {fShortenNumber(completionTokens)}
-          </Typography>
-          <Iconify
-            icon="solar:arrow-up-linear"
-            width={12}
-            sx={{ color: "text.secondary" }}
-          />
-          <Typography
-            component="span"
-            sx={{ fontSize: 12, color: "text.secondary", ml: 0.5 }}
-          >
-            (Σ {fShortenNumber(totalTokens)})
-          </Typography>
-        </Box>
-      ) : (
+  if (!hasBreakdown) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-end",
+          width: "100%",
+          px: 1.5,
+          height: "100%",
+        }}
+      >
         <Typography
           variant="body2"
           sx={{
@@ -168,48 +137,86 @@ const TokenCell = ({ value, data }) => {
             whiteSpace: "nowrap",
           }}
         >
-          {totalTokens.toLocaleString()}
+          {tokenCount.toLocaleString()}
         </Typography>
-      )}
-      {hasBreakdown && (
-        <Tooltip
-          classes={{ tooltip: "ds-hovercard" }}
-          title={
-            <BreakdownTooltip
-              promptTokens={promptTokens}
-              completionTokens={completionTokens}
-              totalTokens={totalTokens}
-            />
-          }
-          arrow
-          placement="bottom"
-          slotProps={{
-            tooltip: { sx: { maxWidth: 280 } },
+      </Box>
+    );
+  }
+
+  // Input, output and total on one line ("58 in / 162 out / 220 total") that fits
+  // the column's least width. The total never shrinks; if the column is
+  // narrower still, the in/out part ends in "…" rather than the grid cutting
+  // the input count off the left. The hover card has the exact counts.
+  const fullText = `${promptTokens.toLocaleString()} input, ${completionTokens.toLocaleString()} output, ${totalTokens.toLocaleString()} total tokens`;
+  return (
+    <Tooltip
+      describeChild
+      enterTouchDelay={0}
+      classes={{ tooltip: "ds-hovercard" }}
+      title={
+        <BreakdownTooltip
+          promptTokens={promptTokens}
+          completionTokens={completionTokens}
+          totalTokens={totalTokens}
+        />
+      }
+      arrow
+      placement="bottom"
+      slotProps={{
+        tooltip: { sx: { maxWidth: 280 } },
+      }}
+    >
+      <Box
+        data-testid="token-in-out-total"
+        aria-label={fullText}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "flex-end",
+          width: "100%",
+          minWidth: 0,
+          height: "100%",
+          // The value ends at the header's 12px padding; the left needs less.
+          pl: 0.5,
+          pr: 1.5,
+          gap: 0.75,
+          whiteSpace: "nowrap",
+          fontSize: 12,
+          lineHeight: 1.5,
+          fontVariantNumeric: "tabular-nums",
+          cursor: "default",
+        }}
+      >
+        <Box
+          component="span"
+          data-testid="token-in-out"
+          sx={{
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            color: "text.secondary",
           }}
         >
-          <Box
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            sx={{
-              display: "flex",
-              cursor: "default",
-              opacity: 0.4,
-              "&:hover": { opacity: 1 },
-            }}
-          >
-            <Iconify
-              icon="solar:info-circle-linear"
-              width={14}
-              color="text.secondary"
-            />
-          </Box>
-        </Tooltip>
-      )}
-    </Box>
+          {`${cellCount(promptTokens)} in / ${cellCount(completionTokens)} out /`}
+        </Box>
+        <Box
+          component="span"
+          data-testid="token-total"
+          sx={{ flexShrink: 0, color: "text.primary", fontWeight: 500 }}
+        >
+          {`${cellCount(totalTokens)} total`}
+        </Box>
+      </Box>
+    </Tooltip>
   );
 };
 
 TokenCell.propTypes = {
+  colId: PropTypes.oneOf([
+    "total_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+  ]),
   value: PropTypes.any,
   data: PropTypes.object,
 };

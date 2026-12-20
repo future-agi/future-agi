@@ -50,6 +50,7 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.assertEqual(len(rows['Test']), 25)
         self.assertEqual(len(rows['Call']), 2500)
         self.assertEqual(len(rows['Snapshot']), 2500)
+        self.assertEqual(len({row['id'] for row in rows['Call']}), 2500)
         tests = {row['id']: row for row in rows['Test']}
         calls = {row['id']: row for row in rows['Call']}
         cohort_counts = collections.Counter()
@@ -93,8 +94,12 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
             compile(shipping.DJANGO_PREFIX + program, '<call-snapshot-product-operation>', 'exec')
             self.assertNotIn('customer_call_id', program)
-        self.assertIn('customer_cost_cents', reference.PREPARE)
-        self.assertIn('customer_cost_breakdown', reference.PREPARE)
+        # The released snapshot inventory includes the customer cost fields
+        # (simulate 0129), but the fixture never writes them: they stay empty.
+        self.assertLessEqual({'customer_cost_cents', 'customer_cost_breakdown'}, set(reference.SNAPSHOT_FIELDS))
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
+            self.assertNotIn('customer_cost_cents', program)
+            self.assertNotIn('customer_cost_breakdown', program)
         self.assertIn('mapped==columns', reference.PREPARE)
         self.assertIn('SET TRANSACTION READ ONLY', reference.VERIFY)
 
@@ -144,3 +149,11 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(rehearsal.ManualRelease, 'high_volume_reference_unavailable'):
             self.seed(driver)
         self.assertEqual(driver.calls, [])
+
+
+class CallSnapshotInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        models = {name: ('simulate', name) for name in reference.SNAPSHOT_INVENTORY}
+        problems = inventory_mismatches(reference.SNAPSHOT_INVENTORY, models)
+        self.assertFalse(problems, '\n'.join(problems))

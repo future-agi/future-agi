@@ -4,18 +4,22 @@ import hashlib
 import json
 import logging
 import math
+import random
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import threading
+import time
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Any, BinaryIO, TypeGuard, cast
-from urllib.parse import urlsplit
-from uuid import UUID
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import UUID, uuid4
 
 from django.conf import settings
-from django.db import IntegrityError, connections, transaction
+from django.db import IntegrityError, OperationalError, connections, transaction
 from django.db.models import Avg, Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
@@ -23,9 +27,15 @@ from django.utils.dateparse import parse_datetime
 from minio.error import S3Error
 
 from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    EVIDENCE_ARTIFACT_KINDS,
+    HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
     SCENARIO_FAILURE_CODES,
     SCENARIO_KEY,
     TRIAL_STATE_KEY,
+    blocked_hosts_from,
+    egress_blocked_message,
+    protected_evidence_bytes,
 )
 from simulate.constants.live_view import (
     SENSITIVE_LISTEN_FIELD_KEYS,
@@ -59,13 +69,14 @@ from simulate.services.harness_storage import (
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
+    accepts_late_run_ending,
     canonical_digest,
     canonical_json_bytes,
+    settle_late_run_delivery,
     update_execution_counts,
 )
 from simulate.services.hosted_harness_validation import (
     jsonb_keys_storable,
-    prepare_storable_jsonb_payload,
     receipt_call_times,
     storable_jsonb_strings,
     validate_jsonb_strings,
@@ -91,10 +102,19 @@ from simulate.services.public_benchmark_runtime.grading import (
     _sanitize_verdict_value,
     sanitize_benchmark_verdict_payload,
 )
+from simulate.services.tool_call_ownership import filter_tool_calls_for_call
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    SILENT_AGENT_SKIP_REASON,
+    is_harness_verdict_withheld,
+    is_silent_agent_skip,
+    set_processing_skip_metadata,
+)
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.temporal.common.db_limits import local_limits
 from tfc.utils.storage_client import (
     DEFAULT_PRESIGN_EXPIRY,
     PRIVATE_PREFIXES,
@@ -243,8 +263,11 @@ _TERMINAL_OR_STOPPING_ATTEMPT_STATES = frozenset(
 _NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
-    "target_agent_stalled": "The agent stopped responding during the trial.",
 }
+# Trial endings said in the customer copy registry's own words, as the call's error message says them.
+_REGISTRY_TRIAL_FAILURES = frozenset(
+    {"target_agent_stalled", "vapi_target_id_unavailable"}
+)
 
 
 def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
@@ -257,16 +280,41 @@ def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None
     return "This scenario can't be graded. Fix the scenario's sub-goals."
 
 
+def _truncate_sub_goal_reason(value: str) -> str:
+    if len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+        return value
+    return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
+
+
 def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
     """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
-    failure = body.get("failure")
+    result = body
+    failure = result.get("failure")
     if (
         isinstance(failure, dict)
         and failure.get("code") == "check_broken"
         and failure.get("domain") != "grading"
     ):
-        return {**body, "failure": {**failure, "domain": "grading"}}
-    return body
+        result = {**result, "failure": {**failure, "domain": "grading"}}
+    sub_goals = result.get("sub_goals")
+    if isinstance(sub_goals, list):
+        normalized_goals = []
+        changed = False
+        for goal in sub_goals:
+            if (
+                isinstance(goal, dict)
+                and isinstance(goal.get("reason"), str)
+                and len(goal["reason"]) > HARNESS_SUB_GOAL_REASON_MAX_LENGTH
+            ):
+                normalized_goals.append(
+                    {**goal, "reason": _truncate_sub_goal_reason(goal["reason"])}
+                )
+                changed = True
+            else:
+                normalized_goals.append(goal)
+        if changed:
+            result = {**result, "sub_goals": normalized_goals}
+    return result
 
 
 _ARTIFACT_KINDS = {
@@ -382,6 +430,8 @@ def _normalized_artifact_content_type(
         return supplied
     if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE":
         return "audio/wav"
+    if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
+        return "audio/opus"
     if header.startswith(b"\x1a\x45\xdf\xa3"):
         return "video/webm" if kind == "recording_video" else "audio/webm"
     if len(header) >= 12 and header[4:8] == b"ftyp":
@@ -389,7 +439,360 @@ def _normalized_artifact_content_type(
     return supplied
 
 
-_UNSET: Any = object()
+def _signal_terminal_best_effort(job_id: str, attempt_id: str) -> None:
+    from simulate.temporal.client import signal_hosted_harness_terminal
+
+    try:
+        signal_hosted_harness_terminal(job_id, attempt_id=attempt_id)
+    except Exception:  # noqa: BLE001 - wake signal is fail-open; fallback poll reconciles DB
+        logger.warning(
+            "hosted harness terminal wake signal failed job=%s attempt=%s",
+            job_id,
+            attempt_id,
+            exc_info=True,
+        )
+
+
+DEFAULT_INGESTION_LOCK_TIMEOUT_MS = 2000
+DEFAULT_INGESTION_STATEMENT_TIMEOUT_MS = 15000
+DEFAULT_INGESTION_BUSY_RETRY_AFTER_SECONDS = 2
+DEFAULT_INGESTION_BUSY_RETRY_AFTER_JITTER_SECONDS = 2
+DEFAULT_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES = 3
+_STATEMENT_TIMEOUT_WINDOW_SECONDS = 300.0
+_STATEMENT_TIMEOUT_TRACKER_LOCK = threading.Lock()
+_STATEMENT_TIMEOUT_HITS: dict[tuple[str, str, str], list[float]] = {}
+_LOCK_OR_TIMEOUT_SQLSTATES = frozenset({"55P03", "57014"})
+_LOCK_OR_TIMEOUT_CLASS_NAMES = frozenset({"LockNotAvailable", "QueryCanceled"})
+_LOCK_OR_TIMEOUT_MESSAGES = (
+    "lock timeout",
+    "canceling statement due to lock timeout",
+    "canceling statement due to statement timeout",
+    "could not obtain lock",
+)
+_PREFETCH_READ_ARTIFACT_KINDS = (
+    "transcript",
+    "tool_trace",
+    "visual_timeline",
+    "cua_guards",
+)
+_PREFETCH_SCENARIO_ARTIFACT_KINDS = (
+    "tool_trace",
+    "visual_timeline",
+    "cua_guards",
+)
+
+
+def _ingestion_lock_timeout_ms() -> int:
+    return max(
+        0,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_LOCK_TIMEOUT_MS",
+                DEFAULT_INGESTION_LOCK_TIMEOUT_MS,
+            )
+        ),
+    )
+
+
+def _ingestion_statement_timeout_ms() -> int:
+    return max(
+        0,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_STATEMENT_TIMEOUT_MS",
+                DEFAULT_INGESTION_STATEMENT_TIMEOUT_MS,
+            )
+        ),
+    )
+
+
+def _ingestion_busy_retry_after_seconds() -> int:
+    base = max(
+        1,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_RETRY_AFTER_SECONDS",
+                DEFAULT_INGESTION_BUSY_RETRY_AFTER_SECONDS,
+            )
+        ),
+    )
+    jitter = max(
+        0,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_RETRY_AFTER_JITTER_SECONDS",
+                DEFAULT_INGESTION_BUSY_RETRY_AFTER_JITTER_SECONDS,
+            )
+        ),
+    )
+    if jitter <= 0:
+        return base
+    return base + random.randint(0, jitter)
+
+
+def _ingestion_statement_timeout_max_retries() -> int:
+    return max(
+        1,
+        int(
+            getattr(
+                settings,
+                "HOSTED_HARNESS_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES",
+                DEFAULT_INGESTION_STATEMENT_TIMEOUT_MAX_RETRIES,
+            )
+        ),
+    )
+
+
+def _reset_statement_timeout_tracker() -> None:
+    with _STATEMENT_TIMEOUT_TRACKER_LOCK:
+        _STATEMENT_TIMEOUT_HITS.clear()
+
+
+def is_ingestion_statement_timeout_error(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        sqlstate = getattr(cur, "sqlstate", None) or getattr(cur, "pgcode", None)
+        if sqlstate == "57014":
+            return True
+        if type(cur).__name__ == "QueryCanceled":
+            return True
+        if "statement timeout" in str(cur).lower():
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _record_statement_timeout_hit(
+    kind: str, attempt_id: Any, scenario_key: str | None
+) -> int:
+    key = (str(kind or ""), str(attempt_id or ""), str(scenario_key or ""))
+    now = time.monotonic()
+    cutoff = now - _STATEMENT_TIMEOUT_WINDOW_SECONDS
+    with _STATEMENT_TIMEOUT_TRACKER_LOCK:
+        if len(_STATEMENT_TIMEOUT_HITS) > 2048:
+            for tracked_key in list(_STATEMENT_TIMEOUT_HITS):
+                kept = [
+                    ts for ts in _STATEMENT_TIMEOUT_HITS[tracked_key] if ts >= cutoff
+                ]
+                if kept:
+                    _STATEMENT_TIMEOUT_HITS[tracked_key] = kept
+                else:
+                    del _STATEMENT_TIMEOUT_HITS[tracked_key]
+        hits = [ts for ts in _STATEMENT_TIMEOUT_HITS.get(key, ()) if ts >= cutoff]
+        hits.append(now)
+        _STATEMENT_TIMEOUT_HITS[key] = hits
+        return len(hits)
+
+
+def is_ingestion_lock_timeout_error(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        sqlstate = getattr(cur, "sqlstate", None) or getattr(cur, "pgcode", None)
+        if sqlstate in _LOCK_OR_TIMEOUT_SQLSTATES:
+            return True
+        if type(cur).__name__ in _LOCK_OR_TIMEOUT_CLASS_NAMES:
+            return True
+        msg = str(cur).lower()
+        if any(marker in msg for marker in _LOCK_OR_TIMEOUT_MESSAGES):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def ingestion_busy_error() -> HostedHarnessError:
+    return HostedHarnessError(
+        "ingestion_busy",
+        "Platform is busy processing this attempt; retry shortly.",
+        status_code=503,
+        retryable=True,
+        details={"retry_after": _ingestion_busy_retry_after_seconds()},
+    )
+
+
+def _ingestion_statement_timeout_capped_error() -> HostedHarnessError:
+    return HostedHarnessError(
+        "ingestion_statement_timeout",
+        "Ingestion repeatedly exceeded the database statement timeout.",
+        status_code=503,
+        retryable=True,
+        details={"retry_after": _ingestion_busy_retry_after_seconds()},
+    )
+
+
+_DEFAULT_LOCAL_LIMITS = local_limits
+
+
+@contextmanager
+def _bounded_ingestion_transaction(
+    *, kind: str = "", attempt_id: Any = None, scenario_key: str | None = None
+):
+    try:
+        with transaction.atomic():
+            if (
+                local_limits is not _DEFAULT_LOCAL_LIMITS
+                or connections["default"].in_atomic_block
+            ):
+                with local_limits(
+                    statement_ms=_ingestion_statement_timeout_ms(),
+                    lock_ms=_ingestion_lock_timeout_ms(),
+                ):
+                    yield
+            else:
+                yield
+    except OperationalError as exc:
+        if is_ingestion_statement_timeout_error(exc):
+            hits = _record_statement_timeout_hit(kind, attempt_id, scenario_key)
+            max_retries = _ingestion_statement_timeout_max_retries()
+            if hits >= max_retries:
+                logger.error(
+                    "hosted harness ingestion statement timeout retry cap exceeded "
+                    "kind=%s attempt=%s scenario=%s hits=%d max_retries=%d",
+                    kind,
+                    attempt_id,
+                    scenario_key,
+                    hits,
+                    max_retries,
+                )
+                raise _ingestion_statement_timeout_capped_error() from exc
+            logger.warning(
+                "hosted harness ingestion statement timeout "
+                "kind=%s attempt=%s scenario=%s hits=%d/%d",
+                kind,
+                attempt_id,
+                scenario_key,
+                hits,
+                max_retries,
+            )
+            raise ingestion_busy_error() from exc
+        if is_ingestion_lock_timeout_error(exc):
+            raise ingestion_busy_error() from exc
+        raise
+
+
+def _read_storage_object_bytes(object_key: str) -> bytes:
+    response = None
+    try:
+        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        return response.read()
+    finally:
+        if response is not None:
+            try:
+                response.close()
+                response.release_conn()
+            except Exception:  # noqa: BLE001 - best-effort response cleanup
+                logger.debug(
+                    "failed closing hosted artifact response for %s",
+                    object_key,
+                    exc_info=True,
+                )
+
+
+def _prefetch_receipt_artifact_bytes(
+    attempt: HostedHarnessAttempt,
+    body: dict[str, Any],
+    *,
+    recovered_artifact_ids: list[str] | None = None,
+) -> dict[str, bytes]:
+    call_data = body.get("call")
+    if not isinstance(call_data, dict):
+        return {}
+    job_id = attempt.job_id
+    scenario_key = str(body.get("scenario_key") or "")
+    digests: list[str] = []
+    transcript_id = call_data.get("transcript_artifact")
+    if transcript_id:
+        digests.append(str(transcript_id).removeprefix("sha256:"))
+    for item in recovered_artifact_ids or ():
+        digests.append(str(item).removeprefix("sha256:"))
+
+    rows: list[tuple[str, str]] = []
+    if digests:
+        rows.extend(
+            HostedHarnessArtifact.no_workspace_objects.filter(
+                job_id=job_id,
+                sha256__in=digests,
+                kind__in=_PREFETCH_READ_ARTIFACT_KINDS,
+            ).values_list("object_key", "kind")
+        )
+    if scenario_key:
+        job_ref = getattr(attempt, "job", None)
+        attempt_id_val = body.get("attempt_id")
+        rerun_start = (
+            _rerun_started_at(job_ref, attempt_id_val) if job_ref is not None else None
+        )
+        manifest_artifact = None
+        manifest_present = False
+        if job_ref is not None and attempt_id_val is not None:
+            manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+                job_ref, scenario_key, attempt_id=attempt_id_val
+            )
+            if manifest_artifact is not None and manifest_artifact.object_key:
+                rows.append((manifest_artifact.object_key, "tool_trace"))
+        own_tool_trace_found = False
+        for kind in _PREFETCH_SCENARIO_ARTIFACT_KINDS:
+            if kind == "tool_trace" and manifest_artifact is not None:
+                continue
+            qs = HostedHarnessArtifact.no_workspace_objects.filter(
+                job_id=job_id,
+                scenario_key=scenario_key,
+                kind=kind,
+            )
+            if kind == "tool_trace" and rerun_start is not None:
+                qs = qs.filter(created_at__gte=rerun_start)
+            newest_key = (
+                qs.order_by("-created_at", "-id")
+                .values_list("object_key", flat=True)
+                .first()
+            )
+            if newest_key:
+                rows.append((newest_key, kind))
+                if kind == "tool_trace":
+                    own_tool_trace_found = True
+        if manifest_artifact is None and not own_tool_trace_found:
+            if job_ref is not None and not manifest_present and attempt_id_val is None:
+                manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+                    job_ref, scenario_key
+                )
+                if manifest_artifact is not None and manifest_artifact.object_key:
+                    rows.append((manifest_artifact.object_key, "tool_trace"))
+            if manifest_artifact is None and not manifest_present:
+                sibling_qs = HostedHarnessArtifact.no_workspace_objects.filter(
+                    job_id=job_id,
+                    kind="tool_trace",
+                    size__gt=0,
+                )
+                if rerun_start is not None:
+                    sibling_qs = sibling_qs.filter(created_at__gte=rerun_start)
+                for sibling_key in sibling_qs.order_by(
+                    "-created_at", "-id"
+                ).values_list("object_key", flat=True)[
+                    :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
+                ]:
+                    if sibling_key:
+                        rows.append((sibling_key, "tool_trace"))
+
+    prefetched: dict[str, bytes] = {}
+    for object_key, kind in rows:
+        if not object_key or object_key in prefetched:
+            continue
+        try:
+            prefetched[object_key] = _read_storage_object_bytes(object_key)
+        except Exception:  # noqa: BLE001 - let the locked path preserve exact error handling
+            logger.debug(
+                "prefetch skipped for hosted %s artifact %s",
+                kind,
+                object_key,
+                exc_info=True,
+            )
+    return prefetched
 
 
 def ingest_event_batch(
@@ -402,23 +805,32 @@ def ingest_event_batch(
     # or heartbeat write, matching the conversation event channel. Payload text is
     # the exception: one NUL, such as in an agent's crash output, must not refuse
     # the batch, so it is checked per event and stored cleaned (_store_event).
-    prepared_payloads = [
-        prepare_storable_jsonb_payload(event.get("payload"), field="events")
-        for event in events
-    ]
     validate_jsonb_strings(
         [
-            {key: val for key, val in event.items() if key != "payload"}
+            {**event, "payload": storable_jsonb_strings(event.get("payload"))}
             for event in events
         ],
         field="events",
     )
     rejected: list[dict[str, Any]] = []
     pending_listen_ops: list[tuple[str, str | None, dict[str, Any] | None]] = []
-    with transaction.atomic():
+    live_view_active = live_view_enabled(org=attempt.job.organization_id)
+    assigns_live_seq = live_view_active and any(
+        event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events
+    )
+    with _bounded_ingestion_transaction(kind="event_batch", attempt_id=attempt.id):
+        if assigns_live_seq:
+            # Lock the job before the attempt, the canonical order artifact uploads
+            # use, so platform-assigned live_seq stays contiguous across attempts.
+            list(
+                HostedHarnessJob.no_workspace_objects.select_for_update()
+                .filter(id=attempt.job_id)
+                .values_list("id", flat=True)
+            )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -429,45 +841,20 @@ def ingest_event_batch(
             update_live_run_liveness,
         )
 
-        live_view_active = live_view_enabled(org=attempt.job.organization_id)
-        if live_view_active and any(
-            event.get("type") in _LIVE_VIEW_EVENT_TYPES for event in events
-        ):
-            # Lock the job after the attempt (same order as artifact/manifest ingestion)
-            # so platform-assigned live_seq stays strictly contiguous across attempts.
-            attempt.job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=attempt.job_id
-            )
+        was_terminal = attempt.terminal_event_received
         initial_live_event_seq = attempt.job.live_event_seq
-        initial_current_stage = attempt.job.current_stage
-        initial_content_updated_at = attempt.job.content_updated_at
-        initial_effective_parallelism = attempt.effective_parallelism
-        initial_degrade_reasons = list(attempt.degrade_reasons or [])
-        known_scenario_keys = _load_known_scenario_keys(attempt.job_id, events)
-        existing_by_id, existing_by_sequence = _load_existing_event_maps(
-            attempt, events
-        )
-        pending_event_rows: list[HostedHarnessEvent] = []
+        attribution_verdict = None
+        attr_fields: list[str] = []
         pending_live_events: list[tuple[int, dict[str, Any]]] = []
-        started_scenario_keys: set[str] = set()
         any_accepted = False
         projected_state_changed = False
-        for event, (cleaned_payload, payload_changed, payload_is_json_primitive) in zip(
-            events, prepared_payloads, strict=True
-        ):
+        batch_ctx = _prefetch_event_batch_context(attempt, events)
+        for event in events:
             is_new_event = (
-                event["event_id"] not in existing_by_id
-                and event["sequence"] not in existing_by_sequence
+                event.get("event_id") not in batch_ctx.existing_by_id
+                and event.get("sequence") not in batch_ctx.existing_by_seq
             )
-            rejection, canonical_payload_bytes = _validate_event_with_payload_bytes(
-                attempt,
-                event,
-                known_scenario_keys=known_scenario_keys,
-                existing_by_id=existing_by_id,
-                existing_by_sequence=existing_by_sequence,
-                cleaned_payload=cleaned_payload,
-                payload_unchanged=not payload_changed,
-            )
+            rejection = _validate_event(attempt, event, batch_ctx=batch_ctx)
             if rejection:
                 rejected.append(rejection)
             else:
@@ -478,28 +865,19 @@ def ingest_event_batch(
                     and event["type"] in _SNAPSHOT_MUTATING_EVENT_TYPES
                 ):
                     projected_state_changed = True
-            listen_op = _store_event(
+            stored_verdict, stored_attr_fields = _store_event(
                 attempt,
                 event,
                 rejection,
-                existing_by_id=existing_by_id,
-                existing_by_sequence=existing_by_sequence,
-                pending_event_rows=pending_event_rows,
+                batch_ctx=batch_ctx,
                 pending_live_events=pending_live_events,
-                started_scenario_keys=started_scenario_keys,
-                defer_model_saves=True,
-                cleaned_payload=cleaned_payload,
-                canonical_payload_bytes=canonical_payload_bytes,
-                payload_is_json_primitive=payload_is_json_primitive
-                and not payload_changed,
+                pending_listen_ops=pending_listen_ops,
                 live_view_active=live_view_active,
             )
-            if listen_op is not None:
-                pending_listen_ops.append(listen_op)
-        if pending_event_rows:
-            _bulk_insert_harness_events(attempt.id, pending_event_rows)
-        if started_scenario_keys:
-            _mark_started_scenarios_ongoing(attempt, started_scenario_keys)
+            if stored_verdict is not None:
+                attribution_verdict = stored_verdict
+                attr_fields = stored_attr_fields
+        _flush_event_batch_context(attempt, batch_ctx)
         _advance_event_watermark(attempt)
         now = timezone.now()
         attempt.heartbeat_at = now
@@ -514,29 +892,15 @@ def ingest_event_batch(
             "terminal_event_received",
             "state",
             "updated_at",
+            *attr_fields,
         ]
-        if (
-            attempt.effective_parallelism != initial_effective_parallelism
-            or list(attempt.degrade_reasons or []) != initial_degrade_reasons
-        ):
-            update_fields.extend(["effective_parallelism", "degrade_reasons"])
         if live_delivery and any_accepted:
             attempt.last_guest_event_at = now
             update_fields.append("last_guest_event_at")
         attempt.save(update_fields=update_fields)
-        job_update_fields: list[str] = []
         if attempt.job.live_event_seq != initial_live_event_seq:
-            job_update_fields.append("live_event_seq")
-        if (
-            attempt.job.current_stage != initial_current_stage
-            or attempt.job.content_updated_at != initial_content_updated_at
-        ):
-            job_update_fields.extend(["current_stage", "content_updated_at"])
-        if job_update_fields:
-            attempt.job.updated_at = now
-            job_update_fields.append("updated_at")
             HostedHarnessJob.no_workspace_objects.filter(id=attempt.job_id).update(
-                **{field: getattr(attempt.job, field) for field in job_update_fields}
+                live_event_seq=attempt.job.live_event_seq, updated_at=now
             )
         if live_view_active:
             turn_overlay_events = [
@@ -574,6 +938,21 @@ def ingest_event_batch(
                 publish_live_run_events(
                     attempt.job.test_execution_id, pending_live_events
                 )
+        if not was_terminal and attempt.terminal_event_received:
+            transaction.on_commit(
+                partial(
+                    _signal_terminal_best_effort,
+                    str(attempt.job_id),
+                    str(attempt.id),
+                ),
+                robust=True,
+            )
+        if attribution_verdict is not None:
+            from simulate.services.hosted_harness_gateway import (
+                _emit_attribution_side_effects,
+            )
+
+            _emit_attribution_side_effects(attempt, attribution_verdict, exit_code=None)
         result = {
             "acked_through_sequence": attempt.event_watermark,
             "rejected": rejected,
@@ -592,6 +971,105 @@ def ingest_event_batch(
     return result
 
 
+def _receipt_needs_modality_repair(allocation: Any, body: dict[str, Any]) -> bool:
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return False
+    return bool(
+        call.simulation_call_type != _resolve_scenario_modality(allocation.job, body)
+    )
+
+
+def _unlocked_allocation_for_scenario(
+    attempt: HostedHarnessAttempt, scenario_key: str
+) -> HostedHarnessExecution | HostedHarnessScenario | None:
+    if not scenario_key or getattr(attempt, "job", None) is None:
+        return None
+    allocation: HostedHarnessExecution | HostedHarnessScenario | None = (
+        HostedHarnessExecution.no_workspace_objects.select_related(
+            "call_execution", "job"
+        )
+        .filter(job_id=attempt.job_id, execution_key=scenario_key)
+        .first()
+    )
+    if allocation is None:
+        allocation = (
+            HostedHarnessScenario.no_workspace_objects.select_related(
+                "call_execution", "job"
+            )
+            .filter(job_id=attempt.job_id, scenario_key=scenario_key)
+            .first()
+        )
+    return allocation
+
+
+def _stored_recovered_artifact_ids(
+    allocation: Any, receipt_digest: str | None
+) -> list[str]:
+    """Return previously linked recovered artifact IDs that apply to this receipt."""
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return []
+    metadata = getattr(call, "call_metadata", None)
+    if not isinstance(metadata, dict):
+        return []
+    if receipt_digest is not None:
+        previous_receipt = metadata.get("hosted_harness_receipt")
+        if (
+            not isinstance(previous_receipt, dict)
+            or previous_receipt.get("digest") != receipt_digest
+        ):
+            return []
+    raw_ids = metadata.get("hosted_harness_recovered_artifact_ids")
+    if not isinstance(raw_ids, (list, tuple)):
+        return []
+    return [str(item) for item in raw_ids if item]
+
+
+def _merge_recovered_artifact_ids(
+    existing_ids: list[str], extra_ids: list[str] | None
+) -> list[str]:
+    merged = list(existing_ids)
+    seen = {str(item).removeprefix("sha256:") for item in merged}
+    for item in extra_ids or ():
+        digest = str(item).removeprefix("sha256:")
+        if digest not in seen:
+            merged.append(str(item))
+            seen.add(digest)
+    return merged
+
+
+def _unlocked_receipt_needs_modality_repair(
+    attempt: HostedHarnessAttempt, body: dict[str, Any]
+) -> bool:
+    """Check before locking whether a same-digest redelivery needs modality repair."""
+    allocation = _unlocked_allocation_for_scenario(
+        attempt, str(body.get("scenario_key") or "")
+    )
+    if allocation is None:
+        return False
+    return _receipt_needs_modality_repair(allocation, body)
+
+
+def _receipt_needs_recovered_media(
+    allocation: Any, recovered_artifact_ids: list[str] | None
+) -> bool:
+    """Offline replay recovered files this call's projection has not linked yet."""
+    if not recovered_artifact_ids:
+        return False
+    call = getattr(allocation, "call_execution", None)
+    if call is None:
+        return False
+    recorded = (call.call_metadata or {}).get(
+        "hosted_harness_recovered_artifact_ids"
+    ) or []
+    recorded_ids = {str(item).removeprefix("sha256:") for item in recorded}
+    return any(
+        str(item).removeprefix("sha256:") not in recorded_ids
+        for item in recovered_artifact_ids
+    )
+
+
 def ingest_result_receipt(
     attempt: HostedHarnessAttempt,
     body: dict[str, Any],
@@ -599,6 +1077,7 @@ def ingest_result_receipt(
     digest_body: dict[str, Any] | None = None,
     recovered_artifact_ids: list[str] | None = None,
     replay_usage: bool = True,
+    repair_existing: bool = True,
 ) -> tuple[HostedHarnessReceipt, bool]:
     from simulate.services.harness_usage import replay_harness_usage
 
@@ -618,7 +1097,41 @@ def ingest_result_receipt(
     # call timestamps before receipt writes, while retaining the original wire body.
     if body.get("call") is not None:
         receipt_call_times(body["call"])
-    with transaction.atomic():
+    _assert_current_attempt(attempt)
+    unlocked_allocation = (
+        _unlocked_allocation_for_scenario(attempt, str(body.get("scenario_key") or ""))
+        if isinstance(body.get("call"), dict)
+        and getattr(attempt, "job", None) is not None
+        else None
+    )
+    skip_prefetch = (
+        not repair_existing
+        and not recovered_artifact_ids
+        and HostedHarnessReceipt.no_workspace_objects.filter(
+            job_id=attempt.job_id, digest=supplied_digest
+        ).exists()
+        and not (
+            unlocked_allocation is not None
+            and _receipt_needs_modality_repair(unlocked_allocation, body)
+        )
+    )
+    if skip_prefetch:
+        prefetched_bytes = {}
+    else:
+        prefetch_recovered_ids = _merge_recovered_artifact_ids(
+            _stored_recovered_artifact_ids(unlocked_allocation, supplied_digest),
+            recovered_artifact_ids,
+        )
+        prefetched_bytes = _prefetch_receipt_artifact_bytes(
+            attempt,
+            body,
+            recovered_artifact_ids=prefetch_recovered_ids or None,
+        )
+    with _bounded_ingestion_transaction(
+        kind="result_receipt",
+        attempt_id=attempt.id,
+        scenario_key=body.get("scenario_key"),
+    ):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
@@ -658,7 +1171,6 @@ def ingest_result_receipt(
                 "scenario_id does not match scenario execution",
                 status_code=403,
             )
-        _assert_receipt_artifacts(attempt.job, body)
         receipt_filter = {"job": attempt.job}
         if execution is not None:
             receipt_filter["execution"] = execution
@@ -671,63 +1183,77 @@ def ingest_result_receipt(
             .first()
         )
         execution_id = attempt.job.test_execution_id
-        duplicate_receipt = False
+        if existing and existing.digest == supplied_digest:
+            # Same-digest receipt delivery is a cheap no-op unless repair is
+            # requested, a late authoring output changed the resolved
+            # contract modality after the initial projection was stored, or
+            # offline replay recovered media the call has not linked yet.
+            if (
+                repair_existing
+                or _receipt_needs_modality_repair(allocation, body)
+                or _receipt_needs_recovered_media(allocation, recovered_artifact_ids)
+            ):
+                _assert_receipt_artifacts(attempt.job, body)
+                _apply_receipt_to_call(
+                    allocation,
+                    body,
+                    recovered_artifact_ids=recovered_artifact_ids,
+                    prefetched_bytes=prefetched_bytes,
+                )
+                update_execution_counts(attempt.job)
+            if replay_usage:
+                transaction.on_commit(
+                    lambda: replay_harness_usage(attempt, incremental=True)
+                )
+            return existing, False
+        _assert_receipt_artifacts(attempt.job, body)
         if existing:
-            if existing.digest == supplied_digest:
-                # Receipt delivery is idempotent, but the platform projection may
-                # have been created before a late authoring output (notably the
-                # contract modality) was synchronized.  Re-applying the same
-                # sealed receipt is safe and repairs that derived state without
-                # requiring another customer call.
-                receipt = existing
-                duplicate_receipt = True
-            else:
-                if existing.attempt_number >= attempt.attempt_number:
-                    raise HostedHarnessError(
-                        "receipt_conflict",
-                        "a different receipt is already accepted for this scenario",
-                        status_code=409,
-                    )
-                # Keep the prior attempt's sealed receipt facts on that attempt before the
-                # latest projection is reassigned.  Usage reports are immutable per attempt,
-                # so dropping this snapshot would make an already-measured call disappear
-                # from billing after a retry.
-                previous_attempt = (
-                    HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-                        id=existing.attempt_id
-                    )
+            if existing.attempt_number >= attempt.attempt_number:
+                raise HostedHarnessError(
+                    "receipt_conflict",
+                    "a different receipt is already accepted for this scenario",
+                    status_code=409,
                 )
-                receipt_history = dict(previous_attempt.receipt_history or {})
-                receipt_history.setdefault(
-                    body["scenario_key"],
-                    {
-                        "status": existing.status,
-                        "body": existing.body,
-                        "attempt_number": existing.attempt_number,
-                        "digest": existing.digest,
-                    },
+            # Keep the prior attempt's sealed receipt facts on that attempt before the
+            # latest projection is reassigned.  Usage reports are immutable per attempt,
+            # so dropping this snapshot would make an already-measured call disappear
+            # from billing after a retry.
+            previous_attempt = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                    id=existing.attempt_id
                 )
-                previous_attempt.receipt_history = receipt_history
-                previous_attempt.save(update_fields=["receipt_history", "updated_at"])
-                # BaseModel.delete() is a soft delete, so delete-then-create still violates the
-                # one-latest-receipt-per-job/scenario database constraint. Replace the older attempt
-                # atomically in place instead.
-                existing.attempt = attempt
-                existing.attempt_number = attempt.attempt_number
-                existing.digest = supplied_digest
-                existing.status = body["status"]
-                existing.body = _sanitize_receipt_for_storage(body)
-                existing.save(
-                    update_fields=[
-                        "attempt",
-                        "attempt_number",
-                        "digest",
-                        "status",
-                        "body",
-                        "updated_at",
-                    ]
-                )
-                receipt = existing
+            )
+            receipt_history = dict(previous_attempt.receipt_history or {})
+            receipt_history.setdefault(
+                body["scenario_key"],
+                {
+                    "status": existing.status,
+                    "body": existing.body,
+                    "attempt_number": existing.attempt_number,
+                    "digest": existing.digest,
+                },
+            )
+            previous_attempt.receipt_history = receipt_history
+            previous_attempt.save(update_fields=["receipt_history", "updated_at"])
+            # BaseModel.delete() is a soft delete, so delete-then-create still violates the
+            # one-latest-receipt-per-job/scenario database constraint. Replace the older attempt
+            # atomically in place instead.
+            existing.attempt = attempt
+            existing.attempt_number = attempt.attempt_number
+            existing.digest = supplied_digest
+            existing.status = body["status"]
+            existing.body = _sanitize_receipt_for_storage(body)
+            existing.save(
+                update_fields=[
+                    "attempt",
+                    "attempt_number",
+                    "digest",
+                    "status",
+                    "body",
+                    "updated_at",
+                ]
+            )
+            receipt = existing
         else:
             receipt = HostedHarnessReceipt.no_workspace_objects.create(
                 job=attempt.job,
@@ -743,75 +1269,45 @@ def ingest_result_receipt(
             allocation,
             body,
             recovered_artifact_ids=recovered_artifact_ids,
-            attempt=attempt,
+            prefetched_bytes=prefetched_bytes,
         )
         update_execution_counts(attempt.job)
-        live_view_active = live_view_enabled(org=attempt.job.organization_id)
-        if live_view_active:
+        if attempt.cleanup_verified_at is not None:
+            settle_late_run_delivery(attempt)
+        if live_view_enabled(org=attempt.job.organization_id):
             from simulate.selectors.live_run import invalidate_live_run_snapshot
 
             invalidate_live_run_snapshot(attempt.job.test_execution_id)
-            if not duplicate_receipt and execution_id is not None:
+            if execution_id is not None:
                 publish_live_run_resync(execution_id)
         if replay_usage:
-            transaction.on_commit(lambda: replay_harness_usage(attempt))
+            transaction.on_commit(
+                lambda: replay_harness_usage(attempt, incremental=True)
+            )
         job = attempt.job
-    if live_view_active and execution_id is not None:
+    if execution_id is not None and live_view_enabled(org=job.organization_id):
         clear_trial_listen_url(
             execution_id=execution_id,
             scenario_key=body["scenario_key"],
         )
-    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
-
-    fail_fast_if_policy_not_routed(job)
-    return receipt, not duplicate_receipt
-
-
-_LEGACY_PARTIAL_TRACES_KEY = "__partial__"
-
-
-def _record_attempt_tool_trace(
-    attempt: HostedHarnessAttempt,
-    *,
-    kind: str,
-    scenario_key: str | None,
-    digest: str,
-) -> None:
-    if kind != "tool_trace" or not scenario_key:
-        return
-    if attempt.uploaded_tool_traces is None:
-        traces: dict[str, Any] = {_LEGACY_PARTIAL_TRACES_KEY: True}
-    else:
-        traces = dict(attempt.uploaded_tool_traces)
-    if traces.get(scenario_key) == digest:
-        return
-    traces[scenario_key] = digest
-    attempt.uploaded_tool_traces = traces
-    attempt.save(update_fields=["uploaded_tool_traces", "updated_at"])
-
-
-def _record_existing_attempt_tool_trace(
-    attempt_id: Any,
-    *,
-    kind: str,
-    scenario_key: str | None,
-    digest: str,
-) -> None:
-    if kind != "tool_trace" or not scenario_key:
-        return
-    with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt_id)
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not metadata.get("policy_routed_seen"):
+        from simulate.models.hosted_harness import TaskSplit
+        from simulate.services.rl_runs import (
+            fail_fast_if_policy_not_routed,
+            mark_policy_routed_seen,
+            receipt_shows_policy_routed,
         )
-        _assert_current_attempt(attempt)
-        _record_attempt_tool_trace(
-            attempt,
-            kind=kind,
-            scenario_key=scenario_key,
-            digest=digest,
-        )
+
+        if (
+            job.split == TaskSplit.TRAIN
+            and "policy_endpoint" in metadata
+            and receipt_shows_policy_routed(body)
+        ):
+            mark_policy_routed_seen(job)
+        else:
+            fail_fast_if_policy_not_routed(job, remember_routed=True)
+    return receipt, True
 
 
 def _artifact_object_exists(object_key: str) -> bool:
@@ -822,6 +1318,23 @@ def _artifact_object_exists(object_key: str) -> bool:
             return False
         raise
     return True
+
+
+def _check_artifact_budget(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    kind: str,
+    size: int,
+) -> None:
+    cap = job.max_artifact_bytes
+    if kind not in EVIDENCE_ARTIFACT_KINDS:
+        cap -= protected_evidence_bytes(cap)
+    if attempt.uploaded_artifact_bytes + size > int(cap * 1.1):
+        raise HostedHarnessError(
+            "artifact_budget_exceeded",
+            "artifact exceeds the remaining attempt upload budget",
+            status_code=413,
+        )
 
 
 def ingest_artifact(
@@ -846,16 +1359,23 @@ def ingest_artifact(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
     stored: HostedHarnessArtifact | None = None
-    with transaction.atomic():
+    with _bounded_ingestion_transaction(
+        kind="artifact_upload_check",
+        attempt_id=attempt.id,
+        scenario_key=scenario_key,
+    ):
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=attempt.job_id)
+        )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
         if kind not in _ALLOWED_ARTIFACTS[job.artifact_level]:
             raise HostedHarnessError(
                 "artifact_level_forbidden",
@@ -874,13 +1394,7 @@ def ingest_artifact(
                 )
             stored = existing
         else:
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                raise HostedHarnessError(
-                    "artifact_budget_exceeded",
-                    "artifact exceeds the remaining job upload budget",
-                    status_code=413,
-                )
+            _check_artifact_budget(attempt, job, kind, size)
 
     # Checked outside the transaction so row locks are not held over storage I/O.
     if stored is not None and _artifact_object_exists(stored.object_key):
@@ -928,43 +1442,75 @@ def ingest_artifact(
     )
     object_key = f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/{digest}"
     if stored is not None:
-        # Restoring a missing object: keep the row's own key and type, and leave the job's
-        # byte accounting alone because the row was already counted when it was created.
+        # Restoring a missing object: keep the row's own key and type, and leave the attempt
+        # and job byte accounting alone because the row was already counted when it was created.
         object_key = stored.object_key
         content_type = stored.content_type
+        try:
+            get_storage_client().put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=cast(BinaryIO, temporary),
+                length=size,
+                content_type=content_type,
+            )
+        finally:
+            temporary.close()
+        return stored, False
+
+    # Stage under a publication-private key so refused or superseded uploads
+    # never write to (or delete) the shared content-addressed key.
+    staging_key = (
+        f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/"
+        f".staging/{attempt.id}/{uuid4().hex}"
+    )
+    storage_client = get_storage_client()
+    staged = False
     try:
-        get_storage_client().put_object(
+        storage_client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=object_key,
-            data=temporary,
+            object_name=staging_key,
+            data=cast(BinaryIO, temporary),
             length=size,
             content_type=content_type,
         )
-    finally:
-        # Every scenario can upload artifacts concurrently; do not retain a spooled file when
-        # storage is unavailable or rejects the object.
-        temporary.close()
-    if stored is not None:
-        _record_existing_attempt_tool_trace(
-            attempt.id,
-            kind=kind,
-            scenario_key=scenario_key,
-            digest=stored.sha256,
-        )
-        return stored, False
+        staged = True
 
-    try:
-        with transaction.atomic():
-            attempt = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-                id=attempt.id
+        late_media_prefetched: dict[str, bytes] = {}
+        if kind in _LATE_MEDIA_ARTIFACT_KINDS and scenario_key:
+            uploaded_bytes: bytes | None = None
+            if kind in _PREFETCH_READ_ARTIFACT_KINDS:
+                temporary.seek(0)
+                uploaded_bytes = temporary.read()
+                temporary.seek(0)
+            late_media_prefetched = _prefetch_late_media_artifact_bytes(
+                attempt,
+                kind=kind,
+                scenario_key=scenario_key,
+                digest=digest,
+                object_key=object_key,
+                uploaded_bytes=uploaded_bytes,
             )
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=attempt.job_id
+
+        # Keep the DB transaction strictly free of storage network I/O and
+        # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
+        with _bounded_ingestion_transaction(
+            kind="artifact_upload_commit",
+            attempt_id=attempt.id,
+            scenario_key=scenario_key,
+        ):
+            job = (
+                HostedHarnessJob.no_workspace_objects.select_for_update()
+                .defer("payload")
+                .get(id=attempt.job_id)
             )
-            attempt.job = job
-            # Revalidate attempt currency under locks; never delete the content-addressed
-            # storage object on fence because a replacement attempt may share the digest.
-            _assert_current_attempt(attempt)
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .defer("job__payload")
+                .get(id=attempt.id)
+            )
+            _assert_current_attempt(locked)
             try:
                 with transaction.atomic():
                     artifact = HostedHarnessArtifact.no_workspace_objects.create(
@@ -980,45 +1526,75 @@ def ingest_artifact(
                 artifact = HostedHarnessArtifact.no_workspace_objects.get(
                     job=job, sha256=digest
                 )
-                _record_attempt_tool_trace(
-                    attempt,
-                    kind=kind,
-                    scenario_key=scenario_key,
-                    digest=artifact.sha256,
+                _attach_late_media_artifact(
+                    locked, job, artifact, prefetched_bytes=late_media_prefetched
                 )
                 return artifact, False
             # The first budget check is only an early rejection. Other scenario uploads can finish
             # while this artifact is being streamed to object storage, so repeat the decision while
-            # holding the job row lock immediately before accounting bytes. Raise inside the atomic
-            # block so the artifact row is rolled back and never left dangling on budget overflow.
-            absolute_budget = int(job.max_artifact_bytes * 1.1)
-            if job.uploaded_artifact_bytes + size > absolute_budget:
-                raise HostedHarnessError(
-                    "artifact_budget_exceeded",
-                    "artifact exceeds the remaining job upload budget",
-                    status_code=413,
-                )
+            # holding the job and attempt row locks immediately before accounting bytes. Raise
+            # inside the atomic block so the artifact row is rolled back and never left dangling
+            # on budget overflow.
+            _check_artifact_budget(locked, job, kind, size)
+            locked.uploaded_artifact_bytes += size
+            locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
-            _record_attempt_tool_trace(
-                attempt,
-                kind=kind,
-                scenario_key=scenario_key,
-                digest=artifact.sha256,
+            _attach_late_media_artifact(
+                locked, job, artifact, prefetched_bytes=late_media_prefetched
             )
-            return artifact, True
-    except HostedHarnessError as exc:
-        if exc.code == "artifact_budget_exceeded":
-            # The object was uploaded before the final accounting lock. Remove a rejected unique
-            # object so a losing concurrent upload does not leave untracked storage behind.
-            # Cleanup is best effort because the budget rejection itself must remain authoritative.
+
+        # Promote outside the DB transaction so no row locks are held across
+        # object-storage network I/O. Compensate the DB row/counters if the
+        # final write fails.
+        try:
+            temporary.seek(0)
+            storage_client.put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=cast(BinaryIO, temporary),
+                length=size,
+                content_type=content_type,
+            )
+        except Exception:
+            with transaction.atomic():
+                comp_job = (
+                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    .defer("payload")
+                    .get(id=attempt.job_id)
+                )
+                comp_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+                        id=attempt.id
+                    )
+                )
+                deleted_count, _ = HostedHarnessArtifact.no_workspace_objects.filter(
+                    id=artifact.id
+                ).delete()
+                if deleted_count:
+                    comp_attempt.uploaded_artifact_bytes = max(
+                        0, comp_attempt.uploaded_artifact_bytes - size
+                    )
+                    comp_attempt.save(
+                        update_fields=["uploaded_artifact_bytes", "updated_at"]
+                    )
+                    comp_job.uploaded_artifact_bytes = max(
+                        0, comp_job.uploaded_artifact_bytes - size
+                    )
+                    comp_job.save(
+                        update_fields=["uploaded_artifact_bytes", "updated_at"]
+                    )
+            raise
+        return artifact, True
+    finally:
+        temporary.close()
+        if staged:
             try:
-                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+                storage_client.remove_object(UPLOAD_BUCKET_NAME, staging_key)
             except Exception:  # noqa: BLE001
                 logger.warning(
-                    "failed to remove over-budget harness artifact", exc_info=True
+                    "failed to remove staged harness artifact", exc_info=True
                 )
-        raise
 
 
 def ingest_manifest(
@@ -1038,10 +1614,11 @@ def ingest_manifest(
             "digest_mismatch", "manifest digest did not match", status_code=422
         )
     _assert_body_binding(attempt, body)
-    with transaction.atomic():
+    with _bounded_ingestion_transaction(kind="manifest", attempt_id=attempt.id):
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -1062,15 +1639,25 @@ def ingest_manifest(
         ).first()
         if existing:
             return existing, False
-        for entry in body["entries"]:
+        entries = body["entries"]
+        unique_sha256s = list(
+            dict.fromkeys(
+                entry["artifact_id"].removeprefix("sha256:") for entry in entries
+            )
+        )
+        known_artifacts: set[tuple[str, int, str]] = set()
+        chunk_size = 500
+        for start in range(0, len(unique_sha256s), chunk_size):
+            chunk = unique_sha256s[start : start + chunk_size]
+            known_artifacts.update(
+                HostedHarnessArtifact.no_workspace_objects.filter(
+                    job=attempt.job,
+                    sha256__in=chunk,
+                ).values_list("sha256", "size", "kind")
+            )
+        for entry in entries:
             artifact_id = entry["artifact_id"].removeprefix("sha256:")
-            artifact = HostedHarnessArtifact.no_workspace_objects.filter(
-                job=attempt.job,
-                sha256=artifact_id,
-                size=entry["size"],
-                kind=entry["kind"],
-            ).first()
-            if artifact is None:
+            if (artifact_id, entry["size"], entry["kind"]) not in known_artifacts:
                 raise HostedHarnessError(
                     "artifact_unknown",
                     f"manifest artifact is not acknowledged: {entry['artifact_id']}",
@@ -1102,307 +1689,179 @@ def ingest_manifest(
             return manifest, True
         attempt.state = HostedHarnessAttempt.State.CLEANING_UP
         attempt.save(update_fields=["manifest_acked", "state", "updated_at"])
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=attempt.job_id)
         )
         _backfill_missing_receipts(attempt)
         update_execution_counts(job)
         job.state = HostedHarnessJob.State.CLEANING_UP
         job.current_stage = "cleaning_up"
         job.save(update_fields=["state", "current_stage", "updated_at"])
+        transaction.on_commit(
+            partial(
+                _signal_terminal_best_effort,
+                str(attempt.job_id),
+                str(attempt.id),
+            ),
+            robust=True,
+        )
         return manifest, True
 
 
-@dataclass(frozen=True, slots=True)
-class _ExistingEventSummary:
-    event_id: str
-    attempt_id: UUID
-    sequence: int
-    digest: str
+@dataclass
+class _EventBatchContext:
+    existing_by_id: dict[str, tuple[Any, int, str]] = field(default_factory=dict)
+    existing_by_seq: dict[int, str] = field(default_factory=dict)
+    execution_by_key: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    scenario_by_key: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    pending_events: list[HostedHarnessEvent] = field(default_factory=list)
+    pending_stage: str | None = None
+    pending_started_executions: list[tuple[Any, Any]] = field(default_factory=list)
+    pending_started_scenarios: list[tuple[Any, Any]] = field(default_factory=list)
 
 
-_BULK_INSERT_HARNESS_EVENTS_SQL = (
-    'INSERT INTO "simulate_hosted_harness_event" ('
-    '"created_at", "updated_at", "deleted", "deleted_at", '
-    '"attempt_id", "event_id", "sequence", "live_seq", '
-    '"stage", "event_type", "payload", "digest", '
-    '"emitted_at", "accepted", "rejection_code", "rejection_message"'
-    ") "
-    "SELECT %s::timestamptz, %s::timestamptz, FALSE, NULL, "
-    "%s::uuid, u.event_id, u.sequence, u.live_seq, "
-    "u.stage, u.event_type, u.payload::jsonb, u.digest, "
-    "u.emitted_at, u.accepted, u.rejection_code, u.rejection_message "
-    "FROM unnest("
-    "%s::text[], %s::bigint[], %s::bigint[], "
-    "%s::text[], %s::text[], %s::text[], %s::text[], "
-    "%s::timestamptz[], %s::boolean[], %s::text[], %s::text[]"
-    ") AS u("
-    "event_id, sequence, live_seq, "
-    "stage, event_type, payload, digest, "
-    "emitted_at, accepted, rejection_code, rejection_message"
-    ")"
-)
-
-
-def _bulk_insert_harness_events(
-    attempt_id: UUID, rows: list[HostedHarnessEvent]
-) -> None:
-    db_conn = connections[HostedHarnessEvent.no_workspace_objects.db]
-    if len(rows) <= 1 or db_conn.vendor != "postgresql":
-        HostedHarnessEvent.no_workspace_objects.bulk_create(rows)
-        return
-    now = timezone.now()
-    event_ids: list[str] = []
-    sequences: list[int] = []
-    live_seqs: list[int | None] = []
-    stages: list[str] = []
-    event_types: list[str] = []
-    payloads: list[str | None] = []
-    digests: list[str] = []
-    emitted_ats: list[datetime] = []
-    accepteds: list[bool] = []
-    rejection_codes: list[str | None] = []
-    rejection_messages: list[str | None] = []
-    for row in rows:
-        event_ids.append(row.event_id)
-        sequences.append(row.sequence)
-        live_seqs.append(row.live_seq)
-        stages.append(row.stage)
-        event_types.append(row.event_type)
-        payloads.append(
-            json.dumps(row.payload, allow_nan=False)
-            if row.payload is not None
-            else None
-        )
-        digests.append(row.digest)
-        emitted_ats.append(row.emitted_at)
-        accepteds.append(row.accepted)
-        rejection_codes.append(row.rejection_code)
-        rejection_messages.append(row.rejection_message)
-    with db_conn.cursor() as cursor:
-        cursor.execute(
-            _BULK_INSERT_HARNESS_EVENTS_SQL,
-            [
-                now,
-                now,
-                attempt_id,
-                event_ids,
-                sequences,
-                live_seqs,
-                stages,
-                event_types,
-                payloads,
-                digests,
-                emitted_ats,
-                accepteds,
-                rejection_codes,
-                rejection_messages,
-            ],
-        )
-
-
-def _load_existing_event_maps(
-    attempt: HostedHarnessAttempt,
-    events: list[dict[str, Any]],
-) -> tuple[dict[str, _ExistingEventSummary], dict[int, _ExistingEventSummary]]:
-    event_ids = {
-        event["event_id"] for event in events if isinstance(event.get("event_id"), str)
-    }
-    sequences = {
-        event["sequence"]
-        for event in events
-        if isinstance(event.get("sequence"), int)
-        and not isinstance(event.get("sequence"), bool)
-    }
-    existing_by_id: dict[str, _ExistingEventSummary] = {}
-    if event_ids:
-        for (
-            event_id,
-            attempt_id,
-            sequence,
-            digest,
-        ) in HostedHarnessEvent.no_workspace_objects.filter(
-            event_id__in=event_ids
-        ).values_list("event_id", "attempt_id", "sequence", "digest"):
-            existing_by_id[event_id] = _ExistingEventSummary(
-                event_id=event_id,
-                attempt_id=attempt_id,
-                sequence=sequence,
-                digest=digest,
-            )
-    existing_by_sequence: dict[int, _ExistingEventSummary] = {}
-    if sequences:
-        for (
-            event_id,
-            attempt_id,
-            sequence,
-            digest,
-        ) in HostedHarnessEvent.no_workspace_objects.filter(
-            attempt=attempt, sequence__in=sequences
-        ).values_list("event_id", "attempt_id", "sequence", "digest"):
-            existing_by_sequence[sequence] = _ExistingEventSummary(
-                event_id=event_id,
-                attempt_id=attempt_id,
-                sequence=sequence,
-                digest=digest,
-            )
-    return existing_by_id, existing_by_sequence
-
-
-def _mark_started_scenarios_ongoing(
-    attempt: HostedHarnessAttempt,
-    scenario_keys: set[str],
-) -> None:
-    if not scenario_keys:
-        return
-    execution_by_key = {
-        execution_key: (execution_id, call_id)
-        for execution_id, execution_key, call_id in (
-            HostedHarnessExecution.no_workspace_objects.filter(
-                job=attempt.job,
-                execution_key__in=scenario_keys,
-            ).values_list("id", "execution_key", "call_execution_id")
-        )
-    }
-    remaining_keys = scenario_keys - execution_by_key.keys()
-    registration_by_key: dict[str, tuple[UUID, UUID | None]] = {}
-    if remaining_keys:
-        registration_by_key = {
-            scenario_key: (registration_id, call_id)
-            for registration_id, scenario_key, call_id in (
-                HostedHarnessScenario.no_workspace_objects.filter(
-                    job=attempt.job,
-                    scenario_key__in=remaining_keys,
-                ).values_list("id", "scenario_key", "call_execution_id")
-            )
+def _prefetch_event_batch_context(
+    attempt: HostedHarnessAttempt, events: Sequence[dict[str, Any]]
+) -> _EventBatchContext:
+    """Prefetch existing event IDs, sequences, and referenced scenarios in O(1) queries."""
+    batch_event_ids = list(
+        {
+            event["event_id"]
+            for event in events
+            if event.get("event_id") is not None
+            and not (isinstance(event["event_id"], str) and "\x00" in event["event_id"])
         }
-    exec_call_by_id = {
-        execution_id: call_id
-        for execution_id, call_id in execution_by_key.values()
-        if call_id is not None
-    }
-    reg_call_by_id = {
-        registration_id: call_id
-        for registration_id, call_id in registration_by_key.values()
-        if call_id is not None
-    }
-    if not exec_call_by_id and not reg_call_by_id:
-        return
-    receipt_filter = Q()
-    if exec_call_by_id:
-        receipt_filter |= Q(execution_id__in=exec_call_by_id)
-    if reg_call_by_id:
-        receipt_filter |= Q(
-            scenario_id__in=reg_call_by_id,
-            execution__isnull=True,
-        )
-    finished_exec_ids: set[UUID] = set()
-    finished_reg_ids: set[UUID] = set()
-    receipt_rows: list[tuple[UUID | None, UUID | None]] = list(
-        HostedHarnessReceipt.no_workspace_objects.filter(
-            receipt_filter,
-            job=attempt.job,
-            attempt_number=attempt.attempt_number,
-        ).values_list("execution_id", "scenario_id")
     )
-    for execution_id, scenario_id in receipt_rows:
-        if execution_id is not None:
-            finished_exec_ids.add(execution_id)
-        elif scenario_id is not None:
-            finished_reg_ids.add(scenario_id)
-    call_ids_to_start = [
-        call_id
-        for execution_id, call_id in exec_call_by_id.items()
-        if execution_id not in finished_exec_ids
-    ] + [
-        call_id
-        for registration_id, call_id in reg_call_by_id.items()
-        if registration_id not in finished_reg_ids
-    ]
-    if call_ids_to_start:
-        CallExecution.objects.filter(id__in=call_ids_to_start).update(
+    batch_sequences = list(
+        {
+            event["sequence"]
+            for event in events
+            if isinstance(event.get("sequence"), int)
+            and not isinstance(event.get("sequence"), bool)
+        }
+    )
+    scenario_keys = list(
+        {
+            event["payload"]["scenario_key"]
+            for event in events
+            if event.get("type") in _SCENARIO_SCOPED_EVENT_TYPES
+            and isinstance(event.get("payload"), dict)
+            and isinstance(event["payload"].get("scenario_key"), str)
+            and "\x00" not in event["payload"]["scenario_key"]
+        }
+    )
+    existing_by_id: dict[str, tuple[Any, int, str]] = {}
+    if batch_event_ids:
+        existing_by_id = {
+            eid: (att_id, seq, dig)
+            for eid, att_id, seq, dig in HostedHarnessEvent.no_workspace_objects.filter(
+                event_id__in=batch_event_ids
+            ).values_list("event_id", "attempt_id", "sequence", "digest")
+        }
+    existing_by_seq: dict[int, str] = {}
+    if batch_sequences:
+        existing_by_seq = dict(
+            HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt, sequence__in=batch_sequences
+            ).values_list("sequence", "event_id")
+        )
+    execution_by_key: dict[str, tuple[Any, Any]] = {}
+    scenario_by_key: dict[str, tuple[Any, Any]] = {}
+    if scenario_keys:
+        execution_by_key = {
+            key: (exec_id, call_id)
+            for key, exec_id, call_id in HostedHarnessExecution.no_workspace_objects.filter(
+                job_id=attempt.job_id, execution_key__in=scenario_keys
+            ).values_list("execution_key", "id", "call_execution_id")
+        }
+        missing_keys = [key for key in scenario_keys if key not in execution_by_key]
+        if missing_keys:
+            scenario_by_key = {
+                key: (scen_id, call_id)
+                for key, scen_id, call_id in HostedHarnessScenario.no_workspace_objects.filter(
+                    job_id=attempt.job_id, scenario_key__in=missing_keys
+                ).values_list("scenario_key", "id", "call_execution_id")
+            }
+    return _EventBatchContext(
+        existing_by_id=existing_by_id,
+        existing_by_seq=existing_by_seq,
+        execution_by_key=execution_by_key,
+        scenario_by_key=scenario_by_key,
+    )
+
+
+def _flush_pending_event_rows(batch_ctx: _EventBatchContext) -> None:
+    if batch_ctx.pending_events:
+        HostedHarnessEvent.no_workspace_objects.bulk_create(batch_ctx.pending_events)
+        batch_ctx.pending_events.clear()
+
+
+def _flush_event_batch_context(
+    attempt: HostedHarnessAttempt, batch_ctx: _EventBatchContext
+) -> None:
+    """Persist accumulated batch events and coalesced stage/call updates in O(1) queries."""
+    _flush_pending_event_rows(batch_ctx)
+    if batch_ctx.pending_stage is not None:
+        attempt.job.current_stage = batch_ctx.pending_stage
+        attempt.job.content_updated_at = timezone.now()
+        attempt.job.save(
+            update_fields=["current_stage", "content_updated_at", "updated_at"]
+        )
+        batch_ctx.pending_stage = None
+
+    ongoing_call_ids: list[Any] = []
+    if batch_ctx.pending_started_executions:
+        exec_ids = [exec_id for exec_id, _ in batch_ctx.pending_started_executions]
+        receipted_exec_ids = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job,
+                attempt_number=attempt.attempt_number,
+                execution_id__in=exec_ids,
+            ).values_list("execution_id", flat=True)
+        )
+        for exec_id, call_id in batch_ctx.pending_started_executions:
+            if call_id and exec_id not in receipted_exec_ids:
+                ongoing_call_ids.append(call_id)
+        batch_ctx.pending_started_executions.clear()
+
+    if batch_ctx.pending_started_scenarios:
+        scen_ids = [scen_id for scen_id, _ in batch_ctx.pending_started_scenarios]
+        receipted_scen_ids = set(
+            HostedHarnessReceipt.no_workspace_objects.filter(
+                job=attempt.job,
+                attempt_number=attempt.attempt_number,
+                scenario_id__in=scen_ids,
+                execution__isnull=True,
+            ).values_list("scenario_id", flat=True)
+        )
+        for scen_id, call_id in batch_ctx.pending_started_scenarios:
+            if call_id and scen_id not in receipted_scen_ids:
+                ongoing_call_ids.append(call_id)
+        batch_ctx.pending_started_scenarios.clear()
+
+    if ongoing_call_ids:
+        CallExecution.objects.filter(id__in=ongoing_call_ids).update(
             status=CallExecution.CallStatus.ONGOING,
             completed_at=None,
             error_message="",
         )
 
 
-def _load_known_scenario_keys(job_id: UUID, events: list[dict[str, Any]]) -> set[str]:
-    candidates: set[str] = set()
-    for event in events:
-        if event.get("type") not in _SCENARIO_SCOPED_EVENT_TYPES:
-            continue
-        payload = event.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        scenario_key = payload.get("scenario_key")
-        if (
-            isinstance(scenario_key, str)
-            and scenario_key
-            and "\x00" not in scenario_key
-            and (
-                scenario_key.isascii()
-                or not any("\ud800" <= char <= "\udfff" for char in scenario_key)
-            )
-        ):
-            candidates.add(scenario_key)
-    if not candidates:
-        return set()
-    known = set(
-        HostedHarnessExecution.no_workspace_objects.filter(
-            job_id=job_id, execution_key__in=candidates
-        ).values_list("execution_key", flat=True)
-    )
-    remaining = candidates - known
-    if remaining:
-        known.update(
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job_id=job_id, scenario_key__in=remaining
-            ).values_list("scenario_key", flat=True)
-        )
-    return known
-
-
 def _validate_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     *,
-    known_scenario_keys: set[str] | None = None,
-    existing_by_id: Mapping[str, _ExistingEventSummary] | None = None,
-    existing_by_sequence: Mapping[int, _ExistingEventSummary] | None = None,
-    cleaned_payload: Any = _UNSET,
+    batch_ctx: _EventBatchContext | None = None,
 ) -> dict[str, Any] | None:
-    rejection, _ = _validate_event_with_payload_bytes(
-        attempt,
-        event,
-        known_scenario_keys=known_scenario_keys,
-        existing_by_id=existing_by_id,
-        existing_by_sequence=existing_by_sequence,
-        cleaned_payload=cleaned_payload,
-    )
-    return rejection
-
-
-def _validate_event_with_payload_bytes(
-    attempt: HostedHarnessAttempt,
-    event: dict[str, Any],
-    *,
-    known_scenario_keys: set[str] | None = None,
-    existing_by_id: Mapping[str, _ExistingEventSummary] | None = None,
-    existing_by_sequence: Mapping[int, _ExistingEventSummary] | None = None,
-    cleaned_payload: Any = _UNSET,
-    payload_unchanged: bool | None = None,
-) -> tuple[dict[str, Any] | None, bytes | None]:
-    def reject(code: str, message: str) -> tuple[dict[str, Any], None]:
-        return (
-            {
-                "event_id": event["event_id"],
-                "sequence": event["sequence"],
-                "code": code,
-                "message": message,
-            },
-            None,
-        )
+    def reject(code: str, message: str) -> dict[str, Any]:
+        return {
+            "event_id": event["event_id"],
+            "sequence": event["sequence"],
+            "code": code,
+            "message": message,
+        }
 
     try:
         _assert_body_binding(attempt, event)
@@ -1420,15 +1879,13 @@ def _validate_event_with_payload_bytes(
         return reject("event_payload_too_large", "event payload exceeds 32 KB")
     if event["type"] not in _EVENT_TYPES:
         return reject("event_type_unknown", f"unknown event type: {event['type']}")
-    if "sha256:" + hashlib.sha256(payload_bytes).hexdigest() != event["digest"]:
+    if canonical_digest(event["payload"]) != event["digest"]:
         return reject("digest_mismatch", "event payload digest did not match")
-    if cleaned_payload is _UNSET:
-        cleaned_payload = storable_jsonb_strings(event["payload"])
-    if payload_unchanged is None:
-        payload_unchanged = cleaned_payload == event["payload"]
-    if not payload_unchanged:
+    cleaned_payload = storable_jsonb_strings(event["payload"])
+    if cleaned_payload != event["payload"]:
         if event["type"] in _STRICT_STORABLE_EVENT_TYPES:
-            # Identifiers and capability URLs are matched as sent; never accept a cleaned one.
+            # Keys, identifiers and capability URLs are looked up and stored as
+            # sent; never match a cleaned one.
             return reject(
                 "event_payload_invalid", "scenario events must contain storable text"
             )
@@ -1445,22 +1902,24 @@ def _validate_event_with_payload_bytes(
                     "event_payload_invalid",
                     "scenario_turn scenario_key must contain storable text",
                 )
-        if not jsonb_keys_storable(event["payload"]):
-            # Cleaning a key could merge it with another one the checks below read.
-            return reject(
-                "event_payload_invalid",
-                "event payload keys must contain storable text",
-            )
+    if not jsonb_keys_storable(event["payload"]):
+        # Cleaning a key could merge it with another one the checks below read.
+        return reject(
+            "event_payload_invalid", "event payload keys must contain storable text"
+        )
     # Check the copy that is stored and acted on (_store_event), not the text sent.
     payload_error = _event_payload_error(event["type"], event["stage"], cleaned_payload)
     if payload_error:
         return reject("event_payload_invalid", payload_error)
     if event["type"] in _SCENARIO_SCOPED_EVENT_TYPES:
         scenario_key = event["payload"]["scenario_key"]
-        if known_scenario_keys is not None:
-            is_known = scenario_key in known_scenario_keys
+        if batch_ctx is not None:
+            known_scenario = (
+                scenario_key in batch_ctx.execution_by_key
+                or scenario_key in batch_ctx.scenario_by_key
+            )
         else:
-            is_known = (
+            known_scenario = (
                 HostedHarnessExecution.no_workspace_objects.filter(
                     job_id=attempt.job_id, execution_key=scenario_key
                 ).exists()
@@ -1468,30 +1927,46 @@ def _validate_event_with_payload_bytes(
                     job_id=attempt.job_id, scenario_key=scenario_key
                 ).exists()
             )
-        if not is_known:
+        if not known_scenario:
             return reject(
                 "scenario_unknown", "scenario key is not registered for this job"
             )
-    existing_id: HostedHarnessEvent | _ExistingEventSummary | None
-    if existing_by_id is not None:
-        existing_id = existing_by_id.get(event["event_id"])
-    else:
-        existing_id = HostedHarnessEvent.no_workspace_objects.filter(
-            event_id=event["event_id"]
-        ).first()
+    if batch_ctx is not None:
+        existing_id_tuple = batch_ctx.existing_by_id.get(event["event_id"])
+        if existing_id_tuple is not None and (
+            existing_id_tuple[0] != attempt.id
+            or existing_id_tuple[1] != event["sequence"]
+            or existing_id_tuple[2] != event["digest"]
+        ):
+            return reject(
+                "event_id_conflict", "event_id already identifies another event"
+            )
+        existing_seq_event_id = batch_ctx.existing_by_seq.get(event["sequence"])
+        if (
+            existing_seq_event_id is not None
+            and existing_seq_event_id != event["event_id"]
+        ):
+            return reject(
+                "event_sequence_conflict", "sequence already identifies another event"
+            )
+        if event["type"] == "terminal" and attempt.terminal_event_received:
+            if existing_id_tuple is None:
+                return reject(
+                    "terminal_conflict", "attempt already has a terminal event"
+                )
+        return None
+    existing_id = HostedHarnessEvent.no_workspace_objects.filter(
+        event_id=event["event_id"]
+    ).first()
     if existing_id and (
         existing_id.attempt_id != attempt.id
         or existing_id.sequence != event["sequence"]
         or existing_id.digest != event["digest"]
     ):
         return reject("event_id_conflict", "event_id already identifies another event")
-    existing_sequence: HostedHarnessEvent | _ExistingEventSummary | None
-    if existing_by_sequence is not None:
-        existing_sequence = existing_by_sequence.get(event["sequence"])
-    else:
-        existing_sequence = HostedHarnessEvent.no_workspace_objects.filter(
-            attempt=attempt, sequence=event["sequence"]
-        ).first()
+    existing_sequence = HostedHarnessEvent.no_workspace_objects.filter(
+        attempt=attempt, sequence=event["sequence"]
+    ).first()
     if existing_sequence and existing_sequence.event_id != event["event_id"]:
         return reject(
             "event_sequence_conflict", "sequence already identifies another event"
@@ -1499,7 +1974,7 @@ def _validate_event_with_payload_bytes(
     if event["type"] == "terminal" and attempt.terminal_event_received:
         if existing_id is None:
             return reject("terminal_conflict", "attempt already has a terminal event")
-    return None, payload_bytes if payload_unchanged else None
+    return None
 
 
 def _redact_call_monitor_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1895,50 +2370,41 @@ def _strip_sensitive_listen_fields(value: Any) -> Any:
     return value
 
 
+def _queue_listen_op(
+    pending_listen_ops: list[tuple[str, str | None, dict[str, Any] | None]] | None,
+    op: tuple[str, str | None, dict[str, Any] | None],
+) -> None:
+    if pending_listen_ops is not None:
+        pending_listen_ops.append(op)
+
+
 def _store_event(
     attempt: HostedHarnessAttempt,
     event: dict[str, Any],
     rejection: dict[str, Any] | None,
     *,
-    existing_by_id: dict[str, _ExistingEventSummary] | None = None,
-    existing_by_sequence: dict[int, _ExistingEventSummary] | None = None,
-    pending_event_rows: list[HostedHarnessEvent] | None = None,
+    batch_ctx: _EventBatchContext | None = None,
     pending_live_events: list[tuple[int, dict[str, Any]]] | None = None,
-    started_scenario_keys: set[str] | None = None,
-    defer_model_saves: bool = False,
-    cleaned_payload: Any = _UNSET,
-    canonical_payload_bytes: bytes | None = None,
-    payload_is_json_primitive: bool = False,
+    pending_listen_ops: list[tuple[str, str | None, dict[str, Any] | None]]
+    | None = None,
     live_view_active: bool | None = None,
-) -> tuple[str, str | None, dict[str, Any] | None] | None:
-    if existing_by_id is not None:
-        if event["event_id"] in existing_by_id:
-            return None
+) -> tuple[Any, list[str]]:
+    if batch_ctx is not None:
+        if event["event_id"] in batch_ctx.existing_by_id:
+            return None, []
     elif HostedHarnessEvent.no_workspace_objects.filter(
         event_id=event["event_id"]
     ).exists():
-        return None
-    if existing_by_sequence is not None and event["sequence"] in existing_by_sequence:
-        return None
+        return None, []
     if rejection is None:
         # The digest was checked against the payload as sent. Store, and act on
         # (a terminal failure included), a copy JSONB can hold: NUL dropped.
-        storable_payload = (
-            storable_jsonb_strings(event["payload"])
-            if cleaned_payload is _UNSET
-            else cleaned_payload
-        )
-        event = {**event, "payload": storable_payload}
+        event = {**event, "payload": storable_jsonb_strings(event["payload"])}
     stored_payload: Any = None
     if rejection is None:
+        # Call-monitor credentials and listen URLs never reach the stored event.
         if event["type"] == AlkV14EventType.CALL_MONITOR:
             stored_payload = _redact_call_monitor_payload(event["payload"])
-        elif payload_is_json_primitive:
-            stored_payload = _strip_sensitive_listen_fields(event["payload"])
-        elif canonical_payload_bytes is not None:
-            stored_payload = _strip_sensitive_listen_fields(
-                json.loads(canonical_payload_bytes)
-            )
         else:
             stored_payload = _strip_sensitive_listen_fields(
                 _json_ready(event["payload"])
@@ -1953,7 +2419,7 @@ def _store_event(
     ):
         attempt.job.live_event_seq += 1
         live_seq = attempt.job.live_event_seq
-    row = HostedHarnessEvent(
+    event_row = HostedHarnessEvent(
         event_id=event["event_id"],
         attempt=attempt,
         sequence=event["sequence"],
@@ -1967,20 +2433,16 @@ def _store_event(
         rejection_code=rejection["code"] if rejection is not None else None,
         rejection_message=rejection["message"] if rejection is not None else None,
     )
-    if pending_event_rows is not None:
-        pending_event_rows.append(row)
+    if batch_ctx is not None:
+        batch_ctx.pending_events.append(event_row)
+        batch_ctx.existing_by_id[event["event_id"]] = (
+            attempt.id,
+            event["sequence"],
+            event["digest"],
+        )
+        batch_ctx.existing_by_seq.setdefault(event["sequence"], event["event_id"])
     else:
-        row.save(force_insert=True)
-    summary = _ExistingEventSummary(
-        event_id=event["event_id"],
-        attempt_id=attempt.id,
-        sequence=event["sequence"],
-        digest=event["digest"],
-    )
-    if existing_by_id is not None:
-        existing_by_id[event["event_id"]] = summary
-    if existing_by_sequence is not None:
-        existing_by_sequence[event["sequence"]] = summary
+        event_row.save()
     if (
         rejection is None
         and live_seq is not None
@@ -2000,19 +2462,59 @@ def _store_event(
                 live_seq,
                 event_item,
             )
-    if rejection is None and event["type"] == "stage_changed":
-        attempt.job.current_stage = event["payload"]["to"]
-        attempt.job.content_updated_at = timezone.now()
-        if not defer_model_saves:
+    if (
+        rejection is None
+        and event["type"] == "stage_changed"
+        and attempt.cleanup_verified_at is None
+    ):
+        if batch_ctx is not None:
+            batch_ctx.pending_stage = event["payload"]["to"]
+        else:
+            attempt.job.current_stage = event["payload"]["to"]
+            attempt.job.content_updated_at = timezone.now()
             attempt.job.save(
                 update_fields=["current_stage", "content_updated_at", "updated_at"]
             )
-    if rejection is None and event["type"] == "scenario_started":
+    if (
+        rejection is None
+        and event["type"] == "scenario_started"
+        and attempt.cleanup_verified_at is None
+    ):
         scenario_key = event["payload"]["scenario_key"]
-        if started_scenario_keys is not None:
-            started_scenario_keys.add(scenario_key)
+        if batch_ctx is not None:
+            exec_entry = batch_ctx.execution_by_key.get(scenario_key)
+            if exec_entry is not None:
+                batch_ctx.pending_started_executions.append(exec_entry)
+            else:
+                scen_entry = batch_ctx.scenario_by_key.get(scenario_key)
+                if scen_entry is not None:
+                    batch_ctx.pending_started_scenarios.append(scen_entry)
         else:
-            _mark_started_scenarios_ongoing(attempt, {scenario_key})
+            execution = HostedHarnessExecution.no_workspace_objects.filter(
+                job=attempt.job, execution_key=scenario_key
+            ).first()
+            if execution is not None:
+                call_id = execution.call_execution_id
+                receipt_filter = {"execution": execution}
+            else:
+                registration = HostedHarnessScenario.no_workspace_objects.filter(
+                    job=attempt.job, scenario_key=scenario_key
+                ).first()
+                call_id = registration.call_execution_id if registration else None
+                receipt_filter = {"scenario": registration, "execution__isnull": True}
+            if (
+                call_id
+                and not HostedHarnessReceipt.no_workspace_objects.filter(
+                    job=attempt.job,
+                    attempt_number=attempt.attempt_number,
+                    **receipt_filter,
+                ).exists()
+            ):
+                CallExecution.objects.filter(id=call_id).update(
+                    status=CallExecution.CallStatus.ONGOING,
+                    completed_at=None,
+                    error_message="",
+                )
     if rejection is None and event["type"] == "parallelism_degraded":
         # Attempt-level degrade projection (C4 §6, decision D26). We reach here
         # only on the FIRST store of the event — the event_id dedup guard at the
@@ -2060,14 +2562,13 @@ def _store_event(
         if reason not in reasons:
             reasons.append(reason)
         attempt.degrade_reasons = reasons
-        if not defer_model_saves:
-            attempt.save(
-                update_fields=[
-                    "effective_parallelism",
-                    "degrade_reasons",
-                    "updated_at",
-                ]
-            )
+        attempt.save(
+            update_fields=[
+                "effective_parallelism",
+                "degrade_reasons",
+                "updated_at",
+            ]
+        )
     if rejection is None and event["type"] == AlkV14EventType.CALL_MONITOR:
         payload = event["payload"]
         scenario_key = payload["scenario_key"]
@@ -2077,50 +2578,114 @@ def _store_event(
         ):
             provider = payload["provider"]
             if provider == CallMonitorProvider.VAPI.value:
-                return (
-                    "set",
-                    scenario_key,
-                    {
-                        "listen_url": payload["listen_url"],
-                        "provider": provider,
-                        "expires_at": payload["expires_at"],
-                    },
+                _queue_listen_op(
+                    pending_listen_ops,
+                    (
+                        "set",
+                        scenario_key,
+                        {
+                            "listen_url": payload["listen_url"],
+                            "provider": provider,
+                            "expires_at": payload["expires_at"],
+                        },
+                    ),
                 )
-            if provider == CallMonitorProvider.LIVEKIT.value:
+            elif provider == CallMonitorProvider.LIVEKIT.value:
                 normalized_livekit_url = _normalize_livekit_origin_url(
                     payload["livekit_url"]
                 )
-                if normalized_livekit_url is None:
-                    return None
-                return (
-                    "set",
-                    scenario_key,
-                    {
-                        "room_name": payload["room_name"],
-                        "livekit_url": normalized_livekit_url,
-                        "provider": provider,
-                        "expires_at": payload["expires_at"],
-                    },
-                )
+                if normalized_livekit_url is not None:
+                    _queue_listen_op(
+                        pending_listen_ops,
+                        (
+                            "set",
+                            scenario_key,
+                            {
+                                "room_name": payload["room_name"],
+                                "livekit_url": normalized_livekit_url,
+                                "provider": provider,
+                                "expires_at": payload["expires_at"],
+                            },
+                        ),
+                    )
     if rejection is None and event["type"] in {
         AlkV14EventType.SCENARIO_GRADING,
         LiveViewEventType.SCENARIO_RETRIED,
     }:
         scenario_key = event["payload"].get("scenario_key")
         if isinstance(scenario_key, str) and scenario_key:
-            return ("clear_trial", scenario_key, None)
+            _queue_listen_op(pending_listen_ops, ("clear_trial", scenario_key, None))
     if rejection is None and event["type"] == "terminal":
+        if batch_ctx is not None:
+            _flush_pending_event_rows(batch_ctx)
         payload = event["payload"]
         from simulate.services.hosted_harness import platform_set_failure
 
+        attempt.terminal_event_received = True
+        _queue_listen_op(pending_listen_ops, ("clear_run", None, None))
+        if (
+            attempt.cleanup_verified_at is not None
+            and attempt.job.state != HostedHarnessJob.State.RETRY_WAIT
+            and not accepts_late_run_ending(attempt)
+        ):
+            # Keep the event on record without replacing a cancellation, a
+            # platform refusal, or the outcome of a non-call job.
+            return None, []
         kept = platform_set_failure(attempt)
+        guest_failure_raw = payload.get("failure")
+        if isinstance(guest_failure_raw, dict):
+            from simulate.services.harness_failure_attribution import (
+                strip_untrusted_public_keys,
+            )
+
+            guest_failure_raw = strip_untrusted_public_keys(guest_failure_raw)
         attempt.terminal_stage = "failed" if kept else payload["stage"]
         attempt.terminal_reason = payload.get("reason")
-        attempt.terminal_failure = kept or payload.get("failure")
+        attempt.terminal_failure = kept or guest_failure_raw
         attempt.terminal_event_received = True
-        attempt.state = HostedHarnessAttempt.State.FINALIZING
-        return ("clear_run", None, None)
-    return None
+        if attempt.cleanup_verified_at is None:
+            attempt.state = HostedHarnessAttempt.State.FINALIZING
+        else:
+            # Cleanup is already verified. There is no finalization left to poll.
+            settle_late_run_delivery(attempt, guest_ending=True)
+        if attempt.terminal_stage == "failed" and isinstance(
+            attempt.terminal_failure, dict
+        ):
+            from simulate.services.harness_failure_attribution import (
+                REASON_ATTRIBUTION,
+                GuestFailureRecord,
+            )
+            from simulate.services.hosted_harness_gateway import (
+                _apply_failure_attribution,
+            )
+
+            guest_payload = payload.get("failure")
+            guest_record = None
+            if kept is None:
+                raw_code = (
+                    str(guest_payload.get("code") or "unknown")
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                raw_cause = (
+                    str(guest_payload.get("cause") or raw_code)
+                    if isinstance(guest_payload, dict)
+                    else "unknown"
+                )
+                guest_record = GuestFailureRecord(
+                    cause=raw_cause,
+                    reason_code=raw_code if raw_code in REASON_ATTRIBUTION else None,
+                )
+            verdict, fields = _apply_failure_attribution(
+                attempt,
+                exit_code=None,
+                platform_cause=(
+                    str(kept.get("code") or "") or None if kept is not None else None
+                ),
+                guest=guest_record,
+            )
+            return verdict, list(fields)
+    return None, []
 
 
 def _advance_event_watermark(attempt: HostedHarnessAttempt) -> None:
@@ -2600,6 +3165,132 @@ def _assert_receipt_artifacts(job: HostedHarnessJob, body: dict[str, Any]) -> No
         )
 
 
+_LATE_MEDIA_ARTIFACT_KINDS = frozenset(
+    {
+        "transcript",
+        "recording_combined",
+        "recording_stereo",
+        "recording_customer",
+        "recording_assistant",
+    }
+)
+
+
+def _prefetch_late_media_artifact_bytes(
+    attempt: HostedHarnessAttempt,
+    *,
+    kind: str,
+    scenario_key: str,
+    digest: str,
+    object_key: str,
+    uploaded_bytes: bytes | None = None,
+) -> dict[str, bytes]:
+    """Prefetch receipt-linked object bytes before locking for a late media upload."""
+    if kind not in _LATE_MEDIA_ARTIFACT_KINDS or not scenario_key:
+        return {}
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related("call_execution")
+        .filter(job_id=attempt.job_id, execution_key=scenario_key)
+        .first()
+    )
+    if execution is not None:
+        allocation: Any = execution
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job_id=attempt.job_id, execution=execution, attempt=attempt
+        ).first()
+    else:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related("call_execution")
+            .filter(job_id=attempt.job_id, scenario_key=scenario_key)
+            .first()
+        )
+        if registration is None:
+            return {}
+        allocation = registration
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job_id=attempt.job_id,
+            scenario=registration,
+            execution__isnull=True,
+            attempt=attempt,
+        ).first()
+    if receipt is None or allocation.call_execution is None:
+        return {}
+    merged_ids = _merge_recovered_artifact_ids(
+        _stored_recovered_artifact_ids(allocation, None),
+        [f"sha256:{digest}"],
+    )
+    if not _receipt_needs_recovered_media(allocation, merged_ids):
+        return {}
+    prefetched = _prefetch_receipt_artifact_bytes(
+        attempt,
+        receipt.body,
+        recovered_artifact_ids=merged_ids,
+    )
+    if uploaded_bytes is not None and kind in _PREFETCH_READ_ARTIFACT_KINDS:
+        prefetched[object_key] = uploaded_bytes
+    return prefetched
+
+
+def _attach_late_media_artifact(
+    attempt: HostedHarnessAttempt,
+    job: HostedHarnessJob,
+    artifact: HostedHarnessArtifact,
+    *,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
+) -> None:
+    """Attach a media artifact acknowledged after its scenario's receipt was projected."""
+    if artifact.kind not in _LATE_MEDIA_ARTIFACT_KINDS or not artifact.scenario_key:
+        return
+    scenario_key = artifact.scenario_key
+    execution = (
+        HostedHarnessExecution.no_workspace_objects.select_related(
+            "call_execution", "job"
+        )
+        .filter(job=job, execution_key=scenario_key)
+        .first()
+    )
+    if execution is not None:
+        allocation: Any = execution
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, execution=execution, attempt=attempt
+        ).first()
+    else:
+        registration = (
+            HostedHarnessScenario.no_workspace_objects.select_related(
+                "call_execution", "job"
+            )
+            .filter(job=job, scenario_key=scenario_key)
+            .first()
+        )
+        if registration is None:
+            return
+        allocation = registration
+        receipt = HostedHarnessReceipt.no_workspace_objects.filter(
+            job=job, scenario=registration, execution__isnull=True, attempt=attempt
+        ).first()
+    if receipt is None or allocation.call_execution is None:
+        return
+    artifact_id = f"sha256:{artifact.sha256}"
+    existing_ids = list(
+        (allocation.call_execution.call_metadata or {}).get(
+            "hosted_harness_recovered_artifact_ids"
+        )
+        or []
+    )
+    merged_ids = (
+        existing_ids if artifact_id in existing_ids else [*existing_ids, artifact_id]
+    )
+    if _receipt_needs_recovered_media(allocation, merged_ids):
+        _apply_receipt_to_call(
+            allocation,
+            receipt.body,
+            recovered_artifact_ids=merged_ids,
+            prefetched_bytes=prefetched_bytes,
+        )
+        if artifact.kind == "transcript":
+            update_execution_counts(job)
+
+
 def _merge_recovered_call_artifacts(artifacts, recovered):
     """Fill missing media kinds only when the attempt spool is unambiguous."""
     result = list(artifacts)
@@ -2616,118 +3307,6 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
         if len(candidates) == 1:
             result.append(next(iter(candidates.values())))
     return result
-
-
-def _resolve_attempt_tool_trace(
-    *,
-    job: HostedHarnessJob,
-    scenario_key: str,
-    attempt: HostedHarnessAttempt | None,
-    recovered: Sequence[HostedHarnessArtifact],
-    existing_artifacts: Mapping[str, Any] | None = None,
-    same_receipt_digest: bool = False,
-) -> HostedHarnessArtifact | None:
-    """Select only a tool_trace uploaded or recovered for this attempt.
-
-    Post-migration attempts start with ``uploaded_tool_traces == {}`` and require
-    explicit upload or recovery provenance. Pre-migration attempts (``None`` or
-    marked partial during a rolling deploy) retain a bounded compatibility path so
-    pre-deploy traces and duplicate receipt replays are preserved without leaking
-    prior attempts' traces across reruns.
-    """
-    if attempt is not None:
-        uploaded = attempt.uploaded_tool_traces
-        if isinstance(uploaded, dict):
-            trace_sha = uploaded.get(scenario_key)
-            if isinstance(trace_sha, str) and trace_sha.strip():
-                trace = HostedHarnessArtifact.no_workspace_objects.filter(
-                    job=job,
-                    sha256=trace_sha.strip().removeprefix("sha256:"),
-                    kind="tool_trace",
-                ).first()
-                if trace is not None:
-                    return trace
-    if recovered:
-        candidates = {
-            item.sha256: item for item in recovered if item.kind == "tool_trace"
-        }
-        if len(candidates) == 1:
-            return next(iter(candidates.values()))
-    if attempt is None:
-        return (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                scenario_key=scenario_key,
-                kind="tool_trace",
-            )
-            .order_by("created_at")
-            .last()
-        )
-
-    is_legacy_untracked = attempt.uploaded_tool_traces is None or (
-        isinstance(attempt.uploaded_tool_traces, dict)
-        and bool(attempt.uploaded_tool_traces.get(_LEGACY_PARTIAL_TRACES_KEY))
-    )
-    if not is_legacy_untracked:
-        return None
-
-    if same_receipt_digest:
-        existing_trace = (
-            existing_artifacts.get("tool_trace")
-            if isinstance(existing_artifacts, Mapping)
-            else None
-        )
-        existing_sha = (
-            existing_trace.get("sha256")
-            if isinstance(existing_trace, Mapping)
-            else None
-        )
-        if isinstance(existing_sha, str) and existing_sha.strip():
-            return HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                sha256=existing_sha.strip().removeprefix("sha256:"),
-                kind="tool_trace",
-            ).first()
-        return None
-
-    if attempt.attempt_number == 1:
-        return (
-            HostedHarnessArtifact.no_workspace_objects.filter(
-                job=job,
-                scenario_key=scenario_key,
-                kind="tool_trace",
-            )
-            .order_by("created_at")
-            .last()
-        )
-
-    manifest_trace_shas: set[str] = set()
-    for manifest_body in HostedHarnessManifest.no_workspace_objects.filter(
-        attempt=attempt
-    ).values_list("body", flat=True):
-        if not isinstance(manifest_body, Mapping):
-            continue
-        entries = manifest_body.get("entries")
-        if not isinstance(entries, list):
-            continue
-        for entry in entries:
-            if (
-                isinstance(entry, Mapping)
-                and entry.get("kind") == "tool_trace"
-                and entry.get("scenario_key") == scenario_key
-            ):
-                raw_artifact_id = entry.get("artifact_id")
-                if isinstance(raw_artifact_id, str) and raw_artifact_id.strip():
-                    manifest_trace_shas.add(
-                        raw_artifact_id.strip().removeprefix("sha256:")
-                    )
-    if len(manifest_trace_shas) == 1:
-        return HostedHarnessArtifact.no_workspace_objects.filter(
-            job=job,
-            sha256=next(iter(manifest_trace_shas)),
-            kind="tool_trace",
-        ).first()
-    return None
 
 
 def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
@@ -2757,7 +3336,7 @@ def _apply_receipt_to_call(
     body: dict[str, Any],
     *,
     recovered_artifact_ids: list[str] | None = None,
-    attempt: HostedHarnessAttempt | None = None,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
 ) -> None:
     call = allocation.call_execution
     if call is None:
@@ -2809,6 +3388,8 @@ def _apply_receipt_to_call(
                     max(0.0, (end_ts - started_at).total_seconds())
                 )
     metadata = dict(call.call_metadata or {})
+    metadata.pop("media_connected_offset_ms", None)
+    metadata.pop("ttfw_ms", None)
     record_harness_target(metadata, call, job=job)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     same_receipt_digest = (
@@ -2823,45 +3404,8 @@ def _apply_receipt_to_call(
     else:
         recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
     metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
-    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
-    unverified = unverified_checks(job, metadata[SCENARIO_KEY])
-    if unverified:
-        metadata[UNVERIFIED_KEY] = unverified
-    else:
-        metadata.pop(UNVERIFIED_KEY, None)
-    graded = graded_receipt(body, unverified)
-    metadata["harness_evaluations"] = _receipt_evaluations(graded)
-    metadata["harness_outcome_status"] = receipt_outcome_status(graded)
-    coverage = _receipt_evaluation_coverage(graded)
-    metadata["harness_eval_coverage"] = coverage
-    check_broken_message = format_check_broken_message(body.get("failure"))
-    if check_broken_message is not None:
-        metadata["harness_grading_status"] = "failed"
-        metadata["harness_grading_error"] = check_broken_message
-    elif coverage["complete"]:
-        metadata["harness_grading_status"] = "completed"
-        metadata.pop("harness_grading_error", None)
-    else:
-        metadata["harness_grading_status"] = "failed"
-        failure = body.get("failure") or {}
-        ending = "This is a grading failure, not an agent failure."
-        if failure:
-            ending = "The trial ended before grading could finish."
-            code = failure.get("code")
-            if isinstance(code, str):
-                ending = _TRIAL_FAILURE_COPY.get(code, ending)
-        metadata["harness_grading_error"] = (
-            "Required evaluation coverage was incomplete "
-            f"({coverage['executed']}/{coverage['expected']} executed"
-            + (
-                f", {coverage['unmeasured']} not measured"
-                if coverage.get("unmeasured")
-                else ""
-            )
-            + f"). {ending}"
-        )
     chat_stored = False
     update_fields = [
         "status",
@@ -2875,6 +3419,9 @@ def _apply_receipt_to_call(
         "error_message",
         "updated_at",
     ]
+    tool_calls_projected = False
+    tool_trace_lookup = _ToolTraceLookup()
+    infra_transcript_loss = False
     if call_data:
         artifact_ids = list(call_data.get("recording_artifacts") or [])
         transcript_id = call_data.get("transcript_artifact")
@@ -2901,18 +3448,6 @@ def _apply_receipt_to_call(
                 )
             )
             artifacts = _merge_recovered_call_artifacts(artifacts, recovered)
-        tool_trace = _resolve_attempt_tool_trace(
-            job=job,
-            scenario_key=scenario_key,
-            attempt=attempt,
-            recovered=recovered,
-            existing_artifacts=metadata.get("hosted_harness_artifacts"),
-            same_receipt_digest=same_receipt_digest,
-        )
-        if tool_trace is not None and all(
-            artifact.id != tool_trace.id for artifact in artifacts
-        ):
-            artifacts.append(tool_trace)
         visual_rows = list(
             HostedHarnessArtifact.no_workspace_objects.filter(
                 job=job,
@@ -2977,39 +3512,61 @@ def _apply_receipt_to_call(
             call.simulation_call_type = CallExecution.SimulationCallType.VOICE
             call.recording_available = True
             update_fields.append("recording_available")
+            from simulate.services.alk_simulate_ingestion import (
+                _emit_sim_recording_bytes,
+            )
+
+            for rec_kind, rec_art in (("combined", combined), ("stereo", stereo)):
+                if rec_art is not None and rec_art.size:
+                    _emit_sim_recording_bytes(
+                        call_execution=call,
+                        size_bytes=int(rec_art.size),
+                        kind=rec_kind,
+                        object_key=rec_art.object_key,
+                    )
 
         transcript = next(
             (item for item in artifacts if item.kind == "transcript"), None
         )
         base_time = None
         if transcript is not None:
-            base_time = _ingest_hosted_transcript(call, transcript, metadata)
+            base_time = _ingest_hosted_transcript(
+                call,
+                transcript,
+                metadata,
+                prefetched_bytes=prefetched_bytes,
+            )
             chat_stored = (
                 call.simulation_call_type == CallExecution.SimulationCallType.TEXT
             )
             call.transcript_available = True
             update_fields.append("transcript_available")
-        existing_provider_call_data = getattr(call, "provider_call_data", None)
-        if tool_trace is not None:
-            provider_data = dict(existing_provider_call_data or {})
+        tool_trace, tool_calls = _select_and_read_hosted_tool_trace(
+            job,
+            scenario_key,
+            base_time,
+            str(call.id),
+            attempt_id=body.get("attempt_id"),
+            lookup=tool_trace_lookup,
+            prefetched_bytes=prefetched_bytes,
+        )
+        if tool_trace is not None and tool_calls is not None:
+            if all(artifact.id != tool_trace.id for artifact in artifacts):
+                artifacts.append(tool_trace)
+            metadata["hosted_harness_artifacts"][tool_trace.kind] = _artifact_entry(
+                tool_trace
+            )
+        if tool_calls is not None:
+            provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
-            livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace, base_time)
+            livekit_data["tool_calls"] = tool_calls
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
-        elif isinstance(existing_provider_call_data, dict):
-            existing_livekit = existing_provider_call_data.get("livekit")
-            if isinstance(existing_livekit, dict) and "tool_calls" in existing_livekit:
-                provider_data = dict(existing_provider_call_data)
-                cleaned_livekit = dict(existing_livekit)
-                cleaned_livekit.pop("tool_calls", None)
-                if cleaned_livekit:
-                    provider_data["livekit"] = cleaned_livekit
-                else:
-                    provider_data.pop("livekit", None)
-                call.provider_call_data = provider_data or None
-                update_fields.append("provider_call_data")
-        _ingest_hosted_visual_artifacts(artifacts, metadata)
+            tool_calls_projected = True
+        _ingest_hosted_visual_artifacts(
+            artifacts, metadata, prefetched_bytes=prefetched_bytes
+        )
         record_harness_target(metadata, call, job=job)
         if (
             call.status == CallExecution.CallStatus.COMPLETED
@@ -3020,6 +3577,7 @@ def _apply_receipt_to_call(
             and not isinstance(call_data.get("turns"), bool)
             and call_data["turns"] > 0
         ):
+            infra_transcript_loss = True
             logger.warning(
                 "hosted receipt completed with turns but no transcript artifact",
                 extra={
@@ -3031,7 +3589,80 @@ def _apply_receipt_to_call(
                     "receipt_status": body.get("status"),
                 },
             )
+    stored_provider_data = getattr(call, "provider_call_data", None)
+    if (
+        not tool_calls_projected
+        # A trace that could not be read, or older siblings left unscanned, is
+        # not a receipt without tool calls: keep what is stored.
+        and tool_trace_lookup.conclusive
+        and isinstance(stored_provider_data, dict)
+        and isinstance(stored_provider_data.get("livekit"), dict)
+        and "tool_calls" in stored_provider_data["livekit"]
+    ):
+        # The receipt is the only source of tool calls: a redelivery without a
+        # trace must not keep ones projected from an earlier attempt.
+        provider_data = dict(stored_provider_data)
+        livekit_data = dict(provider_data["livekit"])
+        del livekit_data["tool_calls"]
+        if livekit_data:
+            provider_data["livekit"] = livekit_data
+        else:
+            del provider_data["livekit"]
+        call.provider_call_data = provider_data
+        update_fields.append("provider_call_data")
+    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
+    # Read after the tool calls are stored: a call that captured some grades the checks that read only them.
+    unverified = (
+        unverified_checks(job, metadata[SCENARIO_KEY], calls_captured=True)
+        if has_stored_tool_calls_data(getattr(call, "provider_call_data", None))
+        else unverified_checks(job, metadata[SCENARIO_KEY])
+    )
+    if unverified:
+        metadata[UNVERIFIED_KEY] = unverified
+    else:
+        metadata.pop(UNVERIFIED_KEY, None)
+    graded = graded_receipt(body, unverified)
+    metadata["harness_evaluations"] = _receipt_evaluations(graded)
+    metadata["harness_outcome_status"] = receipt_outcome_status(graded)
+    coverage = _receipt_evaluation_coverage(graded)
+    metadata["harness_eval_coverage"] = coverage
+    check_broken_message = format_check_broken_message(body.get("failure"))
+    if check_broken_message is not None:
+        metadata["harness_grading_status"] = "failed"
+        metadata["harness_grading_error"] = check_broken_message
+    elif coverage["complete"]:
+        metadata["harness_grading_status"] = "completed"
+        metadata.pop("harness_grading_error", None)
+    else:
+        metadata["harness_grading_status"] = "failed"
+        failure = body.get("failure") or {}
+        ending = "This is a grading failure, not an agent failure."
+        if failure:
+            ending = "The trial ended before grading could finish."
+            code = failure.get("code")
+            if code == EGRESS_BLOCKED:
+                ending = egress_blocked_message(blocked_hosts_from(failure))
+            elif isinstance(code, str) and code in _REGISTRY_TRIAL_FAILURES:
+                from simulate.services.harness_failure_attribution import (
+                    receipt_failure_copy,
+                )
+
+                ending = receipt_failure_copy(code) or ending
+            elif isinstance(code, str):
+                ending = _TRIAL_FAILURE_COPY.get(code, ending)
+        metadata["harness_grading_error"] = (
+            "Required evaluation coverage was incomplete "
+            f"({coverage['executed']}/{coverage['expected']} executed"
+            + (
+                f", {coverage['unmeasured']} not measured"
+                if coverage.get("unmeasured")
+                else ""
+            )
+            + f"). {ending}"
+        )
     call.call_metadata = metadata
+    call.surface_measurement_status = extract_surface_measurement_status(metadata)
+    update_fields.append("surface_measurement_status")
     from simulate.services.public_benchmarks import (
         grade_benchmark_trial,
         is_public_benchmark_environment,
@@ -3079,14 +3710,37 @@ def _apply_receipt_to_call(
         _apply_harness_evaluation_outputs,
         _dispatch_csat_once,
         _dispatch_evaluations_once,
+        _skip_harness_evals_without_agent,
     )
     from simulate.services.harness_evals import (
         _tool_evaluation_on,
         runnable_eval_config_ids,
     )
+    from simulate.services.run_results_v3_scoring import HARNESS_ERROR, HARNESS_FAILED
     from simulate.services.scoring_status import locked_call_metadata_update
 
     _apply_harness_evaluation_outputs(call)
+    # Withhold passing harness verdicts before saving and before eval dispatch reads call_metadata.
+    receipt_status = str(body.get("status") or "").strip().lower()
+    outcome_status = str(metadata.get("harness_outcome_status") or "").strip().lower()
+    skip_silent_withhold = (
+        infra_transcript_loss
+        or receipt_status in (*HARNESS_ERROR, "skipped")
+        or outcome_status in (*HARNESS_ERROR, "skipped")
+        or (
+            not call_data
+            and (receipt_status in HARNESS_FAILED or outcome_status in HARNESS_FAILED)
+        )
+    )
+    if skip_silent_withhold:
+        meta = call.call_metadata
+        if is_silent_agent_skip(meta):
+            meta = set_processing_skip_metadata(meta, skipped=False)
+        if is_harness_verdict_withheld(meta):
+            meta = {k: v for k, v in meta.items() if k != HARNESS_VERDICT_WITHHELD_KEY}
+        call.call_metadata = meta
+    else:
+        _skip_harness_evals_without_agent(call)
     update_fields.append("eval_outputs")
     # The same CallExecution row is intentionally reused across user-triggered reruns so the old
     # result remains visible until its replacement receipt arrives.  Once that receipt lands it
@@ -3094,7 +3748,16 @@ def _apply_receipt_to_call(
     # to a later completed call.
     call.error_message = ""
     if body.get("failure"):
-        call.error_message = body["failure"]["message"]
+        from simulate.services.harness_failure_attribution import (
+            attribution_enabled,
+            public_sentence_for_receipt_failure,
+        )
+
+        receipt_failure = body["failure"]
+        if attribution_enabled() or receipt_failure.get("code") == EGRESS_BLOCKED:
+            call.error_message = public_sentence_for_receipt_failure(receipt_failure)
+        else:
+            call.error_message = receipt_failure["message"]
     # A sealed voice call stores its transcript, but the hosted path never
     # derived the conversation analytics the non-hosted voice flow computes
     # (turn/message counts, talk ratio, WPM, interruptions, agent latency,
@@ -3315,7 +3978,7 @@ def receipt_outcome_status(body: dict[str, Any]) -> str:
 SUB_GOAL_PASSED: dict[str | None, bool] = {"pass": True, "fail": False}
 
 
-def sub_goal_result(goal: dict[str, Any]) -> str | None:
+def sub_goal_result(goal: Mapping[str, Any]) -> str | None:
     """pass, fail, not_applicable, inconclusive or unmeasured; a receipt from before verdicts reads from `held`."""
     if goal.get("verdict"):
         return str(goal["verdict"])
@@ -3327,6 +3990,9 @@ def sub_goal_result(goal: dict[str, Any]) -> str | None:
 # The checks of a trial's case its proof never verified on the run's versions, kept on the call (`unverified_checks`).
 UNVERIFIED_KEY = "harness_unverified_checks"
 UNVERIFIED_REASON = "This check was never verified for this scenario, so it does not count against the agent."
+# In-memory marker placed by `graded_sub_goals` on sub-goals masked from the suite proof's `excused` list
+# (stripped on raw/unmasked reads so readers distinguish proof excusal from unmeasured evidence structurally).
+PROOF_EXCUSED_KEY = "proof_excused"
 
 
 def case_key(allocation: Any) -> str:
@@ -3336,33 +4002,240 @@ def case_key(allocation: Any) -> str:
     return str(source.scenario_key if source is not None else allocation.scenario_key)
 
 
-def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
-    """The checks the case's proof on the run's suite and environment versions could not verify (its `excused`, which a
-    step it could only assume would have decided): the run's agent version's own entry when it has one, else the
-    case's entry; none without a proof. A proof plays the reference, not the agent, so another version's still says
-    which checks it could verify."""
+def case_proofs_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, dict[str, Any]]:
+    """Current proof entry per scenario key for ``(suite_version_id,
+    environment_version_id)`` in one query: ``agent_version_id``'s own entry when it has
+    one, else the case's entry; none without a proof."""
     from simulate.services.harness_starting_records import scenario_token
     from simulate.services.harness_versioning.versions import OTHER_AGENTS
 
-    if not (job.suite_version_id and job.environment_version_id):
-        return []
+    keys = list(dict.fromkeys(scenario_keys))
+    if not keys or not (suite_version_id and environment_version_id):
+        return {}
     proofs = (
         HarnessSuiteValidation.no_workspace_objects.filter(
-            suite_version_id=job.suite_version_id,
-            environment_version_id=job.environment_version_id,
+            suite_version_id=suite_version_id,
+            environment_version_id=environment_version_id,
         )
         .values_list("proofs", flat=True)
         .first()
     ) or {}
-    token = scenario_token(scenario_key)
-    entry = next(
-        (one for key, one in proofs.items() if scenario_token(key) == token), None
+    if not isinstance(proofs, Mapping) or not proofs:
+        return {}
+    by_token: dict[str, Any] = {}
+    for key, entry in proofs.items():
+        by_token.setdefault(scenario_token(key), entry)
+    agent_id = str(agent_version_id)
+    out: dict[str, dict[str, Any]] = {}
+    for key in keys:
+        entry = by_token.get(scenario_token(key))
+        if not isinstance(entry, dict):
+            continue
+        own = (entry.get(OTHER_AGENTS) or {}).get(agent_id)
+        out[key] = own if isinstance(own, dict) else entry
+    return out
+
+
+def never_verified(entry: Mapping[str, Any], *, calls_seen: bool = True) -> list[str]:
+    """A proof entry's `excused` checks, less each that reads the agent's calls alone (`evidence` is exactly
+    `tool_calls`) when a run sees those calls (`calls_seen`): it records them with their outcomes, so its verdict on
+    such a check is the agent's. One that reads the world, or whose evidence the proof does not name, stays
+    unverified."""
+    evidence = entry.get("evidence")
+    reads = evidence if isinstance(evidence, Mapping) else {}
+    return sorted(
+        str(one)
+        for one in entry.get("excused") or []
+        if not (
+            calls_seen
+            and isinstance(kinds := reads.get(one), list)
+            and {str(kind) for kind in kinds} == {"tool_calls"}
+        )
     )
-    if not isinstance(entry, dict):
-        return []
-    own = (entry.get(OTHER_AGENTS) or {}).get(str(job.agent_version_id))
-    entry = own if isinstance(own, dict) else entry
-    return sorted(str(one) for one in entry.get("excused") or [])
+
+
+def calls_seen(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    entries: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Whether a run of the pair sees the agent's tool calls: False when its `tool_routing` readiness reads Blocked or
+    Unavailable (`uncaptured`). Read only when a proof excuses a check and names what it reads."""
+    if not any(one.get("excused") and one.get("evidence") for one in entries.values()):
+        return True
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
+    from simulate.services.harness_scenario_lifecycle import uncaptured
+
+    environment_version = (
+        HarnessEnvironmentVersion.no_workspace_objects.select_related("job")
+        .filter(id=environment_version_id)
+        .first()
+    )
+    suite_version = HarnessSuiteVersion.no_workspace_objects.filter(
+        id=suite_version_id
+    ).first()
+    if environment_version is None or suite_version is None:
+        return True
+    return "tool_calls" not in uncaptured(
+        environment_version.job, suite_version, environment_version, entries
+    )
+
+
+def has_stored_tool_calls_data(provider_data: Any) -> bool:
+    """Whether a call's ``provider_call_data`` holds tool calls its run captured."""
+    if not isinstance(provider_data, Mapping):
+        return False
+    livekit_data = provider_data.get("livekit")
+    if not isinstance(livekit_data, Mapping):
+        return False
+    tool_calls = livekit_data.get("tool_calls")
+    return isinstance(tool_calls, (list, tuple)) and bool(tool_calls)
+
+
+def unverified_pair(
+    entries: Mapping[str, Mapping[str, Any]], seen: bool
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Unverified checks per scenario key, two ways: for a call that captured no tool calls, where readiness says
+    whether the run sees them (``seen``), and for a call that captured some, which grades the checks that read only
+    them. The one place the rule is written: a run's grading, its plan's warning and Epoch all read it here."""
+    by_readiness = {
+        key: names
+        for key, entry in entries.items()
+        if (names := never_verified(entry, calls_seen=seen))
+    }
+    by_captured = (
+        by_readiness
+        if seen
+        else {
+            key: names
+            for key, entry in entries.items()
+            if (names := never_verified(entry, calls_seen=True))
+        }
+    )
+    return by_readiness, by_captured
+
+
+def unverified_checks_pair_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """`unverified_pair` for the pair's current proofs, in one proof read."""
+    entries = case_proofs_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    return unverified_pair(
+        entries, calls_seen(suite_version_id, environment_version_id, entries)
+    )
+
+
+def unverified_checks_as_captured(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    with_calls: Collection[str],
+    *,
+    agent_version_id: Any = None,
+) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
+    """Each scenario key's unverified checks as its calls read them (the keys in ``with_calls`` captured tool calls,
+    the rest follow readiness), and for each key in ``with_calls`` the names a stored list must drop: the checks
+    unverified only for a call that captured none."""
+    by_readiness, by_captured = unverified_checks_pair_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    current = {
+        key: names
+        for key in {*by_readiness, *by_captured}
+        if (names := (by_captured if key in with_calls else by_readiness).get(key))
+    }
+    calls_only = {
+        key: set(by_readiness.get(key) or ()) - set(by_captured.get(key) or ())
+        for key in with_calls
+    }
+    return current, calls_only
+
+
+def unverified_checks_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> dict[str, list[str]]:
+    """Current unverified checks (`never_verified`) per scenario key for a call that captured no tool calls, from
+    `case_proofs_for_versions`."""
+    return unverified_checks_pair_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )[0]
+
+
+def unverified_checks_for_run(
+    job: HostedHarnessJob,
+    scenario_keys: Iterable[str],
+) -> dict[str, list[str]]:
+    """Current proof-excused checks per scenario key for ``job``'s suite and environment
+    versions in one query."""
+    return unverified_checks_for_versions(
+        job.suite_version_id,
+        job.environment_version_id,
+        scenario_keys,
+        agent_version_id=getattr(job, "agent_version_id", None),
+    )
+
+
+def unverified_checks(
+    job: HostedHarnessJob, scenario_key: str, *, calls_captured: bool = False
+) -> list[str]:
+    """The checks the case's proof on the run's suite and environment versions could not verify (`never_verified`): the
+    run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
+    reference, not the agent, so another version's still says which checks it could verify. ``calls_captured`` says the
+    call captured tool calls, so its checks that read only them are graded whatever readiness reads."""
+    current, _ = unverified_checks_as_captured(
+        job.suite_version_id,
+        job.environment_version_id,
+        [scenario_key],
+        [scenario_key] if calls_captured else (),
+        agent_version_id=getattr(job, "agent_version_id", None),
+    )
+    return current.get(scenario_key, [])
+
+
+def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:
+    """Strip any stray ``PROOF_EXCUSED_KEY`` from a receipt's sub-goals without copying
+    when absent, so unverified checks can only be marked by ``graded_sub_goals``."""
+    raw_sub_goals = body.get("sub_goals")
+    if not isinstance(raw_sub_goals, list) or not any(
+        isinstance(one, dict) and PROOF_EXCUSED_KEY in one for one in raw_sub_goals
+    ):
+        return body
+    return {
+        **body,
+        "sub_goals": [
+            (
+                {k: v for k, v in one.items() if k != PROOF_EXCUSED_KEY}
+                if isinstance(one, dict) and PROOF_EXCUSED_KEY in one
+                else one
+            )
+            for one in raw_sub_goals
+        ],
+    }
 
 
 def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
@@ -3370,11 +4243,21 @@ def graded_sub_goals(sub_goals: list[Any], unverified: list[str]) -> list[Any]:
     what the proof never showed passes right behaviour and fails wrong behaviour is never the agent's pass or failure."""
     return [
         (
-            {**goal, "held": None, "verdict": "unmeasured", "reason": UNVERIFIED_REASON}
+            {
+                **goal,
+                "held": None,
+                "verdict": "unmeasured",
+                "reason": UNVERIFIED_REASON,
+                PROOF_EXCUSED_KEY: True,
+            }
             if isinstance(goal, dict)
             and goal.get("name") in unverified
             and sub_goal_result(goal) in SUB_GOAL_PASSED
-            else goal
+            else (
+                {k: v for k, v in goal.items() if k != PROOF_EXCUSED_KEY}
+                if isinstance(goal, dict) and PROOF_EXCUSED_KEY in goal
+                else goal
+            )
         )
         for goal in sub_goals
     ]
@@ -3385,9 +4268,10 @@ def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any
     passed: it fails only on a verified check or an evaluation that failed, else it has no score. A trial that ended on
     a failure of the agent's keeps its status; one that ended on a failure of ours (any other domain) is errored, never
     the agent's failure."""
+    clean = _strip_proof_excused_marker(body)
     if not unverified:
-        return body
-    raw_sub_goals = list(body.get("sub_goals") or [])
+        return clean
+    raw_sub_goals = list(clean.get("sub_goals") or [])
     sub_goals = graded_sub_goals(raw_sub_goals, unverified)
     status = body.get("status")
     failure = body.get("failure") if isinstance(body.get("failure"), dict) else None
@@ -3424,16 +4308,160 @@ def graded_receipt(body: dict[str, Any], unverified: list[str]) -> dict[str, Any
     return {**body, "sub_goals": sub_goals, "status": status}
 
 
+def _cua_agent_acted(call_execution: Any) -> bool:
+    """Whether a browser/desktop CUA call recorded agent actions in visual artifacts."""
+    metadata = getattr(call_execution, "call_metadata", None)
+    if not isinstance(metadata, Mapping):
+        return False
+    visual = metadata.get("alk_visual_artifacts")
+    if not isinstance(visual, Mapping):
+        return False
+    if "timeline" in visual and visual["timeline"] is not None:
+        timeline = visual["timeline"]
+        if isinstance(timeline, Mapping):
+            steps = timeline.get("steps")
+            return isinstance(steps, list) and bool(steps)
+        if isinstance(timeline, list):
+            return bool(timeline)
+        return False
+    rlds = visual.get("rlds_trajectory")
+    if not isinstance(rlds, Mapping) or not rlds:
+        return False
+    if "size" not in rlds or rlds["size"] is None:
+        return True
+    size = rlds["size"]
+    return isinstance(size, (int, float)) and not isinstance(size, bool) and size > 0
+
+
+def _is_passing_sub_goal(goal: Any) -> bool:
+    if not isinstance(goal, Mapping):
+        return False
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+
+    result = sub_goal_result(goal)
+    if result is not None:
+        return str(result).strip().lower() in HARNESS_PASSED
+    return goal.get("passed") is True
+
+
+def withheld_sub_goals(sub_goals: list[Any]) -> list[Any]:
+    """Withhold passing sub-goals on a call the agent never answered; keep explicit failures."""
+    out: list[Any] = []
+    for goal in sub_goals:
+        if _is_passing_sub_goal(goal):
+            updated = {
+                k: v
+                for k, v in goal.items()
+                if k not in ("passed", "result", PROOF_EXCUSED_KEY)
+            }
+            updated["held"] = None
+            updated["verdict"] = "inconclusive"
+            updated["reason"] = SILENT_AGENT_SKIP_REASON
+            out.append(updated)
+        else:
+            out.append(goal)
+    return out
+
+
+def _is_failing_harness_entry(
+    entry: Mapping[str, Any],
+    spec: Any = None,
+) -> bool:
+    """Whether a harness evaluation or stored eval_outputs entry is an explicit failure."""
+    from simulate.services.run_results_v3_scoring import (
+        HARNESS_FAILED,
+        NATIVE_FAILED,
+        EvalScoringSpec,
+        judge_stored_eval,
+    )
+
+    if entry.get("passed") is False:
+        return True
+    result_token = str(entry.get("result") or "").strip().lower()
+    if result_token in NATIVE_FAILED or result_token in HARNESS_FAILED:
+        return True
+    sg_res = sub_goal_result(entry)
+    if sg_res is not None and str(sg_res).strip().lower() in HARNESS_FAILED:
+        return True
+    eval_data = dict(entry)
+    if "output" not in eval_data and eval_data.get("score") is not None:
+        eval_data["output"] = eval_data["score"]
+    if spec is not None:
+        return judge_stored_eval(eval_data, spec).outcome == "failed"
+    raw_threshold = (
+        entry.get("pass_threshold")
+        if entry.get("pass_threshold") is not None
+        else entry.get("threshold")
+    )
+    if (
+        isinstance(raw_threshold, (int, float))
+        and not isinstance(raw_threshold, bool)
+        and math.isfinite(float(raw_threshold))
+        and 0.0 <= float(raw_threshold) <= 1.0
+    ):
+        entry_spec = EvalScoringSpec(
+            output_type="percentage",
+            threshold=float(raw_threshold),
+            reverse_output=bool(entry.get("reverse_output", False)),
+            choice_scores={},
+        )
+        return judge_stored_eval(eval_data, entry_spec).outcome == "failed"
+    output = eval_data.get("output")
+    if isinstance(output, bool):
+        return output is False
+    if isinstance(output, str):
+        return output.strip().lower() in NATIVE_FAILED
+    return False
+
+
+def withheld_receipt_evaluations(evaluations: list[Any]) -> list[Any]:
+    """Withhold passing/scored receipt evaluations on a silent call; preserve explicit failures."""
+    out: list[Any] = []
+    for ev in evaluations:
+        if not isinstance(ev, Mapping):
+            out.append(ev)
+            continue
+        if ev.get("grading_error") or _is_failing_harness_entry(ev):
+            out.append(ev)
+            continue
+        updated = {k: v for k, v in ev.items() if k != "score"}
+        updated["passed"] = None
+        updated["result"] = "inconclusive"
+        updated["reason"] = SILENT_AGENT_SKIP_REASON
+        out.append(updated)
+    return out
+
+
+def withheld_receipt(body: dict[str, Any]) -> dict[str, Any]:
+    """Withhold passing sub-goals, evaluations, and passing status on a silent call."""
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+
+    updated = dict(body)
+    if isinstance(updated.get("sub_goals"), list):
+        updated["sub_goals"] = withheld_sub_goals(updated["sub_goals"])
+    if isinstance(updated.get("evaluations"), list):
+        updated["evaluations"] = withheld_receipt_evaluations(updated["evaluations"])
+    if str(updated.get("status") or "").strip().lower() in HARNESS_PASSED:
+        updated["status"] = "inconclusive"
+    return updated
+
+
 def graded_call_receipt(metadata: Any) -> Any:
     """A call's stored receipt as graded (`graded_receipt`), from the unverified checks kept beside it."""
     receipt = (
-        metadata.get("hosted_harness_receipt") if isinstance(metadata, dict) else None
+        metadata.get("hosted_harness_receipt")
+        if isinstance(metadata, Mapping)
+        else None
     )
-    unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, dict) else None
+    unverified = metadata.get(UNVERIFIED_KEY) if isinstance(metadata, Mapping) else None
+    if not isinstance(receipt, dict):
+        return receipt
+    if is_harness_verdict_withheld(metadata):
+        receipt = withheld_receipt(receipt)
     return (
         graded_receipt(receipt, unverified)
-        if isinstance(receipt, dict) and unverified
-        else receipt
+        if unverified
+        else _strip_proof_excused_marker(receipt)
     )
 
 
@@ -3453,7 +4481,7 @@ def _receipt_evaluations(body: dict[str, Any]) -> list[dict[str, Any]]:
                 "name": str(goal["name"]),
                 "kind": "judge" if goal.get("judged") else "checkpoint",
                 "passed": SUB_GOAL_PASSED.get(result),
-                "reason": str(goal.get("reason") or ""),
+                "reason": _truncate_sub_goal_reason(str(goal.get("reason") or "")),
                 **({"result": result} if result not in ("pass", "fail") else {}),
                 # A worker's own check, reported beside the task's: kept apart wherever results are listed.
                 **(
@@ -3550,7 +4578,7 @@ def _timing_number(value: Any, *, field: str, scale: float = 1.0) -> float | Non
     timestamp (or too large for a float) is refused instead of overflowing the
     offset arithmetic or the stored offset column.
     """
-    if not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         number = float(value)
@@ -3580,13 +4608,22 @@ def _rebased(
     return value
 
 
-def _read_hosted_json_artifact(artifact: HostedHarnessArtifact, *, field: str) -> Any:
+def _read_hosted_json_artifact(
+    artifact: HostedHarnessArtifact,
+    *,
+    field: str,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
+) -> Any:
     response = None
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, artifact.object_key
-        )
-        raw = _decode_artifact_text(response.read(), field=field)
+        if prefetched_bytes is not None and artifact.object_key in prefetched_bytes:
+            raw_bytes = prefetched_bytes[artifact.object_key]
+        else:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, artifact.object_key
+            )
+            raw_bytes = response.read()
+        raw = _decode_artifact_text(raw_bytes, field=field)
         return _load_artifact_json(raw, field=field)
     except Exception:  # noqa: BLE001 - best-effort visual artifact read
         logger.warning(
@@ -3604,9 +4641,313 @@ def _read_hosted_json_artifact(artifact: HostedHarnessArtifact, *, field: str) -
                 )
 
 
+_SAFE_REMOTE_BROWSER_TIMELINE_KEYS = (
+    "provider",
+    "session_id",
+    "replay_ref",
+    "context_mode",
+    "egress_policy",
+    "viewer_url",
+)
+
+_SENSITIVE_URL_QUERY_MARKERS = (
+    "token",
+    "secret",
+    "key",
+    "sig",
+    "auth",
+    "pass",
+    "cred",
+)
+
+_VALID_SURFACE_MEASUREMENT_STATUSES = frozenset(
+    choice for choice, _label in CallExecution.SurfaceMeasurementStatus.choices
+)
+
+
+def _sanitize_viewer_url(raw_url: str) -> str | None:
+    """Return a credential-free http(s) viewer URL, or None if unsafe."""
+    trimmed = raw_url.strip()
+    if not trimmed or len(trimmed) > 2048:
+        return None
+    try:
+        parsed = urlsplit(trimmed)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    safe_query = ""
+    if parsed.query:
+        kept_params = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if not any(marker in k.lower() for marker in _SENSITIVE_URL_QUERY_MARKERS)
+        ]
+        safe_query = urlencode(kept_params)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, safe_query, ""))
+
+
+def sanitize_remote_browser_metadata(raw: Any) -> dict[str, Any] | None:
+    """Return a sanitized remote-browser timeline metadata dict without credentials/tokens."""
+    if not isinstance(raw, dict):
+        return None
+    sanitized: dict[str, Any] = {}
+    for key in _SAFE_REMOTE_BROWSER_TIMELINE_KEYS:
+        val = raw.get(key)
+        if not isinstance(val, str):
+            continue
+        trimmed = val.strip()
+        if not trimmed:
+            continue
+        if key == "viewer_url":
+            safe_url = _sanitize_viewer_url(trimmed)
+            if safe_url is not None:
+                sanitized[key] = safe_url
+        else:
+            sanitized[key] = trimmed[:256]
+    return sanitized or None
+
+
+def extract_live_web_health(metadata: Any) -> dict[str, Any] | None:
+    """Extract ``live_web_health`` dict from ingested call metadata if present."""
+    if not isinstance(metadata, dict):
+        return None
+    visual = metadata.get("alk_visual_artifacts")
+    if not isinstance(visual, dict):
+        return None
+    guards = visual.get("cua_guards")
+    if isinstance(guards, dict) and isinstance(guards.get("live_web_health"), dict):
+        return dict(guards["live_web_health"])
+    if isinstance(visual.get("live_web_health"), dict):
+        return dict(visual["live_web_health"])
+    return None
+
+
+def extract_surface_measurement_status(metadata: Any) -> str | None:
+    """Return a valid ``CallExecution.SurfaceMeasurementStatus`` value from call metadata, or None."""
+    if not isinstance(metadata, dict):
+        return None
+    candidates: list[Any] = []
+    health = extract_live_web_health(metadata)
+    if isinstance(health, dict):
+        candidates.append(health.get("status"))
+    visual = metadata.get("alk_visual_artifacts")
+    if isinstance(visual, dict):
+        guards = visual.get("cua_guards")
+        if isinstance(guards, dict):
+            candidates.append(guards.get("measurement_status"))
+        candidates.append(visual.get("surface_measurement_status"))
+    candidates.append(metadata.get("surface_measurement_status"))
+
+    for raw in candidates:
+        if isinstance(raw, str):
+            normalized = raw.strip().lower()
+            if normalized in _VALID_SURFACE_MEASUREMENT_STATUSES:
+                return normalized
+    return None
+
+
+def extract_bot_challenge_step(metadata: Any) -> int | None:
+    """Return the first step index where a bot challenge was observed, if any."""
+    health = extract_live_web_health(metadata)
+    candidates: list[Any] = []
+    if isinstance(health, dict):
+        candidates.append(health.get("first_seen_step"))
+    if isinstance(metadata, dict):
+        visual = metadata.get("alk_visual_artifacts")
+        if isinstance(visual, dict):
+            guards = visual.get("cua_guards")
+            if isinstance(guards, dict):
+                candidates.append(guards.get("bot_challenge_step"))
+    for raw in candidates:
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            return raw
+    return None
+
+
+def live_web_run_metrics(
+    test_execution: Any, *, only_if_present: bool = False
+) -> dict[str, Any] | None:
+    """Aggregate live-web measurement metrics for a ``TestExecution`` in one SQL query.
+
+    ``measured_calls`` and ``measured_pass_rate`` exclude ``bot_challenge`` and
+    ``provider_error`` from the denominator while retaining ``agent_induced_block``
+    in the denominator as an agent failure. When ``only_if_present`` is True, returns
+    ``None`` for runs with no ``surface_measurement_status`` recorded on any call.
+    """
+    from simulate.services.run_results_v3_scoring import (
+        HARNESS_PASSED,
+        WITHHELD_UNMEASURED_HARNESS_STATUSES,
+    )
+
+    test_execution_id = getattr(test_execution, "id", test_execution)
+    status_enum = CallExecution.SurfaceMeasurementStatus
+    terminal_statuses = (
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+    )
+    not_withheld_q = Q(call_metadata__isnull=True) | ~Q(
+        call_metadata__contains={HARNESS_VERDICT_WITHHELD_KEY: True}
+    )
+    not_excluded_withheld_q = (
+        not_withheld_q
+        | Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
+        | Q(call_metadata__harness_outcome_status__isnull=True)
+        | ~Q(
+            call_metadata__harness_outcome_status__in=list(
+                WITHHELD_UNMEASURED_HARNESS_STATUSES
+            )
+        )
+    )
+    measured_q = (
+        Q(status__in=terminal_statuses)
+        & (
+            Q(
+                surface_measurement_status__in=(
+                    status_enum.MEASURED,
+                    status_enum.AGENT_INDUCED_BLOCK,
+                )
+            )
+            | Q(surface_measurement_status__isnull=True)
+        )
+        & not_excluded_withheld_q
+    )
+    passed_q = (
+        measured_q
+        & ~Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
+        & Q(status=CallExecution.CallStatus.COMPLETED)
+        & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
+        & not_withheld_q
+    )
+
+    agg = CallExecution.no_workspace_objects.filter(
+        test_execution_id=test_execution_id,
+        deleted=False,
+    ).aggregate(
+        total_calls=Count("id"),
+        surface_status_calls=Count(
+            "id",
+            filter=Q(surface_measurement_status__isnull=False),
+        ),
+        measured_calls=Count("id", filter=measured_q),
+        passed_calls=Count("id", filter=passed_q),
+        bot_challenge_count=Count(
+            "id",
+            filter=Q(surface_measurement_status=status_enum.BOT_CHALLENGE),
+        ),
+        provider_error_count=Count(
+            "id",
+            filter=Q(surface_measurement_status=status_enum.PROVIDER_ERROR),
+        ),
+        agent_induced_block_count=Count(
+            "id",
+            filter=Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK),
+        ),
+    )
+
+    if only_if_present and int(agg["surface_status_calls"] or 0) == 0:
+        return None
+
+    total_calls = int(agg["total_calls"] or 0)
+    measured_calls = int(agg["measured_calls"] or 0)
+    passed_calls = int(agg["passed_calls"] or 0)
+    bot_challenge_count = int(agg["bot_challenge_count"] or 0)
+    provider_error_count = int(agg["provider_error_count"] or 0)
+    agent_induced_block_count = int(agg["agent_induced_block_count"] or 0)
+
+    return {
+        "total_calls": total_calls,
+        "measured_calls": measured_calls,
+        "bot_challenge_count": bot_challenge_count,
+        "provider_error_count": provider_error_count,
+        "agent_induced_block_count": agent_induced_block_count,
+        "bot_challenge_rate": (
+            bot_challenge_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "provider_error_rate": (
+            provider_error_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "measured_pass_rate": (
+            passed_calls / measured_calls if measured_calls > 0 else None
+        ),
+    }
+
+
+def live_web_run_metrics_from_rows(
+    rows: Sequence[Mapping[str, Any]], *, only_if_present: bool = False
+) -> dict[str, Any] | None:
+    """Aggregate live-web measurement metrics from already-fetched call rows (zero SQL queries)."""
+    status_enum = CallExecution.SurfaceMeasurementStatus
+    terminal_statuses = {
+        CallExecution.CallStatus.COMPLETED,
+        CallExecution.CallStatus.FAILED,
+    }
+    total_calls = len(rows)
+    surface_status_calls = 0
+    measured_calls = 0
+    passed_calls = 0
+    bot_challenge_count = 0
+    provider_error_count = 0
+    agent_induced_block_count = 0
+    for row in rows:
+        sms = row.get("surface_measurement_status")
+        call_status = row.get("status")
+        if sms is not None:
+            surface_status_calls += 1
+            if sms == status_enum.BOT_CHALLENGE:
+                bot_challenge_count += 1
+            elif sms == status_enum.PROVIDER_ERROR:
+                provider_error_count += 1
+            elif sms == status_enum.AGENT_INDUCED_BLOCK:
+                agent_induced_block_count += 1
+        if call_status in terminal_statuses and (
+            sms in (status_enum.MEASURED, status_enum.AGENT_INDUCED_BLOCK)
+            or sms is None
+        ):
+            withheld_unmeasured = (
+                bool(row["result_withheld_unmeasured"])
+                if "result_withheld_unmeasured" in row
+                else (
+                    bool(row.get("result_verdict_withheld"))
+                    and not bool(row.get("result_harness_failed"))
+                )
+            )
+            if withheld_unmeasured and sms != status_enum.AGENT_INDUCED_BLOCK:
+                continue
+            measured_calls += 1
+            if (
+                sms != status_enum.AGENT_INDUCED_BLOCK
+                and call_status == CallExecution.CallStatus.COMPLETED
+                and bool(row.get("result_harness_passed"))
+            ):
+                passed_calls += 1
+    if only_if_present and surface_status_calls == 0:
+        return None
+    return {
+        "total_calls": total_calls,
+        "measured_calls": measured_calls,
+        "bot_challenge_count": bot_challenge_count,
+        "provider_error_count": provider_error_count,
+        "agent_induced_block_count": agent_induced_block_count,
+        "bot_challenge_rate": (
+            bot_challenge_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "provider_error_rate": (
+            provider_error_count / total_calls if total_calls > 0 else 0.0
+        ),
+        "measured_pass_rate": (
+            passed_calls / measured_calls if measured_calls > 0 else None
+        ),
+    }
+
+
 def _ingest_hosted_visual_artifacts(
     artifacts: list[HostedHarnessArtifact],
     metadata: dict[str, Any],
+    *,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
 ) -> None:
     """Persist uploaded Browser/CUA visual artifacts into ``call_metadata["alk_visual_artifacts"]``."""
     video = next(
@@ -3641,8 +4982,22 @@ def _ingest_hosted_visual_artifacts(
             rec_video["recording_url"] = vurl
         visual["recording_video"] = rec_video
     if timeline_art is not None:
-        parsed_tl = _read_hosted_json_artifact(timeline_art, field="visual timeline")
+        parsed_tl = _read_hosted_json_artifact(
+            timeline_art,
+            field="visual timeline",
+            prefetched_bytes=prefetched_bytes,
+        )
         if isinstance(parsed_tl, (dict, list)):
+            if isinstance(parsed_tl, dict) and "remote_browser" in parsed_tl:
+                parsed_tl = dict(parsed_tl)
+                sanitized_rb = sanitize_remote_browser_metadata(
+                    parsed_tl.get("remote_browser")
+                )
+                if sanitized_rb is not None:
+                    parsed_tl["remote_browser"] = sanitized_rb
+                    visual["remote_browser"] = sanitized_rb
+                else:
+                    parsed_tl.pop("remote_browser", None)
             visual["timeline"] = parsed_tl
             if isinstance(parsed_tl, dict):
                 if parsed_tl.get("surface"):
@@ -3656,9 +5011,13 @@ def _ingest_hosted_visual_artifacts(
                 if isinstance(parsed_tl.get("allowed_sites"), list):
                     visual["allowed_sites"] = parsed_tl["allowed_sites"]
     if guards_art is not None:
-        parsed_guards = _read_hosted_json_artifact(guards_art, field="cua guards")
+        parsed_guards = _read_hosted_json_artifact(
+            guards_art, field="cua guards", prefetched_bytes=prefetched_bytes
+        )
         if isinstance(parsed_guards, dict):
             visual["cua_guards"] = parsed_guards
+            if isinstance(parsed_guards.get("live_web_health"), dict):
+                visual["live_web_health"] = dict(parsed_guards["live_web_health"])
     if rlds_art is not None:
         is_parquet = "parquet" in str(rlds_art.content_type or "").lower()
         rlds_meta: dict[str, Any] = {
@@ -3666,6 +5025,7 @@ def _ingest_hosted_visual_artifacts(
             "object_key": rlds_art.object_key,
             "sha256": rlds_art.sha256,
             "format": "parquet" if is_parquet else "jsonl",
+            "size": rlds_art.size,
         }
         visual["rlds_trajectory"] = rlds_meta
     timeline_steps = (
@@ -3788,23 +5148,29 @@ def _ingest_hosted_visual_artifacts(
         visual["screenshots"] = built_shots
     visual.setdefault("surface", "browser")
     metadata["alk_visual_artifacts"] = visual
+    measurement_status = extract_surface_measurement_status(metadata)
+    if measurement_status is not None:
+        visual["surface_measurement_status"] = measurement_status
 
 
-def _read_hosted_tool_trace(
-    artifact: HostedHarnessArtifact, base_time: float | None
+def parse_hosted_tool_trace_rows(
+    artifact: HostedHarnessArtifact,
+    *,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
 ) -> list[dict[str, Any]]:
-    """Read the sealed JSONL tool trace into the authorized call detail payload.
-
-    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
-    sits at its turn in the transcript and playback reaches it.
-    """
+    """Read tool calls from a sealed tool_trace, excluding the kit's stray_calls summary."""
     response = None
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, artifact.object_key
-        )
-        raw = _decode_artifact_text(response.read(), field="tool trace artifact")
-        calls: list[dict[str, Any]] = []
+        if prefetched_bytes is not None and artifact.object_key in prefetched_bytes:
+            raw_bytes = prefetched_bytes[artifact.object_key]
+        else:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, artifact.object_key
+            )
+            raw_bytes = response.read()
+        raw = _decode_artifact_text(raw_bytes, field="tool trace artifact")
+        tool_name_keys = {"name", "tool", "tool_name"}
+        rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
             if not line.strip():
                 continue
@@ -3812,16 +5178,191 @@ def _read_hosted_tool_trace(
                 value = _load_artifact_json(line, field="tool trace artifact")
             except json.JSONDecodeError:
                 continue
-            if isinstance(value, dict):
-                calls.append(_rebased(value, base_time, field="tool trace artifact"))
-        # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above; text Postgres cannot store is stored cleaned, as for the transcript,
-        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
-        return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+            if not isinstance(value, dict):
+                continue
+            if "stray_calls" in value and tool_name_keys.isdisjoint(value):
+                continue
+            rows.append(value)
+        return rows
     finally:
         if response is not None:
             response.close()
             response.release_conn()
+
+
+MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS = 16
+
+
+@dataclass
+class _ToolTraceLookup:
+    """Whether a tool-trace lookup that found no trace read every candidate."""
+
+    conclusive: bool = True
+
+
+def manifest_tool_trace_artifact(
+    job: HostedHarnessJob,
+    scenario_key: str,
+    *,
+    attempt_id: object = None,
+) -> tuple[HostedHarnessArtifact | None, bool]:
+    """Resolve a scenario's tool_trace from the latest upload manifest in scope."""
+    queryset = HostedHarnessManifest.no_workspace_objects.filter(attempt__job=job)
+    if attempt_id is not None:
+        try:
+            parsed_attempt_id = UUID(str(attempt_id))
+        except ValueError:
+            return None, False
+        queryset = queryset.filter(attempt_id=parsed_attempt_id)
+    latest_body = (
+        queryset.order_by("-attempt__attempt_number", "-created_at", "-id")
+        .values_list("body", flat=True)
+        .first()
+    )
+    if latest_body is None:
+        return None, False
+    if not isinstance(latest_body, dict):
+        return None, True
+    matched_digest: str | None = None
+    for entry in latest_body.get("entries") or []:
+        if (
+            isinstance(entry, dict)
+            and entry.get("kind") == "tool_trace"
+            and entry.get("scenario_key") == scenario_key
+        ):
+            digest = str(entry.get("artifact_id") or "").removeprefix("sha256:").strip()
+            if digest:
+                matched_digest = digest
+    if not matched_digest:
+        return None, True
+    artifact = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, sha256=matched_digest, kind="tool_trace"
+    ).first()
+    return artifact, True
+
+
+def _rerun_started_at(job: HostedHarnessJob, attempt_id: object) -> datetime | None:
+    if attempt_id is None:
+        return None
+    try:
+        parsed_attempt_id = UUID(str(attempt_id))
+    except ValueError:
+        return None
+    attempt = (
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            id=parsed_attempt_id, job=job, attempt_number__gt=1
+        )
+        .only("created_at")
+        .first()
+    )
+    return attempt.created_at if attempt else None
+
+
+def _select_and_read_hosted_tool_trace(
+    job: HostedHarnessJob,
+    scenario_key: str,
+    base_time: float | None,
+    call_execution_id: str,
+    *,
+    attempt_id: object = None,
+    lookup: _ToolTraceLookup | None = None,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
+) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
+    manifest_present = False
+    if attempt_id is not None:
+        manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+            job, scenario_key, attempt_id=attempt_id
+        )
+        if manifest_artifact is not None:
+            return manifest_artifact, _read_hosted_tool_trace(
+                manifest_artifact,
+                base_time,
+                call_execution_id=call_execution_id,
+                prefetched_bytes=prefetched_bytes,
+            )
+
+    artifacts = HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, kind="tool_trace"
+    )
+    rerun_start = _rerun_started_at(job, attempt_id)
+    if rerun_start is not None:
+        artifacts = artifacts.filter(created_at__gte=rerun_start)
+    latest_artifact = (
+        artifacts.filter(scenario_key=scenario_key).order_by("created_at", "id").last()
+    )
+    if latest_artifact is not None:
+        # The scenario's newest trace is authoritative; never fall back to older attempts or scan siblings.
+        return latest_artifact, _read_hosted_tool_trace(
+            latest_artifact,
+            base_time,
+            call_execution_id=call_execution_id,
+            prefetched_bytes=prefetched_bytes,
+        )
+
+    if not manifest_present and attempt_id is None:
+        manifest_artifact, manifest_present = manifest_tool_trace_artifact(
+            job, scenario_key
+        )
+        if manifest_artifact is not None:
+            return manifest_artifact, _read_hosted_tool_trace(
+                manifest_artifact,
+                base_time,
+                call_execution_id=call_execution_id,
+                prefetched_bytes=prefetched_bytes,
+            )
+
+    if manifest_present:
+        return None, [] if rerun_start is not None else None
+
+    scanned = 0
+    for artifact in artifacts.filter(size__gt=0).order_by("-created_at", "-id")[
+        :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
+    ]:
+        scanned += 1
+        try:
+            rows = parse_hosted_tool_trace_rows(
+                artifact, prefetched_bytes=prefetched_bytes
+            )
+        except (HostedHarnessError, S3Error):
+            if lookup is not None:
+                lookup.conclusive = False
+            continue
+        filtered = filter_tool_calls_for_call(
+            rows, call_execution_id, require_identified=True
+        )
+        if filtered:
+            calls = [
+                _rebased(value, base_time, field="tool trace artifact")
+                for value in filtered
+            ]
+            return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
+
+    if lookup is not None and scanned >= MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS:
+        # Older sibling traces were never read; one of them may hold this call.
+        lookup.conclusive = False
+    return None, [] if rerun_start is not None else None
+
+
+def _read_hosted_tool_trace(
+    artifact: HostedHarnessArtifact,
+    base_time: float | None,
+    *,
+    call_execution_id: str | None = None,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
+) -> list[dict[str, Any]]:
+    """Read the sealed JSONL tool trace into the authorized call detail payload.
+
+    A call's epoch ``at`` is rebased onto the transcript's clock, so the call
+    sits at its turn in the transcript and playback reaches it.
+    """
+    rows = parse_hosted_tool_trace_rows(artifact, prefetched_bytes=prefetched_bytes)
+    if call_execution_id is not None:
+        rows = filter_tool_calls_for_call(rows, call_execution_id)
+    calls = [_rebased(value, base_time, field="tool trace artifact") for value in rows]
+    # These calls are stored in provider_call_data. Malformed lines are skipped
+    # above; text Postgres cannot store is stored cleaned, as for the transcript,
+    # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+    return cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
 
 _TARGET_TOKEN_FIELDS = {
@@ -3848,12 +5389,19 @@ def _apply_target_metrics(call: CallExecution, target: dict[str, Any] | None) ->
     )
     usage = target.get("usage") or {}
     metrics = dict(call.conversation_metrics_data or {})
-    for field in _TARGET_TOKEN_FIELDS.values():
-        metrics.pop(field, None)
-    for source, field in _TARGET_TOKEN_FIELDS.items():
+    for field_name in _TARGET_TOKEN_FIELDS.values():
+        metrics.pop(field_name, None)
+    for source, field_name in _TARGET_TOKEN_FIELDS.items():
         if usage.get(source) is not None:
-            metrics[field] = usage[source]
+            metrics[field_name] = usage[source]
     call.conversation_metrics_data = metrics
+    metadata = dict(getattr(call, "call_metadata", None) or {})
+    provider_end_reason = target.get("provider_end_reason")
+    if isinstance(provider_end_reason, str) and provider_end_reason.strip():
+        metadata["provider_end_reason"] = provider_end_reason.strip()
+    else:
+        metadata.pop("provider_end_reason", None)
+    call.call_metadata = metadata
 
 
 _CHAT_ASKING_ROLES = frozenset({"user", "customer", "actor", "task"})
@@ -4051,6 +5599,8 @@ def _ingest_hosted_transcript(
     call: CallExecution,
     artifact: HostedHarnessArtifact,
     metadata: dict[str, Any] | None = None,
+    *,
+    prefetched_bytes: Mapping[str, bytes] | None = None,
 ) -> float | None:
     """Materialize the sealed transcript artifact into the normal call transcript model.
 
@@ -4061,10 +5611,14 @@ def _ingest_hosted_transcript(
     base_time = None
     response = None
     try:
-        response = get_storage_client().get_object(
-            UPLOAD_BUCKET_NAME, artifact.object_key
-        )
-        raw = _decode_artifact_text(response.read(), field="transcript artifact")
+        if prefetched_bytes is not None and artifact.object_key in prefetched_bytes:
+            raw_bytes = prefetched_bytes[artifact.object_key]
+        else:
+            response = get_storage_client().get_object(
+                UPLOAD_BUCKET_NAME, artifact.object_key
+            )
+            raw_bytes = response.read()
+        raw = _decode_artifact_text(raw_bytes, field="transcript artifact")
         try:
             payload = _load_artifact_json(raw, field="transcript artifact")
         except json.JSONDecodeError:
@@ -4074,6 +5628,7 @@ def _ingest_hosted_transcript(
         # sealed artifact and the signed receipt stay as they were verified.
         payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
+        call_execution_id = str(call.id)
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
             record = _call_actor_record(
@@ -4086,7 +5641,7 @@ def _ingest_hosted_transcript(
             # World actors' actions are theirs, never the agent's tool calls; placed on the clock once it is known.
             world = payload.get("world_actors") if isinstance(payload, dict) else None
             actions = world.get("actions") if isinstance(world, dict) else None
-            actions = _entries(actions)
+            actions = filter_tool_calls_for_call(_entries(actions), call_execution_id)
             if actions:
                 metadata[WORLD_ACTIONS_KEY] = actions
             else:
@@ -4105,6 +5660,10 @@ def _ingest_hosted_transcript(
                 )
                 if isinstance(world, dict) and isinstance(world.get(key), list)
             }
+            if "state_changes" in trial:
+                trial["state_changes"] = filter_tool_calls_for_call(
+                    trial["state_changes"], call_execution_id
+                )
             # Whether the harness cut the list of shared records, as it sealed it beside the list.
             if isinstance(world, dict) and isinstance(
                 world.get("shared_records_truncated"), bool
@@ -4206,8 +5765,15 @@ def _ingest_hosted_transcript(
                     "speaker_role": str(message.get("role") or "unknown"),
                     "content": str(message.get("content") or ""),
                 }
-                if message.get("tool_calls"):
-                    segment["tool_calls"] = message["tool_calls"]
+                raw_tool_calls = message.get("tool_calls")
+                if isinstance(raw_tool_calls, list) and raw_tool_calls:
+                    kept_tool_calls = filter_tool_calls_for_call(
+                        raw_tool_calls, call_execution_id
+                    )
+                    if kept_tool_calls:
+                        segment["tool_calls"] = kept_tool_calls
+                elif raw_tool_calls:
+                    segment["tool_calls"] = raw_tool_calls
                 if segment["speaker_role"] == CallTranscript.SpeakerRole.ACTOR:
                     segment["actor"] = str(message.get("actor") or "")
                     segment["name"] = str(message.get("name") or "")
@@ -4241,7 +5807,21 @@ def _ingest_hosted_transcript(
                     metadata[STARTED_BY_KEY] = STARTED_BY_TASK
                 else:
                     metadata.pop(STARTED_BY_KEY, None)
+                metadata.pop("media_connected_offset_ms", None)
+                metadata.pop("ttfw_ms", None)
             return _placed_world_actions(metadata, base_time)
+        media_connected_offset_ms = _timing_number(
+            payload.get("media_connected_offset_ms")
+            if isinstance(payload, dict)
+            else None,
+            field="transcript artifact",
+            scale=1000,
+        )
+        ttfw_ms = _timing_number(
+            payload.get("ttfw_ms") if isinstance(payload, dict) else None,
+            field="transcript artifact",
+            scale=1000,
+        )
         rows: list[SpokenTurn] = []
         if isinstance(messages, list):
             # The v2 transcript carries absolute speech timing
@@ -4356,6 +5936,17 @@ def _ingest_hosted_transcript(
         CallTranscript.objects.filter(call_execution=call).delete()
         if rows:
             store_transcript(rows)
+        if metadata is not None:
+            if media_connected_offset_ms is not None:
+                metadata["media_connected_offset_ms"] = max(
+                    0, int(round(media_connected_offset_ms))
+                )
+            else:
+                metadata.pop("media_connected_offset_ms", None)
+            if ttfw_ms is not None and ttfw_ms >= 0:
+                metadata["ttfw_ms"] = int(round(ttfw_ms))
+            else:
+                metadata.pop("ttfw_ms", None)
         return _placed_world_actions(metadata, base_time)
     finally:
         if response is not None:

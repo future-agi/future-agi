@@ -13,11 +13,13 @@ import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { runGroupCandidateCountKey } from "src/api/simulate-environments/runGroups";
+import { useAnyDrawerOpen } from "src/hooks/use-drawer-stack";
 
 import RunInMoreEnvironmentsDialog from "../run/RunInMoreEnvironmentsDialog";
 import { RUN_GROUP_COPY } from "../runs/detail/live/runGroups.constants";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import RunFromCodeDrawer from "./RunFromCodeDrawer";
+import SuiteSchedulesDrawer from "./SuiteSchedulesDrawer";
 
 interface RunSimulationMenuProps {
   env: {
@@ -38,6 +40,8 @@ interface RunSimulationMenuProps {
   backed: boolean;
   trials: number;
   onRunHere: () => void;
+  // The environment version the header has selected; a new schedule pins it.
+  envVersionId?: string | null;
 }
 
 interface RunChoice {
@@ -83,6 +87,9 @@ function SameAgentCountProbe({
   return null;
 }
 
+// The design's Run simulation ▾: one primary button opening a menu with Run
+// here (start now), Run from code (the same run from a client) and Schedule
+// (recurring runs of a named suite).
 export default function RunSimulationMenu({
   env,
   canRun,
@@ -90,6 +97,7 @@ export default function RunSimulationMenu({
   backed,
   trials,
   onRunHere,
+  envVersionId,
 }: RunSimulationMenuProps) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -103,6 +111,14 @@ export default function RunSimulationMenu({
     CAPABILITY.SIMULATE_LIVE_VIEW,
   );
   const currentAgentId = env?.testSubject?.id ?? null;
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const drawerOpen = useAnyDrawerOpen();
+  useEffect(() => {
+    if (drawerOpen || canRun) {
+      setTooltipOpen(false);
+    }
+  }, [drawerOpen, canRun]);
   const close = () => setAnchor(null);
 
   const resolveMoreEnvironmentsHint = () => {
@@ -158,6 +174,19 @@ export default function RunSimulationMenu({
           },
         ]
       : []),
+    {
+      id: "schedule",
+      icon: "solar:calendar-linear",
+      title: WORKSPACE_COPY.schedule,
+      body: backed
+        ? WORKSPACE_COPY.scheduleHint
+        : WORKSPACE_COPY.scheduleUnsaved,
+      disabled: !backed,
+      onClick: () => {
+        close();
+        setScheduleOpen(true);
+      },
+    },
   ];
 
   return (
@@ -172,8 +201,17 @@ export default function RunSimulationMenu({
             onCount={setOtherEnvironmentCount}
           />
         )}
-      {/* The theme's tooltip; an empty title shows none while it can run. */}
-      <Tooltip title={canRun ? "" : runBlockedReason ?? ""} arrow>
+      {/* The theme's tooltip; an empty title shows none while it can run or a drawer is open. */}
+      <Tooltip
+        title={canRun || drawerOpen ? "" : runBlockedReason ?? ""}
+        open={!canRun && !drawerOpen && tooltipOpen}
+        onOpen={() => {
+          if (!drawerOpen && !canRun) setTooltipOpen(true);
+        }}
+        onClose={() => setTooltipOpen(false)}
+        disableInteractive
+        arrow
+      >
         <span>
           <Button
             ref={buttonRef}
@@ -250,6 +288,15 @@ export default function RunSimulationMenu({
           onClose={() => setMoreEnvironmentsOpen(false)}
           env={env}
           trials={trials}
+        />
+      )}
+      {backed && (
+        <SuiteSchedulesDrawer
+          open={scheduleOpen}
+          onClose={() => setScheduleOpen(false)}
+          env={env}
+          trials={trials}
+          envVersionId={envVersionId}
         />
       )}
     </>

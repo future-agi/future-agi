@@ -47,12 +47,13 @@ type inspectionReceipt struct {
 // metadata, a cached response, or a stored creator's policy verdict. Its fields
 // are private so only the typed server/auth/policy seams can advance it.
 type InspectionState struct {
-	mu       sync.Mutex
-	contract InspectionContract
-	orgID    string
-	keyID    string
-	bound    bool
-	receipts [2]inspectionReceipt
+	mu                sync.Mutex
+	contract          InspectionContract
+	orgID             string
+	keyID             string
+	bound             bool
+	receipts          [2]inspectionReceipt
+	guardrailSnapshot any
 }
 
 func NewInspectionState(contract InspectionContract) *InspectionState {
@@ -250,6 +251,29 @@ func (s *InspectionState) ReleaseError() *APIError {
 		return ErrGuardrailBlocked(code, code+": complete selected-policy inspection decision required")
 	}
 	return nil
+}
+
+// GuardrailSnapshot returns the guardrail snapshot pinned to this request's
+// inspection state so preflight and the main request judge against one revision.
+func (s *InspectionState) GuardrailSnapshot() any {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.guardrailSnapshot
+}
+
+// SetGuardrailSnapshot retains the first non-nil revision for the request.
+func (s *InspectionState) SetGuardrailSnapshot(snapshot any) {
+	if s == nil || snapshot == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.guardrailSnapshot == nil {
+		s.guardrailSnapshot = snapshot
+	}
 }
 
 type inspectionContextKey struct{}

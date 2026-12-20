@@ -1403,7 +1403,8 @@ class TestEditorPayloadRegressionGuards:
             {"role": "user", "content": "Compare against {{reference_context}}"},
         ]
 
-        # Sending messages without instructions leaves required_keys stale.
+        # Sending messages without instructions also recomputes required_keys
+        # from the new messages.
         messages_only_resp = auth_client.put(
             self._update_url(template.id),
             {"messages": updated_messages, "is_draft": True},
@@ -1411,7 +1412,7 @@ class TestEditorPayloadRegressionGuards:
         )
         assert messages_only_resp.status_code == status.HTTP_200_OK
         template.refresh_from_db()
-        assert template.config["required_keys"] == ["input"]
+        assert template.config["required_keys"] == ["input", "reference_context"]
 
         # Sending the prompt group (instructions + messages + template_format)
         # extracts variables from non-system messages even when instructions stay unchanged.

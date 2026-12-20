@@ -98,6 +98,7 @@ GRANIAN_THREADS=${GRANIAN_THREADS:-2}
 # Allow disabling file-watch --reload in non-prod environments (e.g., E2E) while
 # preserving live reload by default in local development.
 GRANIAN_RELOAD=${GRANIAN_RELOAD:-true}
+TEMPORAL_WORKER_RELOAD=${TEMPORAL_WORKER_RELOAD:-true}
 DB_WAIT_TIMEOUT=${DB_WAIT_TIMEOUT:-60}
 CELERY_QUEUE=${CELERY_QUEUE:-celery}
 
@@ -273,6 +274,14 @@ run_migrations() {
         exit 1
     fi
     echo "Migrations completed successfully"
+    # Releases the launch waitlist when this deploy turned its env switch off.
+    if ! python manage.py waitlist_reconcile; then
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            echo "ERROR: Waitlist reconcile failed; bootstrap is incomplete"
+            exit 1
+        fi
+        echo "WARNING: Waitlist reconcile failed (non-fatal), continuing startup..."
+    fi
 }
 
 # Function to create cache table if it doesn't exist
@@ -729,9 +738,10 @@ case "$SERVICE_TYPE" in
             echo "Resource-based tuning: DISABLED (using fixed concurrency)"
         fi
 
-        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-            # Production: run worker with graceful shutdown handling
-            exec ./bin/temporal-worker --task-queue "$TEMPORAL_TASK_QUEUE" $RESOURCE_TUNING_ARGS
+        if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$TEMPORAL_WORKER_RELOAD" = "false" ]; then
+            # Production or reload-disabled runs (e.g. E2E): run worker directly
+            # with graceful shutdown handling instead of under watchfiles.
+            exec ./bin/temporal-worker --task-queue "$TEMPORAL_TASK_QUEUE" $ALL_QUEUES_ARG $RESOURCE_TUNING_ARGS
         else
             # Build list of watch paths, skipping any that don't exist.
             # ``watchfiles`` exits immediately with a non-zero code if any

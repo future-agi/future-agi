@@ -1416,7 +1416,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     actions: "read",
   });
   // The Skills cohorts read the same build cache as the ordinary legs; the registered
-  // journeys run on Blacksmith runners with read-only source access and no cloud identity.
+  // journeys run on their own runners with read-only source access and no cloud identity.
   for (const id of ["skills", "campaign-executor"]) {
     assert.deepEqual(workflow.jobs[id].permissions, {
       contents: "read",
@@ -1483,12 +1483,19 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.deepEqual(targets.map(([, name]) => name).sort(), [
     "backend",
     "code-executor",
+    "code-executor-base",
     "fi-collector",
     "frontend",
     "gateway",
   ]);
   for (const [, name, body] of targets) {
-    assert.match(body, /^\s*output\s*=\s*\["type=docker"\]\s*$/m, name);
+    // code-executor-base is only the code-executor target's base context.
+    const output = name === "code-executor-base" ? "cacheonly" : "docker";
+    assert.match(
+      body,
+      new RegExp(`^\\s*output\\s*=\\s*\\["type=${output}"\\]\\s*$`, "m"),
+      name,
+    );
     assert.doesNotMatch(body, /cache-to|\bpush\b/, name);
   }
   for (const job of Object.values(workflow.jobs)) {

@@ -7,7 +7,7 @@ const TaskCreate = () => {
   return (
     <>
       <Helmet>
-        <title>Create Task</title>
+        <title>Create task</title>
       </Helmet>
       <Box
         sx={{

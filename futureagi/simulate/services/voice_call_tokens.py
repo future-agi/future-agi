@@ -53,12 +53,12 @@ class CallToken(NamedTuple):
 
 def _key() -> str:
     key = getattr(settings, "VOICE_CALL_TOKEN_KEY", "")
-    return key if isinstance(key, str) else ""
+    return key.strip() if isinstance(key, str) else ""
 
 
 def _fallback_keys() -> list[str]:
     keys = getattr(settings, "VOICE_CALL_TOKEN_KEY_FALLBACKS", ())
-    return [key for key in keys if isinstance(key, str) and key]
+    return [key.strip() for key in keys if isinstance(key, str) and key.strip()]
 
 
 def call_tokens_enabled() -> bool:

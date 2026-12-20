@@ -80,7 +80,7 @@ func TestInspectionR3DispatchRefusalTelemetryAndAccounting(t *testing.T) {
 			engine := pipeline.NewEngine(srv.engine.Plugin("auth"), srv.engine.Plugin("guardrails"),
 				cost.New(true, db.Load, srv.TenantStore, nil), credits.New(true, srv.keyStore), logger, audit, observer)
 			srv.engine, srv.handlers.engine = engine, engine
-			srv.router.configureInspection(engine, srv.keyStore, srv.cfg.IPACL, srv.TenantStore)
+			srv.router.configureInspection(engine, srv.keyStore, srv.cfg.IPACL, srv.TenantStore, srv.cfg.Server.MaxRequestBodySize)
 
 			w := routeR2Send(srv, tc.path, tc.body, tc.key)
 			logger.Close() // Drain asynchronous traces before assertions.

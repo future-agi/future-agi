@@ -1219,8 +1219,9 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertIn("base-ref: ${{ env.EE_BASE_REF }}", self.workflow)
 
     def test_manual_trials_have_independent_concurrency_groups(self):
+        # A forced full run (the release gate's scope full) is a trial of its own too.
         self.assertIn(
-            "group: backend-ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref }}",
+            "group: backend-ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || inputs.scope == 'full' && github.run_id || github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref }}",
             self.workflow,
         )
 

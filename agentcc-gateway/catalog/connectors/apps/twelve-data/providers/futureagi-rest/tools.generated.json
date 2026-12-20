@@ -1,0 +1,617 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://twelvedata.com/docs",
+    "sha256": "38e7428a2380cb9ff8dcf64b0590e5cb1c0a49648267ed2ec76deffc4d5d92e9"
+  },
+  "tools": [
+    {
+      "name": "list_td_stocks",
+      "title": "List Twelve Data td stocks",
+      "description": "Retrieve a paginated list of td stocks from Twelve Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stocks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Exchange country"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum td stocks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_td_stock",
+      "title": "Get Twelve Data td stock",
+      "description": "Fetch full details for one Twelve Data td stock by td_stock_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stocks/{td_stock_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Exchange country"
+          },
+          "td_stock_id": {
+            "type": "string",
+            "description": "Twelve Data td stock identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "td_stock_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_td_stocks",
+      "title": "Search Twelve Data td stocks",
+      "description": "Search and filter Twelve Data td stocks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stocks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "Exchange country"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for td stocks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_td_etfs",
+      "title": "List Twelve Data td etfs",
+      "description": "Retrieve a paginated list of td etfs from Twelve Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/etf"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Fund currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum td etfs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_td_etf",
+      "title": "Get Twelve Data td etf",
+      "description": "Fetch full details for one Twelve Data td etf by td_etf_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/etf/{td_etf_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Fund currency"
+          },
+          "td_etf_id": {
+            "type": "string",
+            "description": "Twelve Data td etf identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "td_etf_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_td_etfs",
+      "title": "Search Twelve Data td etfs",
+      "description": "Search and filter Twelve Data td etfs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/etf/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Fund currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for td etfs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_td_forex_pairs",
+      "title": "List Twelve Data td forex pairs",
+      "description": "Retrieve a paginated list of td forex pairs from Twelve Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forex_pairs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency_base": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum td forex pairs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_td_forex_pair",
+      "title": "Get Twelve Data td forex pair",
+      "description": "Fetch full details for one Twelve Data td forex pair by td_forex_pair_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forex_pairs/{td_forex_pair_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency_base": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "td_forex_pair_id": {
+            "type": "string",
+            "description": "Twelve Data td forex pair identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "td_forex_pair_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_td_forex_pairs",
+      "title": "Search Twelve Data td forex pairs",
+      "description": "Search and filter Twelve Data td forex pairs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/forex_pairs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "currency_base": {
+            "type": "string",
+            "description": "Base currency"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for td forex pairs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_td_watchlists",
+      "title": "List Twelve Data td watchlists",
+      "description": "Retrieve a paginated list of td watchlists from Twelve Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "description": "Filter exchange"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum td watchlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_td_watchlist",
+      "title": "Get Twelve Data td watchlist",
+      "description": "Fetch full details for one Twelve Data td watchlist by td_watchlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/watchlists/{td_watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "description": "Filter exchange"
+          },
+          "td_watchlist_id": {
+            "type": "string",
+            "description": "Twelve Data td watchlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "td_watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_td_watchlist",
+      "title": "Create Twelve Data td watchlist",
+      "description": "Create a new td watchlist record in Twelve Data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "description": "Filter exchange"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tracked symbol list"
+          },
+          "symbols": {
+            "type": "array",
+            "description": "Ticker list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "name",
+          "symbols"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_td_watchlist",
+      "title": "Delete Twelve Data td watchlist",
+      "description": "Permanently delete a td watchlist from Twelve Data.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/watchlists/{td_watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "description": "Filter exchange"
+          },
+          "td_watchlist_id": {
+            "type": "string",
+            "description": "Twelve Data td watchlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "td_watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_td_time_series",
+      "title": "Fetch Twelve Data Time Series",
+      "description": "Pull intraday or daily OHLCV candles across global stock exchanges.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/time_series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol"
+          },
+          "interval": {
+            "type": "string",
+            "description": "1min/5min/1h/1day"
+          },
+          "outputsize": {
+            "type": "integer",
+            "description": "Bar count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "symbol",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compute_td_indicator",
+      "title": "Compute Twelve Data Tech Indicator",
+      "description": "Calculate RSI, MACD, EMA, Bollinger Bands, or ATR on a symbol.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{indicator}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "indicator": {
+            "type": "string",
+            "description": "rsi/macd/ema/bbands/atr"
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Ticker symbol"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Candle interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "indicator",
+          "symbol",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_td_fx_conversion",
+      "title": "Convert Currency via Twelve Data",
+      "description": "Convert a fiat or crypto notional amount using live FX mid-rates.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/currency_conversion"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "FX pair e.g. USD/EUR"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Amount to convert"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twelvedata.com",
+        "required": [
+          "symbol",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

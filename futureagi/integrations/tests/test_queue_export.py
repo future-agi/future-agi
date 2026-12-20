@@ -1,6 +1,6 @@
 """SQS must acknowledge every entry before an export checkpoint can advance."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -115,7 +115,7 @@ def test_sqs_batches_ten_entries_and_counts_all(sqs):
 @pytest.mark.parametrize("sender_fault", [False, True])
 def test_sqs_failed_sync_keeps_checkpoint(integration_connection, sqs, sender_fault):
     connection = integration_connection
-    checkpoint = datetime.now(timezone.utc) - timedelta(minutes=5)
+    checkpoint = datetime.now(UTC) - timedelta(minutes=5)
     connection.platform = "message_queue"
     connection.last_synced_at = checkpoint
     connection.save(update_fields=["platform", "last_synced_at"])
@@ -148,4 +148,11 @@ def test_sqs_failed_sync_keeps_checkpoint(integration_connection, sqs, sender_fa
     assert connection.status == ConnectionStatus.ERROR
     sync_log = SyncLog.objects.get(connection=connection)
     assert sync_log.status == SyncStatus.FAILED
-    assert "SQS" in sync_log.error_message
+    # The acting tree stores only the sanitised export failure: the fixed
+    # sentence and its category, never vendor codes or raw exception text.
+    assert sync_log.error_details["kind"] == "unexpected"
+    assert sync_log.error_message.startswith(
+        "The export to Message Queue stopped on an unexpected error."
+    )
+    for vendor_text in ("SQS", "InternalError", "InvalidMessageContents"):
+        assert vendor_text not in sync_log.error_message

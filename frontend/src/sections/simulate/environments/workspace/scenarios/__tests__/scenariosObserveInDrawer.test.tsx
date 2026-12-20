@@ -77,7 +77,7 @@ const ENVS = `/simulate/api/harness-environments/${env.id}/`;
 const IMPORTS = `${ENVS}evidence-imports/`;
 const IMPORT = kit.IMPORT;
 const AGENT = "/simulate/agent-definitions/agent-1/";
-const EDIT = "/simulate/agent-definitions/agent-1/edit/";
+const EDIT = `${ENVS}observability/`;
 const SUBTITLE = /Add the ones it couldn't work out from your agent/;
 const ROWS = [
   { id: "s1aaaaaa-0000", message: "Where is my refund?" },

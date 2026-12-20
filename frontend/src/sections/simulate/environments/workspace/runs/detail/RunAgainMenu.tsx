@@ -65,8 +65,6 @@ export interface RunAgainMenuProps {
   ) => void;
 }
 
-// MenuItem gives its icon a 36px box, which beats an sx on the icon; set it from the item.
-const multiTrialItemSx = { "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 } };
 const multiTrialItemText = {
   primaryTypographyProps: { typography: "s2", fontWeight: 500 },
   secondaryTypographyProps: {
@@ -254,7 +252,7 @@ export default function RunAgainMenu({
           slotProps={{ paper: { sx: { mt: 0.5, width: 340 } } }}
         >
           {failedKeys.length > 0 && (
-            <MenuItem sx={multiTrialItemSx} onClick={handleRerunFailed}>
+            <MenuItem onClick={handleRerunFailed}>
               <ListItemIcon>
                 <Iconify icon="solar:restart-linear" width={16} />
               </ListItemIcon>
@@ -266,7 +264,7 @@ export default function RunAgainMenu({
             </MenuItem>
           )}
           {flakyKeys.length > 0 && (
-            <MenuItem sx={multiTrialItemSx} onClick={handleRerunFlaky}>
+            <MenuItem onClick={handleRerunFlaky}>
               <ListItemIcon>
                 <Iconify icon="solar:shuffle-linear" width={16} />
               </ListItemIcon>
@@ -277,7 +275,7 @@ export default function RunAgainMenu({
               />
             </MenuItem>
           )}
-          <MenuItem sx={multiTrialItemSx} onClick={handleRerunAll}>
+          <MenuItem onClick={handleRerunAll}>
             <ListItemIcon>
               <Iconify icon="solar:play-linear" width={16} />
             </ListItemIcon>

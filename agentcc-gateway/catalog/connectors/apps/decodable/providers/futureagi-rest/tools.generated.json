@@ -1,0 +1,669 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.decodable.co",
+    "sha256": "718827dff1a5ce4e736046603d82e18af0383dd7cbea4b6e89fe49d141c16b4d"
+  },
+  "tools": [
+    {
+      "name": "list_flink_pipelines",
+      "title": "List Decodable flink pipelines",
+      "description": "Retrieve a paginated list of flink pipelines from Decodable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flink pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flink_pipeline",
+      "title": "Get Decodable flink pipeline",
+      "description": "Fetch full details for one Decodable flink pipeline by flink_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/pipelines/{flink_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flink_pipeline_id": {
+            "type": "string",
+            "description": "Decodable flink pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "flink_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flink_pipeline",
+      "title": "Create Decodable flink pipeline",
+      "description": "Create a new flink pipeline record in Decodable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha2/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Streaming pipeline name"
+          },
+          "sql": {
+            "type": "string",
+            "description": "Flink SQL statement"
+          },
+          "task_size": {
+            "type": "string",
+            "description": "S, M, L, or XL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "name",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flink_pipeline",
+      "title": "Update Decodable flink pipeline",
+      "description": "Update fields on an existing Decodable flink pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1alpha2/pipelines/{flink_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flink_pipeline_id": {
+            "type": "string",
+            "description": "Decodable flink pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Streaming pipeline name"
+          },
+          "sql": {
+            "type": "string",
+            "description": "Flink SQL statement"
+          },
+          "task_size": {
+            "type": "string",
+            "description": "S, M, L, or XL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "flink_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flink_pipeline",
+      "title": "Delete Decodable flink pipeline",
+      "description": "Permanently delete a flink pipeline from Decodable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1alpha2/pipelines/{flink_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flink_pipeline_id": {
+            "type": "string",
+            "description": "Decodable flink pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "flink_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_streams",
+      "title": "List Decodable data streams",
+      "description": "Retrieve a paginated list of data streams from Decodable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_stream",
+      "title": "Get Decodable data stream",
+      "description": "Fetch full details for one Decodable data stream by data_stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/streams/{data_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_stream_id": {
+            "type": "string",
+            "description": "Decodable data stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "data_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_stream",
+      "title": "Create Decodable data stream",
+      "description": "Create a new data stream record in Decodable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha2/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Stream name"
+          },
+          "schema": {
+            "type": "array",
+            "description": "Typed column schema array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "name",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_stream",
+      "title": "Update Decodable data stream",
+      "description": "Update fields on an existing Decodable data stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1alpha2/streams/{data_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_stream_id": {
+            "type": "string",
+            "description": "Decodable data stream identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Stream name"
+          },
+          "schema": {
+            "type": "array",
+            "description": "Typed column schema array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "data_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_connectors",
+      "title": "List Decodable stream connectors",
+      "description": "Retrieve a paginated list of stream connectors from Decodable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_connector",
+      "title": "Get Decodable stream connector",
+      "description": "Fetch full details for one Decodable stream connector by stream_connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/connections/{stream_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_connector_id": {
+            "type": "string",
+            "description": "Decodable stream connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "stream_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_connector",
+      "title": "Create Decodable stream connector",
+      "description": "Create a new stream connector record in Decodable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha2/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Connection name"
+          },
+          "connector": {
+            "type": "string",
+            "description": "kafka, postgres-cdc, or s3"
+          },
+          "type": {
+            "type": "string",
+            "description": "source or sink"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "name",
+          "connector",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stream_connector",
+      "title": "Update Decodable stream connector",
+      "description": "Update fields on an existing Decodable stream connector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1alpha2/connections/{stream_connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_connector_id": {
+            "type": "string",
+            "description": "Decodable stream connector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connection name"
+          },
+          "connector": {
+            "type": "string",
+            "description": "kafka, postgres-cdc, or s3"
+          },
+          "type": {
+            "type": "string",
+            "description": "source or sink"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "stream_connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_previews",
+      "title": "List Decodable stream previews",
+      "description": "Retrieve a paginated list of stream previews from Decodable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/previews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream previews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_preview",
+      "title": "Get Decodable stream preview",
+      "description": "Fetch full details for one Decodable stream preview by stream_preview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha2/previews/{stream_preview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_preview_id": {
+            "type": "string",
+            "description": "Decodable stream preview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "stream_preview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_preview",
+      "title": "Create Decodable stream preview",
+      "description": "Create a new stream preview record in Decodable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha2/previews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Stream ID"
+          },
+          "sample_count": {
+            "type": "integer",
+            "description": "Records to sample"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_flink_pipeline",
+      "title": "Activate Decodable pipeline",
+      "description": "Start a streaming Flink SQL pipeline on managed workers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha2/pipelines/{pipeline_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "tasks": {
+            "type": "integer",
+            "description": "Parallel task count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deactivate_flink_pipeline",
+      "title": "Deactivate Decodable pipeline",
+      "description": "Gracefully stop a streaming pipeline and save checkpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha2/pipelines/{pipeline_id}/deactivate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.decodable.co",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

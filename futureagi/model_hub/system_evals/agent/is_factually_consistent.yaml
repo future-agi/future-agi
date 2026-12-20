@@ -1,5 +1,6 @@
 eval_id: 95
 name: is_factually_consistent
+display_name: "Is Factually Consistent"
 description: Checks if the generated output is factually consistent with the source/context (e.g., input text or documents).
 criteria: "You are evaluating whether the output is factually consistent with the provided context and input.\n\n## Criteria\n\
   \n1. Claim verification: Every fact, name, date, number, and event in the output must match the context.\n   - Pass: \"\

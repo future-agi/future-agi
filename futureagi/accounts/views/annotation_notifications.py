@@ -30,7 +30,7 @@ from django.utils import timezone
 from django.utils.html import escape
 from drf_yasg import openapi
 from rest_framework import status
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer, StaticHTMLRenderer
 from rest_framework.response import Response
@@ -47,6 +47,7 @@ from accounts.serializers.contracts import (
 )
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -150,12 +151,30 @@ def _monitor_way_back(who: str) -> str:
     )
 
 
+def _feed_alert_way_back(who: str) -> str:
+    return (
+        "You'll get these alerts again if someone who can edit this Error Feed "
+        f"alert rule adds {who} back to its recipients."
+    )
+
+
+def _scoped_way_back(link: email_unsubscribe.Link, who: str) -> str:
+    if link.category == email_unsubscribe.ERROR_FEED_ALERTS:
+        return _feed_alert_way_back(who)
+    return _monitor_way_back(who)
+
+
 def _destination_gone(link: email_unsubscribe.Link) -> HttpResponse:
-    """The monitor or account the link was for has been deleted."""
+    """The monitor, alert rule, or account the link was for has been deleted."""
     if link.category == email_unsubscribe.MONITOR_ALERTS:
         return _unsub_template(
             "Monitor deleted",
             "This monitor has been deleted, so it won't send any more alerts.",
+        )
+    if link.category == email_unsubscribe.ERROR_FEED_ALERTS:
+        return _unsub_template(
+            "Alert rule deleted",
+            "This Error Feed alert rule has been deleted, so it won't send any more alerts.",
         )
     return _unsub_template(
         "Account deleted",
@@ -178,10 +197,10 @@ def _confirm_page(token: str, link: email_unsubscribe.Link) -> HttpResponse:
             f"Stop sending {label} to {who}?",
             _action_form(action_url, "unsubscribe", "Unsubscribe"),
         )
-    if link.category == email_unsubscribe.MONITOR_ALERTS:
+    if link.category in email_unsubscribe.SCOPED_CATEGORIES:
         return _unsub_template(
             "You're unsubscribed",
-            f"{who} doesn't receive {label}. {_monitor_way_back(who)}",
+            f"{who} doesn't receive {label}. {_scoped_way_back(link, who)}",
         )
     return _unsub_template(
         "You're unsubscribed",
@@ -255,7 +274,7 @@ class EmailUnsubscribeView(_EmailedLinkView):
         if not action and request.data.get("List-Unsubscribe") != "One-Click":
             return _invalid_link(status.HTTP_400_BAD_REQUEST)
         subscribed = action == "resubscribe"
-        is_monitor = link.category == email_unsubscribe.MONITOR_ALERTS
+        is_scoped = link.category in email_unsubscribe.SCOPED_CATEGORIES
         label = escape(email_unsubscribe.describe(link))
         who = escape(link.email)
         action_url = email_unsubscribe.page_url(token)
@@ -264,17 +283,17 @@ class EmailUnsubscribeView(_EmailedLinkView):
         if result == email_unsubscribe.MISSING:
             return _destination_gone(link)
         if result == email_unsubscribe.REFUSED:
-            return _unsub_template("Can't resubscribe", _monitor_way_back(who))
+            return _unsub_template("Can't resubscribe", _scoped_way_back(link, who))
         if result == email_unsubscribe.CHANGED:
             logger.info(
                 "email_notification_subscription_changed",
                 category=link.category,
                 subscribed=subscribed,
             )
-        if is_monitor:
+        if is_scoped:
             return _unsub_template(
                 "Unsubscribed",
-                f"{who} will no longer receive {label}. {_monitor_way_back(who)}",
+                f"{who} will no longer receive {label}. {_scoped_way_back(link, who)}",
             )
         if subscribed:
             return _unsub_template(

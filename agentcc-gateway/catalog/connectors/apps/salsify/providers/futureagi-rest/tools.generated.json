@@ -1,0 +1,816 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.salsify.com/reference",
+    "sha256": "2a25aed6304d36062adc2f09f9e9bb1d34508d802115258a40733a635b4725af"
+  },
+  "tools": [
+    {
+      "name": "list_pxm_products",
+      "title": "List Salsify PXM pxm products",
+      "description": "Retrieve a paginated list of pxm products from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pxm products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pxm_product",
+      "title": "Get Salsify PXM pxm product",
+      "description": "Fetch full details for one Salsify PXM pxm product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pxm_product",
+      "title": "Create Salsify PXM pxm product",
+      "description": "Create a new pxm product record in Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "salsify_id": {
+            "type": "string",
+            "description": "Product external ID"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Retail shelf attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "salsify_id",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pxm_product",
+      "title": "Update Salsify PXM pxm product",
+      "description": "Update fields on an existing Salsify PXM pxm product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm product identifier"
+          },
+          "salsify_id": {
+            "type": "string",
+            "description": "Product external ID"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Retail shelf attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pxm_product",
+      "title": "Delete Salsify PXM pxm product",
+      "description": "Permanently delete a pxm product from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org_id}/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_digital_assets",
+      "title": "List Salsify PXM digital assets",
+      "description": "Retrieve a paginated list of digital assets from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/digital_assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum digital assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_digital_asset",
+      "title": "Get Salsify PXM digital asset",
+      "description": "Fetch full details for one Salsify PXM digital asset by asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/digital_assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Salsify PXM digital asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_digital_asset",
+      "title": "Create Salsify PXM digital asset",
+      "description": "Create a new digital asset record in Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/digital_assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "url": {
+            "type": "string",
+            "description": "Packshot or lifestyle image URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "url",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_digital_asset",
+      "title": "Update Salsify PXM digital asset",
+      "description": "Update fields on an existing Salsify PXM digital asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org_id}/digital_assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Salsify PXM digital asset identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Packshot or lifestyle image URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_digital_asset",
+      "title": "Delete Salsify PXM digital asset",
+      "description": "Permanently delete a digital asset from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org_id}/digital_assets/{asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "asset_id": {
+            "type": "string",
+            "description": "Salsify PXM digital asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pxm_channels",
+      "title": "List Salsify PXM pxm channels",
+      "description": "Retrieve a paginated list of pxm channels from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pxm channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pxm_channel",
+      "title": "Get Salsify PXM pxm channel",
+      "description": "Fetch full details for one Salsify PXM pxm channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pxm_channel",
+      "title": "Create Salsify PXM pxm channel",
+      "description": "Create a new pxm channel record in Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retailer syndication channel"
+          },
+          "retailer": {
+            "type": "string",
+            "description": "Target retailer code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pxm_channel",
+      "title": "Update Salsify PXM pxm channel",
+      "description": "Update fields on an existing Salsify PXM pxm channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm channel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Retailer syndication channel"
+          },
+          "retailer": {
+            "type": "string",
+            "description": "Target retailer code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pxm_lists",
+      "title": "List Salsify PXM pxm lists",
+      "description": "Retrieve a paginated list of pxm lists from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pxm lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pxm_list",
+      "title": "Get Salsify PXM pxm list",
+      "description": "Fetch full details for one Salsify PXM pxm list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pxm_list",
+      "title": "Create Salsify PXM pxm list",
+      "description": "Create a new pxm list record in Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Assortment collection title"
+          },
+          "entity_type": {
+            "type": "string",
+            "description": "product or digital_asset"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "name",
+          "entity_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pxm_list",
+      "title": "Delete Salsify PXM pxm list",
+      "description": "Permanently delete a pxm list from Salsify PXM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org_id}/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "list_id": {
+            "type": "string",
+            "description": "Salsify PXM pxm list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_salsify_channel",
+      "title": "Publish Salsify retailer channel",
+      "description": "Syndicate validated product specs and imagery to a retail partner channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/channels/{channel_id}/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Channel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_salsify_export",
+      "title": "Start Salsify catalog export run",
+      "description": "Export filtered PXM assortment attributes into JSON or CSV format.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/export_runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Salsify PXM org id parameter"
+          },
+          "configuration": {
+            "type": "object",
+            "description": "Export format and product filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.salsify.com",
+        "required": [
+          "org_id",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

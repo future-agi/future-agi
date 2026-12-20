@@ -72,6 +72,20 @@ def require_known_scenarios(environment: HostedHarnessJob, keys: Iterable[str]) 
         )
 
 
+def archived_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` are archived scenarios in ``environment``."""
+    wanted = {str(one) for one in keys if one}
+    if not wanted:
+        return set()
+    return set(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment,
+            scenario_key__in=wanted,
+            archived_at__isnull=False,
+        ).values_list("scenario_key", flat=True)
+    )
+
+
 def _rows(environment: HostedHarnessJob) -> QuerySet[HarnessScenarioTags]:
     return HarnessScenarioTags.no_workspace_objects.filter(environment=environment)
 
@@ -176,12 +190,26 @@ def change_tags(
     with transaction.atomic():
         hold_environment(environment)
         held = tags_by_key(environment, wanted)
-        stored: list[str] = []
+        planned: list[tuple[str, list[str], list[str]]] = []
+        over_limit: list[str] = []
         for key in wanted:
             before = list(held.get(key) or [])
             remaining = [one for one in before if one not in dropping]
             next_tags = remaining + [one for one in adding if one not in remaining]
+            if adding and len(next_tags) > MAX_TAGS_PER_SCENARIO:
+                over_limit.append(key)
+                continue
             after = clean_tags(next_tags) if adding else next_tags
+            planned.append((key, before, after))
+        if over_limit:
+            shown = ", ".join(over_limit[:5])
+            if len(over_limit) > 5:
+                shown = f"{shown} and {len(over_limit) - 5} more"
+            raise _invalid(
+                f"A scenario can have at most {MAX_TAGS_PER_SCENARIO} tags (exceeded by: {shown})"
+            )
+        stored: list[str] = []
+        for key, before, after in planned:
             if after != before:
                 _store(environment, key, after)
                 stored.append(key)

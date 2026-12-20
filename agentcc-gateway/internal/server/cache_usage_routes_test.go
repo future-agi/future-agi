@@ -47,10 +47,15 @@ func TestDialectRoutesChargeCachedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry.RegisterProvider("openai", provider, []string{"gpt-5.6-terra"})
+	// Gemini 3.7 Flash's price is scheduled by date, so its fixture price is
+	// a config override, which wins over the schedule at every instant.
+	flashIn, flashOut, flashCached := 1e-6, 2e-6, 0.5e-6
 	db := modeldb.New(map[string]*modeldb.ModelInfo{
-		"gemini-3.7-flash": {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, OutputPerToken: 2e-6, CachedInputPerToken: 0.5e-6}},
+		"gemini-3.7-flash": {},
 		"gpt-5.6-terra":    {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, CachedInputPerToken: 0.25e-6}},
-	}, nil)
+	}, map[string]modeldb.ModelOverride{
+		"gemini-3.7-flash": {Pricing: &modeldb.PricingOverride{InputPerToken: &flashIn, OutputPerToken: &flashOut, CachedInputPerToken: &flashCached}},
+	})
 	capture := &chargeCapture{}
 	engine := pipeline.NewEngine(cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil), capture)
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)

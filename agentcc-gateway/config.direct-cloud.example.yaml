@@ -1,0 +1,542 @@
+# Future AGI AI Gateway — Direct-Cloud Multi-Provider Configuration Example
+#
+# Maps all 39 canonical Dec-2026 frontier & open-weight models directly to
+# native cloud & first-party model provider APIs (zero single-aggregator
+# lock-in). Customer-facing canonical model IDs (e.g. gpt-5, openai/gpt-5,
+# claude-opus-4-5, anthropic/claude-opus-4-5, gemini-3-pro, google/gemini-3-pro)
+# stay identical to Vercel AI Gateway mode so switching from Vercel to direct
+# clouds is a single config flip with zero client code changes.
+#
+# All credentials are injected via environment variables (${...}).
+# Never commit live secrets into this file.
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  read_timeout: 15s
+  write_timeout: 300s
+  idle_timeout: 120s
+  shutdown_timeout: 30s
+  default_request_timeout: 120s
+  max_request_timeout: 300s
+
+guardrails:
+  enabled: true
+
+providers:
+  # ---------------------------------------------------------------------------
+  # Direct Cloud & First-Party Model Providers (Primary)
+  # ---------------------------------------------------------------------------
+  openai:
+    base_url: "https://api.openai.com"
+    api_format: "openai"
+    api_key: "${OPENAI_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - gpt-5
+      - gpt-5-mini
+      - gpt-5-nano
+      - gpt-4.1
+      - gpt-4.1-mini
+      - gpt-4.1-nano
+      - gpt-4o
+      - gpt-4o-mini
+      - o3
+      - o3-mini
+      - o4-mini
+
+  azure:
+    type: "azure"
+    base_url: "${AZURE_OPENAI_ENDPOINT}"
+    api_format: "azure"
+    api_key: "${AZURE_OPENAI_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    headers:
+      api-version: "2024-10-21"
+    models:
+      - gpt-5
+      - gpt-5-mini
+      - gpt-5-nano
+      - gpt-4.1
+      - gpt-4.1-mini
+      - gpt-4.1-nano
+      - gpt-4o
+      - gpt-4o-mini
+      - o3
+      - o3-mini
+      - o4-mini
+      - deepseek-v3
+      - deepseek-reasoner
+      - grok-4
+      - grok-3
+      - grok-3-mini
+      - llama-4-maverick
+      - llama-4-scout
+      - llama-3.3-70b
+      - mistral-large
+      - codestral
+      - command-a
+
+  anthropic:
+    base_url: "https://api.anthropic.com"
+    api_format: "anthropic"
+    api_key: "${ANTHROPIC_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - claude-opus-4-5
+      - claude-sonnet-4-5
+      - claude-haiku-4-5
+      - claude-3-7-sonnet
+      - claude-3-5-sonnet
+      - claude-3-5-haiku
+
+  bedrock:
+    base_url: "https://bedrock-runtime.us-east-1.amazonaws.com"
+    api_format: "bedrock"
+    aws_region: "us-east-1"
+    aws_access_key_id: "${AWS_ACCESS_KEY_ID}"
+    aws_secret_access_key: "${AWS_SECRET_ACCESS_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - claude-opus-4-5
+      - claude-sonnet-4-5
+      - claude-haiku-4-5
+      - claude-3-7-sonnet
+      - claude-3-5-sonnet
+      - claude-3-5-haiku
+      - deepseek-v3
+      - deepseek-reasoner
+      - llama-4-maverick
+      - llama-4-scout
+      - llama-3.3-70b
+      - mistral-large
+      - qwen3-235b
+      - qwen3-coder
+      - command-a
+
+  gemini:
+    base_url: "https://generativelanguage.googleapis.com"
+    api_format: "gemini"
+    api_key: "${GEMINI_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - gemini-3-pro
+      - gemini-3-flash
+      - gemini-2.5-pro
+      - gemini-2.5-flash
+      - gemini-2.5-flash-lite
+
+  vertex:
+    base_url: "https://us-central1-aiplatform.googleapis.com"
+    api_format: "gemini"
+    api_key: "${VERTEX_ACCESS_TOKEN}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    headers:
+      x-gcp-project: "${GCP_PROJECT_ID}"
+      x-gcp-location: "us-central1"
+    models:
+      - gemini-3-pro
+      - gemini-3-flash
+      - gemini-2.5-pro
+      - gemini-2.5-flash
+      - gemini-2.5-flash-lite
+      - claude-opus-4-5
+      - claude-sonnet-4-5
+      - claude-haiku-4-5
+      - claude-3-7-sonnet
+      - claude-3-5-sonnet
+      - claude-3-5-haiku
+      - llama-4-maverick
+      - llama-4-scout
+      - llama-3.3-70b
+      - mistral-large
+      - codestral
+      - qwen3-235b
+      - qwen3-coder
+
+  deepseek:
+    base_url: "https://api.deepseek.com"
+    api_format: "openai"
+    api_key: "${DEEPSEEK_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - deepseek-v4.1-flash-1017
+      - deepseek-v3
+      - deepseek-chat
+      - deepseek-reasoner
+
+  xai:
+    type: "xai"
+    api_key: "${XAI_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - grok-4
+      - grok-3
+      - grok-3-mini
+
+  groq:
+    type: "groq"
+    api_key: "${GROQ_API_KEY}"
+    default_timeout: 60s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - llama-4-maverick
+      - llama-4-scout
+      - llama-3.3-70b
+      - qwen3-235b
+
+  mistral:
+    type: "mistral"
+    api_key: "${MISTRAL_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - mistral-large
+      - codestral
+
+  together:
+    type: "together"
+    api_key: "${TOGETHER_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - qwen3-235b
+      - qwen3-coder
+      - deepseek-v4.1-flash-1017
+      - deepseek-v3
+      - deepseek-chat
+      - deepseek-reasoner
+      - llama-4-maverick
+      - llama-4-scout
+      - llama-3.3-70b
+
+  fireworks:
+    type: "fireworks"
+    api_key: "${FIREWORKS_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - deepseek-v4.1-flash-1017
+      - deepseek-v3
+      - deepseek-chat
+      - deepseek-reasoner
+      - llama-4-maverick
+      - llama-4-scout
+      - llama-3.3-70b
+      - qwen3-235b
+      - qwen3-coder
+
+  cohere:
+    base_url: "https://api.cohere.com"
+    api_format: "cohere"
+    api_key: "${COHERE_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+    models:
+      - command-a
+
+  perplexity:
+    type: "perplexity"
+    api_key: "${PERPLEXITY_API_KEY}"
+    default_timeout: 120s
+    max_concurrent: 128
+    conn_pool_size: 64
+    models:
+      - sonar-pro
+      - sonar-reasoning-pro
+
+  # ---------------------------------------------------------------------------
+  # Optional Multi-Model Aggregators (Strictly Secondary Fallbacks Only)
+  # ---------------------------------------------------------------------------
+  openrouter:
+    type: "openrouter"
+    api_key: "${OPENROUTER_API_KEY}"
+    auto_discover: false
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+
+  vercel:
+    type: "vercel"
+    api_key: "${VERCEL_AI_GATEWAY_API_KEY}"
+    auto_discover: false
+    default_timeout: 120s
+    max_concurrent: 256
+    conn_pool_size: 128
+
+# Explicit direct-cloud primary mapping for all 39 canonical Dec-2026 models.
+model_map:
+  # OpenAI (11)
+  gpt-5: openai
+  gpt-5-mini: openai
+  gpt-5-nano: openai
+  gpt-4.1: openai
+  gpt-4.1-mini: openai
+  gpt-4.1-nano: openai
+  gpt-4o: openai
+  gpt-4o-mini: openai
+  o3: openai
+  o3-mini: openai
+  o4-mini: openai
+  # Anthropic (6)
+  claude-opus-4-5: anthropic
+  claude-sonnet-4-5: anthropic
+  claude-haiku-4-5: anthropic
+  claude-3-7-sonnet: anthropic
+  claude-3-5-sonnet: anthropic
+  claude-3-5-haiku: anthropic
+  # Google (5)
+  gemini-3-pro: gemini
+  gemini-3-flash: gemini
+  gemini-2.5-pro: gemini
+  gemini-2.5-flash: gemini
+  gemini-2.5-flash-lite: gemini
+  # DeepSeek (4)
+  deepseek-v4.1-flash-1017: deepseek
+  deepseek-v3: deepseek
+  deepseek-chat: deepseek
+  deepseek-reasoner: deepseek
+  # xAI (3)
+  grok-4: xai
+  grok-3: xai
+  grok-3-mini: xai
+  # Meta / Open Weights & Specialized (10)
+  llama-4-maverick: groq
+  llama-4-scout: groq
+  llama-3.3-70b: groq
+  mistral-large: mistral
+  codestral: mistral
+  qwen3-235b: together
+  qwen3-coder: together
+  command-a: cohere
+  sonar-pro: perplexity
+  sonar-reasoning-pro: perplexity
+
+# Priority-ordered direct-cloud routing with automatic cross-cloud 429/5xx
+# failover (OpenRouter & Vercel sit strictly as optional last-resort fallbacks).
+routing:
+  default_strategy: cost-optimized
+  failover:
+    enabled: true
+    max_attempts: 4
+    on_status_codes: [429, 500, 502, 503, 504]
+    on_timeout: true
+  circuit_breaker:
+    enabled: true
+    failure_threshold: 5
+    success_threshold: 2
+    cooldown: 30s
+  targets:
+    # OpenAI Direct -> Azure OpenAI -> OpenRouter -> Vercel (optional fallback)
+    gpt-5:
+      - { provider: openai, priority: 1 }
+      - { provider: azure, priority: 2 }
+      - { provider: openrouter, priority: 3 }
+      - { provider: vercel, priority: 4 }
+    openai/gpt-5:
+      - { provider: openai, priority: 1, model_override: "gpt-5" }
+    gpt-5-mini:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gpt-5-nano:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gpt-4.1:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gpt-4.1-mini:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gpt-4.1-nano:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gpt-4o:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gpt-4o-mini:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    o3:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    o3-mini:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    o4-mini:
+      - { provider: openai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+
+    # Anthropic Direct -> AWS Bedrock -> Vertex AI -> OpenRouter
+    claude-opus-4-5:
+      - { provider: anthropic, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    anthropic/claude-opus-4-5:
+      - { provider: anthropic, priority: 1, model_override: "claude-opus-4-5" }
+    claude-sonnet-4-5:
+      - { provider: anthropic, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    anthropic/claude-sonnet-4-5:
+      - { provider: anthropic, priority: 1, model_override: "claude-sonnet-4-5" }
+    claude-haiku-4-5:
+      - { provider: anthropic, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    claude-3-7-sonnet:
+      - { provider: anthropic, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    claude-3-5-sonnet:
+      - { provider: anthropic, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    claude-3-5-haiku:
+      - { provider: anthropic, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+
+    # Google Vertex AI / Gemini Direct -> Cross-Cloud Fallback -> OpenRouter
+    gemini-3-pro:
+      - { provider: vertex, priority: 1, weight: 100 }
+      - { provider: gemini, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    google/gemini-3-pro:
+      - { provider: vertex, priority: 1, model_override: "gemini-3-pro" }
+    gemini-3-flash:
+      - { provider: vertex, priority: 1, weight: 100 }
+      - { provider: gemini, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gemini-2.5-pro:
+      - { provider: vertex, priority: 1, weight: 100 }
+      - { provider: gemini, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gemini-2.5-flash:
+      - { provider: vertex, priority: 1, weight: 100 }
+      - { provider: gemini, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    gemini-2.5-flash-lite:
+      - { provider: vertex, priority: 1, weight: 100 }
+      - { provider: gemini, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+
+    # DeepSeek Direct -> Together -> Fireworks -> OpenRouter
+    deepseek-v4.1-flash-1017:
+      - { provider: deepseek, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: fireworks, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    deepseek-v3:
+      - { provider: deepseek, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: bedrock, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    deepseek-chat:
+      - { provider: deepseek, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: fireworks, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    deepseek-reasoner:
+      - { provider: deepseek, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: bedrock, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+
+    # xAI Direct -> Azure -> OpenRouter
+    grok-4:
+      - { provider: xai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    grok-3:
+      - { provider: xai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+    grok-3-mini:
+      - { provider: xai, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: openrouter, priority: 3, weight: 10 }
+
+    # Open Weights & Specialized Direct Clouds
+    llama-4-maverick:
+      - { provider: groq, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: fireworks, priority: 3, weight: 25 }
+      - { provider: bedrock, priority: 4, weight: 10 }
+    llama-4-scout:
+      - { provider: groq, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: fireworks, priority: 3, weight: 25 }
+      - { provider: bedrock, priority: 4, weight: 10 }
+    llama-3.3-70b:
+      - { provider: groq, priority: 1, weight: 100 }
+      - { provider: together, priority: 2, weight: 50 }
+      - { provider: fireworks, priority: 3, weight: 25 }
+      - { provider: bedrock, priority: 4, weight: 10 }
+    mistral-large:
+      - { provider: mistral, priority: 1, weight: 100 }
+      - { provider: bedrock, priority: 2, weight: 50 }
+      - { provider: vertex, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    codestral:
+      - { provider: mistral, priority: 1, weight: 100 }
+      - { provider: vertex, priority: 2, weight: 50 }
+      - { provider: azure, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    qwen3-235b:
+      - { provider: together, priority: 1, weight: 100 }
+      - { provider: fireworks, priority: 2, weight: 50 }
+      - { provider: groq, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    qwen3-coder:
+      - { provider: together, priority: 1, weight: 100 }
+      - { provider: fireworks, priority: 2, weight: 50 }
+      - { provider: bedrock, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    command-a:
+      - { provider: cohere, priority: 1, weight: 100 }
+      - { provider: azure, priority: 2, weight: 50 }
+      - { provider: bedrock, priority: 3, weight: 25 }
+      - { provider: openrouter, priority: 4, weight: 10 }
+    sonar-pro:
+      - { provider: perplexity, priority: 1, weight: 100 }
+      - { provider: openrouter, priority: 2, weight: 10 }
+    sonar-reasoning-pro:
+      - { provider: perplexity, priority: 1, weight: 100 }
+      - { provider: openrouter, priority: 2, weight: 10 }

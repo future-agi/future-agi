@@ -278,9 +278,7 @@ class TestOldConfiguredAgentSource:
 
 
 class TestBuildCheckForAVersionMadeBeforeChecks:
-    PREFIX = (
-        "v1 can't be built from here: it was made before agent versions were checked"
-    )
+    PREFIX = "v1 can't be built from here: it has no checked settings to build from"
 
     @pytest.mark.parametrize(
         "fields, advice",

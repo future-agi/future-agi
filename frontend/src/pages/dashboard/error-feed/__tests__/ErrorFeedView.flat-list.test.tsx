@@ -132,22 +132,66 @@ describe("ErrorFeedView flat issue list", () => {
     await screen.findByText("Timeout in search");
     axiosGet.mockResolvedValue(page([ROWS[0], ROWS[2]]));
 
-    fireEvent.mouseDown(screen.getByText("All Projects"));
+    fireEvent.click(screen.getByRole("combobox", { name: "All Projects" }));
     const listbox = await screen.findByRole("listbox");
-    fireEvent.click(within(listbox).getByText("Alpha app"));
+    fireEvent.click(
+      within(listbox).getByRole("option", { name: "Alpha app" }),
+    );
 
     await vi.waitFor(() =>
-      expect(axiosGet).toHaveBeenLastCalledWith(
+      expect(axiosGet).toHaveBeenCalledWith(
         "/tracer/feed/issues/",
         expect.objectContaining({
           params: expect.objectContaining({ project_id: "p-a" }),
         }),
       ),
     );
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/tracer/feed/issues/stats/",
+      expect.objectContaining({
+        params: expect.objectContaining({ project_id: "p-a" }),
+      }),
+    );
     await vi.waitFor(() => {
       expect(screen.getByText("Empty answer")).toBeInTheDocument();
       expect(screen.queryByText("Bad tool args")).not.toBeInTheDocument();
     });
+    expect(
+      screen.queryByTestId("project-group-header"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("sends every selected project and keeps the flat list", async () => {
+    axiosGet.mockResolvedValue(page(ROWS));
+    renderPage();
+    await screen.findByText("Timeout in search");
+
+    fireEvent.click(screen.getByRole("combobox", { name: "All Projects" }));
+    const listbox = await screen.findByRole("listbox");
+    fireEvent.click(
+      within(listbox).getByRole("option", { name: "Alpha app" }),
+    );
+    fireEvent.click(screen.getByRole("combobox", { name: "Alpha app" }));
+    const listbox2 = await screen.findByRole("listbox");
+    fireEvent.click(
+      within(listbox2).getByRole("option", { name: "Beta app" }),
+    );
+
+    await vi.waitFor(() =>
+      expect(axiosGet).toHaveBeenCalledWith(
+        "/tracer/feed/issues/",
+        expect.objectContaining({
+          params: expect.objectContaining({ project_id: "p-a,p-b" }),
+        }),
+      ),
+    );
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/tracer/feed/issues/stats/",
+      expect.objectContaining({
+        params: expect.objectContaining({ project_id: "p-a,p-b" }),
+      }),
+    );
     expect(
       screen.queryByTestId("project-group-header"),
     ).not.toBeInTheDocument();

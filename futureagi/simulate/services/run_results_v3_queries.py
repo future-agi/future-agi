@@ -82,7 +82,11 @@ from simulate.services.harness_scenarios import (
     SIMULATED_USER_ONLY,
     level_label,
 )
-from simulate.services.hosted_harness_ingestion import UNVERIFIED_KEY, graded_sub_goals
+from simulate.services.hosted_harness_ingestion import (
+    UNVERIFIED_KEY,
+    graded_sub_goals,
+    withheld_sub_goals,
+)
 from simulate.services.run_call_match import ENUM_FILTERS, TEXT_FILTERS
 from simulate.services.run_reliability_v3 import (
     NOT_COMPARABLE,
@@ -130,6 +134,13 @@ from simulate.types import (
     CallActorDelivery,
     CallActorFacetValue,
 )
+from simulate.utils.processing_outcomes import (
+    HARNESS_VERDICT_WITHHELD_KEY,
+    REASON_INPUT_MISSING,
+)
+
+# Positive match only; never negate directly over JSONB without boolean coercion.
+_SILENT_AGENT_SKIP = Q(**{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True})
 
 OUTCOMES = tuple(OUTCOME_LABELS)
 
@@ -563,6 +574,12 @@ def _eval_skipped_q(eval_id: str) -> Q:
     return _eval_status_q(eval_id, SKIPPED_EVAL_STATUSES)
 
 
+def _eval_input_missing_q(eval_id: str) -> Q:
+    return Q(eval_outputs__has_key=eval_id) & Q(
+        Exact(_json_text("eval_outputs", eval_id, "reason_code"), REASON_INPUT_MISSING)
+    )
+
+
 def _choice_array_matches(
     eval_id: str, label: str, *, nested: bool, field: str | Expression = "eval_outputs"
 ) -> Q:
@@ -941,6 +958,7 @@ def _completed_outcome_whens(
     def _by_evals(inconclusive: Q) -> list[When]:
         return [
             When(failed_eval, then=Value("failed")),
+            When(_SILENT_AGENT_SKIP, then=Value("inconclusive")),
             When(
                 Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
                 & Q(Exact(eval_passed, Value(False))),
@@ -973,6 +991,18 @@ def _completed_outcome_whens(
             )
             & failed_required_eval,
             then=Value("failed"),
+        ),
+        When(
+            judged
+            & Q(
+                call_metadata__harness_outcome_status__in=[
+                    *HARNESS_NO_SCORE,
+                    *HARNESS_INCONCLUSIVE,
+                    *HARNESS_PASSED,
+                ]
+            )
+            & _SILENT_AGENT_SKIP,
+            then=Value("inconclusive"),
         ),
         When(
             judged
@@ -1011,7 +1041,8 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
         _, passed_q, failed_q = _configured_eval_verdict(
             eval_id, live.config, live.spec
         )
-        errored_q = _eval_errored_q(eval_id)
+        # An eval whose input was empty never ran: the call is not scored without it.
+        errored_q = _eval_errored_q(eval_id) | _eval_input_missing_q(eval_id)
         failed_eval |= failed_q
         if eval_id in required_ids:
             failed_required_eval |= failed_q
@@ -2013,6 +2044,11 @@ def build_run_comparison(
                 result_failure_domain=_json_text(
                     "call_metadata", "hosted_harness_receipt", "failure", "domain"
                 ),
+                result_verdict_withheld=Case(
+                    When(_SILENT_AGENT_SKIP, then=Value(True)),
+                    default=Value(False),
+                    output_field=BooleanField(),
+                ),
             )
             fields += [
                 "result_eval_outcome",
@@ -2021,6 +2057,7 @@ def build_run_comparison(
                 "result_unverified",
                 "result_failure_domain",
                 "result_required_rule",
+                "result_verdict_withheld",
             ]
         for scenario_key, scenario_label, outcome, *trial in calls.values_list(
             *fields
@@ -2039,14 +2076,26 @@ def build_run_comparison(
                     unverified,
                     failure_domain,
                     required_rule,
+                    silent_agent,
                 ) = trial
+                if isinstance(sub_goals, list):
+                    effective_sub_goals = (
+                        withheld_sub_goals(sub_goals) if silent_agent else sub_goals
+                    )
+                    effective_sub_goals = graded_sub_goals(
+                        effective_sub_goals, unverified or []
+                    )
+                else:
+                    effective_sub_goals = None
+                effective_harness_status = (
+                    "inconclusive"
+                    if silent_agent
+                    and str(harness_status or "").lower() in HARNESS_PASSED
+                    else harness_status
+                )
                 trials.setdefault(key, run_compare.ScenarioTrials(labels[key])).add(
-                    (
-                        graded_sub_goals(sub_goals, unverified or [])
-                        if isinstance(sub_goals, list)
-                        else None
-                    ),
-                    harness_status,
+                    effective_sub_goals,
+                    effective_harness_status,
                     outcome,
                     eval_outcome,
                     {"domain": failure_domain} if failure_domain else None,
@@ -2232,6 +2281,9 @@ def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
 
 
 def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
+    from simulate.services.hosted_harness_ingestion import (
+        live_web_run_metrics_from_rows,
+    )
     from simulate.services.run_dashboard_v3 import (
         build_run_dashboard,
         dashboard_call_rows,
@@ -2288,6 +2340,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         evaluation_expressions[f"errored_{eval_id}"] = Count(
             "id", filter=_eval_errored_q(eval_id)
         )
+        evaluation_expressions[f"input_missing_{eval_id}"] = Count(
+            "id", filter=_eval_input_missing_q(eval_id)
+        )
         evaluation_expressions[f"score_{eval_id}"] = Avg(score)
     cost_fields = {
         "stt": "stt_cost_cents",
@@ -2322,6 +2377,8 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                 "measured": measured,
                 # The evaluator ran but could not produce a verdict; not a fail.
                 "errored": evaluation_values.get(f"errored_{eval_id}") or 0,
+                # Stored, but not graded: an input was empty on the call.
+                "input_missing": evaluation_values.get(f"input_missing_{eval_id}") or 0,
                 "missing": summary["total"] - present,
                 "pass_rate": round(passed / measured * 100, 2) if measured else None,
                 "average_score": evaluation_values.get(f"score_{eval_id}"),
@@ -2429,6 +2486,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                     environment_errors=evaluation_values["environment_errors"],
                 ),
             )["outcome_status"],
+            "live_web_metrics": live_web_run_metrics_from_rows(
+                call_rows, only_if_present=True
+            ),
         },
         "scenario_risk": risk,
         "reliability": reliability,

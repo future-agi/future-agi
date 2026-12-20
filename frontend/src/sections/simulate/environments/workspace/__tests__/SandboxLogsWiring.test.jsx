@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -57,9 +58,10 @@ const { default: EpochEnding } = await import("../improvements/EpochEnding");
 const { default: FixFinishedView } = await import(
   "../improvements/FixFinishedView"
 );
-const { FoundAgents } = await import(
+const { AgentDetails, FoundAgents } = await import(
   "src/sections/agent-playground/connect/ConnectAgentSteps"
 );
+const { default: SideDrawer } = await import("../../components/SideDrawer");
 const { PreflightReport } = await import("../agents/PreflightStatus");
 
 function sampleLog(overrides = {}) {
@@ -327,7 +329,7 @@ describe("RunLogsTab wiring", () => {
 });
 
 describe("AgentLogsPane & turn markers wiring", () => {
-  it("renders sandbox + world + host note and infraFailed excerpt", () => {
+  it("renders world + host note and infraFailed excerpt without raw sandbox ID", () => {
     const log = sampleLog({
       kind: "trial",
       host: { kind: "platform", label: "Vapi" },
@@ -335,9 +337,11 @@ describe("AgentLogsPane & turn markers wiring", () => {
     });
     render(<AgentLogsPane trialLog={log} infraFailed />);
     expect(
-      screen.getByText(
-        "Run sandbox sbx-42 · world w1 · Its own logs stay in Vapi.",
-      ),
+      screen.getByText("world w1 · Its own logs stay in Vapi."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sbx-42/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
     ).toBeInTheDocument();
     expect(screen.getByTestId("log-excerpt")).toBeInTheDocument();
   });
@@ -432,17 +436,24 @@ describe("BuildStrip & BuildStoppedStrip & ForkMenu wiring", () => {
     await user.click(screen.getByRole("button", { name: "View full log" }));
     expect(onOpenLogs).toHaveBeenCalledTimes(1);
 
-    // Without structured buildLog, falls back gracefully to raw failure details.
+    // Without structured buildLog, never falls back to raw failure.message; only shows safe public_failure copy.
     rerender(
       <BuildStoppedStrip
         envId="env-1"
         status={{
           stage: "failed",
           retry_from: "start",
+          public_failure: {
+            attribution: "user_actionable",
+            code: "lockfile_out_of_sync",
+            title: "Your repo needs a change",
+            message: "package-lock.json doesn't match package.json.",
+            actions: ["edit_source", "retry"],
+          },
           failure: {
             stage: "understanding_agent",
             code: "legacy_error",
-            message: "Legacy failure detail",
+            message: "Traceback: raw internal secret sk-12345678901234567890",
           },
         }}
         step={{ no: 2, phase: "agent", label: "Understanding agent" }}
@@ -454,7 +465,13 @@ describe("BuildStrip & BuildStoppedStrip & ForkMenu wiring", () => {
       "Build log · Understanding agent (step 2 of 12)",
     );
     expect(screen.getByTestId("log-excerpt")).toHaveTextContent(
-      "Legacy failure detail",
+      "package-lock.json doesn't match package.json.",
+    );
+    expect(screen.getByTestId("log-excerpt")).not.toHaveTextContent(
+      "Traceback",
+    );
+    expect(screen.getByTestId("log-excerpt")).not.toHaveTextContent(
+      "sk-123456",
     );
   });
 
@@ -488,6 +505,57 @@ describe("Agent Connect scan & PreflightStatus wiring", () => {
         onManual={vi.fn()}
       />,
     );
+    expect(screen.getByRole("button", { name: "Logs" })).toBeInTheDocument();
+  });
+
+  it("returns from the scan logs to the connect drawer with the name still filled", async () => {
+    const user = userEvent.setup();
+    logHooks.scan.mockReturnValue({
+      data: sampleLog({ kind: "scan", title: "Code scan" }),
+      isLoading: false,
+      error: null,
+    });
+    function ConnectDrawer() {
+      const [name, setName] = useState("");
+      return (
+        <SideDrawer open onClose={vi.fn()} hideClose>
+          <AgentDetails
+            name={name}
+            onName={setName}
+            envNames={[]}
+            values={{}}
+            onValue={vi.fn()}
+            extra={[]}
+            onExtra={vi.fn()}
+          />
+          <FoundAgents
+            scan={{ status: "running" }}
+            scanId="scan-123"
+            sourceLabel="Uploaded folder"
+            picked={null}
+            onPick={vi.fn()}
+            onManual={vi.fn()}
+          />
+        </SideDrawer>
+      );
+    }
+    render(<ConnectDrawer />);
+
+    await user.type(screen.getByPlaceholderText("Support agent"), "Billing");
+    await user.click(screen.getByRole("button", { name: "Logs" }));
+
+    const header = await screen.findByTestId("logs-drawer-header");
+    expect(within(header).getByText("Code scan")).toBeInTheDocument();
+    expect(
+      within(header).getByRole("button", { name: "Close logs" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      within(header).getByRole("button", { name: "Back to connect agent" }),
+    );
+
+    expect(screen.queryByTestId("logs-drawer-header")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Support agent")).toHaveValue("Billing");
     expect(screen.getByRole("button", { name: "Logs" })).toBeInTheDocument();
   });
 
@@ -546,7 +614,10 @@ describe("Agent Connect scan & PreflightStatus wiring", () => {
       "ImportError: missing sdk",
     );
     await user.click(screen.getByRole("button", { name: "Logs" }));
-    expect(screen.getByText("sbx-preflight")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy debug details" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("sbx-preflight")).not.toBeInTheDocument();
   });
 });
 

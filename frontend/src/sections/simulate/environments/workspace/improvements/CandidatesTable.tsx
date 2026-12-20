@@ -111,7 +111,15 @@ function RateCell({
 
 function ResultCell({ row, winner }: { row: CandidateRow; winner: boolean }) {
   if (winner) {
-    return <StatusBadge status="passed" role="success" label="Winner" />;
+    // A crown, as other rankings mark their top pick.
+    return (
+      <StatusBadge
+        status="passed"
+        role="success"
+        label="Winner"
+        icon={<Iconify icon="solar:crown-bold" width={12} />}
+      />
+    );
   }
   if (!row.result) return <Typography sx={quiet}>—</Typography>;
   return (
@@ -161,14 +169,14 @@ export default function CandidatesTable({
               describeChild
               title="Pass rate on the scenarios the epoch tuned on, against the agent before the change. Sorted high to low in each group."
             >
-              <TableCell align="right">Target scenarios</TableCell>
+              <TableCell align="right">Tests it practised on</TableCell>
             </Tooltip>
             <Tooltip
               arrow
               describeChild
-              title="Scenarios kept out of the search. Only finalists run on them."
+              title="Tests kept out of the search. Only finalists run on them."
             >
-              <TableCell align="right">Held back</TableCell>
+              <TableCell align="right">Tests it never saw</TableCell>
             </Tooltip>
             <TableCell align="right">Cost</TableCell>
             <TableCell>Result</TableCell>

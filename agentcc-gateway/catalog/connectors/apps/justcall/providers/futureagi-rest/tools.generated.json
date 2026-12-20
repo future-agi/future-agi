@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.justcall.io/",
+    "sha256": "7a32daac7d7ed804936d3e0d790116c5b12bc33338db985607674216d8c443ee"
+  },
+  "tools": [
+    {
+      "name": "list_jc_calls",
+      "title": "List JustCall jc calls",
+      "description": "Retrieve a paginated list of jc calls from JustCall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jc calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jc_call",
+      "title": "Get JustCall jc call",
+      "description": "Fetch full details for one JustCall jc call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "JustCall jc call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jc_calls",
+      "title": "Search JustCall jc calls",
+      "description": "Search and filter JustCall jc calls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/calls/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for jc calls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jc_call",
+      "title": "Update JustCall jc call",
+      "description": "Update fields on an existing JustCall jc call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "JustCall jc call identifier"
+          },
+          "call_direction": {
+            "type": "string",
+            "description": "Incoming or Outgoing"
+          },
+          "contact_number": {
+            "type": "string",
+            "description": "Contact phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jc_texts",
+      "title": "List JustCall jc texts",
+      "description": "Retrieve a paginated list of jc texts from JustCall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/texts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jc texts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jc_text",
+      "title": "Get JustCall jc text",
+      "description": "Fetch full details for one JustCall jc text by text_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/texts/{text_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text_id": {
+            "type": "string",
+            "description": "JustCall jc text identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "text_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jc_text",
+      "title": "Create JustCall jc text",
+      "description": "Create a new jc text record in JustCall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.1/texts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "justcall_number": {
+            "type": "string",
+            "description": "Sender JustCall line"
+          },
+          "contact_number": {
+            "type": "string",
+            "description": "Recipient phone"
+          },
+          "body": {
+            "type": "string",
+            "description": "SMS text message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "justcall_number",
+          "contact_number",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jc_text",
+      "title": "Delete JustCall jc text",
+      "description": "Permanently delete a jc text from JustCall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.1/texts/{text_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text_id": {
+            "type": "string",
+            "description": "JustCall jc text identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "text_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jc_contacts",
+      "title": "List JustCall jc contacts",
+      "description": "Retrieve a paginated list of jc contacts from JustCall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jc contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jc_contact",
+      "title": "Get JustCall jc contact",
+      "description": "Fetch full details for one JustCall jc contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "JustCall jc contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_jc_contact",
+      "title": "Create JustCall jc contact",
+      "description": "Create a new jc contact record in JustCall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Phone E.164"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "first_name",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jc_contact",
+      "title": "Update JustCall jc contact",
+      "description": "Update fields on an existing JustCall jc contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "JustCall jc contact identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Phone E.164"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_jc_contact",
+      "title": "Delete JustCall jc contact",
+      "description": "Permanently delete a jc contact from JustCall.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2.1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "JustCall jc contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_jc_numbers",
+      "title": "List JustCall jc numbers",
+      "description": "Retrieve a paginated list of jc numbers from JustCall.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/phone-numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum jc numbers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_jc_number",
+      "title": "Get JustCall jc number",
+      "description": "Fetch full details for one JustCall jc number by number_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/phone-numbers/{number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number_id": {
+            "type": "string",
+            "description": "JustCall jc number identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_jc_numbers",
+      "title": "Search JustCall jc numbers",
+      "description": "Search and filter JustCall jc numbers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/phone-numbers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for jc numbers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_jc_number",
+      "title": "Update JustCall jc number",
+      "description": "Update fields on an existing JustCall jc number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2.1/phone-numbers/{number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number_id": {
+            "type": "string",
+            "description": "JustCall jc number identifier"
+          },
+          "friendly_name": {
+            "type": "string",
+            "description": "Phone line label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_justcall_ai_insights",
+      "title": "Get JustCall iQ AI call insights",
+      "description": "Retrieve sentiment score, talk-listen ratio, and transcript for a JustCall call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2.1/calls/{call_id}/justcall-ai"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "integer",
+            "description": "Call ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_justcall_mms",
+      "title": "Send JustCall MMS with media",
+      "description": "Send a business MMS with image or PDF attachment from a JustCall number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2.1/texts/new"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "justcall_number": {
+            "type": "string",
+            "description": "Sender line"
+          },
+          "contact_number": {
+            "type": "string",
+            "description": "Recipient phone"
+          },
+          "body": {
+            "type": "string",
+            "description": "Caption text"
+          },
+          "media_url": {
+            "type": "string",
+            "description": "Media URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.justcall.io",
+        "required": [
+          "justcall_number",
+          "contact_number",
+          "body",
+          "media_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

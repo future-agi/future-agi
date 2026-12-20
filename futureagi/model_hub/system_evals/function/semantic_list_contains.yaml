@@ -1,5 +1,6 @@
 eval_id: 109
 name: semantic_list_contains
+display_name: "Semantic List Contains"
 description: Checks if the generated response semantically contains one or more phrases from a reference list.
 criteria: Checks for the semantic presence of reference phrases in the generated response.
 eval_tags:

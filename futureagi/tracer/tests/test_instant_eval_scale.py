@@ -205,6 +205,21 @@ def _start(auth_client, project, configs, **body):
     )
 
 
+@pytest.mark.django_db
+def test_start_accepts_only_public_saved_questions(
+    auth_client, observe_project, yes_no, fake_view, started
+):
+    from tracer.models.why import RESCORE_CONFIG_KEY
+
+    yes_no.config[RESCORE_CONFIG_KEY] = {"side": "old"}
+    yes_no.save(update_fields=["config"])
+    response = _start(auth_client, observe_project, [yes_no])
+    assert response.status_code == 400
+    assert "Those questions aren't saved" in response.content.decode()
+    assert not InstantEvalRun.objects.exists()
+    assert not started
+
+
 def _answer(
     task, config, session_id, label=None, *, error=False, confidence=0.9, pending=False
 ):
@@ -1008,6 +1023,42 @@ def test_an_exported_excerpt_that_starts_like_a_formula_is_quoted(
 
 
 @pytest.mark.django_db
+def test_an_excerpt_whose_input_could_not_be_read_is_stored_empty_and_flagged(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """``read_facets`` gives an empty, flagged excerpt for a row whose source
+    input is gone; the run stores it so, and every other row as it was."""
+    read = fake_view.facets
+
+    def facets(*args, **kwargs):
+        out = read(*args, **kwargs)
+        for row_id, f in out.items():
+            if int(uuid.UUID(row_id)) % 2 == 0:
+                f.update(excerpt="", excerpt_unavailable=True)
+        return out
+
+    monkeypatch.setattr(rows_service, "read_facets", facets)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=12).json()[
+        "result"
+    ]
+    task = EvalTask.objects.get(id=result["task_id"])
+    resolve_desired_rows(task)
+    stored = {
+        row_id: (excerpt, unavailable)
+        for row_id, excerpt, unavailable in InstantEvalRow.objects.filter(
+            task_id=task.id
+        ).values_list("row_id", "excerpt", "excerpt_unavailable")
+    }
+    assert len(stored) == 12
+    for row_id, (excerpt, unavailable) in stored.items():
+        k = int(uuid.UUID(row_id))
+        assert unavailable is (k % 2 == 0), row_id
+        assert excerpt == ("" if k % 2 == 0 else f"message {k}"), row_id
+    flags = [unavailable for _, unavailable in stored.values()]
+    assert any(flags) and not all(flags)
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "method, endpoint",
     [
@@ -1074,7 +1125,7 @@ def delete_project(observe_project, monkeypatch):
     from tracer.services import project_deletion
 
     monkeypatch.setattr(
-        project_deletion, "publish_project_invalidation", lambda _: None
+        project_deletion, "publish_project_invalidation", lambda *_, **__: None
     )
     monkeypatch.setattr(
         project_deletion, "invalidate_pii_cache_on_commit", lambda _: None

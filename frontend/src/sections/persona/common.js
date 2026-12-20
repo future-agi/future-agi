@@ -56,6 +56,7 @@ export const extractGenderAgeLocationTagsFromPersona = (persona) => {
   tags.push(["Gender", toArray(persona?.gender).map(_.capitalize).join(", ")]);
   tags.push(["Age", toArray(persona?.ageGroup).join(", ")]);
   tags.push(["Location", toArray(persona?.location).join(", ")]);
+  tags.push(["Languages", toArray(persona?.languages).join(", ")]);
 
   return tags.filter(([_label, value]) => Boolean(value));
 };

@@ -7,7 +7,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { startRegistration } from "@simplewebauthn/browser";
@@ -58,7 +58,13 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
         }
       },
       onError: (error) => {
+        const resultMsg =
+          typeof error?.response?.data?.result === "string"
+            ? error.response.data.result
+            : error?.response?.data?.result?.error ||
+              error?.response?.data?.result?.message;
         const msg =
+          resultMsg ||
           error?.response?.data?.error ||
           error?.response?.data?.message ||
           error?.message ||
@@ -81,7 +87,13 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
       onSuccess(data);
     },
     onError: (error) => {
+      const resultMsg =
+        typeof error?.response?.data?.result === "string"
+          ? error.response.data.result
+          : error?.response?.data?.result?.error ||
+            error?.response?.data?.result?.message;
       const msg =
+        resultMsg ||
         error?.response?.data?.error ||
         error?.response?.data?.message ||
         error?.message ||
@@ -115,7 +127,7 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       maxWidth={false}
@@ -244,7 +256,7 @@ const PasskeyRegisterDialog = ({ open, onClose, onSuccess }) => {
           </DialogActions>
         </>
       )}
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

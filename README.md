@@ -86,23 +86,42 @@ Around the loop, **[Build](#build)** gives you Prompts, Agent Playground, Knowle
 
 **1. Get your keys.** [Create a free Cloud account](https://app.futureagi.com/auth/jwt/register?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=quickstart_cloud), or run it on your machine with Docker (Compose v2.24+, 2 vCPUs and 4 GB for Docker):
 
+macOS / Linux / WSL:
+
 ```bash
 git clone https://github.com/future-agi/future-agi.git
 cd future-agi
-./bin/install          # Windows (PowerShell): .\bin\install.ps1
+./bin/install
 ```
 
-The installer writes this install's secrets to `.env`, pulls the images (about 800 MB) and waits until everything is up; the first boot takes a few minutes. Then open <http://localhost:3000> and create your account.
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/future-agi/future-agi.git
+cd future-agi
+.\bin\install.ps1
+```
+
+The installer writes this install's secrets to `.env`, prompts for your initial admin account, pulls the images (about 800 MB) and runs first-boot database migrations (typically 10–15 minutes, up to 20 minutes on minimum hardware). When the installer finishes, sign in at <http://localhost:3000>.
 
 In either case, open **Keys** in the sidebar, select **Add API Key**, and copy the API key and secret key before you close the dialog.
 
 **2. Install the SDK and set your keys.**
 
+Future AGI Cloud (default endpoint `https://api.futureagi.com`):
+
 ```bash
 pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
-# Self-hosted only: point the SDK at your install's API and trace collector
+```
+
+Self-hosted (also point the SDK at your install's API and trace collector):
+
+```bash
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
+export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
+export OPENAI_API_KEY="<your OpenAI key>"
 export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
@@ -353,7 +372,7 @@ The core is Apache 2.0. Code in directories named `ee/` is under the [Future AGI
 
 ### Telemetry
 
-Self-hosted installs send deployment telemetry, **on by default**: one registration that includes the **email addresses and email domains of the install's owner, admin and staff accounts**, then usage counts on a schedule. **No traces, prompts, completions, datasets or API keys, ever.** To opt out, install with `./bin/install --no-telemetry` or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` (`config.telemetry=false` on Helm). An opted-out install still sends one registration without email addresses; block `api.futureagi.com` to send nothing. [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lists the exact payloads and every outbound connection.
+Self-hosted installs can send deployment telemetry. Docker Compose installs leave it off unless you opt in by setting `FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env`; on Helm, `config.telemetry` turns it on or off. When it is on, it sends one registration that includes the **email addresses and email domains of the install's owner, admin and staff accounts**, then usage counts on a schedule and content-free journey events: `deployment_booted`, `telemetry_registered`, `user_created`, `user_logged_in`, `api_key_created` and `actor_request_completed`, one for each request made with a sign-in (session or token), an API key, or an agent or MCP client header (`X-Agent-Id`, `X-MCP-Client`). A request event carries the route template (not the raw path), method, status, duration, auth method, actor type, a pseudonymous actor id, organization and workspace ids, and source. Recording an event starts a best-effort send; events not yet sent are retried every 60 seconds by default (`FUTURE_AGI_TELEMETRY_EVENT_FLUSH_SECONDS`, 30 to 900). **No traces, prompts, completions, datasets or API keys, ever.** To turn it off, install with `./bin/install --no-telemetry`, set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env`, or set `config.telemetry=false` on Helm. `DO_NOT_TRACK` and `FUTURE_AGI_ANALYTICS=false` in `.env` also turn it off. When it is off, nothing is sent, not even a registration. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`. [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) lists the exact payloads and every outbound connection.
 
 ## Support
 
@@ -365,7 +384,7 @@ Finding an answer:
 
 Support channels:
 
-- **Ask a question** in [GitHub Discussions](https://github.com/orgs/future-agi/discussions) or on [Discord](https://discord.com/invite/cBnWkd7T9v). Include code, screenshots and versions so we can help faster.
+- **Ask a question** in [GitHub Discussions](https://github.com/future-agi/future-agi/discussions) or on [Discord](https://discord.com/invite/cBnWkd7T9v). Include code, screenshots and versions so we can help faster.
 - **Report a bug** or **request a feature** with the [issue templates](https://github.com/future-agi/future-agi/issues/new/choose).
 - **Cloud account or billing:** email [support@futureagi.com](mailto:support@futureagi.com).
 - **Security:** report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
@@ -375,8 +394,8 @@ Support channels:
 
 Contributions are welcome:
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
-- Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/orgs/future-agi/discussions).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr).
+- Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/future-agi/future-agi/discussions).
 - See what's next on the [public roadmap](https://futureagi.com/roadmap?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=roadmap), in [releases](https://github.com/future-agi/future-agi/releases) and in the [changelog](CHANGELOG.md).
 
 Follow along on [X](https://x.com/FutureAGI_), [LinkedIn](https://www.linkedin.com/company/futureagi/), [YouTube](https://www.youtube.com/@Future_AGI) and the [blog](https://futureagi.com/blog?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=community).

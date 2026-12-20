@@ -218,7 +218,7 @@ it('says a merged pull request is not delivery only in the target drawer, and le
   expect(screen.queryByText(/merged PR doesn.t mean/)).toBeNull();
   // The panel is one card: its title, acknowledgment and button share a single boxed section.
   const checkbox = screen.getByRole('checkbox');
-  let card = screen.getByText('Authorize pull requests', { selector: 'p' });
+  let card = screen.getByText('Authorize pull requests', { selector: 'h2' });
   while (card && !card.contains(checkbox)) card = card.parentElement;
   expect(card).toContainElement(screen.getByRole('button', { name: 'Authorize pull requests' }));
   expect(card).not.toContainElement(screen.getByRole('table', { name: 'Fixed rollout targets' }));

@@ -7,6 +7,8 @@ Two roles:
    DRF CamelCaseRenderer converts snake_case keys → camelCase automatically.
 """
 
+import uuid
+
 from rest_framework import serializers
 
 from tracer.models.trace_error_analysis import ClusterSource, FeedIssueStatus
@@ -24,6 +26,37 @@ SORT_BY_CHOICES = (
     "severity",
 )
 SORT_DIR_CHOICES = ("asc", "desc")
+MAX_PROJECT_FILTER_IDS = 200
+
+
+class CommaSeparatedUUIDField(serializers.CharField):
+    """Accept a single UUID or comma-separated list of UUIDs."""
+
+    default_error_messages = {
+        "invalid_uuid": "Enter valid UUID values.",
+        "too_many": f"At most {MAX_PROJECT_FILTER_IDS} project IDs may be requested at once.",
+    }
+
+    def to_internal_value(self, data):
+        raw = super().to_internal_value(data)
+        if not raw or not raw.strip():
+            return []
+        parts = [item.strip() for item in raw.split(",")]
+        if any(not part for part in parts):
+            self.fail("invalid_uuid")
+        if len(parts) > MAX_PROJECT_FILTER_IDS:
+            self.fail("too_many")
+        parsed: list[str] = []
+        seen: set[str] = set()
+        for part in parts:
+            try:
+                canonical = str(uuid.UUID(part))
+            except (TypeError, ValueError):
+                self.fail("invalid_uuid")
+            if canonical not in seen:
+                seen.add(canonical)
+                parsed.append(canonical)
+        return parsed
 
 
 # ---------------------------------------------------------------------------
@@ -34,7 +67,11 @@ SORT_DIR_CHOICES = ("asc", "desc")
 class FeedListQuerySerializer(serializers.Serializer):
     """Query params for GET /tracer/feed/issues/."""
 
-    project_id = serializers.UUIDField(required=False)
+    project_id = CommaSeparatedUUIDField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional project UUID or comma-separated list of project UUIDs.",
+    )
     search = serializers.CharField(required=False, allow_blank=True)
     status = serializers.ChoiceField(choices=FeedIssueStatus.choices, required=False)
     severity = serializers.ChoiceField(choices=SEVERITY_CHOICES, required=False)
@@ -57,7 +94,11 @@ class FeedListQuerySerializer(serializers.Serializer):
 class FeedStatsQuerySerializer(serializers.Serializer):
     """Query params for GET /tracer/feed/issues/stats/."""
 
-    project_id = serializers.UUIDField(required=False)
+    project_id = CommaSeparatedUUIDField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional project UUID or comma-separated list of project UUIDs.",
+    )
     time_range_days = serializers.IntegerField(required=False, min_value=1)
 
 

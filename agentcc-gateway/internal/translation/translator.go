@@ -33,8 +33,9 @@ type InboundTranslator interface {
 	// a channel of already-formatted SSE event bytes (including "event: X\n"
 	// and "data: {...}\n\n" framing). Handles synthetic boundary events that
 	// don't exist in the OpenAI stream (e.g. content_block_start/stop for
-	// Anthropic).
-	StreamEventsFromCanonical(ctx context.Context, chunks <-chan models.StreamChunk) (<-chan []byte, <-chan error)
+	// Anthropic). When rc is non-nil, its recorded provider credentials are
+	// applied to caller-facing stream error events.
+	StreamEventsFromCanonical(ctx context.Context, rc *models.RequestContext, chunks <-chan models.StreamChunk) (<-chan []byte, <-chan error)
 
 	// ErrorFromCanonical converts a gateway APIError (or upstream provider
 	// error already normalized into APIError shape) into the inbound

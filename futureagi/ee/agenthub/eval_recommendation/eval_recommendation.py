@@ -2,10 +2,10 @@ import traceback
 import uuid
 from typing import Any
 
-from agentic_eval.core.utils.model_config import ModelConfigs
-from ee.agenthub.eval_recommendation.prompt import RECOMMENDATION_PROMPT
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
+from agentic_eval.core.utils.model_config import ModelConfigs
+from ee.agenthub.eval_recommendation.prompt import RECOMMENDATION_PROMPT
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.utils.evals import EVAL_DESCRIPTION, USE_CASES, evals_template
 

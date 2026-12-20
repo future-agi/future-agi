@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cvent"
+version: "1.0.0"
+name: "Cvent"
+description: "Enterprise event marketing and hospitality platform managing global conference registrations."
+vendor:
+  name: "Cvent"
+  domains:
+    - "cvent.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "enterprise-events"
+  - "event-marketing"
+  - "registrations"
+tags:
+  - "events"
+  - "attendees"
+  - "sessions"
+  - "lead-capture"
+docsUrl: "https://developers.cvent.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cvent.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

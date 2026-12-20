@@ -644,6 +644,31 @@ def test_the_runs_list_counts_a_trial_failed_only_by_unverified_checks_as_no_sco
     assert (outcome["outcome_status"], outcome["scored"]) == ("failed", 1)
 
 
+@pytest.mark.django_db
+def test_the_runs_list_counts_a_passed_receipt_whose_call_has_no_score_as_no_score(
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+):
+    from simulate.services.harness_environment import receipt_outcome_counts
+    from simulate.tests.test_run_resume import _result
+
+    for call in calls:
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "no_score",
+        }
+        call.save(update_fields=["status", "call_metadata"])
+        _result(finished_run, call, status="passed")
+
+    from simulate.services.run_outcome import receipt_counts
+
+    tally = receipt_outcome_counts([finished_run.id])[finished_run.id]
+    assert tally["by_status"] == {"no_score": 2}
+    counts = receipt_counts(tally)
+    assert (counts["passed"], counts["no_score"]) == (0, 2)
+
+
 def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():
     task, own = sub_goal_entries(
         [
@@ -692,3 +717,224 @@ def test_eval_rows_falls_back_to_names_map_when_eval_output_omits_name():
 
     assert by_id[eval_id]["name"] == "Policy adherence"
     assert by_id[fallback_id]["name"] == fallback_id
+
+
+def test_sub_goal_entries_preserve_verdict_reason_and_cited_turn():
+    from simulate.types import SubGoalVerdict
+
+    entries = sub_goal_entries(
+        [
+            {
+                "name": "resolves_due_dates",
+                "held": True,
+                "reason": "Confirmed the Tuesday due date.",
+                "evidence": ["transcript"],
+                "cited_turn": 3,
+            },
+            {
+                "name": "assigns_team",
+                "held": False,
+                "reason": "Assigned to billing instead of support.",
+                "cited_turn": 5,
+            },
+            {
+                "name": "offers_discount",
+                "held": None,
+                "verdict": "not_applicable",
+                "reason": "Caller never requested a discount.",
+            },
+            {
+                "name": "no_reason_passed",
+                "held": True,
+                "cited_turn": 0,
+            },
+            {
+                "name": "bool_turn_ignored",
+                "held": False,
+                "cited_turn": True,
+            },
+            "plain_name",
+        ]
+    )
+
+    assert entries[0]["verdict"] == SubGoalVerdict.PASSED
+    assert entries[0]["reason"] == "Confirmed the Tuesday due date."
+    assert entries[0]["evidence"] == ["transcript"]
+    assert entries[0]["cited_turn"] == 3
+
+    assert entries[1]["verdict"] == SubGoalVerdict.FAILED
+    assert entries[1]["reason"] == "Assigned to billing instead of support."
+    assert entries[1]["cited_turn"] == 5
+
+    assert entries[2]["verdict"] == SubGoalVerdict.SKIPPED
+    assert entries[2]["result"] == "not_applicable"
+    assert entries[2]["reason"] == "Caller never requested a discount."
+
+    assert entries[3]["verdict"] == SubGoalVerdict.PASSED
+    assert "reason" not in entries[3]
+    assert "cited_turn" not in entries[3]
+
+    assert entries[4]["verdict"] == SubGoalVerdict.FAILED
+    assert "reason" not in entries[4]
+    assert "cited_turn" not in entries[4]
+
+    assert entries[5]["verdict"] == SubGoalVerdict.SKIPPED
+    assert "reason" not in entries[5]
+
+
+def test_sub_goal_entries_truncate_long_reasons():
+    long_reason = "x" * 700
+    entries = sub_goal_entries(
+        [
+            {"name": "long_goal", "held": False, "reason": long_reason},
+            {
+                "name": "unscored_long",
+                "held": None,
+                "verdict": "inconclusive",
+                "reason": long_reason,
+            },
+        ]
+    )
+    assert len(entries[0]["reason"]) == 500
+    assert entries[0]["reason"] == "x" * 500
+    assert len(entries[1]["reason"]) == 500
+    assert entries[1]["reason"] == "x" * 500
+
+
+def test_sub_goal_entries_mark_undecided_goals_pending_while_grading():
+    from simulate.types import SubGoalVerdict
+
+    entries = sub_goal_entries(
+        [
+            {"name": "already_passed", "held": True, "reason": "Verified."},
+            {"name": "still_grading", "held": None},
+            "authored_only",
+        ],
+        pending=True,
+    )
+
+    assert [entry["verdict"] for entry in entries] == [
+        SubGoalVerdict.PASSED,
+        SubGoalVerdict.PENDING,
+        SubGoalVerdict.PENDING,
+    ]
+    assert entries[0]["reason"] == "Verified."
+    assert "reason" not in entries[1]
+    assert "reason" not in entries[2]
+
+
+def test_eval_rows_include_subject_kind_and_worker_subject():
+    call = SimpleNamespace(
+        eval_outputs={
+            "task-check": {
+                "name": "read_only",
+                "output": "Passed",
+                "output_type": "Pass/Fail",
+                "status": "completed",
+                "source": "harness",
+            },
+            "worker-check": {
+                "name": "read_only",
+                "output": "Failed",
+                "output_type": "Pass/Fail",
+                "subject": "worker:order_lookup",
+                "status": "completed",
+                "source": "harness",
+            },
+        }
+    )
+    rows = {row["id"]: row for row in eval_rows(call, {})}
+    assert rows["task-check"]["subject_kind"] == "task"
+    assert "subject" not in rows["task-check"]
+    assert "worker_id" not in rows["task-check"]
+    assert rows["worker-check"]["subject_kind"] == "worker"
+    assert rows["worker-check"]["subject"] == "worker:order_lookup"
+    assert rows["worker-check"]["worker_id"] == "order_lookup"
+
+
+def test_reader_failure_reason_uses_fixed_copy_for_voice_dispatch_unacknowledged():
+    from simulate.services.run_results_v3 import (
+        _FIXED_FAILURE_REASONS,
+        _reader_failure_reason,
+    )
+
+    assert (
+        _reader_failure_reason(
+            {
+                "failure": {
+                    "code": "voice_dispatch_unacknowledged",
+                    "message": "voice_dispatch_unacknowledged: agent never joined room",
+                }
+            }
+        )
+        == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+    )
+    assert (
+        _reader_failure_reason(
+            {"failure": {"code": "unknown_engine_error", "message": "raw error"}}
+        )
+        is None
+    )
+
+
+@pytest.mark.django_db
+def test_build_call_rows_sets_fixed_outcome_reason_for_voice_dispatch_unacknowledged(
+    organization, workspace
+):
+    from simulate.models import RunTest, Scenarios, TestExecution
+    from simulate.services.run_results_v3 import (
+        _FIXED_FAILURE_REASONS,
+        build_call_rows,
+    )
+
+    run_test = RunTest.no_workspace_objects.create(
+        name="Voice dispatch run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="Voice dispatch scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    execution = TestExecution.no_workspace_objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    known = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        error_message="voice_dispatch_unacknowledged: dispatch timed out waiting for worker",
+        call_metadata={
+            "harness_scenario_key": "s1",
+            "hosted_harness_receipt": {
+                "failure": {
+                    "code": "voice_dispatch_unacknowledged",
+                    "message": "voice_dispatch_unacknowledged: dispatch timed out waiting for worker",
+                }
+            },
+        },
+    )
+    unknown = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status=CallExecution.CallStatus.FAILED,
+        error_message="something_else: agent raised runtime error",
+        call_metadata={
+            "harness_scenario_key": "s2",
+            "hosted_harness_receipt": {
+                "failure": {
+                    "code": "something_else",
+                    "message": "something_else: agent raised runtime error",
+                }
+            },
+        },
+    )
+
+    rows, _columns = build_call_rows(execution)
+    by_id = {str(row["id"]): row for row in rows}
+    assert (
+        by_id[str(known.id)]["outcome_reason"]
+        == _FIXED_FAILURE_REASONS["voice_dispatch_unacknowledged"]
+    )
+    assert by_id[str(unknown.id)]["outcome_reason"] == "Agent raised runtime error"

@@ -1,0 +1,653 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.openphone.com/docs",
+    "sha256": "cecb1c16a9cc947425b40706fcbb01f823ea87bb8d5c9ad3aa12f956f5bd69a2"
+  },
+  "tools": [
+    {
+      "name": "list_op_messages",
+      "title": "List OpenPhone op messages",
+      "description": "Retrieve a paginated list of op messages from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_message",
+      "title": "Get OpenPhone op message",
+      "description": "Fetch full details for one OpenPhone op message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "OpenPhone op message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_op_message",
+      "title": "Create OpenPhone op message",
+      "description": "Create a new op message record in OpenPhone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "OpenPhone number ID or E.164"
+          },
+          "to": {
+            "type": "array",
+            "description": "Recipient E.164 numbers",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content": {
+            "type": "string",
+            "description": "SMS text message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "from",
+          "to",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_op_message",
+      "title": "Delete OpenPhone op message",
+      "description": "Permanently delete a op message from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "OpenPhone op message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_op_calls",
+      "title": "List OpenPhone op calls",
+      "description": "Retrieve a paginated list of op calls from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_call",
+      "title": "Get OpenPhone op call",
+      "description": "Fetch full details for one OpenPhone op call by call_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "OpenPhone op call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_op_calls",
+      "title": "Search OpenPhone op calls",
+      "description": "Search and filter OpenPhone op calls by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/calls/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for op calls"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_op_call",
+      "title": "Delete OpenPhone op call",
+      "description": "Permanently delete a op call from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/calls/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "OpenPhone op call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_op_contacts",
+      "title": "List OpenPhone op contacts",
+      "description": "Retrieve a paginated list of op contacts from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_contact",
+      "title": "Get OpenPhone op contact",
+      "description": "Fetch full details for one OpenPhone op contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "OpenPhone op contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_op_contact",
+      "title": "Create OpenPhone op contact",
+      "description": "Create a new op contact record in OpenPhone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "default_fields": {
+            "type": "object",
+            "description": "First name, phone, and company"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "default_fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_op_contact",
+      "title": "Update OpenPhone op contact",
+      "description": "Update fields on an existing OpenPhone op contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "OpenPhone op contact identifier"
+          },
+          "default_fields": {
+            "type": "object",
+            "description": "First name, phone, and company"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_op_contact",
+      "title": "Delete OpenPhone op contact",
+      "description": "Permanently delete a op contact from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "OpenPhone op contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_op_numbers",
+      "title": "List OpenPhone op numbers",
+      "description": "Retrieve a paginated list of op numbers from OpenPhone.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phone-numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op numbers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_number",
+      "title": "Get OpenPhone op number",
+      "description": "Fetch full details for one OpenPhone op number by number_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phone-numbers/{number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number_id": {
+            "type": "string",
+            "description": "OpenPhone op number identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_op_numbers",
+      "title": "Search OpenPhone op numbers",
+      "description": "Search and filter OpenPhone op numbers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/phone-numbers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for op numbers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_op_number",
+      "title": "Update OpenPhone op number",
+      "description": "Update fields on an existing OpenPhone op number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/phone-numbers/{number_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "number_id": {
+            "type": "string",
+            "description": "OpenPhone op number identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared line label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "number_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_openphone_call_summary",
+      "title": "Get OpenPhone AI call summary",
+      "description": "Retrieve AI-generated call summary bullets and next steps for a phone call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/call-summaries/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Call ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_openphone_call_transcript",
+      "title": "Get OpenPhone call transcript",
+      "description": "Fetch speaker-attributed dialogue turns for a recorded OpenPhone call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/call-transcripts/{call_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string",
+            "description": "Call ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.openphone.com",
+        "required": [
+          "call_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

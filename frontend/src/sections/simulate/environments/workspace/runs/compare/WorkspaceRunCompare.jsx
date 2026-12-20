@@ -212,7 +212,14 @@ export function RunCompare({ env, envState }) {
     () =>
       columns
         .filter((c) => c.group === "Sub-goal Results")
-        .map((c) => ({ id: c.key, name: c.label })),
+        .map((c) => ({
+          id: c.key,
+          name: c.label,
+          kind: "sub_goal",
+          ...(c.subjectKind ? { subjectKind: c.subjectKind } : {}),
+          ...(c.subject ? { subject: c.subject } : {}),
+          ...(c.workerId ? { workerId: c.workerId } : {}),
+        })),
     [columns],
   );
   const shownEvals = useMemo(
@@ -720,7 +727,10 @@ export function RunCompare({ env, envState }) {
         }}
         executionId={openCall?.run.id ?? null}
         agentType={openCall?.run.agentType}
-        onClose={() => setOpenCall(null)}
+        onClose={() => {
+          setOpenRowSnapshot(openCall?.row ?? null);
+          setOpenCall(null);
+        }}
       />
     </Box>
   );

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { STATUS_META, runStateFor } from "../runs.constants";
+import {
+  STATUS_META,
+  LIVE_STATUSES,
+  formatQueuePosition,
+  formatWaitDuration,
+  runStateFor,
+} from "../runs.constants";
 
 describe("STATUS_META", () => {
   it("gives the header's mixed-result Completed the same role as a finished run", () => {
@@ -86,4 +92,69 @@ describe("runStateFor", () => {
       label: "Timed out",
     });
   });
+
+  it("maps queued and running runs with capacityQueue waiting_for_capacity without breaking timed_out", () => {
+    const waiting = {
+      state: "waiting_for_capacity",
+      position: 3,
+      reason: "platform_capacity",
+    };
+    expect(runStateFor("pending", null, null, null, waiting)).toBe(
+      "waiting_for_capacity",
+    );
+    expect(runStateFor("running", null, null, null, waiting)).toBe(
+      "waiting_for_capacity",
+    );
+    expect(runStateFor("failed", null, null, "timed_out", waiting)).toBe(
+      "timed_out",
+    );
+    expect(
+      runStateFor("cancelled", { status: "confirmed" }, null, null, waiting),
+    ).toBe("stopped");
+    expect(STATUS_META.waiting_for_capacity).toEqual({
+      role: "warning",
+      label: "Waiting for capacity",
+    });
+    expect(LIVE_STATUSES.includes("waiting_for_capacity")).toBe(true);
+  });
+});
+
+describe("formatQueuePosition", () => {
+  it.each([
+    [1, "1st in line"],
+    [2, "2nd in line"],
+    [3, "3rd in line"],
+    [4, "4th in line"],
+    [11, "11th in line"],
+    [12, "12th in line"],
+    [13, "13th in line"],
+    [21, "21st in line"],
+    [22, "22nd in line"],
+    [23, "23rd in line"],
+  ])("formats %i as %s", (pos, expected) => {
+    expect(formatQueuePosition(pos)).toBe(expected);
+  });
+});
+
+describe("formatWaitDuration", () => {
+  it.each([
+    [1, "1 second"],
+    [45, "45 seconds"],
+    [60, "1 minute"],
+    [900, "15 minutes"],
+    [3599, "1 hour"],
+    [3600, "1 hour"],
+    [5400, "1 hour 30 minutes"],
+    [7199, "2 hours"],
+    [7200, "2 hours"],
+  ])("formats %i seconds as %s", (seconds, expected) => {
+    expect(formatWaitDuration(seconds)).toBe(expected);
+  });
+
+  it.each([null, undefined, Number.NaN, 0, -5, "bad"])(
+    "returns null for invalid duration %p",
+    (raw) => {
+      expect(formatWaitDuration(raw)).toBeNull();
+    },
+  );
 });

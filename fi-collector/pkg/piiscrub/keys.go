@@ -111,8 +111,8 @@ var keyAdapterContentPrefixes = []string{
 //
 // A key is content when any of the following holds:
 //   - it starts with one of the adapter content prefixes (case-sensitive);
-//   - its lower-cased form is one of the exact content names, or span.input
-//     or span.output;
+//   - its lower-cased form is one of the exact content names, span.input,
+//     span.output, or a dotted child of user.metadata;
 //   - its lower-cased form does not end with a structural suffix (.role,
 //     .name, .model, ...) and contains a content substring (input.value,
 //     message, prompt, ...).
@@ -127,6 +127,12 @@ func IsContentKey(key string) bool {
 		}
 	}
 	lower := keyLower(key)
+	// Flattened end-user metadata arrives under dotted attribute names where
+	// even a structural suffix such as .name is free text (whole user.metadata
+	// is covered by IsWholeValueKey).
+	if strings.HasPrefix(lower, "user.metadata.") {
+		return true
+	}
 	if _, ok := keyContentExact[lower]; ok {
 		return true
 	}
@@ -144,6 +150,88 @@ func IsContentKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// keyWholeValueExact holds the attributes conversion stores as a span's or an
+// end user's metadata, and those it reads a span's model, provider, operation
+// name, request parameters and tags columns from, including the copies some
+// adapters keep of the provider and the request parameters. They are compared
+// with the lower-cased key, so any letter case matches.
+var keyWholeValueExact = []string{
+	"metadata",
+	"user.metadata",
+	"llm.model_name",
+	"gen_ai.request.model",
+	"gen_ai.response.model",
+	"llm.request.model",
+	"gen_ai.provider.name",
+	"llm.system",
+	"gen_ai.system",
+	"llm.vendor",
+	"llm.provider",
+	"gen_ai.operation.name",
+	"gen_ai.request.parameters",
+	"llm.invocation_parameters",
+	"tag.tags",
+}
+
+// keyWholeValuePrefixes name the attributes an adapter reads a span's model
+// name and request parameters from. They are compared with the lower-cased
+// key.
+var keyWholeValuePrefixes = []string{
+	"langfuse.observation.model.",
+}
+
+// IsWholeValueKey reports whether the whole value of the attribute named key
+// is scanned because a stored column is read from it: the span and end user
+// metadata, and the sources of the model, provider, operation name, request
+// parameters and tags columns. Such a value is scanned like a content value,
+// so the attribute holds what its column holds. The key is matched in any
+// letter case.
+func IsWholeValueKey(key string) bool {
+	lower := keyLower(key)
+	for _, name := range keyWholeValueExact {
+		if lower == name {
+			return true
+		}
+	}
+	for _, prefix := range keyWholeValuePrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyIdentifierExact holds the whole-value keys that carry a model id or a
+// provider name. They are compared with the lower-cased key.
+var keyIdentifierExact = map[string]struct{}{
+	"llm.model_name":                  {},
+	"gen_ai.request.model":            {},
+	"gen_ai.response.model":           {},
+	"llm.request.model":               {},
+	"langfuse.observation.model.name": {},
+	"gen_ai.provider.name":            {},
+	"llm.system":                      {},
+	"gen_ai.system":                   {},
+	"llm.vendor":                      {},
+	"llm.provider":                    {},
+}
+
+// keyIsIdentifier reports whether the attribute named key holds a model id
+// or a provider name. Its single-token text leaves skip the phone shape
+// matcher (see valueIsIdentifierToken), so the date in a dated model id such
+// as o1-2024-12-17 is kept, as the backend keeps it. The key is matched in
+// any letter case.
+func keyIsIdentifier(key string) bool {
+	_, ok := keyIdentifierExact[keyLower(key)]
+	return ok
+}
+
+// isScrubbedAttributeKey selects the span and resource attributes whose
+// values are scanned: content keys and whole-value keys.
+func isScrubbedAttributeKey(key string) bool {
+	return IsContentKey(key) || IsWholeValueKey(key)
 }
 
 // keyLower lower-cases key the way Python's str.lower does for the rules in

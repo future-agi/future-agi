@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -15,6 +16,7 @@ import {
   useRunPlan,
   useSuiteMembersPage,
 } from "src/api/simulate-environments/versions";
+import { useGetPersonasPaginated } from "src/api/persona/persona";
 import {
   useReadiness,
   useRereadWhenDefaultsMove,
@@ -23,6 +25,10 @@ import {
   fixIsActive,
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
+import {
+  creditLimitInputValue,
+  parseCredits,
+} from "src/api/simulate-environments/runCost";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import {
   inlineRunError,
@@ -89,6 +95,25 @@ const STOP_SX = { typography: "s3", color: "error.main" };
  * offers Fix, what isn't ready can be sent to the builder chat from here. When
  * the picked pair is locked, the run can take its train or test split.
  */
+function SavedPersonasLoader({ channel, enabled, onLoaded }) {
+  const { data } = useGetPersonasPaginated({
+    page: 1,
+    pageSize: 100,
+    simulationType: channel,
+    enabled,
+  });
+  const results = data?.results;
+  useEffect(() => {
+    if (results) onLoaded(results);
+  }, [results, onLoaded]);
+  return null;
+}
+SavedPersonasLoader.propTypes = {
+  channel: PropTypes.string,
+  enabled: PropTypes.bool,
+  onLoaded: PropTypes.func.isRequired,
+};
+
 export default function RunDialog({
   open,
   env,
@@ -104,6 +129,8 @@ export default function RunDialog({
   initialPicks,
   initialSeed = null,
   initialMaxCredits = null,
+  initialPersonaId = null,
+  initialPersonaName = null,
   onClose,
   onOpenAgentVersions,
   onGoToChat,
@@ -147,6 +174,14 @@ export default function RunDialog({
     enabled: open && authored,
   });
   const maxRuns = useMaxRuns();
+  const [personaId, setPersonaId] = useState(initialPersonaId || "");
+  useEffect(() => {
+    setPersonaId(initialPersonaId || "");
+  }, [initialPersonaId]);
+  const envPersonaChannel =
+    env?.agentType === "voice" ? "voice" : env?.agentType ? "text" : null;
+  const hasQueryClient = Boolean(useContext(QueryClientContext));
+  const [savedPersonas, setSavedPersonas] = useState([]);
   const [overrides, setOverrides] = useState(() =>
     Object.fromEntries(
       PICKABLE.filter((piece) => initialPicks?.[piece]).map((piece) => [
@@ -175,11 +210,13 @@ export default function RunDialog({
   const [seed, setSeed] = useState(() => initialSeed ?? "");
   const seedValue = seed.trim() || null;
   // Per-run credit limit at list rates; seeded from initialMaxCredits or the workspace max.
+  // A run's saved limit can arrive as decimal text ("100.00"); it reads as 100.
+  const initialLimit = parseCredits(initialMaxCredits);
   const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
-    initialMaxCredits != null ? String(initialMaxCredits) : "",
+    creditLimitInputValue(initialLimit),
   );
   const [maxCreditsTouched, setMaxCreditsTouched] = useState(
-    () => initialMaxCredits != null,
+    () => initialLimit != null,
   );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
@@ -304,24 +341,25 @@ export default function RunDialog({
     keepPrevious: true,
   });
   const planCost = plan.data?.cost ?? null;
+  const planMaxAllowed = parseCredits(planCost?.max_allowed);
   useEffect(() => {
     if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
       return;
     }
-    if (planCost.max_allowed != null) {
-      setMaxCreditsInput(String(planCost.max_allowed));
+    if (planMaxAllowed != null) {
+      setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [maxCreditsTouched, planCost]);
+  }, [maxCreditsTouched, planCost, planMaxAllowed]);
   useEffect(() => {
     if (
-      initialMaxCredits != null &&
-      planCost?.max_allowed != null &&
-      initialMaxCredits > planCost.max_allowed &&
-      maxCreditsInput === String(initialMaxCredits)
+      initialLimit != null &&
+      planMaxAllowed != null &&
+      initialLimit > planMaxAllowed &&
+      maxCreditsInput === creditLimitInputValue(initialLimit)
     ) {
-      setMaxCreditsInput(String(planCost.max_allowed));
+      setMaxCreditsInput(creditLimitInputValue(planMaxAllowed));
     }
-  }, [initialMaxCredits, planCost?.max_allowed, maxCreditsInput]);
+  }, [initialLimit, planMaxAllowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -351,7 +389,11 @@ export default function RunDialog({
     scenarioPick.pending ||
     readiness.isPlaceholderData ||
     plan.isPlaceholderData;
-  const selection = selectionSettled ? readiness.data?.selection : null;
+  const selection = selectionSettled
+    ? env?.composition
+      ? plan.data?.selection
+      : readiness.data?.selection
+    : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
     [readiness.data],
@@ -443,7 +485,7 @@ export default function RunDialog({
       : 0;
   if (!blocked && pickedCount)
     blocked = runsProblem(
-      Math.max(0, pickedCount - dropped),
+      selection?.running ?? Math.max(0, pickedCount - dropped),
       effectiveTrials,
       maxRuns,
     );
@@ -464,6 +506,19 @@ export default function RunDialog({
     planReadinessLines.length > 0 || planBlockers.length > 0;
   // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
+  const RUNNER_PREREQ_CODES = new Set([
+    "public_base_url_missing",
+    "public_base_url_invalid",
+    "sandbox_sdk_missing",
+    "sandbox_provider_not_configured",
+    "simulator_model_not_configured",
+  ]);
+  const runnerWarnings = (plan.data?.warnings || []).filter((entry) =>
+    RUNNER_PREREQ_CODES.has(entry?.code),
+  );
+  const runnerDocsPath = runnerWarnings.find(
+    (entry) => entry?.details?.docs_path,
+  )?.details?.docs_path;
   if (
     !blocked &&
     plan.data &&
@@ -471,16 +526,21 @@ export default function RunDialog({
     (!liveViewEnabled || blockedTools.length > 0 || !hasPlanBlockers)
   ) {
     blocked =
-      plan.data.blocked_code === "all_cases_blocked"
-        ? COPY.allHeld
-        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+      runnerWarnings.length > 0
+        ? runnerWarnings.map((entry) => entry.message).join(" ")
+        : plan.data.blocked_code === "all_cases_blocked"
+          ? COPY.allHeld
+          : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
+  const hasNextStep = Boolean(
+    selection?.next && READY_TO_RUN_COPY.nextVerdict[selection.next],
+  );
   if (
     !blocked &&
     selection?.held_back?.count > 0 &&
     selection.running === 0 &&
-    !selection.next
+    !hasNextStep
   )
     blocked = COPY.allHeld;
 
@@ -662,13 +722,20 @@ export default function RunDialog({
       pinnable(data?.defaults?.environment) && pinnable(data?.defaults?.suite);
     const submitted = [
       picks,
-      runIds,
+      env?.composition ? plan.data?.scenario_keys ?? runIds : runIds,
       canPinRuns ? selected : picks,
       seedValue,
       runSplit,
       leftOut,
     ];
-    if (maxCreditsValidation.value != null) {
+    const chosenPersonaId = personaId || null;
+    if (chosenPersonaId != null) {
+      submitted.push(
+        benchmarkLockedRepeats != null ? effectiveTrials : undefined,
+        maxCreditsValidation.value,
+        chosenPersonaId,
+      );
+    } else if (maxCreditsValidation.value != null) {
       submitted.push(
         benchmarkLockedRepeats != null ? effectiveTrials : undefined,
         maxCreditsValidation.value,
@@ -877,7 +944,7 @@ export default function RunDialog({
         <RunPlanNote
           severity="warning"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => versions.refetch()}
@@ -939,6 +1006,7 @@ export default function RunDialog({
           {showIntegratedReadiness && (
             <ReadyToRunSection
               envId={env?.id}
+              isBenchmark={Boolean(env?.benchmarkRelease)}
               picks={picks}
               keys={selectionKeys}
               exclude={askLeftOut}
@@ -953,7 +1021,7 @@ export default function RunDialog({
               runHeld={
                 Boolean(readyView?.holdsRun) ||
                 hasPlanBlockers ||
-                selection?.running === 0
+                (selection?.running === 0 && !hasNextStep)
               }
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
@@ -997,6 +1065,20 @@ export default function RunDialog({
             evaluations={evaluations}
             suggestedEvaluations={suggestedEvaluations}
             onViewWorkers={onViewWorkers}
+            persona={
+              savedPersonas.length > 0 || Boolean(personaId)
+                ? {
+                    value: personaId,
+                    options: savedPersonas,
+                    fallbackName: initialPersonaName,
+                    disabled: submitting,
+                    onChange: (next) => {
+                      setPersonaId(next);
+                      setDismissedError(error);
+                    },
+                  }
+                : undefined
+            }
             seed={{
               seed,
               value: seedValue,
@@ -1021,7 +1103,7 @@ export default function RunDialog({
           disabled={submitting}
           serverError={limitServerError}
         />
-        {!showIntegratedReadiness && heldNotes}
+        {!authored && !showIntegratedReadiness && heldNotes}
         {checklist && (
           <ScenarioChecklist
             members={listed}
@@ -1089,7 +1171,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="rerun-fallback"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -1303,7 +1385,7 @@ export default function RunDialog({
             data-testid="run-drafts-note"
             action={
               fixOffered && onReviewChanges && !drafts.stale ? (
-                <Button size="small" onClick={onReviewChanges}>
+                <Button variant="outlined" size="small" onClick={onReviewChanges}>
                   {RUN_PLAN_COPY.reviewChanges}
                 </Button>
               ) : null
@@ -1316,6 +1398,20 @@ export default function RunDialog({
         {blocked && (
           <Typography sx={STOP_SX} data-testid="run-blocked">
             {blocked}
+            {runnerDocsPath && (
+              <>
+                {" "}
+                <Link
+                  href={`https://docs.futureagi.com${runnerDocsPath}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  underline="hover"
+                  data-testid="run-blocked-docs-link"
+                >
+                  Setup documentation
+                </Link>
+              </>
+            )}
           </Typography>
         )}
         {unknownPicks && (
@@ -1342,7 +1438,7 @@ export default function RunDialog({
             action={
               // A refused read (4xx) fails the same way again; only a server failure is worth retrying.
               !membersRefused && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() =>
@@ -1362,7 +1458,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="run-split-failed"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => splitPlan.refetch()}
@@ -1391,7 +1487,7 @@ export default function RunDialog({
               severity="warning"
               data-testid="run-plan-failed"
               action={
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => plan.refetch()}
@@ -1434,71 +1530,80 @@ export default function RunDialog({
     ) : null;
 
   return (
-    <RunPlanDrawer
-      open={open}
-      request={request}
-      heading={
-        liveViewEnabled && runnableScenarioCount != null
-          ? COPY.runCount(runnableScenarioCount)
-          : selection?.running > 0
-            ? COPY.runCount(selection.running)
-            : undefined
-      }
-      subtitle={RUN_PLAN_COPY.subtitle(
-        env?.name,
-        environment && named(environment),
-      )}
-      banner={submitBanner}
-      busy={fixActive}
-      locked={submitting}
-      collapsed={collapsed}
-      onCollapsedChange={onCollapsedChange}
-      overBeside={overBeside}
-      onClose={onClose}
-      footer={(close) => (
-        <>
-          <Button
-            variant="outlined"
-            onClick={close}
-            disabled={submitting}
-            sx={{ color: "text.primary", borderColor: "divider" }}
-          >
-            {COPY.cancel}
-          </Button>
-          <CustomTooltip
-            show={pairChecking}
-            size="small"
-            arrow
-            title={READY_TO_RUN_COPY.states.checking}
-          >
-            <span>
-              <Button
-                variant="contained"
-                color="primary"
-                onClick={submit}
-                disabled={!canSubmit}
-                data-testid="run-submit"
-                startIcon={<Iconify icon="solar:play-bold" width={16} />}
-                sx={{ transition: "none" }}
-              >
-                {runLabel}
-              </Button>
-            </span>
-          </CustomTooltip>
-        </>
-      )}
-    >
-      {(close) => (
-        <>
-          {body(close)}
-          {dialogError && (
-            <Typography role="alert" sx={STOP_SX} data-testid="run-error">
-              {errorText}
-            </Typography>
-          )}
-        </>
-      )}
-    </RunPlanDrawer>
+    <>
+      {hasQueryClient ? (
+        <SavedPersonasLoader
+          channel={envPersonaChannel}
+          enabled={Boolean(open && env?.id)}
+          onLoaded={setSavedPersonas}
+        />
+      ) : null}
+      <RunPlanDrawer
+        open={open}
+        request={request}
+        heading={
+          liveViewEnabled && runnableScenarioCount != null
+            ? COPY.runCount(runnableScenarioCount)
+            : selection?.running > 0
+              ? COPY.runCount(selection.running)
+              : undefined
+        }
+        subtitle={RUN_PLAN_COPY.subtitle(
+          env?.name,
+          environment && named(environment),
+        )}
+        banner={submitBanner}
+        busy={fixActive}
+        locked={submitting}
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+        overBeside={overBeside}
+        onClose={onClose}
+        footer={(close) => (
+          <>
+            <Button
+              variant="outlined"
+              onClick={close}
+              disabled={submitting}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              {COPY.cancel}
+            </Button>
+            <CustomTooltip
+              show={pairChecking}
+              size="small"
+              arrow
+              title={READY_TO_RUN_COPY.states.checking}
+            >
+              <span>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  onClick={submit}
+                  disabled={!canSubmit}
+                  data-testid="run-submit"
+                  startIcon={<Iconify icon="solar:play-bold" width={16} />}
+                  sx={{ transition: "none" }}
+                >
+                  {runLabel}
+                </Button>
+              </span>
+            </CustomTooltip>
+          </>
+        )}
+      >
+        {(close) => (
+          <>
+            {body(close)}
+            {dialogError && (
+              <Typography role="alert" sx={STOP_SX} data-testid="run-error">
+                {errorText}
+              </Typography>
+            )}
+          </>
+        )}
+      </RunPlanDrawer>
+    </>
   );
 }
 
@@ -1545,7 +1650,9 @@ RunDialog.propTypes = {
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
-  initialMaxCredits: PropTypes.number,
+  initialMaxCredits: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  initialPersonaId: PropTypes.string,
+  initialPersonaName: PropTypes.string,
   onClose: PropTypes.func,
   // Opens the agent's versions for a fix made on the agent; absent where that can't open.
   onOpenAgentVersions: PropTypes.func,

@@ -153,6 +153,37 @@ func TestInspectedResponsesPreserveProviderRejection(t *testing.T) {
 	}
 }
 
+func TestInspectedNativeMessagesPreserveProviderRejection(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, `{"type":"error","error":{"type":"rate_limit_error","message":"`+responsesDiagnosticMarker+`"}}`)
+	}))
+	defer up.Close()
+	policy := runtimePolicy("runtime-post", "enforce", "block", true, nil)
+	srv, _ := runtimePolicyServer(t, up.URL, routeR2Org(policy), nil)
+	defer srv.asyncWorker.Stop()
+	rt := guardedRoute{"messages native", "/v1/messages", `{"model":"claude-sonnet-5-5","stream":%v,"max_tokens":16,"messages":[{"role":"user","content":%q}]}`}
+
+	w := runtimePolicySend(srv, rt, false, "a")
+	// The native route writes an Anthropic envelope through anthropicfmt.WriteAPIError,
+	// which takes the inspected rejection from inspectionWriter.GuardrailError and
+	// carries the gateway code in error.code. It sets no x-agentcc-upstream-status.
+	payload := decodeAnthropicError(t, w.Body.String())
+	want := models.UpstreamRejection(http.StatusTooManyRequests)
+	if calls.Load() != 1 || w.Code != http.StatusTooManyRequests || payload.Error.Type != "rate_limit_error" ||
+		payload.Error.Code == nil || *payload.Error.Code != "provider_429" || payload.Error.Message != want.Message ||
+		strings.Contains(w.Body.String(), responsesDiagnosticMarker) {
+		t.Fatalf("upstream calls=%d status=%d body=%s", calls.Load(), w.Code, w.Body.String())
+	}
+}
+
 func TestInspectedCompletionMasksForgedUpstreamAdmissionCodes(t *testing.T) {
 	for _, code := range []string{"circuit_open", "all_providers_unavailable"} {
 		t.Run(code, func(t *testing.T) {

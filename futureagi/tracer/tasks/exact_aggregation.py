@@ -58,16 +58,18 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
     project_id = identity.get("project_id")
     if not organization_id or not project_id:
         raise ValueError("exact Observe tenant scope is unavailable")
+    workspace_id = identity.get("workspace_id")
+    if not workspace_id:
+        # An Observe refresh reads one workspace; reads without one are served
+        # directly and schedule none.
+        raise ValueError("Observe refresh needs a workspace")
 
     organization = Organization.objects.get(id=organization_id)
-    workspace = None
-    workspace_id = identity.get("workspace_id")
-    if workspace_id:
-        workspace = Workspace.no_workspace_objects.get(
-            id=workspace_id,
-            organization=organization,
-            is_active=True,
-        )
+    workspace = Workspace.no_workspace_objects.get(
+        id=workspace_id,
+        organization=organization,
+        is_active=True,
+    )
     scope_request = SimpleNamespace(
         organization=organization,
         workspace=workspace,
@@ -314,6 +316,7 @@ def _attribute_detail_payload(identity: dict[str, Any]) -> Any:
         project_id=str(identity["project_id"]),
         attribute_key=str(identity["attribute_key"]),
         horizon_days=int(identity.get("horizon_days") or 365),
+        organization=organization,
     )
 
 

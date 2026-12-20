@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -146,9 +147,9 @@ func TestHTTPTransportRequestErrorOmitsURLCredentials(t *testing.T) {
 // upstream's URL.
 func TestToolCallFailureOmitsURLCredentials(t *testing.T) {
 	base, _ := closedMCPUpstream(t)
-	logs := &lockedBuffer{}
+	logs := &redactLockedBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	s := newTestServer(t)
@@ -167,12 +168,23 @@ func TestToolCallFailureOmitsURLCredentials(t *testing.T) {
 	params, _ := json.Marshal(ToolCallParams{Name: "mock_echo", Arguments: map[string]interface{}{}})
 	w := postMCP(t, s, &Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params}, map[string]string{"MCP-Session-Id": sessionID})
 	resp := decodeResponse(t, w)
-	if resp.Error == nil {
+	var errMsg string
+	if resp.Error != nil {
+		errMsg = resp.Error.Message
+	} else {
+		var tr ToolCallResult
+		if err := json.Unmarshal(resp.Result, &tr); err == nil && tr.IsError {
+			for _, c := range tr.Content {
+				errMsg += c.Text
+			}
+		}
+	}
+	if errMsg == "" {
 		t.Fatal("the tool call succeeded against a closed server")
 	}
-	assertNoMCPURLCredentials(t, "the JSON-RPC error", resp.Error.Message)
-	if !strings.Contains(resp.Error.Message, "tool call failed") {
-		t.Errorf("the JSON-RPC error lost its diagnosis: %q", resp.Error.Message)
+	assertNoMCPURLCredentials(t, "the tool call error", errMsg)
+	if !strings.Contains(errMsg, "tool call failed") {
+		t.Errorf("the tool call error lost its diagnosis: %q", errMsg)
 	}
 	if !strings.Contains(logs.String(), "mcp tool call failed") {
 		t.Fatal("the failed tool call was not logged")
@@ -190,20 +202,20 @@ func TestToolCallFailureOmitsURLCredentials(t *testing.T) {
 // quotes in a JSON-RPC error.
 const stdioCredential = "mcp-stdio-credential-" + "9c9c9c9c9c9c9c9c"
 
-// lockedBuffer is a log destination a background goroutine can write to while
+// redactLockedBuffer is a log destination a background goroutine can write to while
 // the test reads it.
-type lockedBuffer struct {
+type redactLockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
+func (b *redactLockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
-func (b *lockedBuffer) String() string {
+func (b *redactLockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
@@ -213,9 +225,9 @@ func (b *lockedBuffer) String() string {
 // in a JSON-RPC error, gets it into neither the log nor the error returned.
 func TestStdioTransportOmitsConfiguredCredential(t *testing.T) {
 	models.AddConfigSecrets(stdioCredential)
-	logs := &lockedBuffer{}
+	logs := &redactLockedBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	transport := NewStdioTransport(os.Args[0], []string{
@@ -274,4 +286,65 @@ func TestStdioCredentialHelperProcess(t *testing.T) {
 	// Stay up until the transport closes stdin.
 	_, _ = in.ReadString(0)
 	os.Exit(0)
+}
+
+type failingSecretTransport struct {
+	err error
+}
+
+func (f *failingSecretTransport) Send(context.Context, *Message) (*Message, error) { return nil, f.err }
+func (f *failingSecretTransport) Close() error                                     { return nil }
+func (f *failingSecretTransport) Healthy() bool                                    { return true }
+
+func TestMCPToolCallLogOmitsClientAndRequestSecrets(t *testing.T) {
+	clientToken := "mcp-client-unshaped-token-" + strings.Repeat("a", 16)
+	reqSecret := "mcp-req-unshaped-secret-" + strings.Repeat("b", 16)
+
+	logs := &lockedBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	s := newTestServer(t)
+	defer s.Close()
+	tools := []Tool{{Name: "echo", Description: "Echo back"}}
+	s.registry.RegisterServer("mock", tools)
+	client := NewClient(ClientConfig{
+		ServerID:      "mock",
+		URL:           "http://127.0.0.1:1/mcp",
+		TransportType: "http",
+		Auth:          AuthConfig{Type: "bearer", Token: clientToken},
+	})
+	client.transport = &failingSecretTransport{
+		err: errors.New("upstream rejected " + clientToken + " and " + reqSecret),
+	}
+	client.healthy.Store(true)
+	client.tools.Store(&tools)
+	s.clientsMu.Lock()
+	s.clients["mock"] = client
+	s.clientsMu.Unlock()
+
+	sessionID := initializeSession(t, s)
+	params, _ := json.Marshal(ToolCallParams{Name: "mock_echo", Arguments: map[string]interface{}{}})
+	body, _ := json.Marshal(&Message{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: MethodToolsCall, Params: params})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("MCP-Session-Id", sessionID)
+	req = req.WithContext(models.WithLogSecrets(req.Context(), reqSecret))
+	w := httptest.NewRecorder()
+	s.HandlePost(w, req)
+
+	out := logs.String()
+	if !strings.Contains(out, "mcp tool call failed") {
+		t.Fatal("failed mcp tool call was not logged")
+	}
+	if strings.Contains(out, clientToken) {
+		t.Error("mcp client auth token reached tool call log")
+	}
+	if strings.Contains(out, reqSecret) {
+		t.Error("request secret reached tool call log")
+	}
+	if !strings.Contains(out, "error_origin=") {
+		t.Error("mcp tool call log lost error_origin attribution")
+	}
 }

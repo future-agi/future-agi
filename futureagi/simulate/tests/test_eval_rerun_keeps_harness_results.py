@@ -28,6 +28,7 @@ from simulate.utils.verdicts import (
     is_harness_result,
     pending_placeholder,
     store_eval_row,
+    top_up_payer,
 )
 
 HARNESS = {
@@ -90,6 +91,21 @@ def test_a_regrade_placeholder_holds_a_harness_result_and_only_that():
     assert pending_placeholder(HARNESS) == {"status": "pending", "held": HARNESS}
     assert pending_placeholder(PLATFORM) == {"status": "pending"}
     assert pending_placeholder(None) == {"status": "pending"}
+
+
+def test_a_top_up_placeholder_names_its_payer_until_another_row_replaces_it():
+    """The eval task bills a top-up's payer from the row it grades, so the payer lasts
+    exactly as long as that grading: any later placeholder or verdict drops it."""
+    topped = pending_placeholder(HARNESS, bill_to="fix-2")
+
+    assert topped == {"status": "pending", "held": HARNESS, "bill_to": "fix-2"}
+    assert top_up_payer(topped) == "fix-2"
+    assert top_up_payer(pending_placeholder(topped)) is None
+    assert pending_placeholder(topped) == {"status": "pending", "held": HARNESS}
+    assert top_up_payer({**PLATFORM, "bill_to": "fix-2"}) is None
+    outputs = {"cfg": topped}
+    assert store_eval_row(outputs, "cfg", PLATFORM) is True
+    assert top_up_payer(outputs["cfg"]) is None
 
 
 @pytest.mark.parametrize(
@@ -412,6 +428,111 @@ def test_a_regrade_a_person_starts_puts_the_harness_verdict_back_when_its_grade_
 
     call.refresh_from_db()
     assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_editing_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    original_name = column.name
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(url, {"name": "Changed by user"}, format="json")
+
+    assert response.status_code == 400, response.content
+    assert b"is set by the harness and can't be edited here." in response.content
+    column.refresh_from_db()
+    assert column.name == original_name
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_refuses_rerunning_a_harness_owned_eval(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    execution = call.test_execution
+    url = (
+        f"/simulate/run-tests/{execution.run_test.id}/eval-configs/{column.id}/update/"
+    )
+
+    with (
+        patch("simulate.views.run_test.is_harness_run_test", return_value=True),
+        patch("simulate.views.run_test.run_new_evals_on_call_executions_task") as task,
+    ):
+        response = auth_client.post(
+            url,
+            {"run": True, "test_execution_id": str(execution.id)},
+            format="json",
+        )
+
+    assert response.status_code == 400, response.content
+    assert b"is set by the harness and can't be edited here." in response.content
+    task.apply_async.assert_not_called()
+    call.refresh_from_db()
+    assert call.eval_outputs[str(column.id)] == HARNESS
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_harness_eval_with_own_mapping_and_refuses_clearing(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    column.mapping = {"output": "result"}
+    column.save(update_fields=["mapping"])
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        ok_resp = auth_client.post(url, {"name": "Updated by user"}, format="json")
+        clear_resp = auth_client.post(url, {"mapping": {}}, format="json")
+
+    assert ok_resp.status_code == 200, ok_resp.content
+    assert clear_resp.status_code == 400, clear_resp.content
+    assert b"needs at least one input mapped" in clear_resp.content
+    column.refresh_from_db()
+    assert column.name == "Updated by user"
+    assert column.mapping == {"output": "result"}
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_test_detail_allows_editing_user_created_unmapped_eval_on_harness_run(
+    organization, workspace, auth_client
+):
+    call, column = _call(organization, workspace)
+    user_column = SimulateEvalConfig.objects.create(
+        name="User Ask Eval",
+        eval_template=column.eval_template,
+        run_test=call.test_execution.run_test,
+        mapping={},
+    )
+    url = (
+        f"/simulate/run-tests/{call.test_execution.run_test.id}"
+        f"/eval-configs/{user_column.id}/update/"
+    )
+
+    with patch("simulate.views.run_test.is_harness_run_test", return_value=True):
+        response = auth_client.post(
+            url,
+            {"config": {"run_config": {"agent_mode": "deep"}}, "run": False},
+            format="json",
+        )
+
+    assert response.status_code == 200, response.content
+    user_column.refresh_from_db()
+    assert user_column.config["run_config"]["agent_mode"] == "deep"
 
 
 @pytest.mark.integration

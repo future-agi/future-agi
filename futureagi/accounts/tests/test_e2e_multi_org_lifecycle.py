@@ -1004,7 +1004,7 @@ class TestLifecycleInviteCancelReinvite:
         )
         assert resp3.status_code == status.HTTP_200_OK
 
-        # Verify new level applied and membership reactivated
+        # Verify new level applied and membership waits for the new invite to be accepted
         target_user = User.objects.filter(email="cancel_me@example.com").first()
         if target_user:
             mem = OrganizationMembership.all_objects.filter(
@@ -1012,10 +1012,16 @@ class TestLifecycleInviteCancelReinvite:
             ).first()
             if mem:
                 assert mem.level == Level.ADMIN
-                assert mem.is_active is True, (
-                    "Re-invited user's membership must be active so they can "
-                    "log in without hitting requires_org_setup"
+                assert mem.is_active is False, (
+                    "Re-invited user's membership must remain inactive until "
+                    "the new pending invite is accepted"
                 )
+        assert OrganizationInvite.objects.filter(
+            organization=organization,
+            target_email="cancel_me@example.com",
+            status=InviteStatus.PENDING,
+            level=Level.ADMIN,
+        ).exists()
 
 
 @pytest.mark.django_db

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: pinecone
+version: 1.0.0
+name: Pinecone
+description: "Retrieve context snippets from a Pinecone Assistant's uploaded files."
+vendor:
+  name: Pinecone
+  domains: [pinecone.io]
+eeCategory: data
+group: other
+categories: [data, search]
+tags: [rag, vector-database]
+docsUrl: https://docs.pinecone.io/guides/assistant/mcp-server
+defaultProvider: assistant-api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.pinecone.io/guides/assistant/mcp-server
+    fetchedAt: 2026-11-20

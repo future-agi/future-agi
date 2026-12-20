@@ -6,7 +6,6 @@ relevant content chunks. Uses the EmbeddingManager + ClickHouse
 vector database internally.
 """
 
-from typing import Optional
 from uuid import UUID
 
 import structlog
@@ -26,7 +25,10 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
     context without a workspace is limited to the caller's organization.
     """
     from model_hub.models.develop_dataset import KnowledgeBaseFile
-    from model_hub.utils.workspace_scope import workspace_filter
+    from model_hub.utils.workspace_scope import request_workspace_filter
+
+    if context is None or getattr(context, "organization", None) is None:
+        return False
 
     try:
         kb_uuid = UUID(str(kb_id))
@@ -34,9 +36,9 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
         return False
 
     return KnowledgeBaseFile.no_workspace_objects.filter(
-        workspace_filter(context.workspace),
+        request_workspace_filter(context),
         id=kb_uuid,
-        organization_id=context.organization_id,
+        organization=context.organization,
     ).exists()
 
 

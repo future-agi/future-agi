@@ -42,9 +42,12 @@ type ScheduledJob struct {
 	ExpiresAt   time.Time         `json:"expires_at,omitempty"`
 
 	// Submitter authorizes execution, independently of Principal (result access).
-	Submitter auth.ScheduledIdentity `json:"-"`
-	ClientIP  string                 `json:"-"`
-	Headers   map[string]string      `json:"-"`
+	// SubmitterHash carries the non-bearer key digest for shared-store persistence
+	// across replicas and is never serialized to HTTP clients.
+	Submitter     auth.ScheduledIdentity `json:"-"`
+	SubmitterHash string                 `json:"-"`
+	ClientIP      string                 `json:"-"`
+	Headers       map[string]string      `json:"-"`
 }
 
 // IsTerminal returns true if the job is in a final state.

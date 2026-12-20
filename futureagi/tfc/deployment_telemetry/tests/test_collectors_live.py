@@ -471,6 +471,7 @@ def test_heartbeat_cycle_sends_the_window_counts(
     _seed_spans(scratch_spans, window_start, window_end)
     _seed_evaluations(organization, workspace, user, window_start, window_end)
 
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_BUFFER_DIR", str(tmp_path / "buffer"))
     state = get_or_create_telemetry_state()

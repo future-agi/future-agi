@@ -27,7 +27,11 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
+from simulate.pydantic_schemas.agent_fix import (
+    mark_budget_in_usd_credits,
+    stored_budget_in_usd_credits,
+    variations_per_case_for,
+)
 from simulate.pydantic_schemas.agent_fix_issue import (
     IssueJobEnding,
     IssueJobPhase,
@@ -63,6 +67,7 @@ from simulate.selectors.agent_fix_issue import (
 from simulate.selectors.evidence_import import (
     MAX_SOURCES,
     OPEN_CASE_STATUSES,
+    SessionTraces,
     import_evidence,
 )
 from simulate.services.agent_epoch_constraints import (
@@ -87,12 +92,16 @@ from simulate.services.agent_fix_tree import (
 )
 from simulate.services.evidence_drafts import start_drafting
 from simulate.services.evidence_import import (
+    RepeatReads,
     add_to_suite,
     create_evidence_import,
     discard_evidence_import,
     discard_open_cases,
     lock_import_environment,
+    read_promotion_candidates,
+    read_repeat_candidates,
     redraft_stale_cases,
+    require_import_production_scenarios_allowed,
     sources_awaiting_review,
 )
 from simulate.services.harness_agent_versions import advisory_xact_lock
@@ -149,6 +158,7 @@ def create_issue_job(
     user: Any,
     endpoint_base_url: str,
     diagnosis_override: str | None = None,
+    traces: SessionTraces | None = None,
 ) -> AgentFixIssueJob:
     """Start an epoch from ``issue`` on ``environment``: import ``member_ids`` (the
     plan's picks, after any swap) as evidence and ask the builder to draft them.
@@ -223,7 +233,8 @@ def create_issue_job(
                 job_id=str(held.id),
             )
         # Lock order is issue advisory -> sorted source advisories -> environment row.
-        # No path may take the environment row before its source advisory.
+        # No path may request a source advisory lock while holding the environment
+        # row lock.
         for source in sorted(sources):
             advisory_xact_lock(
                 f"issue-epoch-source:{environment.pk}:{issue.project_id}:{unit}:{source}"
@@ -243,8 +254,28 @@ def create_issue_job(
 
         refuse_reviewed(environment)
         evidence = import_evidence(issue.project, unit, sources)
+        # What the picks' repeats hold is read now too: the import tells a repeat
+        # from a changed source with it, and must read nothing under the row lock.
+        repeat_reads = read_repeat_candidates(
+            environment.id,
+            keys=[(unit, issue.project_id, one) for one in sources],
+            evidence=evidence,
+        )
+        if traces is not None:
+            session_unit = EvidenceImport.SourceKind.SESSION.value
+            traces.preload(
+                project_id=issue.project_id,
+                sessions=sources if unit == session_unit else (),
+                traces=sources if unit != session_unit else (),
+            )
         # Other imports need not take the pick reservation. Recheck on the fresh,
         # locked environment before an import can retire another's waiting case.
+        # A refusal here, or below for a pick that repeats another import's
+        # conversation, is a 409 a retry can clear: the import it names may be
+        # discarded or added right after. Epochs that pick one source are ordered
+        # by its advisory lock; epochs of different issues that overlap only by
+        # conversation are not, so the later one is refused under the row lock.
+        # Accepted: clients retry, and the refusal names the picks.
         environment = lock_import_environment(environment.id)
         refuse_reviewed(environment)
         evidence_import, _evidence = create_evidence_import(
@@ -255,6 +286,7 @@ def create_issue_job(
             user=user,
             source_issue=issue,
             evidence=evidence,
+            repeat_reads=repeat_reads,
         )
         cases = list(evidence_import.cases.select_related("duplicate_of"))
         # A pick that repeats another pick is drafted once, as that pick; one that
@@ -415,7 +447,8 @@ def _launch_cases(
     suite = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=environment.suite_version_id
     ).count()
-    require_variation_room(suite + len(added), _variation_cases(len(keys)))
+    for failing_count in _variation_case_counts(len(keys)):
+        require_variation_room(suite + len(added), failing_count)
     return added, keys
 
 
@@ -441,10 +474,10 @@ def _check_baseline_tree(
     return check_tree(baseline_tree(environment))
 
 
-def _variation_cases(scenarios: int) -> int:
-    """The most failing cases an epoch from ``scenarios`` writes variations of: it
-    writes them only below the floor of failing cases."""
-    return min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+def _variation_case_counts(scenarios: int) -> range:
+    """Failing case counts from ``scenarios`` that would launch and write variations."""
+    upper = min(scenarios, settings.AGENT_FIX_MIN_FAILING_CASES - 1)
+    return range(fewest_failing_cases(), upper + 1)
 
 
 def _not_in_review() -> HostedHarnessError:
@@ -457,6 +490,33 @@ def _not_in_review() -> HostedHarnessError:
 def _require_review(job: AgentFixIssueJob) -> None:
     if issue_job_phase(job) != IssueJobPhase.REVIEW:
         raise _not_in_review()
+
+
+def _run_request_fingerprint(
+    case_ids: list[str], launch: IssueLaunch
+) -> dict[str, Any]:
+    return {
+        "case_ids": sorted({str(one) for one in case_ids}),
+        "launch": launch.model_dump(mode="json"),
+    }
+
+
+def _idempotent_repeat(
+    locked: AgentFixIssueJob, *, case_ids: list[str], launch: IssueLaunch
+) -> AgentFixIssueJob | None:
+    """Return ``locked`` when an identical retry arrives while the job is already
+    accepted (measuring) or launched; otherwise ``None``."""
+    phase = issue_job_phase(locked)
+    if phase not in (IssueJobPhase.MEASURING, IssueJobPhase.LAUNCHED):
+        return None
+    if locked.baseline_run_id is None:
+        return None
+    stored = (
+        locked.launch.get("_run_request") if isinstance(locked.launch, dict) else None
+    )
+    if stored != _run_request_fingerprint(case_ids, launch):
+        return None
+    return locked
 
 
 def _kept_cases(
@@ -484,12 +544,33 @@ def run_issue_job(
     """Run Epoch after the review: add the kept drafts to the environment's suite and
     start the current version's run on the kept scenarios. Every refusal leaves the
     suite as it was. One the job cannot get past (its drafts went stale) also ends it."""
-    # Reject a blocked review before reading the repository; recheck under the lock.
+    # Reject a blocked or ended job before reading the repository; an already
+    # accepted or launched job is rechecked under its lock so an identical retry
+    # returns the existing job without re-running side effects.
+    phase = issue_job_phase(job)
+    if phase in (IssueJobPhase.MEASURING, IssueJobPhase.LAUNCHED):
+        with transaction.atomic():
+            locked = (
+                AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("evidence_import")
+                .get(id=job.id)
+            )
+            if repeated := _idempotent_repeat(locked, case_ids=case_ids, launch=launch):
+                return repeated
+            raise _not_in_review()
     _require_review(job)
     try:
         tree_check = _check_baseline_tree(job.evidence_import, case_ids, launch)
+        promotion_reads = read_promotion_candidates(
+            job.evidence_import, open_only=True, exclude_case_ids=case_ids
+        )
         return _run(
-            job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
+            job,
+            case_ids=case_ids,
+            launch=launch,
+            user=user,
+            tree_check=tree_check,
+            promotion_reads=promotion_reads,
         )
     except HostedHarnessError as exc:
         if exc.code in _ENDS_THE_JOB and _end(
@@ -514,8 +595,20 @@ def _drafting_blocker(evidence_import: EvidenceImport) -> HostedHarnessError | N
     return None
 
 
+def _production_scenarios_blocker(
+    evidence_import: EvidenceImport,
+) -> HostedHarnessError | None:
+    try:
+        require_import_production_scenarios_allowed(evidence_import)
+    except HostedHarnessError as exc:
+        return exc
+    return None
+
+
 def _import_refusal(evidence_import: EvidenceImport) -> HostedHarnessError | None:
     """What refuses Run Epoch from an import before its job exists, in order."""
+    if blocked := _production_scenarios_blocker(evidence_import):
+        return blocked
     if blocked := _drafting_blocker(evidence_import):
         return blocked
     if import_open_job(evidence_import) is not None:
@@ -530,7 +623,8 @@ def import_epoch_blocker(evidence_import: EvidenceImport) -> HostedHarnessError 
     """Why Run Epoch cannot start from an import's review now; None when it can.
     Read from the database only, as the review polls it."""
     return (
-        _drafting_blocker(evidence_import)
+        _production_scenarios_blocker(evidence_import)
+        or _drafting_blocker(evidence_import)
         or environment_blocker(evidence_import.environment)
         or _active_epoch_refusal(evidence_import.environment)
         or _nothing_to_run(evidence_import)
@@ -566,20 +660,32 @@ def run_import_epoch(
     can be asked again; drafts made on an environment that changed since wait to
     be drafted again, and every other case stays."""
     # Reject a blocked import before reading the repository; recheck under the lock.
-    if blocked := _import_refusal(evidence_import):
+    fresh = (
+        EvidenceImport.no_workspace_objects.select_related(
+            "environment__workspace", "project"
+        )
+        .filter(id=evidence_import.id)
+        .first()
+    )
+    if blocked := _import_refusal(fresh or evidence_import):
         raise blocked
     # A new job waits for review only while a case can run.
     if not runnable_cases(evidence_import).exists():
         raise _not_in_review()
     tree_check = _check_baseline_tree(evidence_import, case_ids, launch)
+    promotion_reads = read_promotion_candidates(
+        evidence_import, open_only=True, exclude_case_ids=case_ids
+    )
     try:
         with transaction.atomic():
             # The environment, then the import, then the job: start_next_batch
             # takes the first two in this order.
             lock_import_environment(evidence_import.environment_id)
-            locked = EvidenceImport.no_workspace_objects.select_for_update(
-                of=("self",)
-            ).get(id=evidence_import.id)
+            locked = (
+                EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("environment__workspace", "project")
+                .get(id=evidence_import.id)
+            )
             if blocked := _import_refusal(locked):
                 raise blocked
             job = AgentFixIssueJob.no_workspace_objects.create(
@@ -592,7 +698,12 @@ def run_import_epoch(
                 created_by=user,
             )
             return _run(
-                job, case_ids=case_ids, launch=launch, user=user, tree_check=tree_check
+                job,
+                case_ids=case_ids,
+                launch=launch,
+                user=user,
+                tree_check=tree_check,
+                promotion_reads=promotion_reads,
             )
     except HostedHarnessError as exc:
         if exc.code == STALE_DRAFTS:
@@ -607,7 +718,9 @@ def _run(
     launch: IssueLaunch,
     user: Any,
     tree_check: TreeCheck,
+    promotion_reads: RepeatReads,
 ) -> AgentFixIssueJob:
+    request_fingerprint = _run_request_fingerprint(case_ids, launch)
     with transaction.atomic():
         # The job, then the environment, in the order advance_issue_job takes them
         # when it launches: adding to the suite and starting a run take it too.
@@ -616,21 +729,27 @@ def _run(
             .select_related("evidence_import")
             .get(id=job.id)
         )
+        if repeated := _idempotent_repeat(locked, case_ids=case_ids, launch=launch):
+            return repeated
         environment = _launch_environment(locked.environment_id, lock=True)
         _require_review(locked)
+        from simulate.services.harness_provider import _refuse_paused_run
+
+        # Before the suite changes: the baseline run it starts would be refused too.
+        _refuse_paused_run(environment)
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
-        if blocked := tree_check.blocker(baseline_tree(environment)):
-            raise blocked
         organization_id = str(environment.organization_id)
         require_agent_fix_usage(organization_id)
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := tree_check.blocker(baseline_tree(environment)):
+            raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
-            requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
+            requested_budget_usd=Decimal(launch.budget_credits),
             consume_rate=False,
         ):
             raise blocked
@@ -645,7 +764,7 @@ def _run(
             )
         # The drafts the person did not keep are discarded, so they hold back no
         # later import of their sources.
-        discard_open_cases(locked.evidence_import)
+        discard_open_cases(locked.evidence_import, promotion_reads=promotion_reads)
         environment.refresh_from_db()
         run, _created = create_selected_harness_run(
             environment,
@@ -667,9 +786,16 @@ def _run(
                 suite = HarnessSuiteMember.no_workspace_objects.filter(
                     suite_version_id=environment.suite_version_id
                 ).count()
+                floor = settings.AGENT_FIX_MIN_FAILING_CASES
                 # Every scenario of the suite is the epoch's to check, with variations of
-                # the most failing ones it can write them of.
-                variations = VARIATIONS_PER_CASE * _variation_cases(len(keys))
+                # whichever failing count below the floor would add the most variations.
+                variations = max(
+                    (
+                        failing_count * variations_per_case_for(failing_count, floor)
+                        for failing_count in _variation_case_counts(len(keys))
+                    ),
+                    default=0,
+                )
                 resolved_minutes = default_max_minutes(suite + variations)
             launch = launch.model_copy(update={"max_minutes": resolved_minutes})
         if launch.diagnosis_override is None:
@@ -682,7 +808,9 @@ def _run(
             # An explicit blank string clears a Step-1 diagnosis override.
             override = launch.diagnosis_override.strip() or None
         launch = launch.model_copy(update={"diagnosis_override": override})
-        locked.launch = launch.model_dump(mode="json")
+        stored_launch = mark_budget_in_usd_credits(launch.model_dump(mode="json"))
+        stored_launch["_run_request"] = request_fingerprint
+        locked.launch = stored_launch
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
         schedule_issue_epoch_update(locked)
@@ -760,11 +888,15 @@ def advance_issue_job(job_id: str) -> bool:
     else:
         tree_check = check_tree(run_tree(completed.baseline_run))
     with transaction.atomic():
-        job = (
-            AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("baseline_run", "created_by")
-            .get(id=job_id)
-        )
+        try:
+            job = (
+                AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("baseline_run", "created_by")
+                .get(id=job_id)
+            )
+        except AgentFixIssueJob.DoesNotExist:
+            logger.info("agent_fix_issue_job_missing", job=job_id)
+            return True
         if job.ending or job.fix_run_id is not None:
             return True
         run = job.baseline_run
@@ -795,7 +927,10 @@ def advance_issue_job(job_id: str) -> bool:
         if tree_check is None:
             # Finished since the unlocked read. Check its tree on the next look.
             return False
-        launch = IssueLaunch.model_validate(job.launch)
+        stored_launch = job.launch
+        if isinstance(stored_launch, dict):
+            stored_launch = stored_budget_in_usd_credits(stored_launch)
+        launch = IssueLaunch.model_validate(stored_launch)
         # A test-split case is never must-pass: the search would learn from it.
         test = locked_test_keys(run)
         # The issue's last root-cause analysis, as the feed shows the issue now.
@@ -809,7 +944,7 @@ def advance_issue_job(job_id: str) -> bool:
                 ],
                 surfaces=launch.surfaces,
                 locked_paths=launch.locked_paths,
-                budget_usd=launch.budget_credits / 100,
+                budget_usd=float(launch.budget_credits),
                 max_minutes=launch.max_minutes,
                 user=job.created_by,
                 allowed_models=launch.allowed_models,
@@ -820,6 +955,7 @@ def advance_issue_job(job_id: str) -> bool:
                 notify_user_ids=launch.notify_user_ids,
                 rca_synthesis=rca["synthesis"],
                 tree_check=tree_check,
+                proposer_model=launch.proposer_model,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.
@@ -870,6 +1006,19 @@ def _end(job_id: Any, ending: IssueJobEnding) -> AgentFixIssueJob | None:
     return job
 
 
+def close_issue_job(job_id: str, *, code: str, message: str) -> None:
+    """Durably end an open issue job after repeated workflow failures.
+
+    Safe if the job was already ended, launched an epoch, or deleted.
+    """
+    try:
+        stopped = _end(job_id, IssueJobEnding(code=code, message=message))
+    except AgentFixIssueJob.DoesNotExist:
+        return
+    if stopped is not None and stopped.baseline_run is not None:
+        _cancel_run(stopped.baseline_run)
+
+
 def _cancel_run(run: HostedHarnessJob) -> None:
     """Cancel the baseline. Nothing but its workflow reads the cancel request, so when
     the workflow cannot be told, the gateway cancels the run itself."""
@@ -893,6 +1042,12 @@ def stop_issue_job(job: AgentFixIssueJob) -> AgentFixIssueJob:
     Epoch, its builder is retired and its import discarded as the job ends. Sandbox
     cleanup can retry independently. The scenarios Run Epoch added stay in the
     suite. A launched job's epoch stops on its own page."""
+    promotion_reads = (
+        read_promotion_candidates(job.evidence_import)
+        if issue_job_phase(job)
+        not in (IssueJobPhase.LAUNCHED, IssueJobPhase.ENDED, IssueJobPhase.MEASURING)
+        else RepeatReads()
+    )
     with transaction.atomic():
         locked = (
             AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
@@ -918,7 +1073,11 @@ def stop_issue_job(job: AgentFixIssueJob) -> AgentFixIssueJob:
             )
         else:
             if phase != IssueJobPhase.MEASURING:
-                discard_evidence_import(locked.evidence_import, stop_builder=True)
+                discard_evidence_import(
+                    locked.evidence_import,
+                    stop_builder=True,
+                    promotion_reads=promotion_reads,
+                )
             # Ended first, under the job's lock, so the epoch cannot launch from it.
             _set_ending(locked, STOPPED)
             stray = locked.baseline_run if phase == IssueJobPhase.MEASURING else None

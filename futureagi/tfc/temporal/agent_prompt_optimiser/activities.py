@@ -40,6 +40,7 @@ from simulate.utils.agent_prompt_optimiser import (
     update_agent_optimiser_run_step,
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
+from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
 from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
@@ -201,7 +202,7 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
 
             # Get the run
             try:
-                run = AgentPromptOptimiserRun.objects.get(id=run_id)
+                run = load_scoped_prompt_run(run_id)
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
@@ -283,7 +284,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             close_old_connections()
 
             try:
-                run = AgentPromptOptimiserRun.objects.get(id=run_id)
+                run = load_scoped_prompt_run(run_id)
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
@@ -433,15 +434,15 @@ async def finalize_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
     def _sync():
         close_old_connections()
 
-        # Calculate best results first
-        _, best_score, best_prompt = _calc_best_from_trials_by_id(run_id)
-
         # Get the run
         try:
-            run = AgentPromptOptimiserRun.objects.get(id=run_id)
+            run = load_scoped_prompt_run(run_id)
         except AgentPromptOptimiserRun.DoesNotExist:
             logger.error("Run does not exist in finalize", run_id=run_id)
             raise ValueError(f"Run {run_id} does not exist")
+
+        # Read results only after validating independent creation scope.
+        _, best_score, best_prompt = _calc_best_from_trials_by_id(run_id)
 
         # Update status based on input
         if status == "completed":

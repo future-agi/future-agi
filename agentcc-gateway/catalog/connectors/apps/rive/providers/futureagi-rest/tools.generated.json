@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://rive.app/docs",
+    "sha256": "9fa63a70a282353f1ee56a25c6773fee58b3fe462ea840007be3631f9ca183b5"
+  },
+  "tools": [
+    {
+      "name": "list_riv_files",
+      "title": "List Rive riv files",
+      "description": "Retrieve a paginated list of riv files from Rive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum riv files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_riv_file",
+      "title": "Get Rive riv file",
+      "description": "Fetch full details for one Rive riv file by file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive riv file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_riv_file",
+      "title": "Create Rive riv file",
+      "description": "Create a new riv file record in Rive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Rive project filename"
+          },
+          "team_id": {
+            "type": "string",
+            "description": "Rive team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "name",
+          "team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_riv_file",
+      "title": "Update Rive riv file",
+      "description": "Update fields on an existing Rive riv file.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive riv file identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rive project filename"
+          },
+          "team_id": {
+            "type": "string",
+            "description": "Rive team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_riv_file",
+      "title": "Delete Rive riv file",
+      "description": "Permanently delete a riv file from Rive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive riv file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_state_machines",
+      "title": "List Rive state machines",
+      "description": "Retrieve a paginated list of state machines from Rive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/state-machines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum state machines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_state_machine",
+      "title": "Get Rive state machine",
+      "description": "Fetch full details for one Rive state machine by machine_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/state-machines/{machine_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "Rive state machine identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id",
+          "machine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_state_machines",
+      "title": "Search Rive state machines",
+      "description": "Search and filter Rive state machines by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/state-machines/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for state machines"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_riv_releases",
+      "title": "List Rive riv releases",
+      "description": "Retrieve a paginated list of riv releases from Rive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum riv releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_riv_release",
+      "title": "Get Rive riv release",
+      "description": "Fetch full details for one Rive riv release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Rive riv release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_riv_release",
+      "title": "Create Rive riv release",
+      "description": "Create a new riv release record in Rive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files/{file_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "version_tag": {
+            "type": "string",
+            "description": "Semver release tag"
+          },
+          "changelog": {
+            "type": "string",
+            "description": "Animation release notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id",
+          "version_tag"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_riv_release",
+      "title": "Delete Rive riv release",
+      "description": "Permanently delete a riv release from Rive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/files/{file_id}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Rive riv release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rive_fonts",
+      "title": "List Rive rive fonts",
+      "description": "Retrieve a paginated list of rive fonts from Rive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets/fonts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rive fonts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rive_font",
+      "title": "Get Rive rive font",
+      "description": "Fetch full details for one Rive rive font by font_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/assets/fonts/{font_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "font_id": {
+            "type": "string",
+            "description": "Rive rive font identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "font_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rive_font",
+      "title": "Create Rive rive font",
+      "description": "Create a new rive font record in Rive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/assets/fonts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "string",
+            "description": "Embedded font family name"
+          },
+          "subset_glyphs": {
+            "type": "boolean",
+            "description": "Subset glyphs in .riv export"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "family"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rive_font",
+      "title": "Delete Rive rive font",
+      "description": "Permanently delete a rive font from Rive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/assets/fonts/{font_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "font_id": {
+            "type": "string",
+            "description": "Rive rive font identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "font_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compile_riv_bundle",
+      "title": "Compile Rive runtime bundle",
+      "description": "Export an optimized binary .riv artifact for web, iOS, or Flutter runtimes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/files/{file_id}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "include_out_of_band": {
+            "type": "boolean",
+            "description": "Bundle external fonts and images"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_machine_inputs",
+      "title": "Inspect Rive state machine inputs",
+      "description": "List boolean, number, and trigger inputs exposed by a Rive state machine.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/files/{file_id}/state-machines/{machine_id}/inputs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "Rive file UUID"
+          },
+          "machine_id": {
+            "type": "string",
+            "description": "State machine ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rive.app",
+        "required": [
+          "file_id",
+          "machine_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

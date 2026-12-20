@@ -9,6 +9,7 @@ import DataTable from "src/components/data-table/DataTable";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
+import Iconify from "src/components/iconify";
 import Image from "src/components/image";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import ActionMenu from "./ActionMenu";
@@ -31,6 +32,11 @@ export default function DevKeysView() {
   const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
   // Stays true after the first open so the dialog keeps its close transition.
   const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
+
+  const handleSearchQueryChange = useCallback((value) => {
+    setSearchQuery(value);
+    setPage(0);
+  }, []);
 
   const handleCreateClick = useCallback(() => {
     setCreateApiKeyMounted(true);
@@ -206,7 +212,7 @@ export default function DevKeysView() {
       />
       <ApiKeyBar
         searchQuery={searchQuery}
-        setSearchQuery={setSearchQuery}
+        setSearchQuery={handleSearchQueryChange}
         handleCreateClick={handleCreateClick}
       />
       {hasData ? (
@@ -242,14 +248,26 @@ export default function DevKeysView() {
           gap={2}
           height="100%"
         >
-          <Image
-            src="/assets/icons/blank_table_icon.png"
-            sx={{ width: 68, height: 68 }}
-          />
+          <Box
+            sx={{
+              width: 56,
+              height: 56,
+              borderRadius: 1.5,
+              border: "1px solid",
+              borderColor: "divider",
+              bgcolor: "background.paper",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "text.secondary",
+            }}
+          >
+            <Iconify icon="solar:key-square-linear" width={28} />
+          </Box>
           <Box
             display="flex"
             flexDirection="column"
-            gap="2px"
+            gap="4px"
             textAlign="center"
           >
             <Typography
@@ -257,14 +275,14 @@ export default function DevKeysView() {
               fontWeight="fontWeightMedium"
               color="text.primary"
             >
-              No keys has been added yet
+              No API keys added yet
             </Typography>
             <Typography
               typography="s1"
               fontWeight="fontWeightRegular"
-              color="text.primary"
+              color="text.secondary"
             >
-              Click on + Add API Key to create and manage your API key
+              Click + Create API key to create and manage your API key
             </Typography>
           </Box>
         </Box>

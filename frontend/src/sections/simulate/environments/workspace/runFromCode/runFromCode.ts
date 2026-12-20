@@ -1,11 +1,18 @@
 /*
   What Run from code shows, built from the clients that exist today: the
   `fagi` CLI (`fagi sim run` / `fagi epoch`), the Python and TypeScript SDKs
-  (`client.simulation`), and the MCP server's tools. Every command and method
-  here is real.
+  (`client.simulation`), the REST API (the Scheduled CI recipe) and the MCP
+  server's tools. Every command, method and endpoint here is real.
 */
 
-export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve";
+export type RunFromCodeTabId =
+  | "cli"
+  | "python"
+  | "node"
+  | "ci"
+  | "mcp"
+  | "improve"
+  | "rl_train";
 
 export interface RunFromCodeStep {
   title: string;
@@ -52,6 +59,7 @@ export type RunFromCodeTab = TabBase &
   (
     | {
         kind: "blocks";
+        intro?: string;
         blocks: (input: RunFromCodeInput) => RunFromCodeBlock[];
       }
     | {
@@ -60,15 +68,32 @@ export type RunFromCodeTab = TabBase &
         steps: (input: RunFromCodeInput) => RunFromCodeStep[];
       }
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
+    | { kind: "rl_access" }
   );
 
-// The SDK releases after these carry `client.simulation.environments.run` and
-// `client.simulation.epochs`. Write the released numbers here when they ship.
-export const CLIENT_NEEDS = Object.freeze({
-  python: "the futureagi Python SDK release after 0.8.1",
-  node: "the @future-agi/sdk release after 0.3.1",
-  cli: "@future-agi/cli 0.3.0 or later",
+// Concrete published client versions that carry `client.simulation.environments.run`,
+// `client.simulation.epochs`, and the `fagi sim` / `fagi epoch` CLI commands.
+// Both the Needs line and copyable install commands are built from these versions.
+export const CLIENT_FIRST_WITH = Object.freeze({
+  python: "0.9.0",
+  node: "0.4.0",
+  cli: "0.3.1",
 });
+
+export const CLIENT_NEEDS = Object.freeze({
+  python: `futureagi ${CLIENT_FIRST_WITH.python} or later`,
+  node: `@future-agi/sdk ${CLIENT_FIRST_WITH.node} or later`,
+  cli: `@future-agi/cli ${CLIENT_FIRST_WITH.cli} or later`,
+});
+
+// Quoted so shells read >= as part of the version constraint rather than redirection.
+export const CLIENT_INSTALL = Object.freeze({
+  python: `pip install --upgrade "futureagi>=${CLIENT_FIRST_WITH.python}"`,
+  node: `npm install "@future-agi/sdk@>=${CLIENT_FIRST_WITH.node}"`,
+  cli: `npm install -g "@future-agi/cli@>=${CLIENT_FIRST_WITH.cli}"`,
+});
+
+const CLI_INSTALL_AND_SIGN_IN = `${CLIENT_INSTALL.cli} && fagi auth login`;
 
 export const RUN_FROM_CODE_COPY = Object.freeze({
   title: "Run from code",
@@ -85,61 +110,71 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   improveIntro: "The same Epoch as on the Epochs tab.",
   askAgent: "Ask your coding agent",
   mcpNote:
-    "Results, failures and Epochs from your coding agent. Connect it once in",
+    "Results, failures, Epochs, and RL training tools (create_rl_run, list_rl_run_episodes) from your coding agent. Connect it once in",
   mcpLink: "Settings → MCP Server",
+  ciIntro:
+    "A GitHub Actions workflow that runs this environment on a cron, pinned to one environment version, and fails the job when the pass rate falls below a threshold. It calls the REST API with curl and jq, which GitHub's runners have.",
+  ciWorkflow: "Add .github/workflows/simulation.yml",
+  ciSecrets:
+    "Add FI_API_KEY and FI_SECRET_KEY from Keys as repository secrets. Set ENV_VERSION_ID to the version to pin: the Versions list of this environment names each version's ID.",
+  ciSchedules: "Or let Future AGI run it on a schedule",
 });
+
+// Future AGI Cloud's API, used in the CI recipe when no install URL is given.
+export const CLOUD_API_URL = "https://api.futureagi.com";
+export const CI_PASS_THRESHOLD = 80;
 
 // The SDKs default to Future AGI Cloud: off it, the setup also names this
 // install's API.
 const baseUrlExport = (comment: string, sdkUrls?: SdkUrls | null) =>
   sdkUrls ? `\n${comment} export FI_BASE_URL="${sdkUrls.apiUrl}"` : "";
 
-const pySetup = (sdkUrls?: SdkUrls | null) => `# pip install --upgrade futureagi
+const pySetup = (sdkUrls?: SdkUrls | null) => `# ${CLIENT_INSTALL.python}
 # export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("#", sdkUrls)}
 from fi import Client
 
 client = Client()`;
 
-const jsSetup = (sdkUrls?: SdkUrls | null) => `// npm install @future-agi/sdk
+const jsSetup = (sdkUrls?: SdkUrls | null) => `// ${CLIENT_INSTALL.node}
 // export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"${baseUrlExport("//", sdkUrls)}
 import { Client } from "@future-agi/sdk";
 
 const client = new Client();`;
+
+// The workspace maximum (Settings → Usage Summary) caps a run started from
+// any client: the server applies it when the request names no cap. The
+// published CLI and SDKs have no per-run cap or cost estimate yet, so nothing
+// here passes one (OME-2209).
+const workspaceCapNote = (maxCredits?: number | null) =>
+  maxCredits != null
+    ? `The workspace maximum of ${maxCredits} credits per run applies.`
+    : "A workspace maximum, if one is set in Settings → Usage Summary, applies.";
 
 export function cliSteps({
   envId,
   trials,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeStep[] {
-  const maxCreditsFlag =
-    maxCredits != null ? ` --max-credits ${maxCredits}` : "";
   return [
     {
       title: "Install and sign in",
       body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
-      cmd: "npm install -g @future-agi/cli && fagi auth login",
+      cmd: CLI_INSTALL_AND_SIGN_IN,
     },
     {
-      title: "Preview and estimate cost",
-      body: "Prints what would run and the list-rate credit estimate from earlier runs of this environment. Nothing runs.",
+      title: "Preview",
+      body: "Prints what would run. Nothing runs, and it is not a cost estimate.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --dry-run`,
       hint: `Find a suite version ID with: fagi sim suites list --env ${envId}`,
     },
     {
       title: "Run this environment",
-      body:
-        maxCredits != null
-          ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
-      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
-      hint:
-        maxCredits != null
-          ? "--max-credits cannot exceed the workspace maximum set in Settings → Usage Summary."
-          : "Omit --max-credits to inherit the workspace maximum if one is configured.",
+      body: `Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. ${workspaceCapNote(maxCredits)}`,
+      cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials} --wait`,
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];
@@ -152,7 +187,6 @@ export function pythonBlocks({
   sdkUrls,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
-  const maxCreditsArg = maxCredits != null ? `, max_credits=${maxCredits}` : "";
   const run = `${pySetup(sdkUrls)}
 
 env_id = "${envId}"
@@ -160,7 +194,8 @@ env_id = "${envId}"
 plan = client.simulation.environments.run_plan(env_id)
 print(plan.runnable, plan.warnings)  # whether it can start; nothing runs
 
-started = client.simulation.environments.run(env_id, trials=${trials}${maxCreditsArg})
+# ${workspaceCapNote(maxCredits)}
+started = client.simulation.environments.run(env_id, trials=${trials})
 run_id = started.test_execution_id  # the run's ID, as on its page here
 
 run = client.simulation.wait_for_run(started.job_id, test_execution_id=run_id)
@@ -198,8 +233,6 @@ export function nodeBlocks({
   sdkUrls,
   maxCredits,
 }: RunFromCodeInput): RunFromCodeBlock[] {
-  const maxCreditsLine =
-    maxCredits != null ? `\n  max_credits: ${maxCredits},` : "";
   const run = `${jsSetup(sdkUrls)}
 
 const envId = "${envId}";
@@ -208,8 +241,9 @@ const envId = "${envId}";
 const plan = await client.simulation.environments.runPlan(envId);
 console.log(plan.runnable, plan.warnings);
 
+// ${workspaceCapNote(maxCredits)}
 const started = await client.simulation.environments.run(envId, {
-  trials: ${trials},${maxCreditsLine}
+  trials: ${trials},
 });
 const runId = started.test_execution_id; // the run's ID, as on its page here
 
@@ -246,12 +280,78 @@ if (targets.length > 0) {
   ];
 }
 
+export function ciBlocks({
+  envId,
+  trials,
+  sdkUrls,
+  maxCredits,
+}: RunFromCodeInput): RunFromCodeBlock[] {
+  const apiUrl = sdkUrls?.apiUrl ?? CLOUD_API_URL;
+  const maxCreditsField =
+    maxCredits != null ? `, \\"max_credits\\": ${maxCredits}` : "";
+  const auth = '-H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY"';
+  const workflow = `name: Scheduled simulation
+on:
+  schedule:
+    - cron: "0 6 * * *" # every day at 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FI_API_KEY: \${{ secrets.FI_API_KEY }}
+      FI_SECRET_KEY: \${{ secrets.FI_SECRET_KEY }}
+      FI_BASE_URL: ${apiUrl}
+      ENV_ID: ${envId}
+      ENV_VERSION_ID: <environment-version-id>
+      PASS_THRESHOLD: ${CI_PASS_THRESHOLD}
+    steps:
+      - name: Start a run pinned to the environment version
+        run: |
+          curl -fsS -X POST "$FI_BASE_URL/simulate/api/harness-environments/$ENV_ID/run/" \\
+            ${auth} \\
+            -H "Idempotency-Key: gha-\${{ github.run_id }}-\${{ github.run_attempt }}" \\
+            -H "Content-Type: application/json" \\
+            -d "{\\"trials\\": ${trials}, \\"environment_version_id\\": \\"$ENV_VERSION_ID\\"${maxCreditsField}}" \\
+            -o run.json
+          echo "RUN_ID=$(jq -r .test_execution_id run.json)" >> "$GITHUB_ENV"
+      - name: Wait for the run and check its pass rate
+        run: |
+          for attempt in $(seq 1 160); do
+            curl -fsS ${auth} \\
+              "$FI_BASE_URL/simulate/v3/test-executions/$RUN_ID/calls/?page_size=1" -o calls.json
+            status=$(jq -r .execution.status calls.json)
+            case "$status" in completed|failed|cancelled) break ;; esac
+            sleep 30
+          done
+          rate=$(jq -r '.summary.pass_rate // 0' calls.json)
+          echo "Run $RUN_ID: $status, pass rate $rate% (threshold $PASS_THRESHOLD%)"
+          [ "$status" = "completed" ] || exit 1
+          awk -v rate="$rate" -v min="$PASS_THRESHOLD" 'BEGIN { exit !(rate >= min) }'`;
+  const schedules = `# Daily at 06:00 UTC, runs a named suite pinned to an environment version,
+# keeps the history and emails you when the pass rate drops.
+curl -fsS -X POST "${apiUrl}/simulate/api/harness-environments/${envId}/suite-schedules/" \\
+  ${auth} \\
+  -H "Content-Type: application/json" \\
+  -d '{"named_suite_id": "<suite-id>", "environment_version_id": "<environment-version-id>", "cadence": "daily", "hour_utc": 6}'
+
+# Each scheduled run's status, pass rate and regression flag
+curl -fsS ${auth} \\
+  "${apiUrl}/simulate/api/harness-environments/${envId}/suite-schedules/<schedule-id>/history/"`;
+  return [
+    { title: RUN_FROM_CODE_COPY.ciWorkflow, code: workflow },
+    { title: RUN_FROM_CODE_COPY.ciSchedules, code: schedules },
+  ];
+}
+
 export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
   return [
     {
       title: "Install and sign in",
       body: "Once per machine. Sign in with an API key pair from Keys; in CI set FI_API_KEY and FI_SECRET_KEY instead.",
-      cmd: "npm install -g @future-agi/cli && fagi auth login",
+      cmd: CLI_INSTALL_AND_SIGN_IN,
     },
     {
       title: "Start an Epoch",
@@ -303,6 +403,13 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     blocks: nodeBlocks,
   },
   {
+    id: "ci",
+    label: "Scheduled CI",
+    kind: "blocks",
+    intro: RUN_FROM_CODE_COPY.ciIntro,
+    blocks: ciBlocks,
+  },
+  {
     id: "mcp",
     label: "Your agent (MCP)",
     usesRunId: true,
@@ -319,7 +426,108 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     intro: RUN_FROM_CODE_COPY.improveIntro,
     steps: improveSteps,
   },
+  {
+    id: "rl_train",
+    label: "Train externally",
+    kind: "rl_access",
+  },
 ]);
+
+export function openRewardExample({
+  baseUrl,
+  envName,
+}: {
+  baseUrl: string;
+  envName: string;
+}): string {
+  const trimmedBase = baseUrl.replace(/\/+$/, "");
+  return `import json
+import os
+import time
+import requests
+
+BASE = "${trimmedBase}"
+ENV_NAME = "${envName}"
+AUTH = {
+    "X-Api-Key": os.environ["FI_RL_API_KEY"],
+    "X-Secret-Key": os.environ["FI_RL_SECRET_KEY"],
+}
+
+
+def parse_sse(response: requests.Response) -> dict[str, str]:
+    events: dict[str, str] = {}
+    event_name = ""
+    for line in response.text.splitlines():
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:") and event_name:
+            events[event_name] = line[5:].strip()
+    return events
+
+
+# 1. Open a session (SSE returns task_id as the session ID)
+open_resp = requests.post(
+    f"{BASE}/create_session",
+    headers={**AUTH, "X-Deployment": ENV_NAME, "Accept": "text/event-stream"},
+    timeout=30,
+)
+open_resp.raise_for_status()
+session_id = parse_sse(open_resp)["task_id"]
+SESSION_HEADERS = {**AUTH, "X-Deployment": ENV_NAME, "X-Session-ID": session_id}
+
+try:
+    # 2. List train-split tasks (test split is refused)
+    tasks_resp = requests.post(
+        f"{BASE}/tasks",
+        json={"split": "train"},
+        headers=SESSION_HEADERS,
+        timeout=30,
+    )
+    tasks_resp.raise_for_status()
+    print("train tasks:", tasks_resp.json()["tasks"])
+
+    # 3. Start an episode on train task 0 (retry while sandbox is starting)
+    for _ in range(10):
+        created = requests.post(
+            f"{BASE}/create",
+            json={"split": "train", "index": 0},
+            headers=SESSION_HEADERS,
+            timeout=60,
+        )
+        if created.status_code == 503 and created.headers.get("X-Backend-State") == "starting":
+            time.sleep(2)
+            continue
+        created.raise_for_status()
+        break
+
+    # 4. Inspect tools and call a tool (SSE end event carries output.reward)
+    tools = requests.get(f"{BASE}/task_tools", headers=SESSION_HEADERS, timeout=30).json()
+    terminal_tool = tools["terminal_tool"]["name"]
+    end_resp = requests.post(
+        f"{BASE}/call",
+        json={"name": terminal_tool, "input": {}},
+        headers={**SESSION_HEADERS, "Accept": "text/event-stream"},
+        timeout=60,
+    )
+    end_resp.raise_for_status()
+    end_event = json.loads(parse_sse(end_resp)["end"])
+    print("reward:", end_event["output"]["reward"])
+finally:
+    # 5. Release the episode and close the session
+    requests.post(f"{BASE}/delete", headers=SESSION_HEADERS, timeout=30)
+    requests.post(f"{BASE}/delete_session", headers=SESSION_HEADERS, timeout=30)`;
+}
+
+export function rlAccessLookupCommand({
+  apiUrl,
+  envId,
+}: {
+  apiUrl: string;
+  envId: string;
+}): string {
+  const origin = apiUrl.replace(/\/+$/, "");
+  return `curl -sS -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" "${origin}/simulate/api/rl-access/${envId}/"`;
+}
 
 export const visibleTabs = (epochs: boolean): RunFromCodeTab[] =>
   RUN_FROM_CODE_TABS.filter((tab) => !tab.epoch || epochs);

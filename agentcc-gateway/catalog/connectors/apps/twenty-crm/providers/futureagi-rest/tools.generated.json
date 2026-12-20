@@ -1,0 +1,698 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://twenty.com/developers/section/rest-api",
+    "sha256": "12a2ddd196c5f7e9b200d33f14b932a919e12d54340c0e58da72de7cc7b57639"
+  },
+  "tools": [
+    {
+      "name": "list_twenty_people",
+      "title": "List Twenty twenty people",
+      "description": "Retrieve a paginated list of twenty people from Twenty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum twenty people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_twenty_person",
+      "title": "Get Twenty twenty person",
+      "description": "Fetch full details for one Twenty twenty person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Twenty twenty person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_twenty_person",
+      "title": "Create Twenty twenty person",
+      "description": "Create a new twenty person record in Twenty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "object",
+            "description": "First and last name"
+          },
+          "emails": {
+            "type": "object",
+            "description": "Primary email object"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_twenty_person",
+      "title": "Update Twenty twenty person",
+      "description": "Update fields on an existing Twenty twenty person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Twenty twenty person identifier"
+          },
+          "name": {
+            "type": "object",
+            "description": "First and last name"
+          },
+          "emails": {
+            "type": "object",
+            "description": "Primary email object"
+          },
+          "company_id": {
+            "type": "string",
+            "description": "Company UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_twenty_person",
+      "title": "Delete Twenty twenty person",
+      "description": "Permanently delete a twenty person from Twenty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Twenty twenty person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_twenty_companies",
+      "title": "List Twenty twenty companies",
+      "description": "Retrieve a paginated list of twenty companies from Twenty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum twenty companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_twenty_company",
+      "title": "Get Twenty twenty company",
+      "description": "Fetch full details for one Twenty twenty company by company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/companies/{company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Twenty twenty company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_twenty_company",
+      "title": "Create Twenty twenty company",
+      "description": "Create a new twenty company record in Twenty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "domain_name": {
+            "type": "object",
+            "description": "Domain object"
+          },
+          "employees": {
+            "type": "integer",
+            "description": "Employee count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_twenty_company",
+      "title": "Update Twenty twenty company",
+      "description": "Update fields on an existing Twenty twenty company.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/companies/{company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_id": {
+            "type": "string",
+            "description": "Twenty twenty company identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "domain_name": {
+            "type": "object",
+            "description": "Domain object"
+          },
+          "employees": {
+            "type": "integer",
+            "description": "Employee count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_twenty_opportunities",
+      "title": "List Twenty twenty opportunities",
+      "description": "Retrieve a paginated list of twenty opportunities from Twenty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/opportunities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum twenty opportunities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_twenty_opportunity",
+      "title": "Get Twenty twenty opportunity",
+      "description": "Fetch full details for one Twenty twenty opportunity by opportunity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/opportunities/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Twenty twenty opportunity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_twenty_opportunity",
+      "title": "Create Twenty twenty opportunity",
+      "description": "Create a new twenty opportunity record in Twenty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/opportunities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Opportunity name"
+          },
+          "stage": {
+            "type": "string",
+            "description": "Stage enum"
+          },
+          "amount": {
+            "type": "object",
+            "description": "Currency amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_twenty_opportunity",
+      "title": "Update Twenty twenty opportunity",
+      "description": "Update fields on an existing Twenty twenty opportunity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/opportunities/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Twenty twenty opportunity identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Opportunity name"
+          },
+          "stage": {
+            "type": "string",
+            "description": "Stage enum"
+          },
+          "amount": {
+            "type": "object",
+            "description": "Currency amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_twenty_notes",
+      "title": "List Twenty twenty notes",
+      "description": "Retrieve a paginated list of twenty notes from Twenty.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum twenty notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_twenty_note",
+      "title": "Get Twenty twenty note",
+      "description": "Fetch full details for one Twenty twenty note by note_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Twenty twenty note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_twenty_note",
+      "title": "Create Twenty twenty note",
+      "description": "Create a new twenty note record in Twenty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/notes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Note title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_twenty_note",
+      "title": "Delete Twenty twenty note",
+      "description": "Permanently delete a twenty note from Twenty.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/notes/{note_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note_id": {
+            "type": "string",
+            "description": "Twenty twenty note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "note_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_twenty_metadata",
+      "title": "Inspect Twenty object metadata",
+      "description": "Fetch schema metadata for standard and custom Twenty CRM objects.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/metadata/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Max objects",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_upsert_twenty_people",
+      "title": "Batch upsert Twenty people",
+      "description": "Create or update multiple Twenty CRM people records in one request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/batch/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "type": "array",
+            "description": "People payload array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.twenty.com",
+        "required": [
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

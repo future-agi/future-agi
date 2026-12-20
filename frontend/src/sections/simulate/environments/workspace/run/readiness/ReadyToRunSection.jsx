@@ -59,8 +59,8 @@ const isBlocked = (line) => line.status === "blocked";
  * The Readiness row's verdict: how many of the picked scenarios will run, or why none can start, with what's left
  * to know after it. Without the report's count it falls back to the check's own state.
  */
-function verdictOf({ selection, checking, blockers, view, noteState }) {
-  const { running, requested } = selection || {};
+function verdictOf({ selection, checking, blockers, view, noteState, isBenchmark = false }) {
+  const { running, requested, next } = selection || {};
   const counted = Number.isInteger(running) && requested > 0;
   if (checking) return { title: COPY.summary.checking, role: "info" };
   if (noteState === "failed")
@@ -80,12 +80,27 @@ function verdictOf({ selection, checking, blockers, view, noteState }) {
       return { title: COPY.summary.toLook(view.open.length), role: "warning" };
     return { title: COPY.summary.ready, role: "success" };
   }
-  if (running === 0)
+  if (running === 0) {
+    if (isBenchmark && next === "run_unvalidated") {
+      return {
+        title: "Graded by the benchmark",
+        rest: null,
+        role: "neutral",
+      };
+    }
+    const nextVerdict = next && COPY.nextVerdict[next];
+    if (nextVerdict)
+      return {
+        title: nextVerdict.title,
+        rest: COPY.verdictRest[noteState] ?? null,
+        role: STATE_ROLE[noteState] ?? nextVerdict.role,
+      };
     return {
       title: COPY.summary.cantStart,
       rest: COPY.verdictRest.allHeld(requested),
       role: "danger",
     };
+  }
   const some = running < requested;
   return {
     title: some
@@ -124,6 +139,7 @@ export default function ReadyToRunSection({
   notes = null,
   focus = null,
   runHeld = false,
+  isBenchmark = false,
 }) {
   const recheck = useRecheck(envId);
   const retryAgent = useRetryAgentVersion(envId);
@@ -248,7 +264,7 @@ export default function ReadyToRunSection({
             />
           </Box>
         </CustomTooltip>,
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           onClick={() => readiness.refetch()}
@@ -488,7 +504,14 @@ export default function ReadyToRunSection({
     limitCount > 0 ||
     planBlockers.length > 0 ||
     extraPlanReadinessLines.length > 0;
-  const verdict = verdictOf({ selection, checking, blockers, view, noteState });
+  const verdict = verdictOf({
+    selection,
+    checking,
+    blockers,
+    view,
+    noteState,
+    isBenchmark,
+  });
   const allReady =
     visibleOpen.length === 0 &&
     visibleLimits.length === 0 &&
@@ -509,7 +532,7 @@ export default function ReadyToRunSection({
         label={COPY.rowLabel}
         action={
           showCard ? null : (
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => runRecheck()}
@@ -798,6 +821,7 @@ ReadyToRunSection.propTypes = {
   selection: PropTypes.shape({
     running: PropTypes.number,
     requested: PropTypes.number,
+    next: PropTypes.oneOf(Object.keys(COPY.nextVerdict)),
     held_back: PropTypes.shape({ count: PropTypes.number }),
   }),
   // What sits between the row and the card: the held-back scenarios.
@@ -806,4 +830,5 @@ ReadyToRunSection.propTypes = {
   focus: PropTypes.shape({ area: PropTypes.string }),
   // Nothing picked can run, so Run is off and the first fix is the drawer's primary button.
   runHeld: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };

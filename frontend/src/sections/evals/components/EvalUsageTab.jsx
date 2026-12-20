@@ -32,6 +32,7 @@ import PartialInputWarningDetails from "src/sections/common/EvalsTasks/PartialIn
 
 import { useEvalUsageChart, useEvalUsageLogs } from "../hooks/useEvalUsage";
 import { isEditableElement } from "src/utils/keyboardUtils";
+import { useEvalDrawerSuppressEscape } from "src/pages/dashboard/evals/evalDrawerContext";
 import { getStorage, setStorage } from "src/hooks/use-local-storage";
 import UsageChart from "./UsageChart";
 import SvgColor from "src/components/svg-color";
@@ -319,6 +320,8 @@ const EvalUsageTab = ({
     });
   }, [queryClient, templateId]);
 
+  useEvalDrawerSuppressEscape(detailIndex !== null);
+
   // Keyboard shortcuts for prev/next when panel is open
   React.useEffect(() => {
     if (detailIndex === null) return;
@@ -337,6 +340,7 @@ const EvalUsageTab = ({
         e.preventDefault();
         setDetailIndex((i) => Math.min(filteredLogs.length - 1, (i ?? 0) + 1));
       } else if (e.key === "Escape") {
+        e.preventDefault();
         setDetailIndex(null);
       }
     };

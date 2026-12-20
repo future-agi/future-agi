@@ -1,5 +1,6 @@
 eval_id: 118
 name: customer_agent_objection_handling
+display_name: "Customer Agent Objection Handling"
 description: Monitors the agent's ability to handle customer objections effectively.
 criteria: "You are evaluating whether the agent effectively handles customer objections, hesitations, or refusals.\n\n## Criteria\n\
   \n1. Acknowledgment: The agent should recognize and validate the customer's concern.\n   - Always: \"I understand your concern\

@@ -720,6 +720,16 @@ def test_debug_groups_a_run_once_every_call_is_read(
     # The whole run is one cohort, so a failure shared across calls meets its peers.
     assert len(claim["pending_snapshots"]) == 2
 
+    from simulate.services.call_rerun import clear_call_for_rerun
+    from tracer.models.trace_grouping import GroupingWorkState, TraceGroupingWork
+
+    job = TraceInvestigationJob.objects.get(pk=first["job_id"])
+    clear_call_for_rerun(job.call_execution, clear_metadata=False)
+    assert (
+        TraceGroupingWork.objects.get(report_id=job.current_report_id).state
+        == GroupingWorkState.SUPERSEDED
+    )
+
 
 @override_settings(
     ERROR_FEED_GROUPING_ENABLED=True,
@@ -1344,6 +1354,80 @@ def test_debug_diagnosis_counts_broken_goals_from_the_evals(
     assert body["summary"]["measured_call_count"] == 3
     assert body["summary"]["broken_call_count"] == 2
     assert body["summary"]["unanalyzed_call_ids"] == []
+
+
+@override_settings(INTERNAL_API_SECRET="test-secret")
+def test_debug_diagnosis_shows_one_way_per_unclustered_kind(
+    auth_client, organization, workspace
+):
+    scenario = Scenarios.objects.create(
+        name="Guest rides",
+        source="Guest booking",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution, first = _execution(
+        organization, workspace, scenario, "run", CallExecution.CallStatus.COMPLETED
+    )
+    second, third, fourth, fifth = [
+        CallExecution.objects.create(
+            test_execution=execution, scenario=scenario, status="completed"
+        )
+        for _ in range(4)
+    ]
+    findings = {
+        first.id: ("added_preamble", "It opened with a recording notice."),
+        second.id: ("added_preamble", "It opened with a legal disclaimer."),
+        third.id: ("skipped_offer", "It skipped the booking offer."),
+        fourth.id: ("", "It disconnected before finishing the greeting."),
+        fifth.id: ("", "It cut off after saying hello."),
+    }
+    for call in (first, second, third, fourth, fifth):
+        call.call_metadata = {
+            "harness_scenario_key": "pin-booking",
+            "hosted_harness_receipt": {
+                "sub_goals": [{"name": "exact_greeting", "held": False, "judged": True}]
+            },
+        }
+        call.save(update_fields=["call_metadata"])
+    _hosted_run(organization, workspace, execution)
+    url = f"/simulate/test-executions/{execution.id}/debug-analysis/"
+    auth_client.post(url)
+    published = 0
+    while published < len(findings):
+        claims = claim_due_investigations(
+            worker_id="test-worker", engine_version="omega-v1", limit=5
+        )["claims"]
+        assert claims
+        for claim in claims:
+            call = TraceInvestigationJob.no_workspace_objects.get(
+                id=claim["job_id"]
+            ).call_execution
+            kind, statement = findings[call.id]
+            result = _failure_result(claim, call)
+            result["findings"][0].update(
+                kind=kind, statement=statement, requirement_id="exact_greeting"
+            )
+            result["requirement_checks"][0]["requirement_id"] = "exact_greeting"
+            result["result_digest"] = canonical_wire_result_digest(result)
+            publish_investigation(
+                idempotency_key=str(claim["attempt_id"]),
+                lease_token=claim["lease_token"],
+                result=result,
+                wire_result_digest=result["result_digest"],
+            )
+            published += 1
+
+    (greeting,) = auth_client.get(url).json()["goals"]
+    # Two unclustered findings of one kind collapse into one way; empty kinds stay separate.
+    assert [(way["phrase"], way["call_ids"]) for way in greeting["ways"]] == [
+        ("added preamble", [str(first.id), str(second.id)]),
+        ("skipped offer", [str(third.id)]),
+        ("", [str(fourth.id)]),
+        ("", [str(fifth.id)]),
+    ]
+    assert greeting["ways"][0]["id"] == "kind:added_preamble"
+    assert greeting["unexplained_call_ids"] == []
 
 
 @pytest.mark.parametrize(

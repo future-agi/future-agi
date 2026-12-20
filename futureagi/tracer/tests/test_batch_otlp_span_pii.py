@@ -23,6 +23,7 @@ from structlog.testing import capture_logs
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
+from model_hub.models.custom_models import CustomAIModel
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
@@ -38,6 +39,7 @@ from tracer.utils.create_otel_span import (
     scrub_converted_otel_span,
     scrub_pii_in_span_rows,
 )
+from tracer.utils.otel import NumberFieldError
 
 pytestmark = pytest.mark.django_db
 
@@ -806,11 +808,33 @@ def test_changed_pk_conflict_counts_only_the_refused_span(
     send_id_batch((project, CARD_IDS[0]))
     first = ObservationSpan.all_objects.get(project=project)
     with capture_logs() as logs:
-        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep))
+        send_id_batch(
+            (project, CARD_IDS[0]),
+            (project, CARD_IDS[1]),
+            (project, keep),
+            trace_ids={CARD_IDS[0]: uuid.uuid4()},
+        )
     assert_collision_logged(logs, project, *CARD_IDS, first.pk)
     spans = ObservationSpan.all_objects.filter(project=project)
     second = expected_id_token(project, CARD_IDS[1], "CREDIT_CARD")
     assert set(spans.values_list("pk", flat=True)) == {keep, first.pk, second}
+
+
+def test_keyed_resend_same_trace_is_not_counted_as_collision(
+    organization, workspace, send_id_batch
+):
+    project = _project(organization, workspace, redaction=True)
+    keep = "00f067aa0ba902b7"
+    send_id_batch((project, CARD_IDS[0]))
+    first = ObservationSpan.all_objects.get(project=project)
+    with capture_logs() as logs:
+        send_id_batch((project, CARD_IDS[0]), (project, CARD_IDS[1]), (project, keep))
+    assert_collision_logged(logs, project, *CARD_IDS, first.pk, count=0)
+    spans = ObservationSpan.all_objects.filter(project=project)
+    second = expected_id_token(project, CARD_IDS[1], "CREDIT_CARD")
+    assert set(spans.values_list("pk", flat=True)) == {keep, first.pk, second}
+    assert ObservationSpan.all_objects.get(pk=first.pk).trace_id == first.trace_id
+    assert trace_ingestion.emit_span_ingestion_usage.call_args.kwargs["num_spans"] == 2
 
 
 @pytest.mark.parametrize("secret", ["", TEST_ID_TOKEN_SECRET], ids=["plain", "keyed"])
@@ -1302,3 +1326,489 @@ def test_the_batch_scans_identical_text_of_a_project_once(organization, workspac
     for result in parsed:
         assert result["observation_span"]["name"] == f"call for {TOKEN}"
         assert result["observation_span"]["model"] == f"model for {TOKEN}"
+
+
+def test_langfuse_skill_key_with_nonfinite_double_is_stored_as_null(
+    organization, workspace, send_id_batch
+):
+    """A Langfuse span carrying a non-finite double in a skill key keeps the
+    batch and stores null for that key while retaining sibling skill keys."""
+    project = _project(organization, workspace, redaction=False)
+    sent = "00f067aa0ba90301"
+
+    def amend(span):
+        attrs = span.attributes
+        attrs.add(key="langfuse.observation.type").value.string_value = "span"
+        attrs.add(key="langfuse.trace.id").value.string_value = "trace-a"
+        attrs.add(key="langfuse.skill.score").value.double_value = float("nan")
+        avail = attrs.add(key="langfuse.observation.skills_available").value
+        avail.double_value = float("inf")
+
+    send_id_batch((project, sent), amend=amend)
+
+    stored = ObservationSpan.all_objects.get(project=project, pk=sent)
+    assert stored.span_attributes["fi.external.langfuse.skills_status"] == "retained"
+    assert stored.span_attributes["fi.external.langfuse.skills"] == {
+        "langfuse.trace.id": "trace-a",
+        "langfuse.skill.score": None,
+        "langfuse.observation.skills_available": None,
+    }
+
+
+def test_json_batch_with_bare_nan_and_overflowing_identifier_keeps_all_spans(
+    organization, workspace, user, monkeypatch
+):
+    """A JSON batch carrying bare NaN outside an OTLP double and an overflowing
+    1e999 identifier keeps every span, stores null for non-identifier bare NaN,
+    and stores canonical 'Infinity' (not 'inf') for the identifier."""
+    project = _project(organization, workspace, redaction=False)
+    before_id = "00f067aa0ba90311"
+    bad_id = "00f067aa0ba90312"
+    after_id = "00f067aa0ba90313"
+    t_before = uuid.uuid5(project.pk, before_id).hex
+    t_bad = uuid.uuid5(project.pk, bad_id).hex
+    t_after = uuid.uuid5(project.pk, after_id).hex
+    payload = (
+        '{"resource_spans": [{"resource": {"attributes": ['
+        f'{{"key": "project_name", "value": {{"string_value": "{project.name}"}}}}, '
+        '{"key": "project_type", "value": {"string_value": "observe"}}'
+        ']}, "scope_spans": [{"spans": ['
+        f'{{"trace_id": "{t_before}", "span_id": "{before_id}", "name": "before", '
+        '"start_time_unix_nano": 1700000000000000000, '
+        '"end_time_unix_nano": 1700000001000000000, '
+        '"attributes": [{"key": "note", "value": {"string_value": "ok"}}]}, '
+        f'{{"trace_id": "{t_bad}", "span_id": "{bad_id}", "name": "middle", '
+        '"start_time_unix_nano": 1700000000000000000, '
+        '"end_time_unix_nano": 1700000001000000000, '
+        '"attributes": ['
+        '{"key": "bare_string", "value": {"string_value": NaN}}, '
+        '{"key": "bare_direct", "value": NaN}, '
+        '{"key": "input.value", "value": {"string_value": NaN}}, '
+        '{"key": "user.id", "value": {"double_value": 1e999}}'
+        "]}, "
+        f'{{"trace_id": "{t_after}", "span_id": "{after_id}", "name": "after", '
+        '"start_time_unix_nano": 1700000000000000000, '
+        '"end_time_unix_nano": 1700000001000000000, '
+        '"attributes": [{"key": "note", "value": {"string_value": "ok"}}]}'
+        "]}]}]}"
+    ).encode()
+
+    monkeypatch.setattr(trace_ingestion.payload_storage, "retrieve", lambda _: payload)
+    monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())
+    trace_ingestion.bulk_create_observation_span_task._original_func(
+        "json-bare-nan",
+        str(organization.pk),
+        str(user.pk),
+        str(workspace.pk),
+        "json",
+    )
+
+    stored = ObservationSpan.all_objects.filter(project=project)
+    assert set(stored.values_list("pk", flat=True)) == {before_id, bad_id, after_id}
+    middle = stored.get(pk=bad_id)
+    assert middle.span_attributes["bare_string"] is None
+    assert middle.span_attributes["bare_direct"] is None
+    assert stored.filter(pk=bad_id, input__isnull=False).exists()
+    assert middle.input is None
+    assert middle.span_attributes["user.id"] == "Infinity"
+    expected_eu = deterministic_end_user_id(
+        project.id, str(organization.id), "Infinity", None
+    )
+    assert middle.end_user_id == expected_eu
+
+
+def test_nonfinite_adapter_token_counts_keep_every_span_in_batch(
+    organization, workspace, send_id_batch
+):
+    """Non-finite token counts in OTel GenAI, OpenLLMetry and Langfuse spans
+    drop only the non-finite count field and keep every span in the batch."""
+    project = _project(organization, workspace, redaction=False)
+    otel_id = "00f067aa0ba90321"
+    llmetry_id = "00f067aa0ba90322"
+    langfuse_id = "00f067aa0ba90323"
+    sibling_id = "00f067aa0ba90324"
+
+    def amend(span):
+        sid = span.span_id.hex()
+        attrs = span.attributes
+        if sid == otel_id:
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = "gpt-4o"
+            in_tok = attrs.add(key="gen_ai.usage.input_tokens").value
+            in_tok.double_value = float("nan")
+            attrs.add(key="gen_ai.usage.output_tokens").value.int_value = 5
+        elif sid == llmetry_id:
+            attrs.add(key="traceloop.entity.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = "gpt-4o"
+            in_tok = attrs.add(key="gen_ai.usage.input_tokens").value
+            in_tok.double_value = float("inf")
+            attrs.add(key="gen_ai.usage.output_tokens").value.int_value = 7
+        elif sid == langfuse_id:
+            obs_type = attrs.add(key="langfuse.observation.type").value
+            obs_type.string_value = "generation"
+            model = attrs.add(key="langfuse.observation.model.name").value
+            model.string_value = "gpt-4o"
+            usage = attrs.add(key="langfuse.observation.usage_details").value
+            usage.string_value = '{"input_tokens": NaN, "output_tokens": 9}'
+
+    send_id_batch(
+        (project, otel_id),
+        (project, llmetry_id),
+        (project, langfuse_id),
+        (project, sibling_id),
+        amend=amend,
+    )
+
+    stored = {s.pk: s for s in ObservationSpan.all_objects.filter(project=project)}
+    assert set(stored) == {otel_id, llmetry_id, langfuse_id, sibling_id}
+    assert stored[otel_id].prompt_tokens is None
+    assert stored[otel_id].completion_tokens == 5
+    assert stored[otel_id].cost == 0.0
+    assert stored[llmetry_id].prompt_tokens is None
+    assert stored[llmetry_id].completion_tokens == 7
+    assert stored[llmetry_id].cost == 0.0
+    assert stored[langfuse_id].prompt_tokens is None
+    assert stored[langfuse_id].completion_tokens == 9
+    assert stored[langfuse_id].cost == 0.0
+
+
+def test_shared_paths_drop_unusable_token_counts_and_keep_batch(
+    organization, workspace, send_id_batch
+):
+    """Non-finite, boolean, negative, and overflowing token counts on shared
+    paths drop only those count fields while storing every span in the batch."""
+    project = _project(organization, workspace, redaction=False)
+    valid_id = "00f067aa0ba90361"
+    traceloop_id = "00f067aa0ba90362"
+    fi_nan_id = "00f067aa0ba90363"
+    bool_id = "00f067aa0ba90364"
+    neg_id = "00f067aa0ba90365"
+    overflow_id = "00f067aa0ba90366"
+
+    def amend(span):
+        sid = span.span_id.hex()
+        attrs = span.attributes
+        if sid == valid_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.token_count.prompt").value.int_value = 11
+            attrs.add(key="llm.token_count.completion").value.int_value = 4
+        elif sid == traceloop_id:
+            attrs.add(key="traceloop.entity.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = "gpt-4o"
+            prompt_attr = attrs.add(key="llm.usage.prompt_tokens").value
+            prompt_attr.double_value = float("nan")
+            attrs.add(key="gen_ai.usage.output_tokens").value.int_value = 5
+        elif sid == fi_nan_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            prompt_attr = attrs.add(key="llm.token_count.prompt").value
+            prompt_attr.double_value = float("nan")
+            attrs.add(key="llm.token_count.completion").value.int_value = 6
+        elif sid == bool_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.token_count.prompt").value.bool_value = True
+            attrs.add(key="llm.token_count.completion").value.int_value = 7
+        elif sid == neg_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.token_count.prompt").value.int_value = -5
+            attrs.add(key="llm.token_count.completion").value.int_value = 8
+        elif sid == overflow_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.token_count.prompt").value.int_value = 2**31
+            attrs.add(key="llm.token_count.completion").value.int_value = 9
+
+    send_id_batch(
+        (project, valid_id),
+        (project, traceloop_id),
+        (project, fi_nan_id),
+        (project, bool_id),
+        (project, neg_id),
+        (project, overflow_id),
+        amend=amend,
+    )
+
+    stored = {s.pk: s for s in ObservationSpan.all_objects.filter(project=project)}
+    assert set(stored) == {
+        valid_id,
+        traceloop_id,
+        fi_nan_id,
+        bool_id,
+        neg_id,
+        overflow_id,
+    }
+    assert stored[valid_id].prompt_tokens == 11
+    assert stored[valid_id].completion_tokens == 4
+    expected_completions = {
+        traceloop_id: 5,
+        fi_nan_id: 6,
+        bool_id: 7,
+        neg_id: 8,
+        overflow_id: 9,
+    }
+    for sid, comp in expected_completions.items():
+        assert stored[sid].prompt_tokens is None, sid
+        assert stored[sid].completion_tokens == comp, sid
+
+
+def test_dropped_token_count_marks_cost_unknown_instead_of_partial_pricing(
+    organization, workspace, user, send_id_batch
+):
+    """When either prompt or completion count is dropped, cost is treated as
+    unknown rather than priced from the surviving side alone."""
+    project = _project(organization, workspace, redaction=False)
+    model_name = f"partial-cost-{uuid.uuid4().hex[:8]}"
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        user_model_id=model_name,
+        provider="openai",
+        input_token_cost=10.0,
+        output_token_cost=20.0,
+    )
+    control_id = "00f067aa0ba90371"
+    fi_id = "00f067aa0ba90372"
+    otel_id = "00f067aa0ba90373"
+    llmetry_id = "00f067aa0ba90374"
+    langfuse_id = "00f067aa0ba90375"
+    reported_id = "00f067aa0ba90376"
+
+    def amend(span):
+        sid = span.span_id.hex()
+        attrs = span.attributes
+        attrs.add(key="fi.normalization.profile").value.string_value = "synthetic"
+        if sid == control_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.model_name").value.string_value = model_name
+            attrs.add(key="llm.token_count.prompt").value.int_value = 1_000_000
+            attrs.add(key="llm.token_count.completion").value.int_value = 1_000_000
+        elif sid == fi_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.model_name").value.string_value = model_name
+            prompt_attr = attrs.add(key="llm.token_count.prompt").value
+            prompt_attr.double_value = float("nan")
+            attrs.add(key="llm.token_count.completion").value.int_value = 1_000_000
+        elif sid == otel_id:
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = model_name
+            in_tok = attrs.add(key="gen_ai.usage.input_tokens").value
+            in_tok.double_value = float("nan")
+            attrs.add(key="gen_ai.usage.output_tokens").value.int_value = 1_000_000
+        elif sid == llmetry_id:
+            attrs.add(key="traceloop.entity.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = model_name
+            in_tok = attrs.add(key="gen_ai.usage.input_tokens").value
+            in_tok.double_value = float("inf")
+            attrs.add(key="gen_ai.usage.output_tokens").value.int_value = 1_000_000
+        elif sid == langfuse_id:
+            obs_type = attrs.add(key="langfuse.observation.type").value
+            obs_type.string_value = "generation"
+            model_attr = attrs.add(key="langfuse.observation.model.name").value
+            model_attr.string_value = model_name
+            usage = attrs.add(key="langfuse.observation.usage_details").value
+            usage.string_value = '{"input_tokens": NaN, "output_tokens": 1000000}'
+        elif sid == reported_id:
+            attrs.add(key="fi.span.kind").value.string_value = "LLM"
+            attrs.add(key="llm.model_name").value.string_value = model_name
+            prompt_attr = attrs.add(key="llm.token_count.prompt").value
+            prompt_attr.double_value = float("nan")
+            attrs.add(key="llm.token_count.completion").value.int_value = 1_000_000
+            attrs.add(key="gen_ai.cost.total").value.double_value = 0.75
+
+    send_id_batch(
+        (project, control_id),
+        (project, fi_id),
+        (project, otel_id),
+        (project, llmetry_id),
+        (project, langfuse_id),
+        (project, reported_id),
+        amend=amend,
+    )
+
+    stored = {s.pk: s for s in ObservationSpan.all_objects.filter(project=project)}
+    assert stored[control_id].cost == pytest.approx(30.0)
+    assert stored[control_id].span_attributes["fi.cost.kind"] == "estimated"
+    for sid in (fi_id, otel_id, llmetry_id, langfuse_id):
+        assert stored[sid].prompt_tokens is None, sid
+        assert stored[sid].completion_tokens == 1_000_000, sid
+        assert stored[sid].cost == 0.0, sid
+        assert stored[sid].span_attributes["fi.cost.kind"] == "unknown", sid
+        assert "_fi_dropped_token_count" not in stored[sid].span_attributes
+    assert stored[reported_id].cost == pytest.approx(0.75)
+    assert stored[reported_id].span_attributes["fi.cost.kind"] == "provider_reported"
+
+
+@pytest.mark.parametrize("adapter_kind", ["otel_genai", "openllmetry", "langfuse"])
+def test_non_numeric_usage_logs_no_part_of_value(
+    organization, workspace, send_id_batch, adapter_kind
+):
+    """A non-numeric usage count never quotes the raw attribute value in either
+    the raised exception or the batch logs, even before PII scrubbing runs."""
+    project = _project(organization, workspace, redaction=True)
+    sent = "00f067aa0ba90331"
+    raw_secret = f"sensitive-usage-{EMAIL}"
+
+    def amend(span):
+        attrs = span.attributes
+        if adapter_kind == "otel_genai":
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = "gpt-4o"
+            in_tok = attrs.add(key="gen_ai.usage.input_tokens").value
+            in_tok.string_value = raw_secret
+        elif adapter_kind == "openllmetry":
+            attrs.add(key="traceloop.entity.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.operation.name").value.string_value = "chat"
+            attrs.add(key="gen_ai.request.model").value.string_value = "gpt-4o"
+            in_tok = attrs.add(key="gen_ai.usage.input_tokens").value
+            in_tok.string_value = raw_secret
+        else:
+            obs_type = attrs.add(key="langfuse.observation.type").value
+            obs_type.string_value = "generation"
+            model = attrs.add(key="langfuse.observation.model.name").value
+            model.string_value = "gpt-4o"
+            usage = attrs.add(key="langfuse.observation.usage_details").value
+            usage.string_value = json.dumps({"input_tokens": raw_secret})
+
+    with capture_logs() as logs, pytest.raises(NumberFieldError) as raised:
+        send_id_batch((project, sent), amend=amend)
+
+    assert str(raised.value) == "prompt_tokens must be a number"
+    assert "sensitive-usage" not in str(raised.value)
+    assert EMAIL not in str(raised.value)
+    logged = json.dumps(logs, default=str)
+    assert "sensitive-usage" not in logged
+    assert EMAIL not in logged
+
+
+@pytest.mark.parametrize("text", ["NaN", "1e309", '{"a": NaN}'])
+def test_top_level_io_strings_with_nan_tokens_agree_across_copy_orm_and_trace(
+    organization, workspace, send_id_batch, text
+):
+    """A top-level input or output string carrying NaN/overflow tokens keeps its
+    literal text on COPY, matching the ORM fallback and Trace.bulk_update."""
+    project = _project(organization, workspace, redaction=False)
+    copy_id, orm_id = "00f067aa0ba90341", "00f067aa0ba90342"
+
+    def amend(span):
+        if span.span_id in {bytes.fromhex(copy_id), bytes.fromhex(orm_id)}:
+            span.attributes.add(key="input.value").value.string_value = text
+            span.attributes.add(key="output.value").value.string_value = text
+
+    fallback = "observation_span_copy_pk_violation_falling_back"
+    with capture_logs() as copy_logs:
+        send_id_batch((project, copy_id), amend=amend)
+    assert not any(entry["event"] == fallback for entry in copy_logs)
+
+    with capture_logs() as orm_logs:
+        send_id_batch((project, copy_id), (project, orm_id), amend=amend)
+    assert any(entry["event"] == fallback for entry in orm_logs)
+
+    copy_span = ObservationSpan.all_objects.get(project=project, pk=copy_id)
+    orm_span = ObservationSpan.all_objects.get(project=project, pk=orm_id)
+    copy_trace = Trace.all_objects.get(pk=uuid.uuid5(project.pk, copy_id))
+    orm_trace = Trace.all_objects.get(pk=uuid.uuid5(project.pk, orm_id))
+    for row in (copy_span, orm_span, copy_trace, orm_trace):
+        assert row.input == text
+        assert row.output == text
+
+
+@pytest.mark.parametrize("repeat", [False, True], ids=["copy", "orm"])
+def test_otel_genai_tool_nonfinite_io_stored_as_json_null(
+    organization, workspace, send_id_batch, repeat
+):
+    """A whole non-finite OTel GenAI tool argument or result stores JSON null
+    (not SQL NULL) on COPY, on the ORM fallback and on Trace.bulk_update."""
+    project = _project(organization, workspace, redaction=False)
+    earlier, sent = "00f067aa0ba90351", "00f067aa0ba90352"
+
+    def amend(span):
+        if span.span_id == bytes.fromhex(sent):
+            attrs = span.attributes
+            profile = attrs.add(key="fi.normalization.profile").value
+            profile.string_value = "anthropic-csharp-native-12.56-13.3"
+            attrs.add(key="gen_ai.operation.name").value.string_value = "execute_tool"
+            attrs.add(key="gen_ai.tool.name").value.string_value = "lookup"
+            args_val = attrs.add(key="gen_ai.tool.call.arguments").value
+            args_val.double_value = float("nan")
+            result_val = attrs.add(key="gen_ai.tool.call.result").value
+            result_val.double_value = float("-inf")
+
+    if repeat:
+        send_id_batch((project, earlier))
+    with capture_logs() as logs:
+        send_id_batch((project, earlier), (project, sent), amend=amend)
+
+    fallback = "observation_span_copy_pk_violation_falling_back"
+    assert any(entry["event"] == fallback for entry in logs) is repeat
+    stored = (
+        ObservationSpan.all_objects.filter(project=project, pk=sent),
+        Trace.all_objects.filter(pk=uuid.uuid5(project.pk, sent)),
+    )
+    for rows in stored:
+        for column in ("input", "output"):
+            assert rows.filter(**{f"{column}__isnull": False}).exists(), column
+            assert getattr(rows.get(), column) is None, column
+
+
+def test_json_batch_drops_nan_trace_id_and_non_string_keys_keeping_siblings(
+    organization, workspace, user, monkeypatch
+):
+    """A JSON batch drops spans whose trace_id is NaN one at a time with a
+    counted warning and ignores non-string attribute keys while storing valid
+    sibling spans."""
+    project = _project(organization, workspace, redaction=False)
+    before_id = "00f067aa0ba90381"
+    dropped_id = "00f067aa0ba90382"
+    after_id = "00f067aa0ba90383"
+    t_before = uuid.uuid5(project.pk, before_id).hex
+    t_after = uuid.uuid5(project.pk, after_id).hex
+    payload = (
+        '{"resource_spans": [{"resource": {"attributes": ['
+        f'{{"key": "project_name", "value": {{"string_value": "{project.name}"}}}}, '
+        '{"key": "project_type", "value": {"string_value": "observe"}}'
+        ']}, "scope_spans": [{"spans": ['
+        f'{{"trace_id": "{t_before}", "span_id": "{before_id}", "name": "before", '
+        '"start_time_unix_nano": 1700000000000000000, '
+        '"end_time_unix_nano": 1700000001000000000, '
+        '"attributes": [{"key": "note", "value": {"string_value": "ok"}}]}, '
+        f'{{"trace_id": NaN, "span_id": "{dropped_id}", "name": "missing-trace", '
+        '"start_time_unix_nano": 1700000000000000000, '
+        '"end_time_unix_nano": 1700000001000000000, '
+        '"attributes": [{"key": "note", "value": {"string_value": "drop"}}]}, '
+        f'{{"trace_id": "{t_after}", "span_id": "{after_id}", "name": "after", '
+        '"start_time_unix_nano": 1700000000000000000, '
+        '"end_time_unix_nano": 1700000001000000000, '
+        '"attributes": ['
+        '{"key": NaN, "value": {"string_value": "ignore"}}, '
+        '{"key": "langfuse.observation.type", "value": {"string_value": "span"}}, '
+        '{"key": "langfuse.trace.id", "value": {"string_value": "lf-1"}}'
+        "]}"
+        "]}]}]}"
+    ).encode()
+
+    monkeypatch.setattr(trace_ingestion.payload_storage, "retrieve", lambda _: payload)
+    monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", mock.Mock())
+    with capture_logs() as logs:
+        trace_ingestion.bulk_create_observation_span_task._original_func(
+            "json-nan-trace-id",
+            str(organization.pk),
+            str(user.pk),
+            str(workspace.pk),
+            "json",
+        )
+
+    stored = ObservationSpan.all_objects.filter(project=project)
+    assert set(stored.values_list("pk", flat=True)) == {before_id, after_id}
+    after = stored.get(pk=after_id)
+    assert after.span_attributes["fi.external.langfuse.skills"] == {
+        "langfuse.trace.id": "lf-1"
+    }
+    warnings = [
+        entry
+        for entry in logs
+        if entry["event"] == "trace_ingestion_missing_id_spans_skipped"
+    ]
+    assert len(warnings) == 1
+    assert warnings[0]["skipped_spans"] == 1

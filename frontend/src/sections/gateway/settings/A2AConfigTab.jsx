@@ -126,7 +126,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
               Agent Card
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Customize how Agent Command Center identifies itself as an A2A
+              Customize how AI Gateway identifies itself as an A2A
               agent for this organization.
             </Typography>
             <Stack spacing={2}>
@@ -136,7 +136,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                 value={card.name || ""}
                 onChange={(e) => handleCardChange("name", e.target.value)}
                 fullWidth
-                placeholder="e.g. Agent Command Center Gateway"
+                placeholder="e.g. Future AGI AI Gateway"
               />
               <TextField
                 size="small"
@@ -305,7 +305,7 @@ const A2AConfigTab = ({ a2a, onChange }) => {
                       </Typography>
                       <Button
                         size="small"
-                        variant="text"
+                        variant="outlined"
                         onClick={() => handleAddSkill(name)}
                         startIcon={<Icon icon="solar:add-linear" width={14} />}
                       >

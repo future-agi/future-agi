@@ -160,6 +160,12 @@ It constructs the editor without entering it or executing database operations.
 Help text, form/relation metadata and a database comment alone do not recreate the
 FK and remain declaration-free. Tests pin this behavior to the locked Django
 version and collect PostgreSQL DDL without a live database.
+**Dropping a foreign key needs `constraint` for its parent table**: when
+`RemoveField` or `DeleteModel` drops an installed foreign key, PostgreSQL locks the
+referenced table to remove the constraint. The gate reports one `constraint` row
+per existing registered parent, even when the child table is not registered;
+declare `constraint` for each one. Foreign keys added or dropped by name in
+`RunSQL` are followed through renames and state-only changes.
 A Python `default=0` is not `db_default=0`. Unmanaged/proxy aliases of a physical
 registered table do not certify it as empty. Prefer **add a nullable column,
 backfill in batches, add the index in its own migration**.
@@ -283,7 +289,10 @@ files/counts. The review cost uses the same keyword classifier, not every edit t
 a client wrapper. A separate source inventory is explicitly not loader evidence.
 If the locked dependencies/settings cannot initialize a historical loader, the
 command exits nonzero with `status: blocked`, a real error and **null** exact
-migration declaration cost, not an invented zero. Current exact-blob exclusions
+migration declaration cost, not an invented zero. A loader child that runs past
+its timeout reports `status: timeout` instead (still exit 1). Each release records
+`calibration_seconds`, `calibration_timeout_seconds` and
+`calibration_margin_seconds` for its OSS loader child. Current exact-blob exclusions
 may need fresh test/non-ClickHouse inspection for historical versions; those
 conservative candidates remain visible. This is developer-cost visibility, never
 real large-volume qualification or a claim that Phase 1 is complete. EE-only

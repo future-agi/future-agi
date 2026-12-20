@@ -46,13 +46,15 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None  # CI installs PyYAML
 IMAGES = {
     "futureagi/Dockerfile.oss": {
         "licenses": WITH_EE,
-        "user": "root",
+        "user": "1000:1000",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         "floating": set(),
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
+        # Root is a documented exception: bin/start hands /data to uid 10001
+        # and drops to it before any program runs.
         "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
@@ -67,7 +69,7 @@ IMAGES = {
     },
     "frontend/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "101:101",
         "stopsignal": "SIGQUIT",
         "healthcheck": True,
         "floating": set(),
@@ -97,7 +99,7 @@ IMAGES = {
     },
     "futureagi/code-executor/Dockerfile": {
         "licenses": APACHE,
-        "user": "root",
+        "user": "65534:65534",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # An immutable version tag, published before the release builds this.
@@ -1761,7 +1763,7 @@ BUNDLED_BINARIES = (
     "fi-collector",
     "agentcc-gateway",
     "temporal",
-    "minio",
+    "versitygw",
     "redis-server",
     "nginx",
     "supervisord",
@@ -1811,13 +1813,13 @@ class StandaloneVerifyBinaries(unittest.TestCase):
     def test_a_missing_foreign_or_broken_binary_fails(self):
         binaries = dict.fromkeys(BUNDLED_BINARIES, STARTS)
         del binaries["nginx"]
-        binaries["minio"] = elf_header(0xB7)  # aarch64 on an x86_64 host
+        binaries["versitygw"] = elf_header(0xB7)  # aarch64 on an x86_64 host
         binaries["temporal"] = elf_header(0x3E)  # right machine, cannot exec
         code, out = self.run_script(binaries)
         failures = code.splitlines()
         self.assertEqual(len(failures), 3, code)
         self.assertIn("nginx: not on PATH", failures)
-        self.assertIn("minio: built for another architecture", failures)
+        self.assertIn("versitygw: built for another architecture", failures)
         self.assertTrue(any(line.startswith("temporal: ") for line in failures))
         self.assertEqual(out.count("ok  "), len(BUNDLED_BINARIES) - 3)
 
@@ -1842,8 +1844,10 @@ class CodeExecutorBasePin(unittest.TestCase):
     """scripts/code-executor-base-pin.sh, the one parse of the base tag
     futureagi/code-executor/Dockerfile pins (backend-ci.yml, release-images.yml)."""
 
-    def pin(self, arg_line: str | None = None) -> subprocess.CompletedProcess:
-        args = ["bash", str(BASE_PIN)]
+    def pin(
+        self, arg_line: str | None = None, flags: tuple[str, ...] = ()
+    ) -> subprocess.CompletedProcess:
+        args = ["bash", str(BASE_PIN), *flags]
         with tempfile.TemporaryDirectory() as tmp:
             if arg_line is not None:
                 dockerfile = Path(tmp) / "Dockerfile"
@@ -1878,6 +1882,24 @@ class CodeExecutorBasePin(unittest.TestCase):
             with self.subTest(ref=ref):
                 proc = self.pin(f"  ARG CODE_EXECUTOR_BASE={ref}")
                 self.assertEqual((proc.returncode, proc.stdout), (0, f"{version}\n"))
+
+    def test_digest_prints_the_pinned_digest_or_an_empty_line(self):
+        # backend-ci.yml passes it to scripts/code-executor-base-pin-check.py,
+        # which requires a pinned digest to be the index the tag resolves to.
+        digest = "sha256:" + "a" * 64
+        for ref, printed in (
+            ("futureagi/code-executor-base:v1.2.3", ""),
+            (f"futureagi/code-executor-base:v1.2.3@{digest}", digest),
+            (f"futureagi/code-executor-base:v1.2.3-rc.1@{digest}", digest),
+        ):
+            with self.subTest(ref=ref):
+                proc = self.pin(f"ARG CODE_EXECUTOR_BASE={ref}", ("--digest",))
+                self.assertEqual((proc.returncode, proc.stdout), (0, f"{printed}\n"))
+        proc = self.pin(
+            "ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:latest", ("--digest",)
+        )
+        self.assertEqual((proc.returncode, proc.stdout), (1, ""))
+        self.assertIn("::error file=", proc.stderr)
 
     def test_anything_else_fails_with_an_annotation(self):
         for line in (
@@ -2285,7 +2307,7 @@ class FrontendEntrypoint(unittest.TestCase):
     def test_default_listener_is_http_only(self):
         result, listen = self.run_entrypoint()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(listen, "listen 80;\nlisten [::]:80;\n")
+        self.assertEqual(listen, "listen 8080;\nlisten [::]:8080;\n")
 
     def test_config_js_writes_and_escapes_ui_feature_flags(self):
         def generate(**settings):
@@ -2311,19 +2333,31 @@ class FrontendEntrypoint(unittest.TestCase):
 
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_TAB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "",\n', default_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
+            VITE_TOPICS_TAB="on",
+            VITE_TOPICS_EXPLORE="on",
+            VITE_WHY_EXPLAINER="on",
             VITE_SKILL_TRACES="true",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_TAB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "on",\n', enabled_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'
         escaped_config = generate(
             VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_TOPICS_TAB=tricky_hub,
+            VITE_TOPICS_EXPLORE=tricky_skills,
+            VITE_WHY_EXPLAINER=tricky_hub,
             VITE_SKILL_TRACES=tricky_skills,
         )
         self.assertIn(
@@ -2331,7 +2365,19 @@ class FrontendEntrypoint(unittest.TestCase):
             escaped_config,
         )
         self.assertIn(
+            '  VITE_TOPICS_TAB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_WHY_EXPLAINER: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
             '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_TOPICS_EXPLORE: "true\\\\\\"\\\\\\\\end",\n',
             escaped_config,
         )
         if shutil.which("node"):
@@ -2352,6 +2398,9 @@ class FrontendEntrypoint(unittest.TestCase):
             values = json.loads(parsed.stdout)
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+            self.assertEqual(values["VITE_TOPICS_TAB"], tricky_hub)
+            self.assertEqual(values["VITE_TOPICS_EXPLORE"], tricky_skills)
+            self.assertEqual(values["VITE_WHY_EXPLAINER"], tricky_hub)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
@@ -2399,7 +2448,7 @@ class FrontendEntrypoint(unittest.TestCase):
                 FRONTEND_TLS_RELOAD_INTERVAL="1",
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn("listen 80;", listen)
+            self.assertNotIn("listen 8080;", listen)
             self.assertIn("listen 8443 ssl;", listen)
             self.assertIn("listen [::]:8443 ssl;", listen)
             self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", listen)
@@ -2634,8 +2683,31 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "X-Frame-Options",
                 "Referrer-Policy",
                 "Permissions-Policy",
+                "Content-Security-Policy",
             ],
         )
+
+    def test_content_security_policy_directives(self):
+        text = SECURITY_HEADERS.read_text(encoding="utf-8")
+        helm_text = (
+            ROOT / "deploy/helm/futureagi/files/frontend/security-headers.conf"
+        ).read_text(encoding="utf-8")
+        self.assertEqual(text, helm_text)
+        match = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', text)
+        self.assertIsNotNone(match, "Content-Security-Policy header must be present")
+        csp = match.group(1)
+        for directive in (
+            "default-src 'self'",
+            "base-uri 'self'",
+            "object-src 'none'",
+            "frame-ancestors 'none'",
+        ):
+            self.assertIn(directive, csp)
+        # Never permit arbitrary third-party script origins.
+        script_src = re.search(r"script-src ([^;]+)", csp)
+        self.assertIsNotNone(script_src)
+        self.assertNotIn("https:", script_src.group(1).split())
+        self.assertNotIn("*", script_src.group(1).split())
 
 
 class NginxAccessLog(unittest.TestCase):
@@ -2643,9 +2715,7 @@ class NginxAccessLog(unittest.TestCase):
 
     def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
         text = nginx_config("frontend/nginx.conf")
-        formats = dict(
-            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
-        )
+        formats = dict(re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text))
         servers = nginx_blocks(text, "server")
         self.assertEqual(len(servers), 1)
         used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
@@ -2743,6 +2813,10 @@ class Workflows(unittest.TestCase):
         self.assertEqual(
             manifest["uses"], "./.github/workflows/release-update-manifest.yml"
         )
+        # OME-1646: the release gate runs the full backend suite at the tag
+        # (test_image_release_backend_gate.py); it builds no image.
+        gate = jobs.pop("backend_tests")
+        self.assertEqual(gate["uses"], "./.github/workflows/backend-ci.yml")
         for name, job in jobs.items():
             if "uses" in job:
                 with self.subTest(job=name):
@@ -2870,6 +2944,7 @@ class Workflows(unittest.TestCase):
             [
                 "guard",
                 "approve",
+                "backend_tests",
                 "build",
                 "serving-gpu",
                 "code-executor-base",
@@ -2994,7 +3069,7 @@ class Workflows(unittest.TestCase):
         # futureagi/standalone is FROM the -slim digest; nothing else is.
         self.assertEqual(
             jobs["standalone-inputs"]["needs"],
-            ["guard", "approve", "build", "backend-slim"],
+            ["guard", "approve", "backend_tests", "build", "backend-slim"],
         )
         pin = jobs["standalone-inputs"]["steps"][-1]["run"]
         self.assertIn('pin BACKEND_IMAGE futureagi/future-agi "${VERSION}-slim"', pin)
@@ -3146,6 +3221,7 @@ class Workflows(unittest.TestCase):
             "simulation-runner": "simulation-runner",
             "dispatch-ee": "ee",
             "release-worker": "bump",
+            "release-insights-agent": "bump",
             "dispatch-docs": "docs",
             "helm-chart": "helm-chart",
             "build-digests": "update-manifest",
@@ -3180,6 +3256,69 @@ class Workflows(unittest.TestCase):
         for built in ("release-worker", "dispatch-ee", "simulation-runner"):
             with self.subTest(job="bump-deployment", built=built):
                 self.assertIn(f"needs.{built}.result == 'success'", bump)
+        # The Insights agent is optional until vars.INSIGHTS_AGENT_RELEASE_REF
+        # is set: the bump takes its outputs but never its result, the job
+        # never fails the run by itself, and its outputs come only from the
+        # registry-verified step. The per-region pin step decides the rest.
+        agent = jobs["release-insights-agent"]
+        agent_if = " ".join(agent["if"].split())
+        self.assertIn("release-insights-agent", jobs["bump-deployment"]["needs"])
+        self.assertNotIn("needs.release-insights-agent.result", bump)
+        self.assertIs(agent["continue-on-error"], True)
+        self.assertIn("vars.INSIGHTS_AGENT_RELEASE_REF != ''", agent_if)
+        for built in ("build", "backend", "code-executor"):
+            with self.subTest(job="release-insights-agent", built=built):
+                self.assertIn(f"needs.{built}.result == 'success'", agent_if)
+        for output in ("digest", "source_sha"):
+            with self.subTest(output=output):
+                self.assertEqual(
+                    agent["outputs"][output],
+                    "${{ steps.verified.outputs." + output + " }}",
+                )
+        self.assertEqual(agent["steps"][-1]["id"], "verified")
+        steps = jobs["bump-deployment"]["steps"]
+        (pin,) = [s for s in steps if s.get("name") == "Pin the Insights agent per region"]
+        (opened,) = [s for s in steps if s.get("name") == "Open bump PR"]
+        (verify,) = [
+            s
+            for s in steps
+            if s.get("name") == "Verify no platform image was left behind"
+        ]
+        # Gate off: the pin step does not run at all, so no values file is
+        # touched by Insights logic and every region gets the plain bump.
+        self.assertEqual(pin["if"], "vars.INSIGHTS_AGENT_RELEASE_REF != ''")
+        self.assertIn("release-insights-agent.py region", pin["run"])
+        # Gate on: an enabled region with no verified agent image fails the
+        # step (region_action exits 1); nothing holds a region back, and the
+        # verify and PR steps cover both regions' values files.
+        for step in (pin, verify, opened):
+            for held in (
+                "hold)",
+                "git checkout --",
+                "INSIGHTS_HELD",
+                "BUMPED_VALUES_FILES",
+                "INSIGHTS_DRAIN",
+                "gh pr comment",
+            ):
+                with self.subTest(step=step["name"], held=held):
+                    self.assertNotIn(held, step["run"])
+        self.assertIn("exit 1", pin["run"])
+        for values in (
+            "eu/gcp/deployment/values.yaml",
+            "us/gcp/deployment/values.yaml",
+        ):
+            with self.subTest(values=values):
+                self.assertIn(values, verify["run"])
+        self.assertIn(
+            "git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml",
+            opened["run"],
+        )
+        self.assertIn("${INSIGHTS_PINNED_REGIONS:+", opened["run"])
+        # Malformed input still stops the job before the PR.
+        self.assertNotIn("continue-on-error", pin)
+        self.assertNotIn("continue-on-error", jobs["bump-deployment"])
+        self.assertLess(steps.index(pin), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(opened))
         # The runner's base: the backend this run built, else the registry's.
         (digest,) = [
             s for s in jobs["resolve-sdk"]["steps"] if s.get("id") == "backend"

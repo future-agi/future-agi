@@ -14,12 +14,16 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import OrgApiKey
-from model_hub.models.skills_hub_r3 import HubSkillReleasePacket
+from model_hub.models.skills_hub_r3 import (
+    HubSkillReleasePacket,
+    HubSkillReleaseRequest,
+)
 from model_hub.models.skills_hub_v12 import HubSkillContextBinding
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.labels import set_label
 from model_hub.services.skills_hub.r3.human_review import append_annotation
 from model_hub.services.skills_hub.r3.release_requests import (
+    decide_release_request,
     release_renewal_preview,
     renew_release_request,
 )
@@ -378,3 +382,92 @@ def test_review_responses_are_never_cacheable(
     assert [ref["source_id"] for ref in after.data["result"]["packet"]["evidence"]] == [
         str(newer.pk)
     ]
+
+
+@pytest.mark.parametrize("closed_status", ["changes_requested", "superseded"])
+def test_closed_release_requests_cannot_be_renewed_or_flagged_for_renewal(
+    actors, hub_skill, candidate, hub_actor, closed_status
+):
+    author, reviewer = actors
+    run = fixtures.text_run(author, hub_skill, candidate[1])
+    review = fixtures.preview(
+        author,
+        hub_skill,
+        candidate[1],
+        evidence=[
+            {"source": "skills_text", "source_id": run.pk, "annotation_revision": 0}
+        ],
+    )
+    request = fixtures.submit(author, reviewer, review)
+    request_id = UUID(request["id"])
+    if closed_status == "changes_requested":
+        decide_release_request(
+            principal=reviewer,
+            request_id=request_id,
+            revision=request["revision"],
+            expected_fingerprint=review["fingerprint"],
+            decision="request_changes",
+            comment="Close this request; author should submit a fresh one.",
+            idempotency_key=uuid4(),
+        )
+        set_label(
+            skill=hub_skill,
+            actor=hub_actor,
+            name="production",
+            version_number=candidate[0].number,
+        )
+    else:
+        set_label(
+            skill=hub_skill,
+            actor=hub_actor,
+            name="production",
+            version_number=candidate[0].number,
+        )
+        set_label(
+            skill=hub_skill,
+            actor=hub_actor,
+            name="production",
+            version_number=candidate[1].number,
+        )
+        fresh_review = fixtures.preview(
+            author,
+            hub_skill,
+            candidate[1],
+            evidence=[
+                {"source": "skills_text", "source_id": run.pk, "annotation_revision": 0}
+            ],
+        )
+        fixtures.submit(author, reviewer, fresh_review)
+
+    # Expire the attached evidence so review_inbox hits the retention-expiry path.
+    run.payload_expires_at = timezone.now() - timedelta(seconds=1)
+    run.save(update_fields=["payload_expires_at"])
+
+    before = HubSkillReleaseRequest.objects.get(pk=request_id)
+    assert before.status == closed_status
+
+    with pytest.raises(SkillsHubError) as preview_err:
+        release_renewal_preview(principal=reviewer, request_id=request_id)
+    assert (preview_err.value.code, preview_err.value.status) == (
+        "review_conflict",
+        409,
+    )
+
+    with pytest.raises(SkillsHubError) as renew_err:
+        renew_release_request(
+            principal=reviewer,
+            request_id=request_id,
+            revision=before.revision,
+            expected_fingerprint=review["fingerprint"],
+            idempotency_key=uuid4(),
+        )
+    assert (renew_err.value.code, renew_err.value.status) == ("review_conflict", 409)
+
+    after = HubSkillReleaseRequest.objects.get(pk=request_id)
+    assert after.status == closed_status
+    assert after.revision == before.revision
+
+    inbox = list_review_inbox(principal=reviewer, status=closed_status)
+    matching = [row for row in inbox["results"] if row["id"] == str(request_id)]
+    assert len(matching) == 1
+    assert matching[0]["renewal_required"] is False

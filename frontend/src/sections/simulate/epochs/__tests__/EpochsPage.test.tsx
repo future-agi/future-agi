@@ -47,17 +47,21 @@ let served: AgentFixRunApi[];
 let menu: (typeof BOOKING)[];
 // A list that has just changed its filter has no data yet, so names no environment.
 let menuLostOnFilter: boolean;
+let listError: Error | null = null;
+const refetchMock = vi.fn();
 const asked: { envId: string; search: string }[] = [];
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useWorkspaceFixRuns: ({ envId = "", search = "" }) => {
     asked.push({ envId, search });
-    const fixes = served.filter(
-      (f) =>
-        (!envId || f.environment_id === envId) &&
-        (!search ||
-          f.environment?.name.toLowerCase().includes(search.toLowerCase())),
-    );
+    const fixes = listError
+      ? []
+      : served.filter(
+          (f) =>
+            (!envId || f.environment_id === envId) &&
+            (!search ||
+              f.environment?.name.toLowerCase().includes(search.toLowerCase())),
+        );
     const environmentCounts: Record<string, number> = {};
     fixes.forEach((f) => {
       environmentCounts[f.environment_id] =
@@ -69,7 +73,9 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
       environmentCounts,
       environments: menuLostOnFilter && envId ? [] : menu,
       isLoading: false,
-      error: null,
+      isFetching: false,
+      error: listError,
+      refetch: refetchMock,
     };
   },
 }));
@@ -124,6 +130,8 @@ describe("EpochsPage", () => {
     served = ALL;
     menu = [BOOKING, RETURNS];
     menuLostOnFilter = false;
+    listError = null;
+    refetchMock.mockReset();
     window.history.replaceState(null, "", PAGE);
     asked.length = 0;
   });
@@ -340,6 +348,17 @@ describe("EpochsPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Verify a change" }));
     expect(screen.getByText("Verify change drawer")).toBeInTheDocument();
+  });
+
+  it("renders the DS ErrorState with a working Retry button when loading fails", async () => {
+    const user = userEvent.setup();
+    listError = new Error("HTTP 500");
+    show();
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't load epochs");
+    await user.click(screen.getByRole("button", { name: /Retry/i }));
+    expect(refetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("shows queue rank next to Queued in EpochsTable", () => {

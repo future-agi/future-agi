@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import csv
 import functools
+import hashlib
 import json
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict
+from datetime import datetime
 from itertools import islice
 from typing import Any, get_args
 
 import structlog
-from django.db.models import QuerySet
-from django.http import Http404, StreamingHttpResponse
+from django.db.models import Count, Max, Q, QuerySet
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.http import parse_etags
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
@@ -24,9 +28,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
-from simulate.models import CallExecution, TestExecution
+from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors.call_detail import (
     call_actors,
@@ -62,6 +70,7 @@ from simulate.serializers.call_workers_v3 import (
 )
 from simulate.serializers.harness_environment import HarnessCapabilityReportSerializer
 from simulate.serializers.harness_job import (
+    CapacityQueueSerializer,
     HarnessRunReadinessSelectionSerializer,
     RunCostSummarySerializer,
     RunStopSerializer,
@@ -75,13 +84,22 @@ from simulate.serializers.run_dashboard_v3 import RunDashboardV3Serializer
 from simulate.serializers.run_resume import RunResumeSerializer
 from simulate.serializers.test_execution import CallExecutionDetailSerializer
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer, TrialSerializer
+from simulate.services.browser_surface import build_visual_evidence
 from simulate.services.harness_cancel import stop_summary
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_trial_routes import TrialNotCompared
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_versioning.versions import actors_enabled
+from simulate.services.hosted_harness_ingestion import (
+    live_web_run_metrics_from_rows,
+)
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
+from simulate.services.run_export import (
+    has_step_trajectories,
+    rlds_jsonl_from_queryset,
+    sft_jsonl_from_queryset,
+)
 from simulate.services.run_regrade import regrade_drift_for_execution
 from simulate.services.run_reliability_v3 import (
     ScenarioRollup,
@@ -102,6 +120,7 @@ from simulate.services.run_results_v3 import (
 )
 from simulate.services.run_results_v3_page import (
     ACTOR_GROUP,
+    GRADING_RULES_VERSION,
     SCENARIO_ORDERINGS,
     SCENARIO_PAGE_SIZE_MAX,
     page_calls,
@@ -130,10 +149,13 @@ from simulate.services.scoring_status import (
     CSAT_STATUSES,
     EVAL_STATUSES,
     SCORING_STATUSES,
+    ScoringInput,
+    derive_call_scoring,
     scoring_counts,
+    scoring_input_from_call,
 )
 from simulate.services.test_executor import build_eval_configs_map
-from simulate.types import SubjectKind
+from simulate.types import SubGoalVerdict, SubjectKind
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -318,7 +340,20 @@ class RunCallsV3QuerySerializer(RunCallFiltersSerializer):
 
 
 class RunExportV3RequestSerializer(RunCallFiltersSerializer):
-    pass
+    format = serializers.ChoiceField(
+        choices=["csv", "rlds_jsonl", "sft_jsonl"],
+        default="csv",
+        required=False,
+        help_text="Export format: csv (default), rlds_jsonl, or sft_jsonl.",
+    )
+    include_unmeasured = serializers.BooleanField(
+        default=False,
+        required=False,
+        help_text=(
+            "Include unmeasured live-web calls (bot_challenge, provider_error) "
+            "in rlds_jsonl and sft_jsonl exports; excluded by default."
+        ),
+    )
 
 
 class MetricStatsSerializer(serializers.Serializer):
@@ -369,8 +404,26 @@ class ScoringCountsSerializer(serializers.Serializer):
         ref_name = "SimulateRunV3ScoringCounts"
 
 
+class LiveWebRunMetricsSerializer(serializers.Serializer):
+    total_calls = serializers.IntegerField(min_value=0)
+    measured_calls = serializers.IntegerField(min_value=0)
+    bot_challenge_count = serializers.IntegerField(min_value=0)
+    provider_error_count = serializers.IntegerField(min_value=0)
+    agent_induced_block_count = serializers.IntegerField(min_value=0)
+    bot_challenge_rate = serializers.FloatField()
+    provider_error_rate = serializers.FloatField()
+    measured_pass_rate = serializers.FloatField(allow_null=True)
+
+    class Meta:
+        ref_name = "SimulateRunV3LiveWebMetrics"
+
+
 class RunCallsSummarySerializer(RunSummarySerializer):
     scoring = ScoringCountsSerializer()
+    live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
+    # Whether any call in the run recorded step-level visual trajectories, the
+    # data the RLDS and SFT exports read.
+    has_step_trajectories = serializers.BooleanField(required=False)
 
     class Meta:
         ref_name = "SimulateRunV3CallsSummary"
@@ -488,6 +541,11 @@ class RunExecutionSerializer(serializers.Serializer):
             "run was graded; null when unchanged or not re-gradable."
         ),
     )
+    capacity_queue = CapacityQueueSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Capacity queue state and ordinal position while waiting for a sandbox; null otherwise.",
+    )
     # The run's scenarios with no filter, as its runs list row counts them; sent
     # by the calls endpoint.
     scenarios_total = serializers.IntegerField(required=False)
@@ -522,6 +580,13 @@ class EvaluationResultSerializer(serializers.Serializer):
     required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
         help_text="Marked required on the environment: a failing score fails the call."
     )
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
+    )
 
     class Meta:
         ref_name = "SimulateRunV3EvaluationResult"
@@ -538,6 +603,11 @@ class CostBreakdownSerializer(serializers.Serializer):
 class SubGoalResultSerializer(serializers.Serializer):
     name = serializers.CharField()
     passed = serializers.BooleanField(allow_null=True)
+    verdict = serializers.ChoiceField(
+        choices=[verdict.value for verdict in SubGoalVerdict],
+        required=False,
+        help_text="Sub-goal grading verdict: passed, failed, skipped, or pending.",
+    )
     result = serializers.ChoiceField(
         choices=["not_applicable", "inconclusive", "unmeasured"], required=False
     )
@@ -546,6 +616,11 @@ class SubGoalResultSerializer(serializers.Serializer):
         child=serializers.CharField(),
         required=False,
         help_text="What the check was decided from: world_state, tool_calls, transcript, recording.",
+    )
+    cited_turn = serializers.IntegerField(
+        min_value=1,
+        required=False,
+        help_text="1-based transcript turn cited by the grader, when given.",
     )
     # `worker:<id>` for a worker's own check, reported beside the task verdict; absent for the task's.
     subject = serializers.CharField(required=False)
@@ -568,6 +643,7 @@ class RunCallSerializer(serializers.Serializer):
     ideal_outcome = serializers.CharField(allow_null=True)
     conversation_branch = serializers.CharField(allow_null=True)
     persona = serializers.CharField(allow_null=True)
+    persona_attribution = serializers.CharField(allow_null=True, required=False)
     persona_details = PersonaDetailsSerializer(allow_null=True)
     sub_goals = serializers.ListField(child=serializers.CharField())
     sub_goal_results = SubGoalResultSerializer(many=True)
@@ -609,6 +685,9 @@ class RunCallSerializer(serializers.Serializer):
         choices=HARNESS_FAILURE_DOMAINS, allow_null=True
     )
     failure_code = serializers.CharField(allow_null=True)
+    background_noise = serializers.CharField(allow_null=True)
+    background_noise_label = serializers.CharField(allow_null=True)
+    background_noise_on = serializers.BooleanField(allow_null=True)
 
 
 class FacetValueSerializer(serializers.Serializer):
@@ -656,6 +735,13 @@ class EvaluationColumnSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
     kind = serializers.ChoiceField(choices=["evaluation", "sub_goal"])
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
+    )
 
 
 class GroupAggregatesSerializer(serializers.Serializer):
@@ -727,6 +813,18 @@ class ScenarioEvaluationSerializer(serializers.Serializer):
     )
     status = serializers.CharField(
         allow_null=True, help_text="pending while any trial's is."
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Grader reason from the first failing trial, else the first trial with a reason.",
+    )
+    subject = serializers.CharField(required=False)
+    subject_kind = serializers.ChoiceField(
+        choices=get_args(SubjectKind), required=False
+    )
+    worker_id = serializers.CharField(
+        required=False, help_text="The worker whose own check this is."
     )
     values = serializers.DictField(
         child=serializers.IntegerField(),
@@ -827,6 +925,7 @@ class AnalyticsSummarySerializer(RunSummarySerializer, TrialPassFieldsSerializer
         choices=OUTCOME_STATUSES,
         help_text="The run's verdict from its calls: no_score when it completed with only unscored calls.",
     )
+    live_web_metrics = LiveWebRunMetricsSerializer(allow_null=True, required=False)
 
 
 class RiskSerializer(RunSummarySerializer):
@@ -927,6 +1026,7 @@ class EvaluationSummarySerializer(serializers.Serializer):
     failed = serializers.IntegerField()
     measured = serializers.IntegerField()
     errored = serializers.IntegerField()
+    input_missing = serializers.IntegerField()
     missing = serializers.IntegerField()
     pass_rate = serializers.FloatField(allow_null=True)
     average_score = serializers.FloatField(allow_null=True)
@@ -1006,6 +1106,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
         child=serializers.CharField(),
         help_text="Names of the required evaluations this call failed; any one fails the call.",
     )
+    outcome_reason = serializers.CharField(required=False, allow_null=True)
     cost_breakdown_cents = CostBreakdownSerializer()
     evaluations = EvaluationResultSerializer(many=True)
     function_calls = FunctionCallSerializer(many=True)
@@ -1040,6 +1141,13 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
     scoring_status = serializers.ChoiceField(choices=SCORING_STATUSES)
     csat_status = serializers.ChoiceField(choices=CSAT_STATUSES)
     csat_reason = serializers.CharField(allow_null=True)
+    failure_domain = serializers.ChoiceField(
+        choices=HARNESS_FAILURE_DOMAINS, allow_null=True
+    )
+    failure_code = serializers.CharField(allow_null=True)
+    background_noise = serializers.CharField(allow_null=True)
+    background_noise_label = serializers.CharField(allow_null=True)
+    background_noise_on = serializers.BooleanField(allow_null=True)
 
     class Meta(CallExecutionDetailSerializer.Meta):
         fields = [
@@ -1054,6 +1162,7 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "sub_goal_results",
             "outcome",
             "required_evals_failed",
+            "outcome_reason",
             "cost_breakdown_cents",
             "evaluations",
             "function_calls",
@@ -1070,6 +1179,11 @@ class CallExecutionV3DetailResponseSerializer(CallExecutionDetailSerializer):
             "scoring_status",
             "csat_status",
             "csat_reason",
+            "failure_domain",
+            "failure_code",
+            "background_noise",
+            "background_noise_label",
+            "background_noise_on",
         ]
 
 
@@ -1105,6 +1219,14 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
+def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    from simulate.services.sandbox_admission import get_capacity_queue_summary
+
+    return get_capacity_queue_summary(job)
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],
@@ -1116,6 +1238,7 @@ def _execution_payload(
     coding_agent: bool = False,
     regrade_available: dict[str, Any] | None = None,
     cost: dict[str, Any] | None = _UNSET,
+    capacity_queue: dict[str, Any] | None = _UNSET,
 ) -> dict[str, Any]:
     """``ordinal``, ``pinned``, ``resume``, ``connected_calls`` and ``cost`` let a caller of many runs batch them."""
     version = run_agent_version(execution)
@@ -1205,6 +1328,11 @@ def _execution_payload(
         else None,
         "regrade_available": None if coding_agent else regrade_available,
         "cost": run_cost_summary(execution, job) if cost is _UNSET else cost,
+        "capacity_queue": (
+            _execution_capacity_queue(job)
+            if capacity_queue is _UNSET
+            else capacity_queue
+        ),
     }
 
 
@@ -1225,6 +1353,7 @@ class RunTracesV3View(APIView):
             result = list_run_traces(
                 execution,
                 call_execution_id=request.validated_query_data["call_execution_id"],
+                resolve_missing_roots=True,
             )
         except CallNotInRun:
             return GeneralMethods(request=request).bad_request(
@@ -1375,8 +1504,8 @@ class RunCallsV3View(APIView):
             version = execution.completed_at or execution.updated_at
             # A deleted call moves the run's total and nothing else in this key.
             facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
-                f":{calls_page['execution_summary']['total']}"
+                f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
+                f":{version.timestamp()}:{calls_page['execution_summary']['total']}"
             )
         facets = run_call_facets(
             lambda: _facet_rows(
@@ -1418,12 +1547,25 @@ class RunCallsV3View(APIView):
                     now=now,
                     derived={row["id"]: row["scoring_status"] for row in page_rows},
                 ),
+                "live_web_metrics": live_web_run_metrics_from_rows(
+                    calls_page["execution_rows"], only_if_present=True
+                ),
+                # Over the whole run, so the RLDS and SFT exports are offered
+                # only where some call recorded a step trajectory.
+                "has_step_trajectories": any(
+                    bool(row.get("result_has_step_trajectory"))
+                    for row in calls_page["execution_rows"]
+                ),
             },
             "rows": "scenarios" if scenarios is not None else "calls",
             "count": count,
             "page": page,
             "page_size": page_size,
-            "total_pages": max(1, (count + page_size - 1) // page_size),
+            "total_pages": (
+                max(1, (count + page_size - 1) // page_size)
+                if scenarios is not None
+                else calls_page["total_pages"]
+            ),
             "results": page_rows,
             "groups": (
                 scenarios["groups"]
@@ -1466,12 +1608,6 @@ class RunCallsV3View(APIView):
         return Response(response)
 
 
-def _visual_evidence_for_call(call: CallExecution) -> dict[str, Any] | None:
-    from simulate.services.browser_surface import build_visual_evidence
-
-    return build_visual_evidence(call)
-
-
 def build_call_execution_detail(
     call: CallExecution, request=None, workspace=None, *, every_url: bool = False
 ) -> dict[str, Any]:
@@ -1501,10 +1637,12 @@ def build_call_execution_detail(
     )
     normalized = row[0]
     actors = call_actors(call.call_metadata)
+    calls = tagged_function_calls(function_calls(call))
     data["transcript"] = transcript_turns(
         data.get("transcript") or [],
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
+        traced_agent_calls=any(one["kind"] != "world_actor_action" for one in calls),
     )
     # A sub-goal check is a harness verdict too, but it belongs to the
     # scenario, not the eval list. Tag each metric so the UI can tell.
@@ -1514,7 +1652,6 @@ def build_call_execution_detail(
             metric["kind"] = (
                 "sub_goal" if metric.get("name") in sub_goal_names else "evaluation"
             )
-    calls = tagged_function_calls(function_calls(call))
     # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
         added := {
@@ -1528,6 +1665,7 @@ def build_call_execution_detail(
             "sub_goal_results": normalized["sub_goal_results"],
             "outcome": normalized["outcome"],
             "required_evals_failed": normalized["required_evals_failed"],
+            "outcome_reason": normalized["outcome_reason"],
             "overall_score": normalized["csat"],
             "csat_score": normalized["csat"],
             "cost_breakdown_cents": normalized["cost_breakdown_cents"],
@@ -1546,7 +1684,12 @@ def build_call_execution_detail(
             "scoring_status": normalized["scoring_status"],
             "csat_status": normalized["csat_status"],
             "csat_reason": normalized["csat_reason"],
-            "visual_evidence": _visual_evidence_for_call(call),
+            "failure_domain": normalized["failure_domain"],
+            "failure_code": normalized["failure_code"],
+            "background_noise": normalized.get("background_noise"),
+            "background_noise_label": normalized.get("background_noise_label"),
+            "background_noise_on": normalized.get("background_noise_on"),
+            "visual_evidence": build_visual_evidence(call),
         }
     )
     if every_url or not _call_detail_recordings_kept(call, recordings_memo):
@@ -1606,6 +1749,416 @@ def _withhold_call_detail(
         withhold_every_url(data)
 
 
+def _relation_stamp(relation: Any) -> tuple[int, str]:
+    agg = relation.aggregate(n=Count("id"), max_u=Max("updated_at"))
+    max_u = agg.get("max_u")
+    return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
+
+
+def _obj_stamp(obj: Any, *extra_attrs: str) -> tuple[Any, ...]:
+    if obj is None:
+        return ()
+    updated = getattr(obj, "updated_at", None)
+    return (
+        str(getattr(obj, "id", "") or ""),
+        updated.isoformat() if updated else "",
+        *(getattr(obj, attr, None) for attr in extra_attrs),
+    )
+
+
+def _eval_configs_stamp(run_test_id: Any) -> tuple[int, int, str, str]:
+    if not run_test_id:
+        return (0, 0, "", "")
+    agg = SimulateEvalConfig.all_objects.filter(run_test_id=run_test_id).aggregate(
+        total=Count("id"),
+        active=Count("id", filter=Q(deleted=False)),
+        max_u=Max("updated_at"),
+        max_d=Max("deleted_at"),
+    )
+    max_u = agg.get("max_u")
+    max_d = agg.get("max_d")
+    return (
+        int(agg.get("total") or 0),
+        int(agg.get("active") or 0),
+        max_u.isoformat() if max_u else "",
+        max_d.isoformat() if max_d else "",
+    )
+
+
+def _scenario_graph_stamp(scenario_id: Any) -> tuple[int, str]:
+    if not scenario_id:
+        return (0, "")
+    from simulate.models.scenario_graph import ScenarioGraph
+
+    agg = ScenarioGraph.objects.filter(
+        scenario_id=scenario_id, is_active=True
+    ).aggregate(n=Count("id"), max_u=Max("updated_at"))
+    max_u = agg.get("max_u")
+    return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
+
+
+def _earlier_attempts_stamp(call: CallExecution) -> tuple[int, str]:
+    test_exec_id = getattr(call, "test_execution_id", None) or getattr(
+        getattr(call, "test_execution", None), "id", None
+    )
+    scenario_id = getattr(call, "scenario_id", None) or getattr(
+        getattr(call, "scenario", None), "id", None
+    )
+    if not test_exec_id or not scenario_id:
+        return (0, "")
+    agg = (
+        CallExecution.objects.filter(
+            test_execution_id=test_exec_id,
+            scenario_id=scenario_id,
+        )
+        .exclude(id=call.id)
+        .aggregate(n=Count("id"), max_u=Max("updated_at"))
+    )
+    max_u = agg.get("max_u")
+    return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
+
+
+_CALL_ETAG_FIELDS = (
+    "status",
+    "surface_measurement_status",
+    "started_at",
+    "completed_at",
+    "ended_at",
+    "duration_seconds",
+    "overall_score",
+    "ended_reason",
+    "error_message",
+    "call_summary",
+    "recording_url",
+    "stereo_recording_url",
+    "recording_available",
+    "transcript_available",
+    "message_count",
+    "cost_cents",
+    "customer_cost_cents",
+    "customer_cost_breakdown",
+    "stt_cost_cents",
+    "llm_cost_cents",
+    "tts_cost_cents",
+    "storage_cost_cents",
+    "vapi_cost_cents",
+    "avg_agent_latency_ms",
+    "user_interruption_count",
+    "ai_interruption_count",
+    "avg_stop_time_after_interruption_ms",
+    "logs_ingested_at",
+    "logs_summary",
+    "customer_logs_summary",
+    "customer_log_url",
+    "customer_latency_metrics",
+    "tool_outputs",
+    "eval_outputs",
+    "call_metadata",
+    "analysis_data",
+    "evaluation_data",
+    "provider_call_data",
+    "monitor_call_data",
+    "conversation_metrics_data",
+    "response_time_ms",
+    "user_wpm",
+    "bot_wpm",
+    "talk_ratio",
+    "user_interruption_rate",
+    "ai_interruption_rate",
+    "customer_call_id",
+    "customer_number",
+    "phone_number",
+    "simulation_call_type",
+    "row_id",
+)
+
+
+def _error_localizer_tasks_stamp(
+    call: CallExecution, workspace: Any = None
+) -> list[tuple[str, str, str, str, str]]:
+    if not getattr(call, "id", None):
+        return []
+    from model_hub.selectors.error_localizer import (
+        list_error_localizer_tasks_for_call_execution,
+    )
+
+    qs = list_error_localizer_tasks_for_call_execution(call.id, workspace=workspace)
+    rows = qs.order_by("id").values_list(
+        "id",
+        "status",
+        "selected_input_key",
+        "error_message",
+        "updated_at",
+    )
+    return [
+        (
+            str(task_id),
+            str(task_status or ""),
+            str(selected_input_key or ""),
+            str(error_message or ""),
+            updated_at.isoformat() if updated_at else "",
+        )
+        for task_id, task_status, selected_input_key, error_message, updated_at in rows
+    ]
+
+
+def _has_visual_evidence_artifacts(call: CallExecution) -> bool:
+    meta = getattr(call, "call_metadata", None)
+    if not isinstance(meta, Mapping):
+        return False
+    visual = meta.get("alk_visual_artifacts")
+    rec_artifacts = meta.get("alk_recording_artifacts")
+    return bool(
+        (isinstance(visual, Mapping) and visual)
+        or (isinstance(rec_artifacts, Mapping) and rec_artifacts)
+    )
+
+
+def _visual_presign_bucket(call: CallExecution) -> int | None:
+    if not _has_visual_evidence_artifacts(call):
+        return None
+    from tfc.utils.storage_client import DEFAULT_PRESIGN_EXPIRY
+
+    bucket_seconds = max(60, int(DEFAULT_PRESIGN_EXPIRY.total_seconds()) // 2)
+    return int(time.time() // bucket_seconds)
+
+
+_SCORING_CLOCK_BUCKET_SECONDS = 60
+
+
+def _scoring_input_safe(call: CallExecution) -> ScoringInput:
+    """Build ScoringInput from a CallExecution (or lightweight test stand-in)."""
+    try:
+        return scoring_input_from_call(call)
+    except AttributeError:
+        metrics = getattr(call, "conversation_metrics_data", None)
+        metrics_dict = metrics if isinstance(metrics, Mapping) else {}
+        csat_scored = metrics_dict.get("csat_score") is not None
+        meta = getattr(call, "call_metadata", None)
+        eval_outputs = getattr(call, "eval_outputs", None)
+        raw_anchor = (
+            getattr(call, "completed_at", None)
+            or getattr(call, "ended_at", None)
+            or getattr(call, "created_at", None)
+            or getattr(call, "updated_at", None)
+        )
+        anchor = raw_anchor if isinstance(raw_anchor, datetime) else timezone.now()
+        return ScoringInput(
+            call_status=str(getattr(call, "status", "") or ""),
+            metadata=meta if isinstance(meta, Mapping) else {},
+            eval_entries=(
+                {str(k): v for k, v in eval_outputs.items() if isinstance(v, Mapping)}
+                if isinstance(eval_outputs, Mapping)
+                else {}
+            ),
+            csat_scored=csat_scored,
+            has_csat_value=(
+                csat_scored or getattr(call, "overall_score", None) is not None
+            ),
+            anchor=anchor,
+        )
+
+
+def _scoring_clock_stamp(
+    call: CallExecution,
+    *,
+    run_test_id: Any = None,
+    now: Any = None,
+) -> tuple[Any, ...]:
+    """Stamp clock-derived scoring/CSAT statuses and a 60s bucket while non-terminal.
+
+    Pending scoring or CSAT states can transition to ``timed_out`` purely from
+    wall-clock deadlines (10m/30m) with no DB write. Including the derived
+    statuses plus a 60s clock bucket while non-terminal ensures clients do not
+    stay on stale 304s past timeout, while terminal calls keep a stable ETag.
+    """
+    current_now = now or timezone.now()
+    test_exec = getattr(call, "test_execution", None)
+    run_status = str(getattr(test_exec, "status", "") or "")
+    inp = _scoring_input_safe(call)
+    active_ids: set[str] = set()
+    if run_test_id:
+        raw_ids = SimulateEvalConfig.all_objects.filter(
+            run_test_id=run_test_id, deleted=False
+        ).values_list("id", flat=True)
+        active_ids = {str(eid) for eid in raw_ids}
+    visible_ids = active_ids | set(inp.eval_entries)
+    scoring = derive_call_scoring(
+        inp,
+        visible_ids=visible_ids,
+        runnable_ids=active_ids,
+        run_status=run_status,
+        now=current_now,
+    )
+    is_non_terminal = (
+        scoring.status == "pending"
+        or scoring.csat_status == "pending"
+        or any(entry.status == "pending" for entry in scoring.evals.values())
+    )
+    clock_bucket = (
+        int(current_now.timestamp() // _SCORING_CLOCK_BUCKET_SECONDS)
+        if is_non_terminal
+        else None
+    )
+    return (
+        scoring.status,
+        scoring.csat_status,
+        scoring.csat_reason or "",
+        tuple(
+            sorted(
+                (eval_id, entry.status, entry.reason or "")
+                for eval_id, entry in scoring.evals.items()
+            )
+        ),
+        clock_bucket,
+    )
+
+
+def _scenario_columns_stamp(call: CallExecution) -> tuple[Any, ...]:
+    """Stamp the scenario dataset Row, Column definitions, and Cell aggregate."""
+    meta = getattr(call, "call_metadata", None)
+    row_id = getattr(call, "row_id", None) or (
+        meta.get("row_id") if isinstance(meta, Mapping) else None
+    )
+    if not row_id:
+        return ()
+    from model_hub.models.develop_dataset import Cell, Column, Row
+
+    row = (
+        Row.all_objects.select_related("dataset")
+        .only(
+            "id",
+            "updated_at",
+            "dataset__id",
+            "dataset__column_order",
+            "dataset__updated_at",
+        )
+        .filter(id=row_id)
+        .first()
+    )
+    if row is None or getattr(row, "dataset", None) is None:
+        return (str(row_id), None)
+    dataset = row.dataset
+    col_order = list(getattr(dataset, "column_order", None) or [])
+    if col_order:
+        col_rows = (
+            Column.all_objects.filter(id__in=col_order)
+            .order_by("id")
+            .values_list("id", "name", "data_type", "updated_at")
+        )
+        cols_stamp = [
+            (
+                str(cid),
+                str(cname or ""),
+                str(dtype or ""),
+                cu.isoformat() if cu else "",
+            )
+            for cid, cname, dtype, cu in col_rows
+        ]
+        cell_agg = Cell.all_objects.filter(
+            row_id=row.id, column_id__in=col_order
+        ).aggregate(n=Count("id"), max_u=Max("updated_at"))
+    else:
+        cols_stamp = []
+        cell_agg = {"n": 0, "max_u": None}
+    cell_max_u = cell_agg.get("max_u")
+    row_u = getattr(row, "updated_at", None)
+    ds_u = getattr(dataset, "updated_at", None)
+    return (
+        str(row.id),
+        row_u.isoformat() if row_u else "",
+        str(dataset.id),
+        ds_u.isoformat() if ds_u else "",
+        [str(cid) for cid in col_order],
+        cols_stamp,
+        int(cell_agg.get("n") or 0),
+        cell_max_u.isoformat() if cell_max_u else "",
+    )
+
+
+def _call_detail_etag(call: CallExecution, *, workspace: Any = None) -> str:
+    """Compute a weak ETag from response-affecting call fields and related-row stamps."""
+    test_exec = getattr(call, "test_execution", None)
+    run_test = getattr(test_exec, "run_test", None) if test_exec is not None else None
+    run_test_id = (
+        getattr(test_exec, "run_test_id", None) if test_exec is not None else None
+    ) or (getattr(run_test, "id", None) if run_test is not None else None)
+    scenario = getattr(call, "scenario", None)
+    scenario_id = getattr(call, "scenario_id", None) or (
+        getattr(scenario, "id", None) if scenario is not None else None
+    )
+    hosted_exec = getattr(call, "hosted_harness_execution", None)
+    source_scenario = (
+        getattr(hosted_exec, "source_scenario", None)
+        if hosted_exec is not None
+        else None
+    )
+    fingerprint: dict[str, Any] = {
+        "id": str(call.id),
+        "updated_at": call.updated_at.isoformat() if call.updated_at else "",
+        **{field: getattr(call, field, None) for field in _CALL_ETAG_FIELDS},
+        "test_execution_updated_at": (
+            test_exec.updated_at.isoformat()
+            if test_exec is not None and getattr(test_exec, "updated_at", None)
+            else ""
+        ),
+        "run_test_updated_at": (
+            run_test.updated_at.isoformat()
+            if run_test is not None and getattr(run_test, "updated_at", None)
+            else ""
+        ),
+        "simulator_agent": _obj_stamp(
+            getattr(test_exec, "simulator_agent", None)
+            if test_exec is not None
+            else None,
+            "name",
+        ),
+        "agent_definition_used": _obj_stamp(
+            getattr(test_exec, "agent_definition", None)
+            if test_exec is not None
+            else None,
+            "agent_name",
+        ),
+        "scenario": _obj_stamp(scenario, "name", "description"),
+        "source_scenario": _obj_stamp(source_scenario, "name", "persona"),
+        "hosted_registration": _obj_stamp(getattr(call, "hosted_registration", None)),
+        "scenario_graph": _scenario_graph_stamp(scenario_id),
+        "eval_configs": _eval_configs_stamp(run_test_id),
+        "earlier_attempts": _earlier_attempts_stamp(call),
+        "recordings_kept": _call_detail_recordings_kept(call, {}),
+        "error_localizer_tasks": _error_localizer_tasks_stamp(
+            call, workspace=workspace
+        ),
+        "visual_presign_bucket": _visual_presign_bucket(call),
+        "scoring_clock": _scoring_clock_stamp(call, run_test_id=run_test_id),
+        "scenario_columns": _scenario_columns_stamp(call),
+        "transcripts": _relation_stamp(call.transcripts),
+        "chat_messages": _relation_stamp(call.chat_messages),
+        "snapshots": _relation_stamp(call.snapshots),
+    }
+    digest = hashlib.sha256(
+        json.dumps(fingerprint, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:24]
+    return f'W/"{digest}"'
+
+
+def _strip_weak_prefix(tag: str) -> str:
+    stripped = tag.strip()
+    if stripped.startswith(("W/", "w/")):
+        return stripped[2:]
+    return stripped
+
+
+def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
+    if not header_value:
+        return False
+    target = _strip_weak_prefix(etag)
+    for candidate in parse_etags(header_value):
+        if candidate == "*" or _strip_weak_prefix(candidate) == target:
+            return True
+    return False
+
+
 class CallExecutionV3DetailView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -1614,6 +2167,26 @@ class CallExecutionV3DetailView(APIView):
         operation_id="simulate_v3_call_execution_detail",
     )
     def get(self, request, call_execution_id, *args, **kwargs):
+        lightweight_call = _call_for_request(
+            request,
+            call_execution_id,
+            CallExecution.objects.select_related(
+                "scenario",
+                "hosted_harness_execution__source_scenario",
+                "hosted_registration",
+                "test_execution__run_test",
+                "test_execution__agent_definition",
+                "test_execution__simulator_agent",
+            ),
+        )
+        etag = _call_detail_etag(
+            lightweight_call, workspace=getattr(request, "workspace", None)
+        )
+        cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        if _if_none_match_matches(
+            (getattr(request, "META", None) or {}).get("HTTP_IF_NONE_MATCH"), etag
+        ):
+            return Response(status=status.HTTP_304_NOT_MODIFIED, headers=cache_headers)
         call = _call_for_request(
             request,
             call_execution_id,
@@ -1626,7 +2199,10 @@ class CallExecutionV3DetailView(APIView):
                 "test_execution__simulator_agent",
             ).prefetch_related("transcripts", "chat_messages", "snapshots"),
         )
-        return Response(build_call_execution_detail(call, request=request))
+        return Response(
+            build_call_execution_detail(call, request=request),
+            headers=cache_headers,
+        )
 
 
 def _call_for_request(
@@ -1756,6 +2332,12 @@ class RunReliabilityV3View(APIView):
         return Response(reliability)
 
 
+_CSV_UNSCORED_LABELS = {
+    "not_applicable": "Not applicable",
+    "unmeasured": "Not measured",
+}
+
+
 class _CsvEcho:
     def write(self, value: str) -> str:
         return value
@@ -1858,14 +2440,20 @@ def _csv_rows(
         evaluations = {item["id"]: item for item in row["evaluations"]}
         sub_goals = []
         for goal in row["sub_goal_results"]:
-            verdict = (
-                "passed"
-                if goal["passed"] is True
-                else "failed"
-                if goal["passed"] is False
-                else "inconclusive"
-            )
-            sub_goals.append(f"{goal['name']} ({OUTCOME_LABELS[verdict]})")
+            # passed is None for three different verdicts; result tells them apart.
+            if goal.get("result") in _CSV_UNSCORED_LABELS:
+                label = _CSV_UNSCORED_LABELS[goal["result"]]
+            else:
+                verdict = (
+                    "passed"
+                    if goal["passed"] is True
+                    else "failed"
+                    if goal["passed"] is False
+                    else "inconclusive"
+                )
+                label = OUTCOME_LABELS[verdict]
+            # display_name carries the worker, so same-named checks stay distinct.
+            sub_goals.append(f"{goal.get('display_name') or goal['name']} ({label})")
         rollup = rollups.get(str(row["id"]))
         yield writer.writerow(
             [
@@ -1932,20 +2520,61 @@ class RunExportV3View(APIView):
 
     @validated_request(
         request_serializer=RunExportV3RequestSerializer,
-        responses={200: openapi.Response("Filtered simulation calls CSV")},
+        responses={
+            200: openapi.Response(
+                "Filtered simulation calls export (CSV, RLDS JSONL, or SFT JSONL)"
+            )
+        },
         operation_id="simulate_v3_test_execution_export",
     )
     def post(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        queryset = apply_run_call_query(
-            run_calls_queryset(execution), request.validated_data
-        )
-        response = StreamingHttpResponse(
-            _csv_rows_from_queryset(execution, queryset),
-            content_type="text/csv; charset=utf-8",
+        data = request.validated_data
+        export_format = data.get("format") or "csv"
+        queryset = apply_run_call_query(run_calls_queryset(execution), data)
+        if export_format == "csv":
+            response = IncrementalStreamingHttpResponse(
+                stream_while_member(
+                    _csv_rows_from_queryset(execution, queryset),
+                    request,
+                    execution.run_test.organization_id,
+                ),
+                content_type="text/csv; charset=utf-8",
+                status=status.HTTP_200_OK,
+            )
+            response["Content-Disposition"] = (
+                f'attachment; filename="simulation-run-{execution.id}.csv"'
+            )
+            return response
+
+        if not has_step_trajectories(queryset):
+            return GeneralMethods(request=request).custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "RLDS and SFT exports need step trajectories, which only browser "
+                "runs record. Export this run as CSV instead.",
+                code="run_export_needs_step_trajectories",
+            )
+
+        include_unmeasured = bool(data.get("include_unmeasured", False))
+        if export_format == "rlds_jsonl":
+            stream = rlds_jsonl_from_queryset(
+                execution, queryset, include_unmeasured=include_unmeasured
+            )
+            filename = f"simulation-run-{execution.id}.rlds.jsonl"
+        else:
+            stream = sft_jsonl_from_queryset(
+                execution, queryset, include_unmeasured=include_unmeasured
+            )
+            filename = f"simulation-run-{execution.id}.sft.jsonl"
+
+        response = IncrementalStreamingHttpResponse(
+            stream_while_member(
+                stream,
+                request,
+                execution.run_test.organization_id,
+            ),
+            content_type="application/x-ndjson; charset=utf-8",
             status=status.HTTP_200_OK,
         )
-        response["Content-Disposition"] = (
-            f'attachment; filename="simulation-run-{execution.id}.csv"'
-        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response

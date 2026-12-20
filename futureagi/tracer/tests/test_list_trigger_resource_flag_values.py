@@ -70,6 +70,11 @@ def _selector():
     selector._deadline = 10.0
     selector._gates_values = True
     selector._values_unverified = False
+    # No caller wall, no reserve and no collecting sink: the check reads in the
+    # selector's own wall, as a value read with no caller does.
+    selector._recording_check_deadline = None
+    selector._recording_check_reserve_ms = 0
+    selector._recording_keys_sink = None
     return selector
 
 
@@ -98,7 +103,14 @@ def _row(flag):
     ],
 )
 def test_latest_value_replays_select_one_resource_flag_and_no_resource_text(sql):
-    text = sql.format(candidate_predicate="1", resource_mark=_PATH_SQL)
+    # The statement as it runs with the trajectory store off: no trajectory
+    # fields in the replay.
+    text = sql.format(
+        candidate_predicate="1",
+        resource_mark=_PATH_SQL,
+        trajectory_tuple="",
+        trajectory_select="",
+    )
 
     # Any stored version of the span having the mark counts.
     assert f"max({_PATH_SQL}) AS has_resource_mark" in text

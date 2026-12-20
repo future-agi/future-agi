@@ -34,15 +34,49 @@ export function listSpecFiles(dir: string = E2E_DIR): string[] {
   return files.sort();
 }
 
+const ERROR_FEED_FIXTURE_IMPORT = /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/;
+const ERROR_FEED_STACK_GUARD = /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/;
+const LINE_COMMENT = /\/\/[^\n]*/g;
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const FLOW_AREA_ERROR_FEED = /\barea\s*:\s*['"]error-feed['"]/g;
+
+function isEntitledErrorFeedSource(file: string, source: string): boolean {
+  if (ERROR_FEED_FIXTURE_IMPORT.test(source)) return true;
+  if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
+  return ERROR_FEED_STACK_GUARD.test(source);
+}
+
+/**
+ * Spec files that read E2E_STACK and reference the 'error-feed' stack without
+ * using the recognized error-feed-fixtures import (or recognized guard under
+ * flows/error-feed/ or harness/). Such specs would skip silently in ordinary CI
+ * and escape error-feed-cases.json reconciliation.
+ */
+export function findUnrecognizedErrorFeedStackGuards(dir: string = E2E_DIR): string[] {
+  return listSpecFiles(dir).filter(file => {
+    const source = readFileSync(path.join(dir, file), 'utf8');
+    if (isEntitledErrorFeedSource(file, source)) return false;
+    const stripped = source
+      .replace(BLOCK_COMMENT, '')
+      .replace(LINE_COMMENT, '')
+      .replace(FLOW_AREA_ERROR_FEED, '');
+    return /\bE2E_STACK\b/.test(stripped) && /['"]error-feed['"]/.test(stripped);
+  });
+}
+
 // Independently of the case manifest, select specs using the entitled auto-fixture
 // or an explicit stack guard. Importing the profile validator alone needs no stack.
 export function listEntitledErrorFeedSpecs(dir: string = E2E_DIR): string[] {
-  return listSpecFiles(dir).filter(file => {
-    if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
-    const source = readFileSync(path.join(dir, file), 'utf8');
-    return /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/.test(source)
-      || /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/.test(source);
-  });
+  const unrecognized = findUnrecognizedErrorFeedStackGuards(dir);
+  if (unrecognized.length) {
+    throw new Error(
+      `shard: unrecognized E2E_STACK error-feed guard(s) in ${unrecognized.join(', ')}; `
+      + 'import error-feed-fixtures and register the spec in e2e/error-feed-cases.json',
+    );
+  }
+  return listSpecFiles(dir).filter(file =>
+    isEntitledErrorFeedSource(file, readFileSync(path.join(dir, file), 'utf8')),
+  );
 }
 
 const SET_TIMEOUT = /\btest\.setTimeout\(\s*(\d[\d_]*)\s*\)/g;
@@ -142,12 +176,13 @@ export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
 };
 
 export const LAST_SHARD_LOADS: Record<string, number> = {
-  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true), measured across
-  // 48615453146 & 48615152391 (Flow catalog + SDK install + Py/TS SDK live suites):
-  // distributed: 374, 357 s (mean 365.5 s at 1.924 u/s -> 705);
-  // standalone:  300, 342 s (mean 321.0 s at 2.182 u/s -> 700).
-  distributed: 705,
-  standalone: 700,
+  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true): Flow catalog
+  // + SDK install + Py/TS SDK live suites. Baseline from 48615453146 &
+  // 48615152391 minus the measured Flow catalog speedup on 48711220146
+  // (distributed: 91.5 -> 34 s = -57.5 s -> 308 s at 1.924 u/s -> 590;
+  // standalone: 81 -> 45 s = -36 s -> 285 s at 2.182 u/s -> 625).
+  distributed: 590,
+  standalone: 625,
 };
 
 /**
