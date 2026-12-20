@@ -63,10 +63,12 @@ _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 
 # A Datadog run records each log batch Datadog accepts under this key of
-# sync_cursor["request_logs"]: the last row of the batch and how many logs the
-# run's accepted batches held. When a later batch or the series call fails, the
-# next run sends the logs after that row only, still counts the accepted rows
-# in its series, and adds their count to the logs it reports. A success removes
+# sync_cursor["request_logs"]: the last row of the batch, how many logs the
+# accepted batches held, and per-run segments of (created_at, id, window_start)
+# recording each failed run's intake window. When a later batch or the series
+# call fails, the next run sends the logs after the last acknowledged row only,
+# counts each segment's rows that fell inside that segment's intake window in
+# its series, and adds their count to the logs it reports. A success removes
 # the key. The record commits with the run's handled failure; a worker lost in
 # the middle of a run rolls it back, and the next run sends those logs again.
 _DATADOG_LOGS_ACKNOWLEDGED = "datadog_logs_acknowledged"
@@ -1193,19 +1195,12 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         _DATADOG_LOGS_ACKNOWLEDGED
     )
     if acknowledged:
-        ack_window_raw = acknowledged.get("window_start")
-        ack_window_start = (
-            datetime.fromisoformat(ack_window_raw) if ack_window_raw else window_start
-        )
-        logs_delivered = ~_after_request_log_watermark(
-            acknowledged
-        ) & _within_datadog_window(ack_window_start)
-        counted = candidates.filter(accepted_age | logs_delivered)
-        qs = candidates.filter(accepted_age).filter(
-            _after_request_log_watermark(acknowledged)
-        )
+        logs_delivered = _delivered_datadog_logs_q(acknowledged, window_start)
+        unsent_eligible = accepted_age & _after_request_log_watermark(acknowledged)
+        counted = candidates.filter(unsent_eligible | logs_delivered)
+        qs = candidates.filter(unsent_eligible)
         carried_logs = int(acknowledged.get("count", 0))
-        skipped = candidates.exclude(accepted_age | logs_delivered).count()
+        skipped = candidates.exclude(unsent_eligible | logs_delivered).count()
     else:
         counted = qs = candidates.filter(accepted_age)
         carried_logs = 0
@@ -1402,24 +1397,77 @@ def _within_datadog_window(window_start):
     )
 
 
+def _delivered_datadog_logs_q(acknowledged, default_window_start):
+    """Build the Q filter for rows already delivered by earlier failed runs.
+
+    Each segment covers rows strictly after the preceding segment's watermark
+    (or from the start of the candidate set for the first segment), at or before
+    its own watermark, and inside the intake window of the run that sent it.
+    Falls back to a single segment if an older single-record shape is read.
+    """
+    segments = acknowledged.get("segments")
+    if not segments:
+        segments = [
+            {
+                "created_at": acknowledged["created_at"],
+                "id": acknowledged["id"],
+                "window_start": acknowledged.get("window_start"),
+            }
+        ]
+    delivered = None
+    prev_segment = None
+    for segment in segments:
+        seg_window_raw = segment.get("window_start")
+        seg_window_start = (
+            datetime.fromisoformat(seg_window_raw)
+            if seg_window_raw
+            else default_window_start
+        )
+        in_range = ~_after_request_log_watermark(segment)
+        if prev_segment is not None:
+            in_range &= _after_request_log_watermark(prev_segment)
+        seg_q = in_range & _within_datadog_window(seg_window_start)
+        delivered = seg_q if delivered is None else (delivered | seg_q)
+        prev_segment = segment
+    return delivered
+
+
 def _acknowledge_datadog_logs(connection, last_log, count, *, window_start):
     """Record that Datadog accepted the logs through *last_log* in this run.
 
-    When a later failed run updates an existing record, keep the first failed
-    run's ``window_start`` so rows accepted in that earlier run stay counted
-    on retry even if their event time has since aged past 18 hours.
+    Each failed run that delivers logs gets its own segment with the run's
+    ``window_start`` so rows accepted in an earlier run stay counted on retry
+    even if they later age past 18 hours, while rows that aged out between two
+    failed runs and were never sent remain skipped.
     """
     request_logs = connection.sync_cursor.get("request_logs", {})
     existing = request_logs.get(_DATADOG_LOGS_ACKNOWLEDGED) or {}
-    ack_window_start = existing.get("window_start") or window_start.isoformat()
+    window_start_iso = window_start.isoformat()
+    watermark = _request_log_watermark(last_log)
+
+    segments = list(existing.get("segments") or [])
+    if not segments and existing.get("created_at") and existing.get("id"):
+        segments = [
+            {
+                "created_at": existing["created_at"],
+                "id": existing["id"],
+                "window_start": existing.get("window_start") or window_start_iso,
+            }
+        ]
+    new_segment = {**watermark, "window_start": window_start_iso}
+    if segments and segments[-1].get("window_start") == window_start_iso:
+        segments[-1] = new_segment
+    else:
+        segments.append(new_segment)
+
     connection.sync_cursor = {
         **connection.sync_cursor,
         "request_logs": {
             **request_logs,
             _DATADOG_LOGS_ACKNOWLEDGED: {
-                **_request_log_watermark(last_log),
+                **watermark,
                 "count": count,
-                "window_start": ack_window_start,
+                "segments": segments,
             },
         },
     }

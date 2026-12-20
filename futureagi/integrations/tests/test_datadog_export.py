@@ -340,7 +340,13 @@ def test_subsequent_failed_run_preserves_first_window_start(datadog_connection):
     assert len(delivered) == 500
     assert requests is None
     ack1 = connection.sync_cursor["request_logs"]["datadog_logs_acknowledged"]
-    assert ack1["window_start"] == first_window_start.isoformat()
+    assert ack1["segments"] == [
+        {
+            "created_at": ack1["created_at"],
+            "id": ack1["id"],
+            "window_start": first_window_start.isoformat(),
+        }
+    ]
 
     # Add 1 expired row before batch 1 and make Run 2 fail on series 2 hours later.
     expired_id = UUID(int=9999)
@@ -369,7 +375,12 @@ def test_subsequent_failed_run_preserves_first_window_start(datadog_connection):
     assert requests is None
     ack2 = connection.sync_cursor["request_logs"]["datadog_logs_acknowledged"]
     assert ack2["count"] == 501
-    assert ack2["window_start"] == first_window_start.isoformat()
+    assert len(ack2["segments"]) == 2
+    assert ack2["segments"][0]["window_start"] == first_window_start.isoformat()
+    assert (
+        ack2["segments"][1]["window_start"]
+        == (now + timedelta(hours=2) - DATADOG_LOG_WINDOW).isoformat()
+    )
 
     # Run 3 after 19h still counts all 501 delivered rows and skips the 1 expired row.
     delivered, requests = _run(connection, now + timedelta(hours=19))
@@ -377,6 +388,78 @@ def test_subsequent_failed_run_preserves_first_window_start(datadog_connection):
     assert requests == 501
     last_log = SyncLog.objects.filter(connection=connection).latest("started_at")
     assert last_log.status == SyncStatus.PARTIAL
+    assert "1 request log from before Datadog's 18-hour window was not sent" in (
+        last_log.error_message or ""
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_row_aged_out_between_two_failed_runs_is_not_counted(datadog_connection):
+    from uuid import UUID
+
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    ingested_at = now - timedelta(minutes=1)
+    _bulk_logs(connection, 500, ingested_at, now - timedelta(minutes=2))
+
+    # Row 501 has the same created_at and a larger id, with event time 17h old.
+    aged_between_id = UUID(int=501)
+    AgentccRequestLog.no_workspace_objects.create(
+        id=aged_between_id,
+        organization=connection.organization,
+        workspace=connection.workspace,
+        request_id="dd-0501",
+        model="synthetic-model",
+        provider="openai",
+        status_code=200,
+        started_at=now - timedelta(hours=17),
+        input_tokens=1,
+    )
+    AgentccRequestLog.no_workspace_objects.filter(id=aged_between_id).update(
+        created_at=ingested_at
+    )
+
+    # Run 1 sends batch 1 (rows 1..500) and fails on batch 2 (row 501).
+    delivered, requests = _run(connection, now, fail_log_call=2)
+    assert len(delivered) == 500
+    assert requests is None
+    assert connection.status == ConnectionStatus.ERROR
+
+    # Two hours later, row 501 is 19h old (outside Datadog's 18h intake window);
+    # add a fresh row 502. Run 2 sends only row 502 and fails on the series call.
+    run2_now = now + timedelta(hours=2)
+    fresh_row_id = UUID(int=502)
+    AgentccRequestLog.no_workspace_objects.create(
+        id=fresh_row_id,
+        organization=connection.organization,
+        workspace=connection.workspace,
+        request_id="dd-0502",
+        model="synthetic-model",
+        provider="openai",
+        status_code=200,
+        started_at=run2_now - timedelta(minutes=2),
+        input_tokens=1,
+    )
+    AgentccRequestLog.no_workspace_objects.filter(id=fresh_row_id).update(
+        created_at=run2_now - timedelta(minutes=1)
+    )
+
+    delivered, requests = _run(connection, run2_now, fail_series=True)
+    assert delivered == ["dd-0502"]
+    assert requests is None
+    assert connection.status == ConnectionStatus.ERROR
+
+    # Run 3 succeeds: series counts only the 501 actually delivered rows (not
+    # row 501), and SyncLog records PARTIAL with the exact not-sent note.
+    delivered, requests = _run(connection, run2_now + timedelta(minutes=5))
+    assert delivered == []
+    assert requests == 501
+    assert connection.status == ConnectionStatus.ACTIVE
+    assert connection.total_traces_synced == 501
+    assert "datadog_logs_acknowledged" not in connection.sync_cursor["request_logs"]
+    last_log = SyncLog.objects.filter(connection=connection).latest("started_at")
+    assert last_log.status == SyncStatus.PARTIAL
+    assert last_log.traces_fetched == 501
     assert "1 request log from before Datadog's 18-hour window was not sent" in (
         last_log.error_message or ""
     )
