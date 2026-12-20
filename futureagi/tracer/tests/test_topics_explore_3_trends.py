@@ -444,9 +444,7 @@ def test_live_counts_active_topics_folds_merges_and_narrows(observe_project):
 
 
 def test_complete_days_leave_out_a_day_the_window_ends_inside():
-    assert trends.complete_days((END - timedelta(days=7), END))[-1] == date(
-        2026, 12, 8
-    )
+    assert trends.complete_days((END - timedelta(days=7), END))[-1] == date(2026, 12, 8)
     days = trends.complete_days((END, END + timedelta(hours=5)))
     assert len(days) == 14
     assert (days[0], days[-1]) == (date(2026, 11, 25), date(2026, 12, 8))

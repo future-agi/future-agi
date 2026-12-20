@@ -32,8 +32,8 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
   useProjectEnvironments: () => h.environments,
 }));
 
-import SetupTopics, { PREVIEW_PATIENCE_MS } from "../SetupTopics";
-import { setupFound, setupWeek } from "../setupModel";
+import SetupTopics from "../SetupTopics";
+import { PREVIEW_PATIENCE_MS, setupFound, setupWeek } from "../setupModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
 const outcomes = (resolved, unresolved) => ({

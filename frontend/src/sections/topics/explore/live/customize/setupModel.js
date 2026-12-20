@@ -3,6 +3,10 @@
 
 const isOther = (name) => /^other$/i.test(String(name ?? "").trim());
 
+// The preview is optional: past this long reading, Next: turn on goes on
+// without it.
+export const PREVIEW_PATIENCE_MS = 30000;
+
 /**
  * The sample's What users want topics as the outcome bars draw them,
  * biggest first, with Other last.

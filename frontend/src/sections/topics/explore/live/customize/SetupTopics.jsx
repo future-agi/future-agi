@@ -37,7 +37,7 @@ import {
 import OutcomeBar, { OutcomeLegend } from "../../OutcomeBars";
 import { compactCount } from "../liveModel";
 import { CountBars, DailyBars, InfoTip, StepHeading } from "./customizeParts";
-import { setupFound, setupWeek } from "./setupModel";
+import { PREVIEW_PATIENCE_MS, setupFound, setupWeek } from "./setupModel";
 
 // Topics before it is on for a project: what it would show, from a sample
 // of the project's own units (the server starts the preview when this page
@@ -45,9 +45,6 @@ import { setupFound, setupWeek } from "./setupModel";
 // is read, a preview, then Turn on. Topics never turns on by itself.
 
 const SAMPLE = 500;
-// The preview is optional: past this long reading, Next: turn on goes on
-// without it.
-export const PREVIEW_PATIENCE_MS = 30000;
 const PREVIEW_SLOW =
   "This is taking longer than usual. The preview is optional: you can turn Topics on without it.";
 const panelSx = { border: 1, borderColor: "divider", borderRadius: "8px" };
