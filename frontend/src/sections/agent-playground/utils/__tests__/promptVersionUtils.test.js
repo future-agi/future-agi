@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { mapVersionToFormConfig } from "../promptVersionUtils";
-import { getDefaultValues } from "../../AgentBuilder/NodeDrawer/nodeFormUtils";
+import {
+  getDefaultValues,
+  resolveResponseFormatForApi,
+} from "../../AgentBuilder/NodeDrawer/nodeFormUtils";
 import { NODE_TYPES } from "../constants";
 
 // A version object as returned by /model-hub/prompt-history-executions/ —
@@ -87,6 +90,44 @@ describe("mapVersionToFormConfig", () => {
     expect(cfg.payload.promptConfig[0].configuration.response_schema).toEqual(
       responseSchema,
     );
+  });
+
+  it("sends a named json_schema format as a string, not the raw schema", () => {
+    // The add-node and version-save payloads go through
+    // resolveResponseFormatForApi. A raw JSON Schema object there is rejected
+    // by the API, so a named format must stay a plain string even when the
+    // snapshot also carries a separate response_schema.
+    const responseSchema = { type: "object", properties: {} };
+    const cfg = mapVersionToFormConfig({
+      ...apiVersion,
+      prompt_config_snapshot: {
+        ...apiVersion.prompt_config_snapshot,
+        configuration: {
+          ...apiVersion.prompt_config_snapshot.configuration,
+          response_format: "json_schema",
+          response_schema: responseSchema,
+        },
+      },
+    });
+
+    expect(resolveResponseFormatForApi(cfg.modelConfig)).toBe("json_schema");
+  });
+
+  it("still resolves a saved schema id to its schema object", () => {
+    const saved = { id: "schema-1", name: "Out", schema: { type: "object" } };
+    const cfg = mapVersionToFormConfig({
+      ...apiVersion,
+      prompt_config_snapshot: {
+        ...apiVersion.prompt_config_snapshot,
+        configuration: {
+          ...apiVersion.prompt_config_snapshot.configuration,
+          response_format: saved,
+        },
+      },
+    });
+
+    expect(cfg.modelConfig.responseFormat).toBe("schema-1");
+    expect(resolveResponseFormatForApi(cfg.modelConfig)).toEqual(saved);
   });
 
   it("preserves snapshot messages by role and content", () => {

@@ -23,7 +23,17 @@ export function extractResponseSchema(rf) {
   return null;
 }
 
-export const KNOWN_FORMAT_VALUES = ["text", "json", "none", ""];
+// Named formats the API accepts as plain strings. Anything else (a saved
+// schema id) is resolved to its schema object before it is sent.
+export const KNOWN_FORMAT_VALUES = [
+  "text",
+  "json",
+  "json_schema",
+  "json_object",
+  "string",
+  "none",
+  "",
+];
 
 /**
  * Resolve responseFormat for API payloads.
