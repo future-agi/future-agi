@@ -5019,10 +5019,10 @@ function WidgetEditorBody() {
     };
   }, []);
 
-  // Show a loading indicator while the dashboard is resolving across workspaces.
-  // (The initial fetch, the resolve stage, and the workspace-switch POST are
-  // all covered here — isSwitchingWorkspace holds the state until the reload.)
-  if (isDashboardLoading || isResolvingWorkspace || isSwitchingWorkspace) {
+  // Show a loading indicator only while the dashboard is resolving or
+  // switching across workspaces; normal dashboard loading keeps the editor's
+  // inline loading state.
+  if (isResolvingWorkspace || isSwitchingWorkspace) {
     return (
       <Box
         sx={{
