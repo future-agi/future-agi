@@ -188,6 +188,24 @@ describe("Over time's order and chips", () => {
     ]);
   });
 
+  // QA: at 14 days "3 got better" compared with a near-empty previous
+  // window (Warranty 52% vs 38%); a change the server cannot tell from
+  // noise is not called better or worse.
+  it("calls no card better or worse on a change the server finds no sign of", () => {
+    const thin = {
+      ...steady("warranty", 900),
+      measure: { value: 0.52, previous: 0.38, delta: 0.14, significant: false },
+    };
+    renderGrid([thin, refund(null)]);
+    const tones = screen
+      .getAllByRole("link")
+      .map((card) => card.getAttribute("data-tone"));
+    expect(tones).toEqual(["worse", "same"]);
+    expect(screen.getByTestId("time-grid-header")).toHaveTextContent(
+      "1 got worse vs previous 7 days.",
+    );
+  });
+
   // QA: the New card had no New chip (overview.js:2626).
   it("marks a new card New, with when it was first seen", async () => {
     const fresh = {
@@ -199,7 +217,7 @@ describe("Over time's order and chips", () => {
     const chips = screen.getAllByTestId("time-card-new");
     expect(chips).toHaveLength(1);
     expect(chips[0]).toHaveTextContent("New");
-    fireEvent.mouseOver(chips[0]);
+    fireEvent.mouseOver(within(chips[0]).getByText("New"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       `New since ${shortDay("2026-12-14T03:00:00Z")}`,
     );

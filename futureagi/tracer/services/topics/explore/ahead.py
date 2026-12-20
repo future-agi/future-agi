@@ -38,6 +38,9 @@ SIGNAL = "reasked"
 DAYS = 7
 # A read with less than this left is not started.
 MIN_LEFT_S = 20
+# How users feel's picture: its lens, and the share it opens with.
+FEEL_LENS = "feel"
+FEEL_PICTURE_MEASURE = "frustrated_share"
 # The views the landing sends its measure to; the others read the view's
 # own default.
 MEASURED = ("moved", "hurt")
@@ -150,6 +153,28 @@ def _read_landing(project, lens, window, measure_id) -> None:
             "topics_explore_ahead_landing_failed",
             project_id=str(project.pk),
             lens=lens,
+        )
+    if lens != FEEL_LENS:
+        return
+    # How users feel draws its own picture: the requests (What users want)
+    # measured by a feeling's share, Frustrated first (overview.js:2085).
+    # Its first open read it on request (4 s on the demo project).
+    try:
+        analytics.overview(
+            project,
+            "want",
+            window=window,
+            compare=COMPARE,
+            measure_id=FEEL_PICTURE_MEASURE,
+            unit_ids=None,
+            sort="measure",
+            with_why=False,
+            filters=[],
+        )
+    except Exception:  # noqa: BLE001 - that read stays on request
+        logger.exception(
+            "topics_explore_ahead_feel_picture_failed",
+            project_id=str(project.pk),
         )
 
 

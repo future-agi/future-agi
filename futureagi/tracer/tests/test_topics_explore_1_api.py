@@ -622,6 +622,38 @@ def test_the_reads_ahead_read_each_groupings_rows_and_cards(
     assert {lens for _, lens, _ in asked} >= {"want", "short"}
 
 
+def test_the_reads_ahead_read_the_feel_pictures_requests(
+    observe_project, monkeypatch
+):
+    """How users feel draws the requests by frustrated share; its first open
+    read them on request (4 s on the demo), so the sweep reads them too,
+    even when that grouping's cards fail."""
+    from tracer.services.topics import analytics, changes
+    from tracer.services.topics.explore import ahead
+
+    config = live(observe_project)
+    for name in ("moved", "fixfirst", "silent", "evals", "spend", "hurt"):
+        fake_view(monkeypatch, name)
+    asked = []
+
+    def overview(project, lens, **kwargs):
+        asked.append((lens, kwargs["measure_id"], kwargs["sort"]))
+        return {}
+
+    def cards(project, lens, **kwargs):
+        raise analytics.CompareError("unknown_compare")
+
+    monkeypatch.setattr(analytics, "overview", overview)
+    monkeypatch.setattr(changes, "cards", cards)
+    monkeypatch.setattr(ahead, "lenses", lambda config: ["want", "feel"])
+    ahead.warm(observe_project, config, timezone.now(), deadline=time.monotonic() + 600)
+    assert ("want", "frustrated_share", "measure") in asked
+    # Only beside How users feel.
+    assert asked.count(("want", "frustrated_share", "measure")) == len(
+        [entry for entry in asked if entry[0] == "feel"]
+    )
+
+
 def test_the_reads_ahead_stop_short_of_the_deadline(observe_project, monkeypatch):
     from tracer.services.topics.explore import ahead
 

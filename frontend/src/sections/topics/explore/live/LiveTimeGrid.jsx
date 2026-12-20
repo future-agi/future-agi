@@ -1,17 +1,10 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import {
-  Box,
-  Chip,
-  Stack,
-  Tooltip,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { Delta } from "../TopicAttention";
+import { Delta, TopicChip } from "../TopicAttention";
 import { metric, shortDay } from "../exploreModel";
 import {
   expectedFor,
@@ -31,10 +24,18 @@ import { settledDays, strongChange, worsened } from "./liveModel";
 const W = 100;
 const H = 40;
 
+// A change the server could not tell from noise (`significant` false: too
+// few units on a side, as a previous window before the data starts has) is
+// not called better or worse, and draws no change chip.
+const sampled = (topic) => topic.measure?.significant !== false;
+const showsChange = (topic, measure) =>
+  sampled(topic) && strongChange(topic.measure, measure.unit);
+
 /** worse, better, new or same: how a card is outlined. */
 function toneOf(topic, measure) {
-  if (worsened(topic.measure, measure)) return "worse";
+  if (sampled(topic) && worsened(topic.measure, measure)) return "worse";
   if (
+    sampled(topic) &&
     measure?.higher_is_better != null &&
     strongChange(topic.measure, measure.unit)
   )
@@ -43,6 +44,18 @@ function toneOf(topic, measure) {
   return "same";
 }
 const ORDER = { worse: 0, better: 1, new: 2, same: 3 };
+// Changes first, in the server's order (the biggest change first); the
+// unchanged cards after them by size, most sessions first, as the design
+// orders its flat cards (overview.js:2612).
+function cardOrder(a, b) {
+  const byTone = ORDER[a.tone] - ORDER[b.tone];
+  if (byTone) return byTone;
+  if (a.tone === "same") {
+    const bySize = (b.topic.sessions || 0) - (a.topic.sessions || 0);
+    if (bySize) return bySize;
+  }
+  return a.i - b.i;
+}
 const OUTLINE = {
   worse: "error.main",
   better: "success.main",
@@ -396,19 +409,9 @@ export default function LiveTimeGrid({
   comparison,
   units = "sessions",
 }) {
-  // Changes first, in the server's order (the biggest change first); the
-  // unchanged cards after them by size, most sessions first, as the design
-  // orders its flat cards (overview.js:2612).
   const cards = topics
     .map((topic, i) => ({ topic, tone: toneOf(topic, measure), i }))
-    .sort(
-      (a, b) =>
-        ORDER[a.tone] - ORDER[b.tone] ||
-        (a.tone === "same"
-          ? (b.topic.sessions || 0) - (a.topic.sessions || 0)
-          : 0) ||
-        a.i - b.i,
-    );
+    .sort(cardOrder);
   const worse = cards.filter((card) => card.tone === "worse").length;
   const better = cards.filter((card) => card.tone === "better").length;
   const fresh = cards.filter((card) => card.tone === "new").length;
@@ -511,16 +514,11 @@ export default function LiveTimeGrid({
                 {metric(topic.measure?.value, measure.unit)}
               </Typography>
               {tone === "new" && (
-                <Tooltip title={newSince(topic)} arrow>
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label="New"
-                    data-testid="time-card-new"
-                  />
-                </Tooltip>
+                <Box component="span" data-testid="time-card-new">
+                  <TopicChip id="new" dense live tip={newSince(topic)} />
+                </Box>
               )}
-              {strongChange(topic.measure, measure.unit) && (
+              {showsChange(topic, measure) && (
                 <Delta
                   reading={topic.measure}
                   measure={measure}

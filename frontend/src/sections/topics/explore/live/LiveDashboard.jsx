@@ -1522,6 +1522,25 @@ function ReadyDashboard({
     lensSorting && lensSorting.total
       ? Math.min(99, Math.floor((100 * lensSorting.done) / lensSorting.total))
       : null;
+  // A grouping you added, still on its first sort, has too little sorted
+  // for a topic page: a click on one of its topics says so instead of
+  // opening it (overview.js:1899-1903).
+  const youngGrouping = Boolean(lens && !lens.builtin && lensSorting);
+  const sayYoung = () =>
+    enqueueSnackbar(
+      `Topic pages for ${lens?.name} open once this grouping has a full week of data.`,
+      { variant: "info" },
+    );
+  const guardYoung = (event) => {
+    if (!youngGrouping) return;
+    // A topic page's link (a row, a segment, a menu's Open topic); the
+    // links to Sessions and Trace still open.
+    const href = event.target.closest?.("a[href]")?.getAttribute("href");
+    if (!/^\/dashboard\/insights\/[^/]+\/topics\//.test(href ?? "")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sayYoung();
+  };
   const explore = (
     <Stack gap={1.5} ref={section} tabIndex={-1} sx={{ outline: 0 }}>
       <Typography variant="m3" component="h2" sx={{ fontWeight: 600 }}>
@@ -1808,23 +1827,31 @@ function ReadyDashboard({
             topicPath={topicPath}
           />
         ) : (
-          <Results
-            key={lensId + view}
-            topics={shown}
-            model={model}
-            view={view}
-            lens={lens}
-            topicPath={topicPath}
-            onOpen={(t) => open(t)}
-            handoffs={handoffs}
-            releases={releases}
-            highlight={hovered}
-            noProblem={!query && lensId === "short" ? source?.no_problem : null}
-            crossScope={crossable ? crossScope : null}
-            projectId={projectId}
-            tableSort={tableSort}
-            onTableSort={setTableSort}
-          />
+          <Box
+            onClickCapture={guardYoung}
+            data-testid="topics-results"
+            sx={{ display: "contents" }}
+          >
+            <Results
+              key={lensId + view}
+              topics={shown}
+              model={model}
+              view={view}
+              lens={lens}
+              topicPath={topicPath}
+              onOpen={(t) => (youngGrouping ? sayYoung() : open(t))}
+              handoffs={handoffs}
+              releases={releases}
+              highlight={hovered}
+              noProblem={
+                !query && lensId === "short" ? source?.no_problem : null
+              }
+              crossScope={crossable ? crossScope : null}
+              projectId={projectId}
+              tableSort={tableSort}
+              onTableSort={setTableSort}
+            />
+          </Box>
         )}
         {topicQuery(query) && (
           <Typography

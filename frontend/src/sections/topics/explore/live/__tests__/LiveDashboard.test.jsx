@@ -1210,6 +1210,34 @@ describe("the toolbar's menus", () => {
     ).toBeVisible();
   });
 
+  // QA: the design's guard was not built: a topic of a grouping you added,
+  // still on its first sort, says when its page opens rather than opening
+  // a page with too little sorted (overview.js:1899-1903).
+  it("keeps a new grouping's topic pages shut until it has a week sorted", async () => {
+    enqueueSnackbar.mockClear();
+    setup({
+      entry: "/?lens=lang",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want", builtin: true },
+          {
+            id: "lang",
+            name: "Language",
+            builtin: false,
+            sorting: { done: 10, total: 100 },
+          },
+        ],
+      },
+    });
+    const [row] = await table();
+    fireEvent.click(row);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Topic pages for Language open once this grouping has a full week of data.",
+      { variant: "info" },
+    );
+    expect(screen.queryByTestId("landed")).toBeNull();
+  });
+
   it("keeps Split by on Who is hit hardest", async () => {
     setup({ entry: "/?view=hurt" });
     expect(
