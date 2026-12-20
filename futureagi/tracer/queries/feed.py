@@ -10,7 +10,7 @@ import re
 import statistics
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -359,6 +359,16 @@ def _fetch_trends_batch(cluster_pks: list[str], days: int = 14) -> dict:
 
 
 _MemberKey = tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID, uuid.UUID]
+_CH_TRACE_ID_CHUNK_SIZE = 1000
+
+
+def _iter_id_chunks(
+    ids: Sequence[str], chunk_size: int | None = None
+) -> Iterator[list[str]]:
+    """Yield bounded slices so ClickHouse IN lists stay within safe sizes."""
+    size = max(1, _CH_TRACE_ID_CHUNK_SIZE if chunk_size is None else chunk_size)
+    for start in range(0, len(ids), size):
+        yield list(ids[start : start + size])
 
 
 def _cluster_member_keys(cluster_pks: list[str]) -> list[_MemberKey]:
@@ -416,10 +426,15 @@ def _fetch_users_affected_batch(members: list[_MemberKey]) -> dict:
         return {}
 
     # DISTINCT pushed into CH — only user-ids come back, never span payloads.
+    # Chunk trace IDs so large clusters never build an unbounded IN list.
+    project_id_list = list(project_ids) or None
+    users_by_trace: dict[str, set] = {}
     with get_reader() as reader:
-        users_by_trace = reader.distinct_end_users_by_trace_ids(
-            list(trace_to_clusters.keys()), list(project_ids) or None
-        )
+        for chunk in _iter_id_chunks(list(trace_to_clusters.keys())):
+            for tid, users in reader.distinct_end_users_by_trace_ids(
+                chunk, project_id_list
+            ).items():
+                users_by_trace.setdefault(tid, set()).update(users)
 
     # Distinct end_user_id per cluster_id — a trace contributes its users to
     # every cluster it is in (fan-out matches the legacy SQL join).
@@ -446,10 +461,12 @@ def _fetch_sessions_batch(members: list[_MemberKey]) -> dict:
     project_ids = {str(pid) for _tid, _sid, _cid, pid in members if pid}
     ch_sessions: dict[str, str | None] = {}
     if trace_ids:
+        project_id_list = list(project_ids) or None
         with get_reader() as reader:
-            ch_sessions = reader.trace_session_ids_by_trace_ids(
-                list(trace_ids), list(project_ids) or None
-            )
+            for chunk in _iter_id_chunks(list(trace_ids)):
+                ch_sessions.update(
+                    reader.trace_session_ids_by_trace_ids(chunk, project_id_list)
+                )
 
     sessions_by_cluster: dict[str, set] = {}
     for tid, sid, cluster_pk, _pid in members:
@@ -1508,7 +1525,12 @@ def _session_traces_map(
     if not session_ids:
         return {}
     with get_reader() as reader:
-        sid_to_trace_ids = reader.session_trace_ids_map(project_id, session_ids)
+        sid_to_trace_ids: dict[str, list[str]] = {}
+        for sid_chunk in _iter_id_chunks(session_ids):
+            for sid, tids in reader.session_trace_ids_map(
+                project_id, sid_chunk
+            ).items():
+                sid_to_trace_ids.setdefault(sid, []).extend(tids)
         all_trace_ids = {tid for tids in sid_to_trace_ids.values() for tid in tids}
         if not all_trace_ids:
             return {}
@@ -1516,9 +1538,11 @@ def _session_traces_map(
         # returns an unordered DISTINCT set; callers require the latest turn
         # first). Cross-store PG ``Trace.created_at`` is gone post-cutover.
         # Single-project (see docstring) — pin the tenant so FINAL prunes by PK.
-        start_times: dict[str, datetime | None] = (
-            reader.per_trace_root_span_start_times(list(all_trace_ids), [project_id])
-        )
+        start_times: dict[str, datetime | None] = {}
+        for tid_chunk in _iter_id_chunks(list(all_trace_ids)):
+            start_times.update(
+                reader.per_trace_root_span_start_times(tid_chunk, [project_id])
+            )
 
     def _rank(tid: str) -> datetime:
         st = start_times.get(tid)
@@ -3740,13 +3764,14 @@ def _users_affected_in_window(
     tenant) pins the CH read so its FINAL scan prunes by primary-key prefix."""
     if not trace_ids:
         return 0
-    with get_reader() as reader:
-        users_by_trace = reader.distinct_end_users_by_trace_ids(
-            [str(t) for t in trace_ids], [project_id] if project_id else None
-        )
+    project_id_list = [project_id] if project_id else None
     all_users: set = set()
-    for users in users_by_trace.values():
-        all_users.update(users)
+    with get_reader() as reader:
+        for chunk in _iter_id_chunks([str(t) for t in trace_ids]):
+            for users in reader.distinct_end_users_by_trace_ids(
+                chunk, project_id_list
+            ).values():
+                all_users.update(users)
     return len(all_users)
 
 
@@ -3956,10 +3981,14 @@ def _fetch_events_over_time_with_passing(
                 timezone.localtime(ect_created).date()
             )
 
+        project_id_list = [project_id] if project_id else None
+        users_by_trace: dict[str, set] = {}
         with get_reader() as reader:
-            users_by_trace = reader.distinct_end_users_by_trace_ids(
-                list(buckets_by_trace.keys()), [project_id] if project_id else None
-            )
+            for chunk in _iter_id_chunks(list(buckets_by_trace.keys())):
+                for tid, users in reader.distinct_end_users_by_trace_ids(
+                    chunk, project_id_list
+                ).items():
+                    users_by_trace.setdefault(tid, set()).update(users)
 
         for tid, user_ids in users_by_trace.items():
             buckets = buckets_by_trace.get(str(tid))
