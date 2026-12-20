@@ -234,11 +234,11 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
         if input.test_execution_id and status_value in [
             CallExecution.CallStatus.ONGOING,
         ]:
-            updated = await TestExecution.objects.filter(
+            moved_to_running = await TestExecution.objects.filter(
                 id=input.test_execution_id,
                 status=TestExecution.ExecutionStatus.PENDING,
             ).aupdate(status=TestExecution.ExecutionStatus.RUNNING)
-            if updated:
+            if moved_to_running:
                 from simulate.utils.websocket_notifications import (
                     schedule_test_execution_update,
                 )
@@ -276,11 +276,11 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
 
             if non_analyzing_count == 0:
                 # All calls are analyzing or in final state - transition to EVALUATING
-                updated = await TestExecution.objects.filter(
+                moved_to_evaluating = await TestExecution.objects.filter(
                     id=input.test_execution_id,
                     status=TestExecution.ExecutionStatus.RUNNING,
                 ).aupdate(status=TestExecution.ExecutionStatus.EVALUATING)
-                if updated:
+                if moved_to_evaluating:
                     from simulate.utils.websocket_notifications import (
                         schedule_test_execution_update,
                     )
