@@ -208,8 +208,8 @@ def _unpacked(hit) -> set[str] | None:
             ids = set(text.split("\n")) if text else set()
             held = hit.get("all")
             if held:
-                window = tuple(datetime.fromisoformat(value) for value in held)
-                return AllUnits(ids, window)
+                start, end = (datetime.fromisoformat(value) for value in held)
+                return AllUnits(ids, (start, end))
         except (zlib.error, UnicodeDecodeError, TypeError, ValueError):
             return None
         return ids

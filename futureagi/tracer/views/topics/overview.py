@@ -20,6 +20,7 @@ the units they keep, resolved once by ``tracer.services.topics.scope``.
 """
 
 from datetime import UTC, datetime
+from typing import Any
 
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -103,7 +104,8 @@ def _unit_ids(gm, request, project, unit: str, filters: list, window):
     try:
         bind = getattr(scope, "bound_filters", None)
         bound = bind(request, filters) if bind else filters
-        found = scope.matching_unit_ids(str(project.id), unit, bound, window)
+        # Any: a stand-in scope may hand back another iterable of ids.
+        found: Any = scope.matching_unit_ids(str(project.id), unit, bound, window)
     except errors as exc:
         respond = getattr(scope, "unavailable_response", None)
         return None, (respond(gm, exc) if respond else gm.bad_request(str(exc)))

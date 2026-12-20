@@ -2378,7 +2378,7 @@ def _padded(found, project, lens, window, unit_ids, topic_ids, exclude) -> list:
         )
     except Exception:  # noqa: BLE001 - the scored suggestions still stand
         logger.warning("topics_split_blocked_keys_unreadable", exc_info=True)
-        return found
+        return list(found)
     padded = list(found)
     for entry in held:
         key = entry["key"]

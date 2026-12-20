@@ -43,12 +43,13 @@ def _page_window(window) -> bool:
     """Whether ``window`` is the page's default: 7 days to a whole hour."""
     try:
         start, end = window
-        return (
+        default: bool = (
             end - start == timedelta(days=PAGE_DAYS)
             and end.minute == 0
             and end.second == 0
             and end.microsecond == 0
         )
+        return default
     except (TypeError, ValueError, AttributeError):
         return False
 
