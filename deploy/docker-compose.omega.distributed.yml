@@ -19,6 +19,11 @@ services:
     environment:
       # Inherit OMEGA_REMOTE_BASE_URL for Django's internal Omega EE URL when set; explicit OMEGA_EE_INTERNAL_URL wins and unset stays empty.
       OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-${OMEGA_REMOTE_BASE_URL:-}}
+      # Shared host-events keyring so Django emits the Redis revocation heartbeat and accepts gateway HMAC-signed API-key assertion batches by default.
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/omega-host-events-secrets.json
+      OMEGA_HOST_EVENTS_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
+    volumes:
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/futureagi/omega-host-events-secrets.json:ro
 
   omega-gateway:
     # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
