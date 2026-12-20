@@ -118,9 +118,7 @@ def _post(auth_client, project, config, **overrides):
 
 def test_a_mapping_that_resolves_is_allowed(auth_client, seeded, workspace):
     cfg = _config(seeded, workspace, "body-config", {"input": "input"})
-    response = _post(
-        auth_client, seeded, cfg, filters={"observation_type": ["agent"]}
-    )
+    response = _post(auth_client, seeded, cfg, filters={"observation_type": ["agent"]})
     assert response.status_code == 200, response.content
 
 
@@ -135,9 +133,7 @@ def test_a_mapping_that_resolves_on_nothing_is_refused(
     )
     before = EvalTask.all_objects.filter(project=seeded).count()
 
-    response = _post(
-        auth_client, seeded, cfg, filters={"observation_type": ["agent"]}
-    )
+    response = _post(auth_client, seeded, cfg, filters={"observation_type": ["agent"]})
 
     assert response.status_code == 400, response.content
     body = response.content.decode()
@@ -170,9 +166,7 @@ def test_a_partly_empty_custom_mapping_is_allowed(auth_client, seeded, workspace
         {"input": "input", "output": "raw.output"},
         custom_eval=True,
     )
-    response = _post(
-        auth_client, seeded, cfg, filters={"observation_type": ["agent"]}
-    )
+    response = _post(auth_client, seeded, cfg, filters={"observation_type": ["agent"]})
     assert response.status_code == 200, response.content
 
 
@@ -184,9 +178,7 @@ def test_an_all_empty_custom_mapping_is_refused(auth_client, seeded, workspace):
         {"input": "raw.input"},
         custom_eval=True,
     )
-    response = _post(
-        auth_client, seeded, cfg, filters={"observation_type": ["agent"]}
-    )
+    response = _post(auth_client, seeded, cfg, filters={"observation_type": ["agent"]})
     assert response.status_code == 400, response.content
     assert "custom-raw-config" in response.content.decode()
 
@@ -243,7 +235,5 @@ def test_a_sample_that_cannot_be_read_means_no_opinion(
 
     monkeypatch.setattr(mapping_preflight, "_sample_spans", unavailable)
     cfg = _config(seeded, workspace, "raw-unreadable", {"input": "raw.input"})
-    response = _post(
-        auth_client, seeded, cfg, filters={"observation_type": ["agent"]}
-    )
+    response = _post(auth_client, seeded, cfg, filters={"observation_type": ["agent"]})
     assert response.status_code == 200, response.content
