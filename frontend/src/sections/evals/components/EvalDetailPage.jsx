@@ -67,6 +67,10 @@ import FewShotExamplesEditor, {
 import CodeEvalEditor from "./CodeEvalEditor";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
+import {
+  loadDatasetPreviewSnapshot,
+  readDatasetPreviewParams,
+} from "./datasetPreviewHistory";
 import CompositeDetailPanel from "./CompositeDetailPanel";
 import {
   buildCompositeUpdatePayload,
@@ -244,7 +248,11 @@ const EvalDetailPage = () => {
   }, []);
 
   // Test state
-  const [testPassed, setTestPassed] = useState(false);
+  const [testPassed, setTestPassed] = useState(() => {
+    const preview = readDatasetPreviewParams(searchParams);
+    if (!preview.datasetId) return false;
+    return Boolean(loadDatasetPreviewSnapshot(evalId, preview.datasetId)?.result);
+  });
   const [testError, setTestError] = useState(null);
   const [isTesting, setIsTesting] = useState(false);
   const [testRanWorkingCopy, setTestRanWorkingCopy] = useState(false);
@@ -375,7 +383,13 @@ const EvalDetailPage = () => {
     viewingVersionRef.current = null;
     setViewingVersion(null);
     setIsDirty(false);
-    setTestPassed(false);
+    const restoredPreview = readDatasetPreviewParams(searchParams);
+    const hasRestoredResult =
+      Boolean(restoredPreview.datasetId) &&
+      Boolean(
+        loadDatasetPreviewSnapshot(evalId, restoredPreview.datasetId)?.result,
+      );
+    setTestPassed(hasRestoredResult);
     setTestError(null);
     setTestRanWorkingCopy(false);
     setIsTesting(false);

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import functools
 import json
 import os
 from collections.abc import Callable
@@ -32,8 +33,13 @@ def _parse_bool_flag(raw: Any) -> bool:
     return str(raw or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def should_write_fernet_credentials() -> bool:
-    """Return True when Phase 2 Fernet writes are enabled for Model Hub credentials."""
+def explicit_write_fernet_choice() -> bool | None:
+    """Return the operator's explicit Fernet-write choice, or None when unset.
+
+    A runtime settings override (``override_settings`` or the pytest
+    ``settings`` fixture) wins; otherwise a non-empty environment value. The
+    startup settings default is not a choice: it only mirrors the unset env.
+    """
     from integrations.services.credentials import _is_explicitly_overridden
 
     if _is_explicitly_overridden(WRITE_FERNET_SETTING):
@@ -41,7 +47,49 @@ def should_write_fernet_credentials() -> bool:
     env_val = os.environ.get(WRITE_FERNET_SETTING)
     if env_val is not None and env_val.strip() != "":
         return _parse_bool_flag(env_val)
-    return _parse_bool_flag(getattr(settings, WRITE_FERNET_SETTING, False))
+    return None
+
+
+def fernet_writes_opted_out() -> bool:
+    """Return True only when the operator explicitly turned Fernet writes off."""
+    return explicit_write_fernet_choice() is False
+
+
+@functools.cache
+def _warn_default_write_unavailable() -> None:
+    """Warn once per process (``cache_clear()`` re-arms it) that Fernet is unavailable."""
+    logger.warning(
+        "model_hub_credential_fernet_default_unavailable",
+        setting="INTEGRATION_ENCRYPTION_KEY",
+        detail=(
+            "No persistent, valid INTEGRATION_ENCRYPTION_KEY is configured, so "
+            "Model Hub credentials are still written in the legacy encoding. "
+            "Set a persistent key to encrypt them at rest."
+        ),
+    )
+
+
+def should_write_fernet_credentials() -> bool:
+    """Return True when Model Hub credential writes use Fernet ``enc::`` ciphertext.
+
+    Fernet writes are the default. ``FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false``
+    is an explicit opt-out (for a rolling upgrade from a release older than the
+    ``enc::`` reader); ``=true`` forces Fernet and fails closed without a key.
+    With the flag unset and no persistent, valid encryption key, writes fall
+    back to the legacy encoding (so saving a key never breaks) and a warning
+    names the missing setting once per process.
+    """
+    explicit = explicit_write_fernet_choice()
+    if explicit is not None:
+        return explicit
+    try:
+        key_ok = has_persistent_encryption_key()
+    except ValueError:
+        key_ok = False
+    if key_ok:
+        return True
+    _warn_default_write_unavailable()
+    return False
 
 
 def _encode_legacy_salted(plaintext: str) -> str:
@@ -594,6 +642,7 @@ def _run_credential_batch(
     ],
     count_verb: str,
     include_skipped: bool = False,
+    continue_on_error: bool = False,
 ) -> dict[str, int]:
     if not dry_run:
         _require_persistent_encryption_key()
@@ -608,6 +657,8 @@ def _run_credential_batch(
     if include_skipped:
         counts["skipped_undecryptable"] = 0
         counts["skipped_oracle_guarded"] = 0
+    if continue_on_error:
+        counts["failed"] = 0
 
     for key, label, cls, tf, jf, row in _iter_matching_rows(
         using,
@@ -619,36 +670,98 @@ def _run_credential_batch(
         if dry_run:
             continue
         pk, lock_fields = row["pk"], [f for f in (tf, jf) if f]
-        with transaction.atomic(using=using):
-            cur = (
-                cls._base_manager.using(using)
-                .select_for_update()
-                .filter(pk=pk)
-                .values(*lock_fields)
-                .first()
+        try:
+            outcome = _process_locked_row(
+                cls,
+                pk,
+                lock_fields,
+                label,
+                tf,
+                jf,
+                using=using,
+                transform_row=transform_row,
             )
-            if cur is None:
+        except ValueError as exc:
+            # ValueError covers a failed roundtrip check, an unreadable stored
+            # value and EncryptionKeyNotConfigured. The row's transaction has
+            # rolled back, so the row keeps its readable stored value.
+            if not continue_on_error:
+                raise
+            counts["failed"] += 1
+            logger.warning(
+                "model_hub_credential_reencrypt_row_failed",
+                model=label,
+                pk=str(pk),
+                error_type=type(exc).__name__,
+            )
+            continue
+        if outcome is None:
+            counts["changed_since_read"] += 1
+            continue
+        changed, skipped = outcome
+        skipped_total = sum(skipped.values())
+        if include_skipped and skipped_total:
+            counts["skipped_undecryptable"] += skipped.get("undecryptable", 0)
+            counts["skipped_oracle_guarded"] += skipped.get("oracle_guarded", 0)
+        if not changed:
+            if not skipped_total:
                 counts["changed_since_read"] += 1
-                continue
-            updates, skipped = transform_row(cur, label, tf, jf, pk)
-            skipped_total = sum(skipped.values())
-            if include_skipped and skipped_total:
-                counts["skipped_undecryptable"] += skipped.get("undecryptable", 0)
-                counts["skipped_oracle_guarded"] += skipped.get("oracle_guarded", 0)
-            if not updates:
-                if not skipped_total:
-                    counts["changed_since_read"] += 1
-                continue
-            cls._base_manager.using(using).filter(pk=pk).update(**updates)
-            counts[count_verb] += 1
-            counts[f"{key}_{count_verb}"] += 1
+            continue
+        counts[count_verb] += 1
+        counts[f"{key}_{count_verb}"] += 1
     return counts
 
 
+def _process_locked_row(
+    cls: Any,
+    pk: Any,
+    lock_fields: list[str],
+    label: str,
+    tf: str | None,
+    jf: str | None,
+    *,
+    using: str,
+    transform_row: Callable[
+        [dict[str, Any], str, str | None, str | None, Any],
+        tuple[dict[str, Any], dict[str, int]],
+    ],
+) -> tuple[bool, dict[str, int]] | None:
+    """Lock one row, transform it and write it in its own transaction.
+
+    Returns None when the row is gone, else (written, skip counts).
+    """
+    with transaction.atomic(using=using):
+        cur = (
+            cls._base_manager.using(using)
+            .select_for_update()
+            .filter(pk=pk)
+            .values(*lock_fields)
+            .first()
+        )
+        if cur is None:
+            return None
+        updates, skipped = transform_row(cur, label, tf, jf, pk)
+        if not updates:
+            return False, skipped
+        cls._base_manager.using(using).filter(pk=pk).update(**updates)
+        return True, skipped
+
+
 def backfill_provider_credentials(
-    *, batch_size: int = 500, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS
+    *,
+    batch_size: int = 500,
+    dry_run: bool = False,
+    using: str = DEFAULT_DB_ALIAS,
+    continue_on_error: bool = False,
 ) -> dict[str, int]:
-    """Idempotently encrypt legacy salted-base64 or plaintext credential rows."""
+    """Idempotently encrypt legacy salted-base64 or plaintext credential rows.
+
+    Each row is locked, converted, roundtrip-checked and written in its own
+    transaction, so an interrupted run resumes where it stopped and a rerun
+    finds only rows still pending. With ``continue_on_error`` a row that cannot
+    be converted keeps its stored value, is counted in ``failed`` and logged
+    (model, pk, error type; never a value), and the run continues.
+    """
 
     def _transform(cur, label, tf, jf, pk):
         updates: dict[str, Any] = {}
@@ -666,6 +779,7 @@ def backfill_provider_credentials(
         exclude_encrypted_text_prefix=True,
         transform_row=_transform,
         count_verb="encrypted",
+        continue_on_error=continue_on_error,
     )
 
 

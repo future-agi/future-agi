@@ -319,6 +319,10 @@ outbox-drain and lifecycle schedules are registered and drained; `e2e.env` sets 
   `FI_ATTACHMENTS_MEDIA_ORIGIN`. Media sessions and the gateway are https and same-origin with the
   app, so it sends the attachment paths to the backend and everything else to the SPA. Its
   certificate comes from Caddy's internal CA; the flow sets `ignoreHTTPSErrors`.
+  The flow's API requests to this origin need `@playwright/test` 1.63 or later. On Node 22.24.0,
+  older versions hand a new TLS socket to the request before its handshake finishes. When the
+  server's handshake reply is already waiting, Node's pending-read check fails the request with
+  `socket hang up` before it is sent (nodejs/node#68144).
 - The API and worker have separate mode-0700 scratch mounts owned by the image runtime UID.
   Bubblewrap must be able to traverse this directory to bind its input file. The validation worker runs
   the production bubblewrap sandbox; import and derivative jobs use the seccomp decoder.
@@ -565,7 +569,13 @@ parser, shared rate budgets, rights checks and source/draft CAS. The fake endpoi
 is a fixed internal address, not a configurable production endpoint. The test
 settings' `gpt-4o-mini` entry qualifies this fixture protocol only; it does not add
 a model to the production verified list. API and workers must use the same E2E
-settings. Both overlays use the image's pinned local LiteLLM price map, rather
+settings. The same switch turns on paid Skills assistance (`SKILLS_ASSIST_ENABLED`,
+off in production settings) against the same fake. An assistance request that
+carries files (draft, description and revise) has no `request` field: its whole
+user message is the canonical payload `{name, files, ...}`, so a rule matches it
+by the skill's immutable `name` and tells those kinds apart with `system_text`
+(SKILLS-E2E-155 revises a skill from failing test cases this way). A summary
+request sends `{name, diff}` with no files, so no rule matches it. Both overlays use the image's pinned local LiteLLM price map, rather
 than fetching a moving GitHub price catalog. Standalone uses read-only test-overlay mounts; Distributed copies these
 modules into its E2E backend image. Neither changes the normal backend image.
 
@@ -862,10 +872,10 @@ Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a bu
 `queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
 hosted.
 
-Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
-code never receives paid runners): the registered Skills journeys worker runs on hosted `ubuntu-24.04`
-by default; only a `SKILLS_JOURNEY_RUNNER` variable equal to `blacksmith` (any case) moves it to
-`blacksmith-8vcpu-ubuntu-2404`, in every merge group, whatever `BACKEND_QUEUE_RUNNER` says.
+The registered Skills journeys worker runs on hosted `ubuntu-24.04` by default; setting
+`SKILLS_JOURNEY_RUNNER` to `blacksmith` (any case) moves it to `blacksmith-8vcpu-ubuntu-2404` only
+when `queue-forks` proves the merge group contains no fork PR commits (falling back to
+`ubuntu-24.04` with a run summary notice otherwise).
 
 These stay on their hosted labels:
 
@@ -1399,7 +1409,7 @@ ephemeral runner, all seven in parallel:
 | Runner | When | Resources |
 | --- | --- | --- |
 | GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith` | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
-| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` | 8 vCPU, 32 GB RAM, 160 GB disk |
+| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` and `allow_blacksmith` is true (never on a fork or unresolvable merge group) | 8 vCPU, 32 GB RAM, 160 GB disk |
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not

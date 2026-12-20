@@ -9,6 +9,7 @@ import React, {
   useMemo,
 } from "react";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { isWaitlistGated } from "src/auth/waitlist";
 import logger from "src/utils/logger";
 import {
   AUTH_REJECTED_CLOSE_CODE,
@@ -91,6 +92,8 @@ export const WebSocketProvider = ({ children }) => {
   const sessionToken = useSocketSessionToken(user?.accessToken);
   const organizationId = user?.organization?.id;
   const requiresOrgSetup = Boolean(user?.requires_org_setup);
+  // The server refuses the socket for a waitlisted organization.
+  const waitlistGated = isWaitlistGated(user);
   const refusedCredentialRef = useRef(null);
   const authFailuresRef = useRef(0);
   const socketIdRef = useRef(0);
@@ -501,6 +504,7 @@ export const WebSocketProvider = ({ children }) => {
       !authenticated ||
       !accessToken.current ||
       requiresOrgSetup ||
+      waitlistGated ||
       pendingRef.current ||
       socketRef.current?.readyState === WebSocket.OPEN
     ) {
@@ -515,7 +519,7 @@ export const WebSocketProvider = ({ children }) => {
 
   // Consolidated authentication state handling
   useEffect(() => {
-    if (authenticated && sessionToken && !requiresOrgSetup) {
+    if (authenticated && sessionToken && !requiresOrgSetup && !waitlistGated) {
       accessToken.current = sessionToken;
       createWebSocketConnection();
     }
@@ -538,6 +542,7 @@ export const WebSocketProvider = ({ children }) => {
     sessionToken,
     organizationId,
     requiresOrgSetup,
+    waitlistGated,
     createWebSocketConnection,
     closeConnection,
   ]);

@@ -4,10 +4,14 @@ import TestExecutionDetailTabs from "../TestExecutionDetailTabs";
 import FixMyAgentHeader from "../FixMyAgentDrawer/FixMyAgentHeader";
 import FixableRecommendations from "../FixMyAgentDrawer/FixableRecommendations";
 
+const mockBlocked = vi.hoisted(() => ({
+  current: { disabled: false, reason: "", checking: false },
+}));
+
 // The open check reads the run's calls; here the panel is open.
 vi.mock("../common", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFixMyAgentBlocked: () => ({ disabled: false, reason: "" }),
+  useFixMyAgentBlocked: () => mockBlocked.current,
 }));
 
 // The panel says what it does, as its Environments equivalent does.
@@ -49,5 +53,25 @@ describe("Run Simulation's Debug failures panel", () => {
       screen.getByRole("button", { name: "Launch optimization" }),
     ).toBeInTheDocument();
     expect(screen.queryByText(OLD_NAMES)).toBeNull();
+  });
+
+  it("disables Debug failures with aria-busy while checking", () => {
+    mockBlocked.current = { disabled: true, reason: "", checking: true };
+    try {
+      render(
+        <TestExecutionDetailTabs
+          tabs={[]}
+          currentTab=""
+          onTabChange={vi.fn()}
+          agentType="voice"
+        />,
+      );
+      const btn = screen.getByRole("button", { name: "Debug failures" });
+      expect(btn).toBeDisabled();
+      expect(btn).toHaveAttribute("aria-busy", "true");
+      expect(btn.querySelector('[role="progressbar"]')).toBeNull();
+    } finally {
+      mockBlocked.current = { disabled: false, reason: "", checking: false };
+    }
   });
 });

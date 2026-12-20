@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from tracer.services.clickhouse.attribute_reads import (
     V2AttributeQueryExecutor,
-    validate_attribute_key,
+    validate_value_attribute_key,
 )
 from tracer.services.clickhouse.value_recording_gate import (
     decide_url_values,
@@ -433,7 +433,7 @@ def read_exact_attribute_detail(
     """Compute one complete exact detail payload in one ClickHouse statement."""
 
     started = monotonic()
-    key = validate_attribute_key(attribute_key)
+    key = validate_value_attribute_key(attribute_key)
     from tracer.services.clickhouse.v2.trajectory_sql import (
         refuse_promoted_attribute_sql,
     )

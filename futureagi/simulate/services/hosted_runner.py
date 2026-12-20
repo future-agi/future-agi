@@ -347,11 +347,13 @@ def build_start_runner_job(
 
     # An SDK-started grouped run allocates its calls in the runner's order, as
     # its manifest lists them, so its cases follow that order, not row order.
+    # An empty manifest yields zero cases rather than falling back to the full suite.
     execution_metadata = test_execution.execution_metadata or {}
     row_order = (
         [
             str(entry["dataset_row_id"])
             for entry in execution_metadata.get("harness_executions") or []
+            if entry.get("dataset_row_id") is not None
         ]
         if execution_metadata.get("alk_grouped_manifest")
         else None
@@ -494,7 +496,16 @@ def _personas_for_scenarios(
 
     ``row_order`` lists row ids in the order ALK ``/batch`` hands back an
     execution's calls when that is not row order; those rows come first, in it.
+    An empty list (``[]``) means a grouped manifest yielded no calls and builds
+    zero cases, distinct from ``None`` (a normal full run).
     """
+    if row_order is not None and not row_order:
+        if selected_keys:
+            raise HostedRunnerBuildError(
+                "selected call executions could not be mapped one-to-one to runner "
+                f"cases (matched 0 of {len(selected_keys)})"
+            )
+        return []
     rank = {row_id: index for index, row_id in enumerate(row_order or [])}
     dataset_ids = [scenario.dataset_id for scenario in scenarios if scenario.dataset_id]
     rows_by_dataset: dict[Any, list[Row]] = defaultdict(list)
@@ -585,7 +596,7 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
     return {"description": value}
 
 
-_TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
+TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 
 def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
@@ -602,7 +613,7 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
         secret_refs: dict[str, dict[str, Any]] = {}
         if getattr(credentials, "api_key", ""):
             secret_refs["api_key"] = {
-                **_provider_credential_ref(_TARGET_API_KEY_ENV, credentials, "api_key"),
+                **_provider_credential_ref(TARGET_API_KEY_ENV, credentials, "api_key"),
                 "purpose": "api_key",
             }
         return {
@@ -1190,6 +1201,10 @@ def _voice_agent_definition(
                     "call_id_source": "originator_response",
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
+            if provider == "vapi":
+                control_ref = _vapi_control_secret_ref(credentials)
+                if control_ref is not None:
+                    secret_env.append(control_ref)
     elif transport_kind == "sip_outbound":
         sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
         from simulate.services.phone_telephony import dial_destination_error

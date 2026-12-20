@@ -707,6 +707,11 @@ def _fail_locked_for_rounds(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(locked.id)
     _remove_on_commit(old_key)
     return locked
 

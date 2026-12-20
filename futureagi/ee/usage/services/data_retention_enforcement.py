@@ -21,8 +21,11 @@ from ee.usage.models.retention_policy import (
     OrganizationRetentionPolicy,
     RetentionDataTypeChoices,
 )
+from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services.retention_policy import (
+    RecordingStorageDeleteError,
     get_effective_retention_days,
+    resolve_entitlement_retention_days,
     scrub_expired_recording_urls,
 )
 
@@ -63,11 +66,50 @@ def _effective_days_for_policy_row(
     return _positive_int(row.retention_days)
 
 
+_RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
+    RetentionDataTypeChoices.TRACES: "retention_traces_days",
+    RetentionDataTypeChoices.GATEWAY_LOGS: "retention_gateway_logs_days",
+    RetentionDataTypeChoices.EVAL_RESULTS: "retention_eval_results_days",
+    RetentionDataTypeChoices.SIMULATION_RECORDINGS: "retention_sim_recordings_days",
+    "sim_recordings": "retention_sim_recordings_days",
+}
+
+
+def plan_entitlement_retention_days_by_org(data_type: str) -> dict[str, int]:
+    """Return ``{org_id: days}`` for orgs whose Cloud ``PlanEntitlement`` rows set a retention window.
+
+    One authoritative window per org via ``resolve_entitlement_retention_days``.
+    """
+    feature_key = _RETENTION_ENTITLEMENT_FEATURES.get(data_type)
+    if not feature_key:
+        return {}
+    rows_by_org: dict[str, list[tuple[str, int | None]]] = {}
+    for raw_org_id, plan, value_int in (
+        PlanEntitlement.objects.filter(
+            feature=feature_key,
+            organization_id__isnull=False,
+            deleted=False,
+        )
+        .order_by("-created_at")
+        .values_list("organization_id", "plan", "value_int")
+    ):
+        rows_by_org.setdefault(str(raw_org_id), []).append((plan, value_int))
+    windows: dict[str, int] = {}
+    for org_id, org_rows in rows_by_org.items():
+        days = resolve_entitlement_retention_days(
+            org_id, data_type, override_rows=org_rows
+        )
+        if days is not None:
+            windows[org_id] = days
+    return windows
+
+
 def active_retention_days_by_org(
     data_type: str, *, now: datetime | None = None
 ) -> dict[str, int]:
-    """Return ``{org_id: retention_days}`` for orgs with an active policy row."""
+    """Return ``{org_id: retention_days}`` combining saved policies and Cloud ``PlanEntitlement`` windows."""
     current_time = now or timezone.now()
+    windows: dict[str, int] = plan_entitlement_retention_days_by_org(data_type)
     rows = OrganizationRetentionPolicy.objects.filter(
         data_type=data_type,
         deleted=False,
@@ -78,11 +120,12 @@ def active_retention_days_by_org(
         "pending_days",
         "pending_effective_at",
     )
-    windows: dict[str, int] = {}
     for row in rows:
         days = _effective_days_for_policy_row(row, now=current_time)
         if days is not None:
-            windows[str(row.organization_id)] = days
+            org_id = str(row.organization_id)
+            prev = windows.get(org_id)
+            windows[org_id] = days if prev is None else min(prev, days)
     return windows
 
 
@@ -322,20 +365,21 @@ def delete_managed_recording_object(
 
     try:
         get_storage_client().remove_object(bucket, key)
-    except Exception as exc:  # noqa: BLE001 - best-effort object cleanup
+    except Exception as exc:  # noqa: BLE001 - storage boundary; fail safe so caller retains URL for retry
         if (
             S3Error is not None
             and isinstance(exc, S3Error)
             and exc.code in {"NoSuchKey", "NoSuchBucket"}
         ):
             return False
-        logger.warning(
+        logger.exception(
             "recording_retention_object_delete_failed",
             bucket=bucket,
             object_key=key,
-            error=str(exc),
         )
-        return False
+        raise RecordingStorageDeleteError(
+            f"Failed to delete recording object {bucket}/{key}"
+        ) from exc
     return True
 
 
@@ -373,24 +417,40 @@ def purge_expired_simulation_recordings(
         scrubbed_total = 0
         deleted_objects_total = 0
 
+        failed_objects_total = 0
+
         call_qs = call_manager.filter(
             _has_recording_url_q(),
             test_execution__run_test__organization_id=org_id,
             created_at__lt=cutoff,
         ).order_by("id")
+        last_call_id = None
         while True:
-            batch = list(call_qs[:batch_size])
+            page_qs = (
+                call_qs.filter(id__gt=last_call_id)
+                if last_call_id is not None
+                else call_qs
+            )
+            batch = list(page_qs[:batch_size])
             if not batch:
                 break
+            last_call_id = batch[-1].id
             res = scrub_expired_recording_urls(
                 batch, delete_object_fn=delete_fn, org_id=org_id
             )
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
-            call_ids = [row.id for row in batch]
-            call_manager.filter(id__in=call_ids, recording_available=True).update(
-                recording_available=False
-            )
+            failed_objects_total += int(res.get("failed_objects", 0))
+            fully_scrubbed_ids = [
+                row.id
+                for row in batch
+                if not (getattr(row, "recording_url", "") or "").strip()
+                and not (getattr(row, "stereo_recording_url", "") or "").strip()
+            ]
+            if fully_scrubbed_ids:
+                call_manager.filter(
+                    id__in=fully_scrubbed_ids, recording_available=True
+                ).update(recording_available=False)
             if len(batch) < batch_size:
                 break
 
@@ -399,22 +459,33 @@ def purge_expired_simulation_recordings(
             call_execution__test_execution__run_test__organization_id=org_id,
             created_at__lt=cutoff,
         ).order_by("id")
+        last_snapshot_id = None
         while True:
-            batch = list(snapshot_qs[:batch_size])
+            page_qs = (
+                snapshot_qs.filter(id__gt=last_snapshot_id)
+                if last_snapshot_id is not None
+                else snapshot_qs
+            )
+            batch = list(page_qs[:batch_size])
             if not batch:
                 break
+            last_snapshot_id = batch[-1].id
             res = scrub_expired_recording_urls(
                 batch, delete_object_fn=delete_fn, org_id=org_id
             )
             scrubbed_total += int(res["scrubbed_rows"])
             deleted_objects_total += int(res["deleted_objects"])
+            failed_objects_total += int(res.get("failed_objects", 0))
             if len(batch) < batch_size:
                 break
 
-        summary[org_id] = {
+        org_summary: dict[str, int] = {
             "scrubbed_rows": scrubbed_total,
             "deleted_objects": deleted_objects_total,
         }
+        if failed_objects_total:
+            org_summary["failed_objects"] = failed_objects_total
+        summary[org_id] = org_summary
 
     return summary
 

@@ -20,7 +20,7 @@ const UI_READY = 60_000;
 // frontend/src/layouts/dashboard/config-navigation.jsx (the sidebar's "Environments" link);
 // sections/simulate/environments/components/EnvironmentFilters.jsx (the list's search box).
 const NAV_ENVIRONMENT = 'Environments';
-const ENV_SEARCH = 'Search by environment name, repository or exact ID';
+const ENV_SEARCH = 'Search by environment or agent name, repository or exact ID';
 // workspace/overview/overview.constants.js AGENT_SUMMARY_COPY.more and .manage: the agent's ⋯ menu and its
 // "Manage versions" item, which opens the agent versions drawer (workspace/agents/AgentVersionsPanel.jsx).
 const MORE_AGENT_ACTIONS = 'More agent actions';
@@ -58,7 +58,7 @@ test(
         'seed a built environment with a saved agent version (lib/environment-seed.ts, agentVersion), then make it a stopped first build pinned to v1 and save v2 with its check passed (first-build-newer-version.seed.ts)',
         'read the job row from Postgres',
         'sign in through the sign-in page',
-        'reach the environment by clicks: Environments in the sidebar and a search for the seeded name',
+        'reach the environment by clicks: Environments in the sidebar and a search for the displayed agent name',
         'open More agent actions, then Manage versions',
         'press Make default on v2 and confirm',
       ],
@@ -76,10 +76,12 @@ test(
     test.setTimeout(540_000);
     const name = `e2e-first-build-${testInfo.workerIndex}-${Date.now().toString(36)}`;
 
+    const agentName = `support-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const environment = seedEnvironment({
       organizationId: actor.organizationId,
       workspaceId: actor.workspaceId,
       name,
+      agentName,
       agentVersion: true,
     });
     const stopped = seedStoppedFirstBuild({
@@ -114,7 +116,18 @@ test(
     await test.step('open the environment', async () => {
       await page.getByRole('link', { name: NAV_ENVIRONMENT, exact: true }).click({ timeout: UI_READY });
       await expect(page).toHaveURL(/\/dashboard\/simulate\/environments\b/, { timeout: UI_READY });
-      await page.getByPlaceholder(ENV_SEARCH).fill(name, { timeout: UI_READY });
+      const searched = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith('/simulate/api/harness-environments/') &&
+          url.searchParams.get('search') === agentName;
+      }, { timeout: UI_READY });
+      await page.getByPlaceholder(ENV_SEARCH).fill(agentName, { timeout: UI_READY });
+      const response = await searched;
+      expect(response.status()).toBe(200);
+      expect((await response.json()).results).toContainEqual(expect.objectContaining({
+        id: environment.environmentId, name, agent: expect.objectContaining({ name: agentName }),
+      }));
+      await expect(page.getByRole('row').filter({ hasText: name })).toContainText(agentName, { timeout: UI_READY });
       await page.getByRole('row').filter({ hasText: name }).getByText(name, { exact: true })
         .click({ timeout: UI_READY });
       await expect(page).toHaveURL(new RegExp(`/environments/${environment.environmentId}\\b`), { timeout: UI_READY });

@@ -805,7 +805,23 @@ const DevelopFilterBox = () => {
     (chipIdx) => {
       const storeIdx = validFilterIndices[chipIdx];
       if (storeIdx === undefined) return;
-      setFilters((prev) => prev.filter((_, i) => i !== storeIdx));
+      setFilters((prev) => {
+        const next = prev.filter((_, i) => i !== storeIdx);
+        return next.length
+          ? next
+          : [
+              {
+                id: getRandomId(),
+                columnId: "",
+                filterConfig: {
+                  filterType: "text",
+                  filterOp: "equals",
+                  filterValue: "",
+                },
+                _meta: { parentProperty: "" },
+              },
+            ];
+      });
       if (gridApi?.current?.onFilterChanged) {
         gridApi.current.onFilterChanged();
       }

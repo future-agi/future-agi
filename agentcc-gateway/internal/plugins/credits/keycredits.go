@@ -1,6 +1,7 @@
 package credits
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -38,6 +39,18 @@ type RedisTTLKeyHoldBackend interface {
 	ReserveKeyHold(keyID, holdID string, amount int64, ttl time.Duration) (int64, bool)
 	SettleKeyHold(keyID, holdID string, actualMicros int64) (int64, bool)
 	ReleaseKeyHold(keyID, holdID string) (int64, bool)
+}
+
+// RedisBalanceLookupBackend is an optional extension of RedisCreditBackend
+// that atomically distinguishes an absent balance key from an explicit zero.
+type RedisBalanceLookupBackend interface {
+	LookupBalance(keyID string) (balance int64, exists bool, err error)
+}
+
+// RedisBalanceExistenceBackend is an optional extension of RedisCreditBackend
+// for backends exposing HasBalance alongside GetBalance.
+type RedisBalanceExistenceBackend interface {
+	HasBalance(keyID string) (exists, ok bool)
 }
 
 type pendingKeySettle struct {
@@ -102,6 +115,46 @@ func errKeyCreditsExhausted(balanceUSD float64) *models.APIError {
 	}
 }
 
+func errKeyCreditStateUnavailable() *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusServiceUnavailable,
+		Type:    "credit_state_unavailable",
+		Code:    "service_unavailable",
+		Message: "Credit balance state is temporarily unavailable. Retry shortly.",
+	}
+}
+
+// lookupRedisBalance reads a managed key's Redis balance while distinguishing
+// an absent key (exists=false, readable=true) from an explicit zero balance
+// (balance=0, exists=true, readable=true) and from a Redis outage
+// (readable=false).
+func (p *Plugin) lookupRedisBalance(keyID string) (balance int64, exists bool, readable bool) {
+	if p.redisCredit == nil || !p.redisCredit.Available() {
+		return -1, false, false
+	}
+	if lookup, ok := p.redisCredit.(RedisBalanceLookupBackend); ok {
+		bal, ex, err := lookup.LookupBalance(keyID)
+		if err != nil {
+			return -1, false, false
+		}
+		return bal, ex, true
+	}
+	if checker, ok := p.redisCredit.(RedisBalanceExistenceBackend); ok {
+		ex, ok := checker.HasBalance(keyID)
+		if !ok {
+			return -1, false, false
+		}
+		if !ex {
+			return 0, false, true
+		}
+	}
+	bal, ok := p.redisCredit.GetBalance(keyID)
+	if !ok {
+		return -1, false, false
+	}
+	return bal, true, true
+}
+
 // estimateKeyHoldMicros computes the pre-flight hold amount in micro-dollars for
 // a managed-key request so concurrent bursts cannot drive the balance negative.
 func (p *Plugin) estimateKeyHoldMicros(rc *models.RequestContext) int64 {
@@ -144,7 +197,13 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 	redisReadable := false
 	if p.redisCredit != nil && p.redisCredit.Available() {
 		p.flushUnrecordedLocked(keyID, state)
-		if redisBal, ok := p.redisCredit.GetBalance(keyID); ok {
+		if redisBal, exists, readable := p.lookupRedisBalance(keyID); readable {
+			if !exists {
+				// Key is absent from Redis (unseeded/evicted/restarted store):
+				// fail closed rather than conflating missing state with a $0
+				// balance or trusting a potentially stale pod-local copy.
+				return pipeline.ResultError(errKeyCreditStateUnavailable())
+			}
 			// Charges the store refused (a full noeviction Redis) are not in
 			// its balance yet: count them, so the key never spends past it.
 			redisBal -= p.unrecordedMicros(keyID)
@@ -343,7 +402,7 @@ func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
 		if p.redisCredit != nil && p.redisCredit.Available() {
 			switch {
 			case delta == 0:
-				if bal, ok := p.redisCredit.GetBalance(keyID); ok {
+				if bal, exists, readable := p.lookupRedisBalance(keyID); readable && exists {
 					finalBal, reconciled = bal, true
 				}
 			case delta > 0:
@@ -487,4 +546,93 @@ func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState) {
 		return
 	}
 	pending.Add(amount)
+}
+
+// DrainSummary reports the counts from flushing buffered managed-key credit
+// state to Redis during graceful shutdown.
+type DrainSummary struct {
+	KeysAttempted               int
+	UnrecordedFlushed           int
+	UnrecordedRemaining         int
+	PendingTTLReleasesFlushed   int
+	PendingTTLReleasesRemaining int
+	PendingTTLSettlesFlushed    int
+	PendingTTLSettlesRemaining  int
+	TimedOut                    bool
+}
+
+// Drain flushes buffered managed-key unrecorded deductions/refunds and pending
+// TTL hold releases/settlements to the Redis credit backend before process
+// shutdown, stopping promptly if ctx is cancelled.
+func (p *Plugin) Drain(ctx context.Context) DrainSummary {
+	var summary DrainSummary
+	if p == nil {
+		return summary
+	}
+
+	seen := make(map[string]struct{})
+	var keys []string
+	addKey := func(id string) {
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			keys = append(keys, id)
+		}
+	}
+	p.unrecorded.Range(func(k, _ any) bool {
+		if id, ok := k.(string); ok {
+			addKey(id)
+		}
+		return true
+	})
+	p.keyHolds.Range(func(k, _ any) bool {
+		if id, ok := k.(string); ok {
+			addKey(id)
+		}
+		return true
+	})
+
+	for i, keyID := range keys {
+		if ctx != nil && ctx.Err() != nil {
+			summary.TimedOut = true
+			for _, remID := range keys[i:] {
+				state := p.keyHoldStateFor(remID)
+				state.mu.Lock()
+				if p.unrecordedMicros(remID) != 0 {
+					summary.UnrecordedRemaining++
+				}
+				summary.PendingTTLReleasesRemaining += len(state.pendingTTLReleases)
+				summary.PendingTTLSettlesRemaining += len(state.pendingTTLSettles)
+				state.mu.Unlock()
+			}
+			break
+		}
+		summary.KeysAttempted++
+		state := p.keyHoldStateFor(keyID)
+		state.mu.Lock()
+		hadUnrecorded := p.unrecordedMicros(keyID) != 0
+		relBefore := len(state.pendingTTLReleases)
+		settleBefore := len(state.pendingTTLSettles)
+
+		p.flushUnrecordedLocked(keyID, state)
+
+		hasUnrecordedAfter := p.unrecordedMicros(keyID) != 0
+		relAfter := len(state.pendingTTLReleases)
+		settleAfter := len(state.pendingTTLSettles)
+		state.mu.Unlock()
+
+		if hadUnrecorded && !hasUnrecordedAfter {
+			summary.UnrecordedFlushed++
+		} else if hasUnrecordedAfter {
+			summary.UnrecordedRemaining++
+		}
+		if relBefore > relAfter {
+			summary.PendingTTLReleasesFlushed += relBefore - relAfter
+		}
+		summary.PendingTTLReleasesRemaining += relAfter
+		if settleBefore > settleAfter {
+			summary.PendingTTLSettlesFlushed += settleBefore - settleAfter
+		}
+		summary.PendingTTLSettlesRemaining += settleAfter
+	}
+	return summary
 }

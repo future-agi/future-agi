@@ -177,4 +177,11 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Close orphaned remote cloud browser sessions for terminal or expired hosted jobs",
         workflow_class=_remote_browser_sweeper_workflow(),
     ),
+    ScheduleConfig(
+        schedule_id="sweep-expired-sandbox-gateway-keys",
+        activity_name="sweep_expired_sandbox_gateway_keys",
+        interval_seconds=300,
+        queue="default",
+        description="Retire expired sandbox gateway keys and retry unconfirmed revokes",
+    ),
 ]

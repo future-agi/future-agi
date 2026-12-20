@@ -247,7 +247,7 @@ def test_key_save_locks_the_organization_row_before_looking_up_the_key(
     locks = [
         index
         for index, sql in enumerate(statements)
-        if "FOR UPDATE" in sql and organization_table in sql
+        if "FOR NO KEY UPDATE" in sql and organization_table in sql
     ]
     assert locks, "the save did not lock the organization row"
     writes = [

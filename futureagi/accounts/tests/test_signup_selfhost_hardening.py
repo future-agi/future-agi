@@ -278,6 +278,17 @@ def _run_first_signup_for_mcp_seed(
                 "accounts.models.organization_membership.OrganizationMembership.objects.get_or_create"
             )
         )
+        stack.enter_context(
+            patch(
+                "accounts.services.default_workspace.get_or_create_default_workspace",
+                return_value=(SimpleNamespace(id="ws-mcp-1", pk="ws-mcp-1"), True),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "accounts.models.workspace.WorkspaceMembership.no_workspace_objects.get_or_create"
+            )
+        )
         if importlib.util.find_spec("ee.usage.utils.usage_entries") is not None:
             stack.enter_context(
                 patch(

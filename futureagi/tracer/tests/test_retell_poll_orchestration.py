@@ -4852,7 +4852,7 @@ def test_process_and_store_logs_counts_malformed_and_export_failed(monkeypatch):
     project = SimpleNamespace(id="p1", organization_id="o1")
     provider = SimpleNamespace(provider=ProviderChoices.TWILIO, project=project)
 
-    def normalize(log):
+    def normalize(log, **_kwargs):
         if log.get("bad"):
             raise ValueError("bad log")
         return {"id": log["id"], "rehost_uploads": {}}

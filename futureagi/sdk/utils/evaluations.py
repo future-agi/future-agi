@@ -16,10 +16,11 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
 from sdk.utils.helpers import (
+    _detect_routable_modalities,
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
-    _is_deterministic_code_eval,
+    _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices
@@ -139,7 +140,13 @@ def _log_and_deduct_cost_for_standalone_eval(
         "error_localizer": False,
     }
 
-    api_call_type = _get_api_call_type(model, template=eval_template)
+    api_call_type = _get_api_call_type(
+        model,
+        template=eval_template,
+        detected_media_types=_detect_routable_modalities(
+            run_params, runtime_config=runtime_config, template=eval_template
+        ),
+    )
     if runtime_config is not None:
         # Can only remove the Jev label the run is not configured with.
         api_call_type = _without_unconfigured_jev_label(
@@ -194,6 +201,24 @@ def _log_and_deduct_cost_for_standalone_eval(
             # Any other non-processing status is an unexpected metering state:
             # a server fault, left as a logged 500.
             raise ValueError(f"API call not allowed: {api_call_log_row.status}")
+
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+            and check_usage is not None
+        ):
+            usage_check = check_usage(str(organization.id), logged_call_type)
+            if not usage_check.allowed:
+                from ee.usage.exceptions import UsageLimitExceeded
+
+                api_call_log_row.status = APICallStatusChoices.ERROR.value
+                if hasattr(api_call_log_row, "save"):
+                    api_call_log_row.save(update_fields=["status"])
+                raise UsageLimitExceeded(usage_check)
 
     # NOTE: No pre-eval UsageEvent emission. The cost isn't known until the
     # eval finishes, and UsageEvent.amount defaults to 1 — emitting here
@@ -770,6 +795,13 @@ def _run_eval(
                 _get_api_call_type(model), model, eval_template, _engine_runtime_config
             )
             evaluator = getattr(result, "evaluator", None)
+            api_call_type = _reconcile_turing_api_call_type(
+                api_call_type,
+                model,
+                evaluator=evaluator,
+                model_used=getattr(result, "model_used", None),
+                api_call_log_row=api_call_log_row,
+            )
             if (
                 emit is not None
                 and UsageEvent is not None
@@ -794,21 +826,9 @@ def _run_eval(
                     evaluator=evaluator,
                     eval_template=eval_template,
                 )
-                # Deterministic hosted code checks emit 1 completed check count
-                # (rated at $0.0005/check in Pricing V2), not fractional credit
-                # quantities on a judge meter.
-                is_code_check = _is_deterministic_code_eval(
-                    eval_template=eval_template,
-                    evaluator=evaluator,
-                    model=model,
-                    model_used=getattr(result, "model_used", None),
-                )
                 event_props = {
                     "source": "standalone_v2",
                     "source_id": str(eval_template.id),
-                    "unit": "check" if is_code_check else "run",
-                    "count_is_runs": True,
-                    "legacy_credits": str(credits),
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
                     else None,
@@ -822,7 +842,7 @@ def _run_eval(
                 usage_event_kwargs: dict[str, Any] = {
                     "org_id": str(organization.id),
                     "event_type": event_type,
-                    "amount": 1,
+                    "amount": credits,
                     "properties": event_props,
                 }
                 if evaluation_id:
@@ -1309,9 +1329,6 @@ def _run_protect(
                     prot_props = {
                         "source": "standalone_v2",
                         "source_id": str(eval_template.id),
-                        "unit": "check",
-                        "count_is_runs": True,
-                        "legacy_credits": str(credits),
                         **token_usage_properties(token_usage),
                     }
                     prot_props["raw_cost_usd"] = str(actual_cost)
@@ -1323,7 +1340,7 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=1,
+                            amount=credits,
                             properties=prot_props,
                         )
                     )

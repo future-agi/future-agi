@@ -39,6 +39,62 @@ RESERVED_REDIRECT_QUERY_PARAMS = frozenset(
     {"code", "state", "error", "error_description", "error_uri"}
 )
 
+# RFC 7636 PKCE validation patterns (S256 only).
+PKCE_SUPPORTED_METHODS = frozenset({"S256"})
+_PKCE_CODE_VERIFIER_RE = re.compile(r"^[A-Za-z0-9\-._~]{43,128}$")
+_PKCE_S256_CHALLENGE_RE = re.compile(r"^[A-Za-z0-9\-_]{43}$")
+
+
+def validate_pkce_challenge(
+    code_challenge: str | None,
+    code_challenge_method: str | None,
+) -> tuple[str | None, str | None]:
+    """Validate optional PKCE ``code_challenge`` and ``code_challenge_method``.
+
+    Returns ``(normalized_challenge, error_message)``. When neither parameter is
+    supplied, returns ``(None, None)`` so legacy non-PKCE clients continue to
+    work. Only ``S256`` is accepted when PKCE parameters are present.
+    """
+    challenge = code_challenge if isinstance(code_challenge, str) else ""
+    method = code_challenge_method if isinstance(code_challenge_method, str) else ""
+
+    if not challenge:
+        if method:
+            return (
+                None,
+                "code_challenge is required when code_challenge_method is provided",
+            )
+        return None, None
+
+    if method not in PKCE_SUPPORTED_METHODS:
+        return None, "Unsupported code_challenge_method, must be 'S256'"
+
+    if not _PKCE_S256_CHALLENGE_RE.fullmatch(challenge):
+        return None, "Invalid code_challenge"
+
+    return challenge, None
+
+
+def verify_pkce_code_verifier(
+    code_verifier: str | None,
+    expected_challenge: str | None,
+) -> bool:
+    """Verify a PKCE S256 ``code_verifier`` against ``expected_challenge``.
+
+    When ``expected_challenge`` is absent, any supplied ``code_verifier`` is
+    rejected so a client cannot assume PKCE was enforced on a non-PKCE code.
+    """
+    verifier = code_verifier if isinstance(code_verifier, str) else ""
+    if not expected_challenge:
+        return not verifier
+
+    if not verifier or not _PKCE_CODE_VERIFIER_RE.fullmatch(verifier):
+        return False
+
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    computed = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return hmac.compare_digest(computed, expected_challenge)
+
 
 def _has_control_or_space(value: str) -> bool:
     return any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)

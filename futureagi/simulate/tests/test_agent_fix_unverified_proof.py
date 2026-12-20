@@ -68,6 +68,15 @@ from simulate.tests.test_agent_fix_services import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _answered_stub_calls(monkeypatch):
+    # Proof-excusal tests apply minimal receipts without transcript artifacts.
+    monkeypatch.setattr(
+        "simulate.services.test_executor.conversation_presence_signals",
+        lambda _call: (2, True, True),
+    )
+
+
 def _no_negative_control_proof(excused: list[str]) -> dict[str, object]:
     return {
         "format": 2,

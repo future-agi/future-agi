@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,52 @@ import update_unit_chunks as chunks
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "update-ci.yml"
+
+
+def run_script(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(Path(chunks.__file__)), *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def log(*rows: tuple[str, str], prefix: str = "") -> str:
+    """Log lines as GitHub writes them: seven fractional digits, colour codes."""
+    return "\n".join(
+        f"{prefix}2026-12-18T20:{stamp}Z \x1b[0m{text}" for stamp, text in rows
+    )
+
+
+# The shell empties a file before the command that writes it runs, so a
+# redirect onto the times file wipes it when the command fails. Only files that
+# Update CI's pull request paths already cover are read here: the workflows
+# below, everything under deploy, and the update scripts (test_ci_scope.py
+# fails a test_update_* module that opens any other repository file).
+REDIRECT = re.compile(r">\s*\S*update_unit_durations\.json")
+SCANNED_WORKFLOWS = (
+    "update-ci.yml",
+    "release-update-manifest.yml",
+    "release-images.yml",
+    "build-image-multiarch.yml",
+    "helm-release.yml",
+)
+
+
+def redirecting_onto_the_times_file(root: Path) -> list[str]:
+    candidates = [root / ".github" / "workflows" / name for name in SCANNED_WORKFLOWS]
+    candidates += sorted((root / "deploy").rglob("*"))
+    candidates += sorted((root / "scripts").glob("*update*"))
+    found = []
+    for path in candidates:
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if b"\0" in data[:8192]:
+            continue
+        if REDIRECT.search(data.decode("utf-8", errors="replace")):
+            found.append(path.relative_to(root).as_posix())
+    return found
 
 
 class UnitChunkPlanTests(unittest.TestCase):
@@ -32,26 +81,275 @@ class UnitChunkPlanTests(unittest.TestCase):
             self.assertTrue(all(groups))
 
     def test_cli_prints_one_chunk_and_refuses_a_bad_spec(self) -> None:
-        script = str(Path(chunks.__file__))
-        run = lambda spec: subprocess.run(  # noqa: E731
-            [sys.executable, script, spec], capture_output=True, text=True
-        )
-        printed = [run(f"{i}/3").stdout.split() for i in (1, 2, 3)]
-        self.assertEqual(sorted(sum(printed, [])), chunks.modules())
+        for total in (3, 4):
+            printed = [
+                run_script(f"{i}/{total}").stdout.split() for i in range(1, total + 1)
+            ]
+            self.assertEqual(sorted(sum(printed, [])), chunks.modules(), total)
+            self.assertTrue(all(printed), total)
         for spec in ("0/3", "4/3", "3", "a/b"):
-            self.assertNotEqual(run(spec).returncode, 0, spec)
+            bad = run_script(spec)
+            self.assertNotEqual(bad.returncode, 0, spec)
+            self.assertEqual(bad.stdout, "", spec)
+            # The usage line names both ways to call the script.
+            self.assertIn("--measure", bad.stderr, spec)
+
+    def test_cli_refuses_a_chunk_that_would_run_nothing(self) -> None:
+        total = len(chunks.modules()) + 1
+        empty = run_script(f"{total}/{total}")
+        self.assertEqual(empty.returncode, 1)
+        self.assertEqual(empty.stdout, "")
+        self.assertIn("has no modules", empty.stderr)
+
+    def test_plan_refuses_times_that_are_negative_or_not_numbers(self) -> None:
+        for bad in (-1.0, float("nan"), float("inf")):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                chunks.plan(["a", "b"], {"a": 5.0, "b": bad}, 2)
+        # Zero is a real time (a module that only skips).
+        self.assertEqual(
+            chunks.plan(["a", "b"], {"a": 5.0, "b": 0.0}, 2), [["a"], ["b"]]
+        )
+
+    def test_cli_names_a_bad_recorded_time_instead_of_a_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            (here / "test_update_x.py").write_text("")
+            (here / "update_unit_durations.json").write_text('{"test_update_x": -3}')
+            shutil.copy(chunks.__file__, here / "update_unit_chunks.py")
+            run = subprocess.run(
+                [sys.executable, str(here / "update_unit_chunks.py"), "1/1"],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("test_update_x", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
 
     def test_workflow_legs_cover_every_chunk(self) -> None:
         # Stdlib only (the job installs no YAML parser): read the unit job's text.
         text = WORKFLOW.read_text(encoding="utf-8")
         unit = text[text.index("\n  unit:\n") : text.index("\n  compose:\n")]
-        self.assertIn('      CHUNKS: "3"\n', unit)
-        self.assertIn("        chunk: [1, 2, 3]\n", unit)
+        self.assertIn('      CHUNKS: "4"\n', unit)
+        self.assertIn("        chunk: [1, 2, 3, 4]\n", unit)
+        self.assertIn("{{ matrix.chunk }}/4)", unit)
         self.assertIn('update_unit_chunks.py "$CHUNK/$CHUNKS"', unit)
         self.assertIn('python -m unittest -v "${modules[@]}"', unit)
         self.assertNotIn("discover -s deploy/tests -p 'test_update_*.py'", unit)
         # The daemon-free step runs once per interpreter, on the last chunk.
-        self.assertIn("        if: matrix.chunk == 3\n", unit)
+        self.assertIn("        if: matrix.chunk == 4\n", unit)
+
+
+class MeasureTests(unittest.TestCase):
+    def test_reads_module_seconds_from_timestamped_logs(self) -> None:
+        # A test with a docstring prints its header and its result on two lines.
+        first = log(
+            ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:10.5000000", "test_b (test_update_one.T.test_b)"),
+            ("00:12.0000000", "Says what b does ... ok"),
+            ("01:00.0000000", "test_c (test_update_two.T.test_c) ... skipped 'no docker'"),
+            ("01:01.0000000", "Ran 3 tests in 61s"),
+        )
+        second = log(
+            ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:04.0000000", "test_c (test_update_two.T.test_c) ... ok"),
+        )
+        # Run 1: one is charged 12.0 (test_b), two 48.0. Run 2: one 0.0, two 4.0.
+        self.assertEqual(
+            chunks.measure([first, second]),
+            {"test_update_one": 6.0, "test_update_two": 26.0},
+        )
+
+    def test_reads_the_python_3_9_header_and_job_log_lines_with_a_prefix(self) -> None:
+        # Python 3.9 prints "test (module.Class)"; 3.11 and later print
+        # "test (module.Class.test)". The job-log command of the GitHub CLI puts
+        # the job and step names and a tab before each stamp, after a byte order
+        # mark on the first line.
+        prefix = "unit (Python 3.9, 2/4)\tUNKNOWN STEP\t"
+        text = "﻿" + log(
+            ("00:00.0000000", "test_a (test_update_one.T) ... ok"),
+            ("00:07.0000000", "test_b (test_update_one.T)"),
+            ("00:09.0000000", "A docstring ... ok"),
+            ("00:19.0000000", "test_c (test_update_two.T.test_c) ... ok"),
+            prefix=prefix,
+        )
+        self.assertEqual(
+            chunks.measure([text]), {"test_update_one": 9.0, "test_update_two": 10.0}
+        )
+
+    def test_the_first_test_is_charged_from_the_chunk_line(self) -> None:
+        text = log(
+            ("00:00.0000000", "Chunk 2/4: 2 modules"),
+            ("00:30.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:32.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+        )
+        self.assertEqual(
+            chunks.measure([text]), {"test_update_one": 30.0, "test_update_two": 2.0}
+        )
+
+    def test_a_log_with_no_test_results_is_refused(self) -> None:
+        for text in (
+            "",
+            "Run actions/checkout\nnothing here",
+            log(("00:00.0000000", "Ran 0 tests")),
+        ):
+            with self.assertRaisesRegex(ValueError, "no test_update_"):
+                chunks.measure([text])
+        good = log(("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"))
+        with self.assertRaisesRegex(ValueError, "log 2"):
+            chunks.measure([good, ""])
+
+    def test_a_timestamp_that_goes_backwards_is_refused(self) -> None:
+        text = log(
+            ("00:10.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+            ("00:05.0000000", "test_b (test_update_one.T.test_b) ... ok"),
+        )
+        with self.assertRaisesRegex(ValueError, "backwards"):
+            chunks.measure([text])
+
+    def test_cli_prints_the_times_and_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "leg.log"
+            path.write_text(
+                log(
+                    ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:03.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            run = run_script("--measure", str(path))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            json.loads(run.stdout), {"test_update_one": 0.0, "test_update_two": 3.0}
+        )
+        self.assertEqual(run.stderr, "")
+
+    def test_cli_fails_loud_with_nothing_on_stdout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            empty = here / "empty.log"
+            empty.write_text("no tests in here\n", encoding="utf-8")
+            backwards = here / "backwards.log"
+            backwards.write_text(
+                log(
+                    ("00:10.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:05.0000000", "test_b (test_update_one.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            cases = {
+                "no paths": (),
+                "a missing file": (str(here / "missing.log"),),
+                "a directory": (str(here),),
+                "a log with no modules": (str(empty),),
+                "a timestamp going backwards": (str(backwards),),
+            }
+            for label, paths in cases.items():
+                run = run_script("--measure", *paths)
+                self.assertNotEqual(run.returncode, 0, label)
+                self.assertEqual(run.stdout, "", label)
+                self.assertNotEqual(run.stderr.strip(), "", label)
+                self.assertNotIn("Traceback", run.stderr, label)
+
+    def test_output_replaces_the_file_only_when_the_log_is_good(self) -> None:
+        old = b'{"test_update_old": 1.5}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            here = Path(directory)
+            target = here / "times.json"
+            target.write_bytes(old)
+            target.chmod(0o640)
+            good = here / "good.log"
+            good.write_text(
+                log(
+                    ("00:00.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:03.0000000", "test_b (test_update_two.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            empty = here / "empty.log"
+            empty.write_text("no tests in here\n", encoding="utf-8")
+            backwards = here / "backwards.log"
+            backwards.write_text(
+                log(
+                    ("00:10.0000000", "test_a (test_update_one.T.test_a) ... ok"),
+                    ("00:05.0000000", "test_b (test_update_one.T.test_b) ... ok"),
+                ),
+                encoding="utf-8",
+            )
+            before = sorted(path.name for path in here.iterdir())
+            bad_runs = {
+                "no logs": ("--measure", "--output", str(target)),
+                "a missing log": ("--measure", "--output", str(target), str(here / "x.log")),
+                "a log with no modules": ("--measure", "--output", str(target), str(empty)),
+                "a timestamp going backwards": (
+                    "--measure", "--output", str(target), str(backwards)
+                ),
+                "one bad log among good ones": (
+                    "--measure", "--output", str(target), str(good), str(empty)
+                ),
+                "a target in a folder that is not there": (
+                    "--measure", "--output", str(here / "gone" / "times.json"), str(good)
+                ),
+                "no path after --output": ("--measure", "--output"),
+            }
+            for label, args in bad_runs.items():
+                run = run_script(*args)
+                self.assertNotEqual(run.returncode, 0, label)
+                self.assertEqual(run.stdout, "", label)
+                self.assertNotEqual(run.stderr.strip(), "", label)
+                self.assertNotIn("Traceback", run.stderr, label)
+                self.assertEqual(target.read_bytes(), old, label)
+                self.assertEqual(sorted(p.name for p in here.iterdir()), before, label)
+
+            run = run_script("--measure", "--output", str(target), str(good))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout, "")
+            self.assertEqual(
+                json.loads(target.read_text(encoding="utf-8")),
+                {"test_update_one": 0.0, "test_update_two": 3.0},
+            )
+            self.assertTrue(target.read_text(encoding="utf-8").endswith("\n"))
+            # The new file keeps the old file's permissions.
+            self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+            # No temporary file is left beside it.
+            self.assertEqual(sorted(p.name for p in here.iterdir()), before)
+
+    def test_the_docs_point_to_output_and_call_a_plain_redirect_unsafe(self) -> None:
+        self.assertIn("--output", chunks.__doc__)
+        self.assertIn("redirect", chunks.__doc__)
+        self.assertIn("empties", chunks.__doc__)
+        usage = run_script("0/0").stderr
+        self.assertIn("--output PATH", usage)
+
+    def test_the_scan_finds_a_seeded_redirect_and_skips_what_it_should(self) -> None:
+        times = "update_unit_durations" + ".json"
+        seeded = f"python update_unit_chunks.py --measure leg.log > deploy/tests/{times}\n"
+        clean = f"python update_unit_chunks.py --measure --output deploy/tests/{times} leg.log\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (root / "deploy" / "tests").mkdir(parents=True)
+            (root / "scripts").mkdir()
+            (workflows / "update-ci.yml").write_text(clean)
+            self.assertEqual(redirecting_onto_the_times_file(root), [])
+            # Each place the scan reads, with a redirect seeded in it.
+            places = {
+                ".github/workflows/update-ci.yml": workflows / "update-ci.yml",
+                "deploy/tests/refresh.sh": root / "deploy" / "tests" / "refresh.sh",
+                "scripts/refresh_update_times.sh": root / "scripts" / "refresh_update_times.sh",
+            }
+            for name, path in places.items():
+                path.write_text(seeded)
+                self.assertEqual(redirecting_onto_the_times_file(root), [name], name)
+                path.write_text(clean)
+            # A binary file and a symlink are not read, however they look.
+            (root / "deploy" / "blob.bin").write_bytes(b"\0" + seeded.encode())
+            (root / "deploy" / "link.sh").symlink_to(root / "deploy" / "blob.bin")
+            self.assertEqual(redirecting_onto_the_times_file(root), [])
+
+    def test_no_pull_request_path_redirects_onto_the_times_file(self) -> None:
+        self.assertEqual(redirecting_onto_the_times_file(ROOT), [])
 
 
 if __name__ == "__main__":

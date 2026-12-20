@@ -44,6 +44,8 @@ import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitCard from "./SpendLimitCard";
+import GatewayCreditsSection from "./gateway-credits/GatewayCreditsSection";
+import { useCentralBilling } from "./useCentralBilling";
 import { useCustomBillingSummary } from "./useCustomBillingSummary";
 
 // Status badge colors
@@ -635,6 +637,7 @@ export function shouldShowOutOfCreditBanner(
 // ── Main Page ──────────────────────────────────────────────────────────────
 
 export default function BillingPageV2() {
+  const { platformWalletAvailable, creditsError } = useCentralBilling();
   const { data: billingData, isLoading } = useQuery({
     queryKey: ["v2-billing-overview"],
     queryFn: () => axios.get(endpoints.settings.v2.billingOverview),
@@ -757,6 +760,15 @@ export default function BillingPageV2() {
 
       {/* Current period cost breakdown */}
       <CurrentPeriodSummary data={billingData} />
+
+      {/* AI Gateway credits are served by the managed-credits API. The
+          central billing availability check keeps this section out of builds
+          that do not serve that endpoint. */}
+      {platformWalletAvailable && !creditsError && (
+        <Box mt={4}>
+          <GatewayCreditsSection />
+        </Box>
+      )}
 
       {/* Automatic credit reload */}
       <Box mt={4}>

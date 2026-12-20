@@ -17,8 +17,9 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -45,6 +46,9 @@ MAX_LIFETIME_SECONDS = 2 * 60 * 60
 _MICRO = Decimal(1_000_000)
 _IN_FLIGHT = 8
 _CACHE_SLACK_SECONDS = 60
+_RUN_TOKEN_CACHE_PREFIX = "simulate:reading_model_run_token:"
+_ACTIVE_RUN_TOKENS_LOCK = threading.Lock()
+_ACTIVE_RUN_TOKENS: dict[str, str] = {}
 
 
 def _setting(name: str, default: Any) -> Any:
@@ -160,7 +164,11 @@ def mint(
     cap, valid for the run plus the grace. Raises instead of returning a weaker credential."""
     if not organization_id:
         raise _unavailable("the run has no organization")
-    allowed = tuple(sorted({str(m).strip() for m in models if str(m or "").strip()}))
+    allowed = tuple(
+        sorted(
+            {val for raw in models if (val := str(raw or "").strip()) and val != "*"}
+        )
+    )
     if not allowed:
         raise _unavailable("no harness model is configured")
     cap = spend_cap_micro()
@@ -369,25 +377,115 @@ def endpoint_base_url() -> str:
     return f"{public_base_url(error_status=503)}{ENDPOINT_PATH}"
 
 
+def remember_run_token(run_id: str, token: str, ttl_seconds: int) -> None:
+    """Track the per-run reading-model token so cleanup can revoke it by run_id."""
+    run_key = str(run_id)
+    with _ACTIVE_RUN_TOKENS_LOCK:
+        _ACTIVE_RUN_TOKENS[run_key] = token
+    timeout = (
+        min(max(0, int(ttl_seconds)) + EXPIRY_GRACE_SECONDS, MAX_LIFETIME_SECONDS)
+        + _CACHE_SLACK_SECONDS
+    )
+    try:
+        cache.set(f"{_RUN_TOKEN_CACHE_PREFIX}{run_key}", token, timeout=timeout)
+    except Exception:  # noqa: BLE001 - token still expires on its own
+        logger.debug("reading_model_run_token_cache_store_failed", run_id=run_key)
+
+
+def _peek_run_token(run_key: str) -> str | None:
+    with _ACTIVE_RUN_TOKENS_LOCK:
+        token = _ACTIVE_RUN_TOKENS.get(run_key)
+    if token:
+        return token
+    try:
+        cached = cache.get(f"{_RUN_TOKEN_CACHE_PREFIX}{run_key}")
+    except Exception:  # noqa: BLE001
+        logger.debug("reading_model_run_token_cache_read_failed", run_id=run_key)
+        return None
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+    return None
+
+
+def revoke_run_token(
+    run_id: str,
+    *,
+    expected_token: str | None = None,
+    has_other_live_lease: Callable[[], bool] | None = None,
+) -> bool:
+    """Revoke the tracked reading-model token for ``run_id`` (best-effort, idempotent)."""
+    run_key = str(run_id)
+    if expected_token is None and has_other_live_lease is not None:
+        captured = _peek_run_token(run_key)
+        if not captured or has_other_live_lease():
+            return False
+        expected_token = captured
+    cache_key = f"{_RUN_TOKEN_CACHE_PREFIX}{run_key}"
+    token: str | None = None
+    with _ACTIVE_RUN_TOKENS_LOCK:
+        if expected_token is not None:
+            if _ACTIVE_RUN_TOKENS.get(run_key) == expected_token:
+                _ACTIVE_RUN_TOKENS.pop(run_key, None)
+            token = expected_token
+        else:
+            token = _ACTIVE_RUN_TOKENS.pop(run_key, None)
+    if expected_token is not None:
+        try:
+            cached = cache.get(cache_key)
+            if isinstance(cached, str) and cached == expected_token:
+                cache.delete(cache_key)
+        except Exception:  # noqa: BLE001
+            logger.debug("reading_model_run_token_cache_delete_failed", run_id=run_key)
+    else:
+        if token is None:
+            try:
+                cached = cache.get(cache_key)
+                if isinstance(cached, str) and cached.strip():
+                    token = cached.strip()
+            except Exception:  # noqa: BLE001
+                logger.debug(
+                    "reading_model_run_token_cache_read_failed", run_id=run_key
+                )
+        try:
+            cache.delete(cache_key)
+        except Exception:  # noqa: BLE001
+            logger.debug("reading_model_run_token_cache_delete_failed", run_id=run_key)
+    if not token:
+        return False
+    revoke(token)
+    return True
+
+
 def sandbox_model_material(
     material: Mapping[str, str],
     *,
     organization_id: Any,
     run_seconds: int,
     label: str,
+    models: Iterable[str] | None = None,
+    base_url: str | None = None,
 ) -> tuple[dict[str, str], str]:
     """``material`` with its gateway URL and key replaced by the model endpoint and a new
     token for this run, and the token (to revoke when the run ends)."""
-    base_url = endpoint_base_url()
+    explicit_base = str(base_url or "").strip()
+    if explicit_base.lower().startswith("https://"):
+        resolved_base = f"{explicit_base.rstrip('/')}{ENDPOINT_PATH}"
+    else:
+        resolved_base = endpoint_base_url()
+    allowed_models = (
+        tuple(models)
+        if models is not None
+        else (str(material.get("ALK_HARNESS_MODEL") or ""),)
+    )
     token, _expires_at = mint(
         organization_id=organization_id,
-        models=(str(material.get("ALK_HARNESS_MODEL") or ""),),
+        models=allowed_models,
         run_seconds=run_seconds,
         label=label,
     )
     replaced = dict(material)
     for name in GATEWAY_URL_NAMES:
-        replaced[name] = base_url
+        replaced[name] = resolved_base
     for name in GATEWAY_KEY_NAMES:
         replaced[name] = token
     return replaced, token

@@ -342,6 +342,36 @@ def _qualify_reference(sql, keyword, name, database):
     return sql[: ref.start()] + f"{database}.{name}" + sql[ref.end() :]
 
 
+_SPANS_UPGRADE_FILE = ("039_environment_release_default_expr_and_indexes.sql", 4)
+_SPANS_UPGRADE_COLUMNS = ("environment", "release")
+_SPANS_UPGRADE_ADDITIONS = frozenset(
+    ("spans", column) for column in _SPANS_UPGRADE_COLUMNS
+)
+
+
+def native_spans_upgrade_statements(database):
+    """Metadata-only 039 statements for retained pre-028 spans tables.
+
+    A spans table created before 028 has neither ``environment`` nor
+    ``release``. The four packaged 039 statements (ADD COLUMN IF NOT EXISTS
+    with constant defaults, MODIFY COLUMN DEFAULT expressions, ADD INDEX IF NOT
+    EXISTS twice) are all metadata-only, database-qualified and in file order.
+    They run before the 040 upgrade, which is independent of them.
+    """
+    if not _valid_database(database):
+        raise NativeBootstrapError("explicit native database required")
+    filename, count = _SPANS_UPGRADE_FILE
+    return tuple(
+        _qualify_reference(
+            _statement((filename, count, index), "ALTER TABLE spans"),
+            "TABLE",
+            "spans",
+            database,
+        )
+        for index in range(count)
+    )
+
+
 def native_definitions(
     database,
     *,
@@ -492,7 +522,10 @@ def _check_spans(row, columns, ddl, database):
     """Native spans contract with the six 040 columns optional as a set.
 
     Present 040 columns must match the packaged type/default exactly; absent
-    ones are a pending ``native:040_trajectory_store``. Returns the absent ones.
+    ones are a pending ``native:040_trajectory_store``. A retained pre-028
+    spans may also lack the 039 ``environment``/``release`` columns, which the
+    packaged 039 statements add (native_spans_upgrade_statements). Returns the
+    absent 040 columns and the absent 039 columns.
     The shared CDC-side inspector (core._check_table) stays strict: only this
     native preflight accepts a subset, because only it can resume the ALTER.
     """
@@ -516,23 +549,36 @@ def _check_spans(row, columns, ddl, database):
             database=database,
             native=True,
             allow_additions=True,
-            additions=_TRAJECTORY_ADDITIONS,
+            additions=_TRAJECTORY_ADDITIONS | _SPANS_UPGRADE_ADDITIONS,
         )
     except core.BootstrapError as exc:
         raise NativeBootstrapError(
             f"spans: incompatible native table contract ({exc})"
         ) from None
-    return tuple(column for column in _TRAJECTORY_COLUMNS if column not in columns)
+    return (
+        tuple(column for column in _TRAJECTORY_COLUMNS if column not in columns),
+        tuple(column for column in _SPANS_UPGRADE_COLUMNS if column not in columns),
+    )
+
+
+def _spans_upgrade_names(columns):
+    return tuple(f"spans.{column}" for column in columns)
 
 
 def _outstanding(client, database, definitions):
-    """Names still to apply: missing CREATEs, then the pending upgrade name."""
-    missing, upgrade = _inspect(client, database, definitions)
-    return missing + ((NATIVE_040_UPGRADE,) if upgrade else ())
+    """Names still to apply: missing CREATEs, the absent 039 spans columns, then
+    the pending upgrade name."""
+    missing, upgrade, spans_columns = _inspect(client, database, definitions)
+    return (
+        missing
+        + _spans_upgrade_names(spans_columns)
+        + ((NATIVE_040_UPGRADE,) if upgrade else ())
+    )
 
 
 def _inspect(client, database, definitions):
-    """SELECT-only preflight: (missing CREATE names, pending 040 upgrade steps)."""
+    """SELECT-only preflight: (missing CREATE names, pending 040 upgrade steps,
+    absent 039 spans columns)."""
     if _rows(client, "SELECT currentDatabase()", width=1) != [(database,)]:
         raise NativeBootstrapError("native client database does not match target")
     if _rows(
@@ -571,6 +617,7 @@ def _inspect(client, database, definitions):
         columns[name][column] = tuple(shape)
     missing = tuple(name for name in definitions if name not in tables)
     pending_columns: tuple[str, ...] = ()
+    spans_columns: tuple[str, ...] = ()
     for name, row in tables.items():
         ddl = definitions[name]
         if name.endswith("_mv"):
@@ -594,7 +641,9 @@ def _inspect(client, database, definitions):
                 ) from None
         elif name == "spans":
             _identity(row[-1], name, "TABLE", database)
-            pending_columns = _check_spans(row, columns[name], ddl, database)
+            pending_columns, spans_columns = _check_spans(
+                row, columns[name], ddl, database
+            )
         else:
             _identity(row[-1], name, "TABLE", database)
             try:
@@ -685,7 +734,7 @@ def _inspect(client, database, definitions):
                     core._check_view_columns(name, columns[name], header)
                 except core.BootstrapError as exc:
                     raise NativeBootstrapError(str(exc)) from None
-    return missing, upgrade
+    return missing, upgrade, spans_columns
 
 
 def inspect_native(
@@ -803,7 +852,7 @@ def bootstrap_native(
             include_dashboard_rollup=include_dashboard_rollup,
             include_current_lists=include_current_lists,
         )
-        missing, upgrade = _inspect(client, database, definitions)
+        missing, upgrade, spans_columns = _inspect(client, database, definitions)
         statements = native_upgrade_statements(database) if upgrade else {}
         for name in missing:
             _write(
@@ -820,6 +869,14 @@ def bootstrap_native(
                 raise NativeBootstrapError(
                     "spans CREATE not visible; no rollup/MV creation attempted"
                 )
+        # 039 before 040, in file order; the two are independent.
+        if spans_columns:
+            for statement in native_spans_upgrade_statements(database):
+                _write(
+                    client,
+                    statement,
+                    "native spans upgrade failed; partial state retained, no retry",
+                )
         for step in upgrade:
             _write(
                 client,
@@ -827,7 +884,11 @@ def bootstrap_native(
                 f"{NATIVE_040_UPGRADE} failed at {step}; partial state "
                 "retained, no retry",
             )
-        done = missing + ((NATIVE_040_UPGRADE,) if upgrade else ())
+        done = (
+            missing
+            + _spans_upgrade_names(spans_columns)
+            + ((NATIVE_040_UPGRADE,) if upgrade else ())
+        )
         if done and _outstanding(client, database, definitions):
             raise NativeBootstrapError(
                 "native postflight incomplete; partial state retained"

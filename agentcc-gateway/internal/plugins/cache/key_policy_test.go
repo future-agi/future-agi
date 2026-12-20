@@ -122,6 +122,21 @@ func (s *policySemanticSpy) Set(scope, key string, vector []float32, partition s
 	s.SemanticBackend.Set(scope, key, vector, partition, resp, ttl)
 }
 
+func (s *policySemanticSpy) SearchWithText(scope, promptText string, vector []float32, partition string) *cache.SearchResult {
+	s.searches++
+	if textAware, ok := s.SemanticBackend.(cache.TextAwareSemanticBackend); ok {
+		return textAware.SearchWithText(scope, promptText, vector, partition)
+	}
+	return nil
+}
+
+func (s *policySemanticSpy) SetWithText(scope, key, promptText string, vector []float32, partition string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+	s.sets++
+	if textAware, ok := s.SemanticBackend.(cache.TextAwareSemanticBackend); ok {
+		textAware.SetWithText(scope, key, promptText, vector, partition, resp, ttl)
+	}
+}
+
 func policySpyPlugin() (*Plugin, *policyExactSpy, *policySemanticSpy) {
 	p, _, _ := newTestSemanticPlugin()
 	exact := &policyExactSpy{Backend: p.store}
