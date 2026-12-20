@@ -45,8 +45,7 @@ class _FakeStorageClient:
         return [
             SimpleNamespace(object_name=key, last_modified=ts)
             for key, ts in sorted(self.entries.items())
-            if key.startswith(prefix)
-            and (start_after is None or key > start_after)
+            if key.startswith(prefix) and (start_after is None or key > start_after)
         ]
 
     def remove_object(self, bucket_name, object_name):
