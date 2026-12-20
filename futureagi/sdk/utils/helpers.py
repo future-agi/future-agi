@@ -1,5 +1,6 @@
+import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import structlog
@@ -29,6 +30,12 @@ _ROUTED_TURING_LARGE_MARKERS: frozenset[str] = frozenset(
         APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
     }
 )
+_TURING_MODEL_TO_API_CALL_TYPE: dict[str, str] = {
+    ModelChoices.TURING_FLASH.value: APICallTypeChoices.TURING_FLASH_EVALUATOR.value,
+    ModelChoices.TURING_SMALL.value: APICallTypeChoices.TURING_SMALL_EVALUATOR.value,
+    ModelChoices.TURING_LARGE.value: APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
+    "turing_large_xl": APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
+}
 _AUDIO_URL_EXT_RE = re.compile(
     r"\.(?:wav|mp3|m4a|ogg|oga|flac|aac|opus)(?:[?#]|$)",
     re.IGNORECASE,
@@ -39,61 +46,84 @@ _SKIPPED_MAPPING_KEYS: frozenset[str] = frozenset(
 )
 
 
-def _sniff_routable_bytes(raw: bytes | bytearray) -> str | None:
-    data = bytes(raw[:32])
-    if data.startswith(b"%PDF-"):
+def _template_required_keys(
+    template: Any = None, runtime_config: Any = None
+) -> list[str] | None:
+    """Return required_keys declared by a template or runtime config, if any."""
+    if template is not None:
+        cfg = getattr(template, "config", None)
+        if isinstance(cfg, Mapping):
+            keys = cfg.get("required_keys")
+            if isinstance(keys, list | tuple) and keys:
+                resolved = [str(k) for k in keys if isinstance(k, str) and k]
+                if resolved:
+                    return resolved
+    if isinstance(runtime_config, Mapping):
+        keys = runtime_config.get("required_keys")
+        if isinstance(keys, list | tuple) and keys:
+            resolved = [str(k) for k in keys if isinstance(k, str) and k]
+            if resolved:
+                return resolved
+    return None
+
+
+def _detect_routable_modality_in_str(value: str) -> str | None:
+    """Detect audio/PDF modality matching detect_and_build_media_blocks."""
+    trimmed = value.strip()
+    if not trimmed:
+        return None
+    if len(trimmed) >= 2 and trimmed.startswith('"') and trimmed.endswith('"'):
+        trimmed = trimmed[1:-1].strip()
+        if not trimmed:
+            return None
+    lower = trimmed.lower()
+    if lower.startswith("data:audio/"):
+        return "audio"
+    if lower.startswith("data:application/pdf"):
         return "pdf"
+    if lower.startswith(("http://", "https://")):
+        if _AUDIO_URL_EXT_RE.search(trimmed):
+            return "audio"
+        if _PDF_URL_EXT_RE.search(trimmed):
+            return "pdf"
+        return None
     if (
-        (data.startswith(b"RIFF") and b"WAVE" in data[:12])
-        or data.startswith((b"ID3", b"OggS", b"fLaC", b"\xff\xf1", b"\xff\xf9"))
-        or b"ftypM4A" in data
-        or b"ftypaac" in data
-        or (len(data) >= 2 and data[0] == 0xFF and 0xE0 <= data[1] < 0xF0)
+        trimmed.startswith("{")
+        and trimmed.endswith("}")
+        and "RIFF" in trimmed
+        and "WAVE" in trimmed
+        and "bytes" in trimmed
     ):
         return "audio"
     return None
 
 
-def _detect_routable_modality_in_value(value: Any, *, depth: int = 0) -> str | None:
-    if depth > 4 or value is None:
+def _detect_routable_modality_in_value(value: Any) -> str | None:
+    """Match detect_and_build_media_blocks: strings and homogeneous lists only."""
+    if not value:
         return None
-    if isinstance(value, bytes | bytearray):
-        return _sniff_routable_bytes(value)
-    if isinstance(value, str):
-        trimmed = value.strip()
-        if not trimmed:
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            parsed = json.loads(value)
+            if isinstance(parsed, list):
+                value = parsed
+        except (json.JSONDecodeError, ValueError):
+            pass
+    if isinstance(value, list):
+        if not value:
             return None
-        lower = trimmed.lower()
-        if lower.startswith("data:audio/"):
-            return "audio"
-        if lower.startswith("data:application/pdf"):
-            return "pdf"
-        if lower.startswith(("http://", "https://")):
-            if _AUDIO_URL_EXT_RE.search(trimmed):
-                return "audio"
-            if _PDF_URL_EXT_RE.search(trimmed):
-                return "pdf"
-            return None
-        if "RIFF" in trimmed and "WAVE" in trimmed and "bytes" in trimmed:
-            return "audio"
+        kinds = {
+            _detect_routable_modality_in_str(item) if isinstance(item, str) else None
+            for item in value
+        }
+        if len(kinds) == 1:
+            only = next(iter(kinds))
+            if only in ("audio", "pdf"):
+                return only
         return None
-    if isinstance(value, Mapping):
-        raw_bytes = value.get("bytes")
-        if isinstance(raw_bytes, bytes | bytearray):
-            kind = _sniff_routable_bytes(raw_bytes)
-            if kind is not None:
-                return kind
-        for sub_value in value.values():
-            kind = _detect_routable_modality_in_value(sub_value, depth=depth + 1)
-            if kind is not None:
-                return kind
+    if not isinstance(value, str) or not value.strip():
         return None
-    if isinstance(value, list | tuple):
-        for item in value:
-            kind = _detect_routable_modality_in_value(item, depth=depth + 1)
-            if kind is not None:
-                return kind
-    return None
+    return _detect_routable_modality_in_str(value)
 
 
 def _detect_routable_modalities(
@@ -101,27 +131,60 @@ def _detect_routable_modalities(
     *,
     runtime_config: Any = None,
     inputs_as_text: bool = False,
+    required_keys: Sequence[str] | None = None,
+    template: Any = None,
 ) -> dict[str, str]:
-    """Detect audio/PDF inputs without network I/O for Turing routing parity."""
+    """Detect audio/PDF inputs without network I/O using evaluator skip rules."""
     if inputs_as_text:
         return {}
     if isinstance(runtime_config, Mapping) and runtime_config.get("inputs_as_text"):
         return {}
+    effective_required = (
+        [str(k) for k in required_keys if isinstance(k, str) and k]
+        if required_keys
+        else _template_required_keys(template, runtime_config)
+    )
+    raw_input_types = (
+        runtime_config.get("input_data_types")
+        if isinstance(runtime_config, Mapping)
+        else None
+    )
+    input_types: Mapping[str, Any] = (
+        raw_input_types if isinstance(raw_input_types, Mapping) else {}
+    )
     detected: dict[str, str] = {}
-    if isinstance(runtime_config, Mapping):
-        input_types = runtime_config.get("input_data_types")
-        if isinstance(input_types, Mapping):
-            for key, media_type in input_types.items():
-                normalized = str(media_type or "").strip().lower()
-                if normalized in ("audio", "pdf"):
-                    detected[str(key)] = normalized
     if isinstance(mappings, Mapping):
-        for key, value in mappings.items():
-            if str(key) in _SKIPPED_MAPPING_KEYS:
+        keys = (
+            effective_required
+            if effective_required
+            else [
+                str(key)
+                for key in mappings
+                if str(key) not in _SKIPPED_MAPPING_KEYS
+            ]
+        )
+        for key in keys:
+            value = mappings.get(key)
+            if not value:
+                continue
+            explicit = str(input_types.get(key) or "").strip().lower()
+            if explicit in ("audio", "pdf"):
+                detected[key] = explicit
+                continue
+            if explicit in ("image", "images"):
                 continue
             kind = _detect_routable_modality_in_value(value)
             if kind is not None:
-                detected[str(key)] = kind
+                detected[key] = kind
+    elif input_types:
+        allowed = set(effective_required) if effective_required else None
+        for key, media_type in input_types.items():
+            key_str = str(key)
+            if allowed is not None and key_str not in allowed:
+                continue
+            normalized = str(media_type or "").strip().lower()
+            if normalized in ("audio", "pdf"):
+                detected[key_str] = normalized
     return detected
 
 
@@ -132,6 +195,8 @@ def _resolve_billing_model(
     runtime_config: Any = None,
     detected_media_types: Mapping[str, str] | None = None,
     inputs_as_text: bool = False,
+    required_keys: Sequence[str] | None = None,
+    template: Any = None,
 ) -> str | None:
     """Resolve the billed Turing model when audio/PDF inputs route to Turing Large."""
     if not model or model not in _ROUTABLE_TURING_MODELS:
@@ -149,6 +214,8 @@ def _resolve_billing_model(
             mappings,
             runtime_config=runtime_config,
             inputs_as_text=inputs_as_text,
+            required_keys=required_keys,
+            template=template,
         )
     )
     return str(ModelConfigs.resolve_turing_model_for_modalities(model, media))
@@ -175,6 +242,59 @@ def _promote_routed_turing_api_call_type(
     return api_call_type
 
 
+def _reconcile_turing_api_call_type(
+    api_call_type: str,
+    configured_model: str | None,
+    *,
+    evaluator: Any = None,
+    model_used: str | None = None,
+    api_call_log_row: Any = None,
+) -> str:
+    """Reconcile a routable Turing run's api_call_type and APICallLog to what ran."""
+    if configured_model not in _ROUTABLE_TURING_MODELS:
+        return api_call_type
+    if api_call_type not in (
+        APICallTypeChoices.TURING_FLASH_EVALUATOR.value,
+        APICallTypeChoices.TURING_SMALL_EVALUATOR.value,
+        APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
+    ):
+        return api_call_type
+
+    actual_model: str | None = None
+    eff = (
+        getattr(evaluator, "_effective_model", None) if evaluator is not None else None
+    )
+    if isinstance(eff, str) and eff in _TURING_MODEL_TO_API_CALL_TYPE:
+        actual_model = eff
+    elif isinstance(model_used, str) and model_used in _TURING_MODEL_TO_API_CALL_TYPE:
+        actual_model = model_used
+
+    if actual_model is None:
+        return api_call_type
+
+    resolved_type = _TURING_MODEL_TO_API_CALL_TYPE[actual_model]
+    if api_call_log_row is not None:
+        logged_name = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if logged_name and logged_name != resolved_type:
+            try:
+                from ee.usage.models.usage import APICallType
+
+                new_type = APICallType.objects.get(name=resolved_type)
+                api_call_log_row.api_call_type = new_type
+                if hasattr(api_call_log_row, "save"):
+                    api_call_log_row.save(update_fields=["api_call_type"])
+            except Exception:
+                logger.warning(
+                    "turing_api_call_log_reconcile_failed",
+                    expected_type=resolved_type,
+                    logged_type=logged_name,
+                    exc_info=True,
+                )
+    return resolved_type
+
+
 def _get_api_call_type(
     model: str,
     template=None,
@@ -183,6 +303,7 @@ def _get_api_call_type(
     mappings: Any = None,
     detected_media_types: Mapping[str, str] | None = None,
     inputs_as_text: bool = False,
+    required_keys: Sequence[str] | None = None,
 ):
     """The legacy APICallType a run is logged and rate-limited under.
 
@@ -210,6 +331,8 @@ def _get_api_call_type(
             runtime_config=runtime_config,
             detected_media_types=detected_media_types,
             inputs_as_text=inputs_as_text,
+            required_keys=required_keys,
+            template=template,
         )
         return _ordinary_api_call_type(effective_model)
     except Exception as e:

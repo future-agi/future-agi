@@ -57,6 +57,7 @@ from sdk.utils.helpers import (
     _emit_jev_usage_billed,
     _get_api_call_type,
     _get_billing_event_type,
+    _reconcile_turing_api_call_type,
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_organization
@@ -631,6 +632,14 @@ def run_eval_func(
         except ImportError:
             BillingEventType = None
 
+        billing_runtime_config = (
+            {
+                **(safe_config if isinstance(safe_config, dict) else {}),
+                "input_data_types": input_data_types,
+            }
+            if input_data_types
+            else safe_config
+        )
         _is_code_eval = getattr(template, "eval_type", "") == "code"
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
@@ -638,7 +647,7 @@ def run_eval_func(
             else _get_api_call_type(
                 model,
                 template=template,
-                runtime_config=safe_config,
+                runtime_config=billing_runtime_config,
                 mappings=updated_mapping,
                 inputs_as_text=bool(kwargs.get("read_inputs_as_text")),
             )
@@ -835,6 +844,14 @@ def run_eval_func(
         api_call_log_row.config = json.dumps(config_dict, default=str)
         api_call_log_row.status = APICallStatusChoices.SUCCESS.value
         api_call_log_row.save()
+
+        api_call_type = _reconcile_turing_api_call_type(
+            api_call_type,
+            model,
+            evaluator=eval_instance,
+            model_used=response.get("model"),
+            api_call_log_row=api_call_log_row,
+        )
 
         # Dual-write: emit usage event for new billing system (cost-based)
         try:

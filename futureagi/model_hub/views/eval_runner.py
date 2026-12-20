@@ -102,6 +102,7 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _promote_routed_turing_api_call_type,
+    _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -1757,10 +1758,15 @@ class EvaluationRunner:
                 logged_type = getattr(
                     getattr(api_call_log_row, "api_call_type", None), "name", None
                 )
-                eval_event_type = _promote_routed_turing_api_call_type(
-                    eval_event_type,
-                    logged_type,
+                eval_event_type = _reconcile_turing_api_call_type(
+                    _promote_routed_turing_api_call_type(
+                        eval_event_type,
+                        logged_type,
+                        evaluator=eval_instance,
+                    ),
+                    self.user_eval_metric.model,
                     evaluator=eval_instance,
+                    api_call_log_row=api_call_log_row,
                 )
             if (
                 emit is not None

@@ -1504,6 +1504,7 @@ def _resolve_api_call_type_for_modalities(
         config.get("mappings"),
         runtime_config=config,
         inputs_as_text=bool(config.get("inputs_as_text")),
+        required_keys=config.get("required_keys"),
     )
     for idx, modality in enumerate(sorted(detected_modalities)):
         media_map[f"detected_{idx}"] = modality
@@ -1540,8 +1541,6 @@ def log_and_deduct_cost_for_api_request(
             has_audio, audio_second = check_audio_in_mappings(config, organization)
         finally:
             _DETECTED_MAPPING_MODALITIES.reset(modalities_token)
-        if has_audio:
-            detected_modalities.add("audio")
         api_call_type = _resolve_api_call_type_for_modalities(
             api_call_type, detected_modalities, config
         )
@@ -2841,6 +2840,12 @@ def check_audio_in_mappings(config, organization=None):
         has_audio = False
         total_audio_length = 0.0
         collector = _DETECTED_MAPPING_MODALITIES.get()
+        raw_required_keys = config.get("required_keys")
+        required_key_set = (
+            {str(k) for k in raw_required_keys if isinstance(k, str) and k}
+            if isinstance(raw_required_keys, list | tuple | set) and raw_required_keys
+            else None
+        )
 
         for key, value in mappings.items():
             # Detect input type for the current value
@@ -2851,7 +2856,10 @@ def check_audio_in_mappings(config, organization=None):
 
             if isinstance(input_type, dict):
                 detected_kind = input_type.get("type")
-                _record_detected_modality(collector, detected_kind)
+                if isinstance(value, str | list) and (
+                    required_key_set is None or str(key) in required_key_set
+                ):
+                    _record_detected_modality(collector, detected_kind)
                 # Check if audio type is detected
                 if detected_kind == "audio":
                     has_audio = True
@@ -2870,37 +2878,37 @@ def check_audio_in_mappings(config, organization=None):
                     if isinstance(value, list):
                         for item in value:
                             item_type = detect_input_type(item)
-                            if isinstance(item_type, dict):
-                                item_kind = item_type.get("type")
-                                _record_detected_modality(collector, item_kind)
-                                if item_kind == "audio":
-                                    has_audio = True
-                                    try:
-                                        total_audio_length += process_audio(
-                                            item, organization
-                                        )
-                                    except Exception as e:
-                                        logger.exception(
-                                            f"Error processing audio in list: {str(e)}"
-                                        )
-                                        continue
+                            if (
+                                isinstance(item_type, dict)
+                                and item_type.get("type") == "audio"
+                            ):
+                                has_audio = True
+                                try:
+                                    total_audio_length += process_audio(
+                                        item, organization
+                                    )
+                                except Exception as e:
+                                    logger.exception(
+                                        f"Error processing audio in list: {str(e)}"
+                                    )
+                                    continue
                     else:  # dict
                         for sub_value in value.values():
                             sub_type = detect_input_type(sub_value)
-                            if isinstance(sub_type, dict):
-                                sub_kind = sub_type.get("type")
-                                _record_detected_modality(collector, sub_kind)
-                                if sub_kind == "audio":
-                                    has_audio = True
-                                    try:
-                                        total_audio_length += process_audio(
-                                            sub_value, organization
-                                        )
-                                    except Exception as e:
-                                        logger.exception(
-                                            f"Error processing audio in dict: {str(e)}"
-                                        )
-                                        continue
+                            if (
+                                isinstance(sub_type, dict)
+                                and sub_type.get("type") == "audio"
+                            ):
+                                has_audio = True
+                                try:
+                                    total_audio_length += process_audio(
+                                        sub_value, organization
+                                    )
+                                except Exception as e:
+                                    logger.exception(
+                                        f"Error processing audio in dict: {str(e)}"
+                                    )
+                                    continue
 
         return has_audio, total_audio_length
 

@@ -20,6 +20,7 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices
@@ -143,7 +144,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         model,
         template=eval_template,
         detected_media_types=_detect_routable_modalities(
-            run_params, runtime_config=runtime_config
+            run_params, runtime_config=runtime_config, template=eval_template
         ),
     )
     if runtime_config is not None:
@@ -794,6 +795,13 @@ def _run_eval(
                 _get_api_call_type(model), model, eval_template, _engine_runtime_config
             )
             evaluator = getattr(result, "evaluator", None)
+            api_call_type = _reconcile_turing_api_call_type(
+                api_call_type,
+                model,
+                evaluator=evaluator,
+                model_used=getattr(result, "model_used", None),
+                api_call_log_row=api_call_log_row,
+            )
             if (
                 emit is not None
                 and UsageEvent is not None

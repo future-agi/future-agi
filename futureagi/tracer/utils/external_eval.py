@@ -10,6 +10,8 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _is_jev_evaluator,
+    _reconcile_turing_api_call_type,
+    _template_required_keys,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices
@@ -81,7 +83,10 @@ def _log_and_deduct_cost_for_external_eval(
         eval_template if eval_template is not None else config.eval_template
     )
     api_call_type = _get_api_call_type(
-        config.model, template=template_for_billing, runtime_config=config.config
+        config.model,
+        template=template_for_billing,
+        runtime_config=config.config,
+        mappings=config.mapping,
     )
 
     # Pre-check: enforce free tier limits
@@ -113,7 +118,7 @@ def _log_and_deduct_cost_for_external_eval(
 
     # A Jev run is billed only after it succeeds, at the flat Jev fee.
     if emit_usage:
-        _emit_external_eval_usage(config)
+        _emit_external_eval_usage(config, eval_template=template_for_billing)
 
     return api_call_log_row
 
@@ -135,12 +140,20 @@ def _mark_refused(api_call_log_row, reason):
     api_call_log_row.save(update_fields=["config", "status"])
 
 
-def _emit_external_eval_usage(config: ExternalEvalConfig):
+def _emit_external_eval_usage(config: ExternalEvalConfig, *, eval_template=None):
     """The up-front usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
+    template_for_keys = (
+        eval_template if eval_template is not None else config.eval_template
+    )
     # Can only remove the Jev label from what the column gives.
     api_call_type = _without_unconfigured_jev_label(
-        _get_api_call_type(config.model),
+        _get_api_call_type(
+            config.model,
+            runtime_config=config.config,
+            mappings=config.mapping,
+            required_keys=_template_required_keys(template_for_keys, config.config),
+        ),
         config.model,
         config.eval_template,
         config.config,
@@ -363,7 +376,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
     # keeps its up-front event.
     jev = _is_jev_evaluator(eval_instance)
     if not jev:
-        _emit_external_eval_usage(config)
+        _emit_external_eval_usage(config, eval_template=eval_template)
 
     param_keys = []
     param_values = []
@@ -381,6 +394,18 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         external_eval_config=config,
         runner=runner,
     )
+    if not jev and api_call_log_row is not None:
+        logged_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if isinstance(logged_type, str) and logged_type:
+            _reconcile_turing_api_call_type(
+                logged_type,
+                config.model,
+                evaluator=eval_instance,
+                model_used=eval_result.get("model"),
+                api_call_log_row=api_call_log_row,
+            )
     if jev:
         try:
             _emit_jev_usage(

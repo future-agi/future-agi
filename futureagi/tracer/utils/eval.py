@@ -39,6 +39,7 @@ from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
+    _reconcile_turing_api_call_type,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import restores_workspace_context
@@ -2430,6 +2431,13 @@ def _emit_eval_billing(
         evaluator = getattr(result, "evaluator", None)
         raw_model_used = getattr(result, "model_used", None)
         raw_effective = getattr(evaluator, "_effective_model", None)
+        api_call_type = _reconcile_turing_api_call_type(
+            api_call_type,
+            model,
+            evaluator=evaluator,
+            model_used=raw_model_used,
+            api_call_log_row=api_call_log_row,
+        )
         routed_model = model
         if model in _ROUTABLE_TURING_MODELS:
             if (
