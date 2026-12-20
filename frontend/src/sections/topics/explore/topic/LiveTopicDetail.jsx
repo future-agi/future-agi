@@ -476,6 +476,26 @@ function topicPanelCount(filtered, read, many) {
   };
 }
 
+// Reads the filtered count for the filter panel's footer and hands it up;
+// it draws nothing. Mounted only under a query client.
+function ScopeCountRead({ params, enabled, many, onCount }) {
+  const read = useLiveRead("overview", params, enabled);
+  const count = JSON.stringify(topicPanelCount(enabled, read, many));
+  useEffect(() => {
+    onCount(JSON.parse(count));
+  }, [count, onCount]);
+  return null;
+}
+
+ScopeCountRead.propTypes = {
+  /** The overview read's scope: project, lens, window and filters. */
+  params: PropTypes.object.isRequired,
+  enabled: PropTypes.bool,
+  /** What the project counts, plural. */
+  many: PropTypes.string,
+  onCount: PropTypes.func.isRequired,
+};
+
 // The time range and filters live here, outside the part keyed on the
 // selection, so they stay put while the topic reads again and a filter
 // panel stays open across an apply.
@@ -498,20 +518,19 @@ export default function LiveTopicDetail() {
   const end = params.get("end") || initial.end;
   // The filter panel's footer counts what the filters keep of the project's
   // units in this window ("752 / 8,410"), as the Topics list's panel does:
-  // the same read, kept from the list when it was just shown.
+  // the same read, kept from the list when it was just shown. Some embeds
+  // have no query client: then there is no read, and no count.
+  const client = useContext(QueryClientContext);
+  const [scopeCount, setScopeCount] = useState(null);
   const compare = params.get("compare");
-  const scopeRead = useLiveRead(
-    "overview",
-    {
-      project_id: projectId,
-      lens,
-      start,
-      end,
-      filters,
-      ...(compare && { compare }),
-    },
-    filters.length > 0,
-  );
+  const scopeParams = {
+    project_id: projectId,
+    lens,
+    start,
+    end,
+    filters,
+    ...(compare && { compare }),
+  };
   // The preset whose window this is (Yesterday, not Past 24h, for a whole
   // day before today).
   const shownPeriod = periodOfWindow(start, end);
@@ -605,14 +624,18 @@ export default function LiveTopicDetail() {
             voice={voice}
             anchor={filterAnchor}
             onAnchor={setFilterAnchor}
-            matchCount={topicPanelCount(
-              filters.length > 0,
-              scopeRead,
-              config.data?.unit_label?.many || "sessions",
-            )}
+            matchCount={filters.length > 0 ? scopeCount : null}
           />
         </TopicsActionSlot>
       </Box>
+      {client && (
+        <ScopeCountRead
+          params={scopeParams}
+          enabled={filters.length > 0}
+          many={config.data?.unit_label?.many || "sessions"}
+          onCount={setScopeCount}
+        />
+      )}
       {filters.length > 0 && (
         <Box sx={{ px: { xs: 1.5, sm: 3 }, pt: 1.5 }}>
           <ScopeChips

@@ -2935,7 +2935,7 @@ describe("live topic scope controls", () => {
     );
     const store = createLiveCohorts("p1", "ws");
     const id = store.save([{ ...panelRow }]);
-    mount({ store, cohort: id });
+    mount({ store, cohort: id, client: new QueryClient() });
     expect(h.live).toHaveBeenCalledWith(
       "overview",
       expect.objectContaining({
@@ -2960,11 +2960,23 @@ describe("live topic scope controls", () => {
     );
     const store = createLiveCohorts("p1", "ws");
     const id = store.save([{ ...panelRow }]);
-    mount({ store, cohort: id });
+    mount({ store, cohort: id, client: new QueryClient() });
     expect(h.filter.mock.calls.at(-1)[0].matchCount).toEqual({
       pending: true,
     });
     act(() => h.filter.mock.calls.at(-1)[0].onApply([]));
+    expect(h.filter.mock.calls.at(-1)[0].matchCount).toBeNull();
+  });
+
+  it("reads no count where the page has no query client", () => {
+    const store = createLiveCohorts("p1", "ws");
+    const id = store.save([{ ...panelRow }]);
+    mount({ store, cohort: id });
+    expect(h.live).not.toHaveBeenCalledWith(
+      "overview",
+      expect.objectContaining({ filters: expect.anything() }),
+      true,
+    );
     expect(h.filter.mock.calls.at(-1)[0].matchCount).toBeNull();
   });
 });
