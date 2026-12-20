@@ -1003,7 +1003,7 @@ describe("The fork chart", () => {
     const legend = screen.getByTestId("why-fork-legend");
     expect(within(legend).getByText("Prompt v2.4")).toBeInTheDocument();
     expect(within(legend).getByText("55%")).toBeInTheDocument();
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
     expect(within(legend).getByText("91%")).toBeInTheDocument();
   });
 
@@ -1189,7 +1189,7 @@ describe("A chip's popover", () => {
     expect(
       screen.getByRole("dialog", { name: "Prompt v2.4 · Nov 24, 22:10 UTC" }),
     ).toContainElement(popover);
-    expect(within(popover).getByText("Other versions")).toBeInTheDocument();
+    expect(within(popover).getByText("Earlier versions")).toBeInTheDocument();
     expect(
       within(popover).queryByRole("button", { name: "Check it" }),
     ).toBeNull();

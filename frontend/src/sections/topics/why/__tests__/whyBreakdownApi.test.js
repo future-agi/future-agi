@@ -1367,6 +1367,11 @@ describe("ruledOutRows", () => {
     expect(notItReason(base, MODEL_EVENT, "agent")).toBe(
       "On the same days: 60% with it, 61% for earlier releases. It does not show the drop.",
     );
+    // A prompt version is held against the earlier versions, as the tool
+    // proof and the design name them.
+    expect(notItReason(base, MODEL_EVENT, "prompt")).toBe(
+      "On the same days: 60% with it, 61% for earlier versions. It does not show the drop.",
+    );
   });
 
   it("writes a rate's two sides in whole percent on every page", () => {

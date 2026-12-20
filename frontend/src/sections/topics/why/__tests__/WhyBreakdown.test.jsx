@@ -681,7 +681,7 @@ describe("The cause rows", () => {
     // row already names the change.
     expect(within(row).getByText("v2.4")).toBeInTheDocument();
     expect(within(row).getByText("Earlier")).toBeInTheDocument();
-    expect(within(row).queryByText("Other versions")).toBeNull();
+    expect(within(row).queryByText("Earlier versions")).toBeNull();
     expect(within(row).getByText("55%")).toBeInTheDocument();
     expect(within(row).getByText("91%")).toBeInTheDocument();
     // Both likely ranges are drawn on the bars.
@@ -699,7 +699,7 @@ describe("The cause rows", () => {
       "Prompt v2.4: 55% · ±1.9 points · 1,200 traces",
     );
     expect(tip).toHaveTextContent(
-      "Other versions: 91% · ±1.4 points · 310 traces",
+      "Earlier versions: 91% · ±1.4 points · 310 traces",
     );
     expect(tip).toHaveTextContent("Both on the same days");
   });

@@ -378,7 +378,7 @@ describe("The grid by prompt version and model", () => {
   const byModel = (rows) => ({
     by: "model",
     withName: "Prompt v2.4",
-    withoutName: "Other versions",
+    withoutName: "Earlier versions",
     rows: rows.map(([name, a, b]) => ({
       key: name,
       name,
@@ -567,7 +567,7 @@ describe("The grid by prompt version and model", () => {
     expect(grid).toMatchObject({
       by: "model",
       withName: "Prompt v2.4",
-      withoutName: "Other versions",
+      withoutName: "Earlier versions",
     });
     expect(grid.rows.map((row) => row.name)).toEqual([
       "openai/gpt-5.1-mini",

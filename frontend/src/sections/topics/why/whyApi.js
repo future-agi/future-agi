@@ -2612,10 +2612,12 @@ function ownMeasuresMoved(rows) {
     });
 }
 
-// The side of a comparison without the change, named for its lane: a
-// release's are the releases before it, as its bars' tooltip names them.
+// The side of a comparison without the change, named for its lane as the
+// design names it in the grid and the fork chart: a prompt version's are
+// the earlier versions, a release's the releases before it, as its bars'
+// tooltip and the tool proof (HELD_BY) name them.
 const OTHER_GROUP = {
-  prompt: "Other versions",
+  prompt: "Earlier versions",
   model: "Other models",
   agent: "Earlier releases",
 };
@@ -3355,7 +3357,7 @@ export function compactNames(lane, label) {
 
 /**
  * Why a compared change is not it, from its same-days comparison: "On the
- * same days: 0.8% with it, 1.2% for other versions. It does not show the
+ * same days: 0.8% with it, 1.2% for earlier versions. It does not show the
  * rise." null without a comparison that has both groups.
  */
 export function notItReason(result, eventId, lane) {

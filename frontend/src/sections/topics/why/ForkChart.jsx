@@ -144,10 +144,11 @@ const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 const HOUR_MS = 60 * 60 * 1000;
 
 const LEAD_NAME = "This change";
-// The side without the change, named for its lane: a release's are the
-// releases before it, as its paired bars' tooltip names them.
+// The side without the change, named for its lane as the design names it:
+// a prompt version's are the earlier versions, a release's the releases
+// before it, as its paired bars' tooltip and the tool proof name them.
 const OTHERS = {
-  prompt: "Other versions",
+  prompt: "Earlier versions",
   model: "Other models",
   agent: "Earlier releases",
 };

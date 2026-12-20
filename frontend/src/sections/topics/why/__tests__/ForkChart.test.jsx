@@ -577,7 +577,7 @@ describe("ForkChart", () => {
         within(label).getByTestId("why-fork-end-value").textContent,
       ];
       expect(labels.map(read)).toEqual([
-        ["without", "Other versions", "91%"],
+        ["without", "Earlier versions", "91%"],
         ["with", "Prompt v2.4", "55%"],
       ]);
       const [without, withLine] = labels;
@@ -652,7 +652,7 @@ describe("ForkChart", () => {
     expect(screen.queryByTestId("why-fork-end-label")).toBeNull();
     const legend = screen.getByTestId("why-fork-legend");
     expect(within(legend).getByText("Prompt v2.4")).toBeInTheDocument();
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
   });
 
   it("makes room right of the plot only when there are levels to label", () => {
@@ -733,7 +733,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 90% ± 1.5 points · Compared days' average · Project before: 92%",
+      "Earlier versions 90% ± 1.5 points · Compared days' average · Project before: 92%",
     );
     expect(tip).not.toHaveTextContent(/→|moved/);
   });
@@ -794,7 +794,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
+      "Earlier versions also fell, 92% → 80%: something both groups share moved, which is the part not explained. Not checked: refund_lookup slower, Nov 25, not checked.",
     );
   });
 
@@ -848,7 +848,7 @@ describe("ForkChart", () => {
     fireEvent.mouseOver(within(label).getByTestId("why-fork-end-name"));
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent(
-      "Other versions 1,230 ± 20 ms · Compared days' average · Project before: 1,200 ms",
+      "Earlier versions 1,230 ± 20 ms · Compared days' average · Project before: 1,200 ms",
     );
     expect(wordsIn(tip)).toBeLessThanOrEqual(12);
   });
@@ -1511,14 +1511,14 @@ describe("Each version's days", () => {
       ]),
     ).toEqual([
       ["with", "Prompt v2.4", 55, 56, at(25), at(26) + DAY],
-      ["without", "Other versions", 91, 90, at(25), at(26) + DAY],
+      ["without", "Earlier versions", 91, 90, at(25), at(26) + DAY],
     ]);
     expect(model.series.map((line) => line.name)).toEqual([
       "This change range",
-      "Other versions range",
+      "Earlier versions range",
       "Overall",
       "This change",
-      "Other versions",
+      "Earlier versions",
     ]);
     expect(
       model.cohorts.map((cohort) => [
@@ -1538,7 +1538,7 @@ describe("Each version's days", () => {
       ],
       [
         "without",
-        "Other versions",
+        "Earlier versions",
         [
           [at(25), 92],
           [at(26), 90],
@@ -1554,7 +1554,7 @@ describe("Each version's days", () => {
     expect(labels(at(25) + 2 * HOUR)).toEqual([
       ["Overall", "64%"],
       ["Prompt v2.4", "60%"],
-      ["Other versions", "92%"],
+      ["Earlier versions", "92%"],
       // The day's traces with the change: 100 of 120.
       ["Share on the new setting", "83%"],
     ]);
@@ -1597,7 +1597,7 @@ describe("Each version's days", () => {
     expect(rows.map((row) => [row.label, row.text])).toEqual([
       ["Overall", "61%"],
       ["Prompt v2.4 (day)", "56%"],
-      ["Other versions (day)", "90%"],
+      ["Earlier versions (day)", "90%"],
     ]);
     expect(readoutAt(model, at(24), "%").rows.map((row) => row.key)).toEqual([
       "overall",
@@ -1737,7 +1737,7 @@ describe("Each version's days", () => {
     const names = series.map((line) => line.name);
     // The other versions' line is solid, as the overall line it continues.
     expect(options.stroke.dashArray).toEqual(series.map(() => 0));
-    const read = ["Overall", "This change", "Other versions"];
+    const read = ["Overall", "This change", "Earlier versions"];
     expect(options.tooltip.enabledOnSeries).toEqual(
       read.map((name) => names.indexOf(name)),
     );
@@ -1780,7 +1780,7 @@ describe("Each version's days", () => {
     expect(rows[1]).toHaveTextContent("Prompt v2.456%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Other versions 90%, Share on the new setting 83%",
+      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Earlier versions 90%, Share on the new setting 83%",
     );
   });
 
@@ -1788,7 +1788,7 @@ describe("Each version's days", () => {
     renderDaily(explanation().result);
     const { options, series } = state.apex.at(-1);
     const names = series.map((line) => line.name);
-    expect(options.stroke.dashArray[names.indexOf("Other versions")]).toBe(4);
+    expect(options.stroke.dashArray[names.indexOf("Earlier versions")]).toBe(4);
     expect(options.stroke.dashArray[names.indexOf("This change")]).toBe(0);
     expect(options.tooltip.enabledOnSeries).toEqual([names.indexOf("Overall")]);
   });
@@ -1800,7 +1800,7 @@ describe("Each version's days", () => {
     const labels = screen.getAllByTestId("why-fork-end-label");
     expect(labels.map((element) => element.dataset.role)).toEqual(["with"]);
     const legend = screen.getByTestId("why-fork-legend");
-    expect(within(legend).getByText("Other versions")).toBeInTheDocument();
+    expect(within(legend).getByText("Earlier versions")).toBeInTheDocument();
     expect(within(legend).getByText("91%")).toBeInTheDocument();
     expect(within(legend).queryByText("Prompt v2.4")).toBeNull();
   });
@@ -1812,7 +1812,7 @@ describe("Each version's days", () => {
     // The readout names each group as its end label does.
     expect(model.cohorts.map((cohort) => cohort.name)).toEqual([
       hostile,
-      "Other versions",
+      "Earlier versions",
     ]);
     const { container } = renderDaily(result);
     measure();

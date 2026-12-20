@@ -2664,10 +2664,10 @@ describe("forkChartModel", () => {
     const model = forkChartModel(explanation().result);
     expect(model.series.map((s) => s.name)).toEqual([
       "This change range",
-      "Other versions range",
+      "Earlier versions range",
       "Overall",
       "This change",
-      "Other versions",
+      "Earlier versions",
     ]);
     expect(model.forkLines[0].name).toBe("Prompt v2.4");
   });
@@ -2721,7 +2721,7 @@ describe("forkChartModel", () => {
     const model = forkChartModel(explanation().result);
     expect(model.forkLines.map((l) => l.name)).toEqual([
       "Prompt v2.4",
-      "Other versions",
+      "Earlier versions",
     ]);
   });
 
