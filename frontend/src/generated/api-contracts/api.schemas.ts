@@ -52111,6 +52111,9 @@ export interface HarnessCompareCallApi {
     | "trainer"
     | null;
   failure_code: string | null;
+  background_noise: string | null;
+  background_noise_label: string | null;
+  background_noise_on: boolean | null;
   diff: HarnessCompareCallDiffApi | null;
 }
 
@@ -64611,6 +64614,11 @@ export interface CallExecutionV3DetailResponseApi {
   failure_domain: CallExecutionV3DetailResponseApiFailureDomain;
   /** @minLength 1 */
   failure_code: string;
+  /** @minLength 1 */
+  background_noise: string;
+  /** @minLength 1 */
+  background_noise_label: string;
+  background_noise_on: boolean;
 }
 
 export type CallWorkersResponseApiCollection =
@@ -66039,6 +66047,11 @@ export interface RunCallApi {
   failure_domain: RunCallApiFailureDomain;
   /** @minLength 1 */
   failure_code: string;
+  /** @minLength 1 */
+  background_noise: string;
+  /** @minLength 1 */
+  background_noise_label: string;
+  background_noise_on: boolean;
 }
 
 /**

@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+from rest_framework import serializers
 
 from simulate.models import CallExecution
 from simulate.services.run_results_v3 import _background_noise_fields, build_call_rows
+from simulate.views.run_results_v3 import (
+    CallExecutionV3DetailResponseSerializer,
+    RunCallSerializer,
+    build_call_execution_detail,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -41,7 +47,11 @@ def _fake_call(*, call_type: str = CallExecution.SimulationCallType.VOICE):
         storage_cost_cents=None,
         ended_reason=None,
         error_message=None,
-        test_execution=SimpleNamespace(agent_definition=None),
+        test_execution=SimpleNamespace(
+            run_test_id=uuid.uuid4(),
+            status="completed",
+            agent_definition=None,
+        ),
     )
 
 
@@ -51,6 +61,8 @@ def _fake_call(*, call_type: str = CallExecution.SimulationCallType.VOICE):
         ("street", "Street", True),
         ("vehicle", "In a car", True),
         ("quiet line", "Off", False),
+        ("quiet_line", "Off", False),
+        ("QUIET_LINE", "Off", False),
         ("cafe_chatter", "Cafe chatter", True),
     ],
 )
@@ -152,3 +164,129 @@ def test_build_call_rows_includes_background_noise_fields() -> None:
     assert chat_row["background_noise"] is None
     assert chat_row["background_noise_label"] is None
     assert chat_row["background_noise_on"] is None
+
+
+@pytest.mark.parametrize(
+    ("call_type", "expected"),
+    [
+        (
+            CallExecution.SimulationCallType.VOICE,
+            {
+                "background_noise": "vehicle",
+                "background_noise_label": "In a car",
+                "background_noise_on": True,
+            },
+        ),
+        (
+            CallExecution.SimulationCallType.TEXT,
+            {
+                "background_noise": None,
+                "background_noise_label": None,
+                "background_noise_on": None,
+            },
+        ),
+    ],
+)
+def test_build_call_execution_detail_includes_background_noise_fields(
+    call_type: str, expected: dict[str, object]
+) -> None:
+    call = _fake_call(call_type=call_type)
+    scenarios = {
+        str(call.id): SimpleNamespace(
+            background_noise="vehicle",
+            dataset_row_id=None,
+            name="Car caller",
+            instruction="Call from car",
+            tests="Resolve",
+            persona=None,
+            sub_goals=[],
+            branch=None,
+        ),
+    }
+    eval_qs = MagicMock()
+    eval_qs.select_related.return_value = []
+
+    with (
+        patch(
+            "simulate.services.run_results_v3.build_evaluation_catalog",
+            return_value=([], set()),
+        ),
+        patch(
+            "simulate.services.run_results_v3.runnable_eval_config_ids",
+            return_value=set(),
+        ),
+        patch(
+            "simulate.services.run_results_v3.SimulateEvalConfig.objects.filter",
+            return_value=eval_qs,
+        ),
+        patch(
+            "simulate.services.run_results_v3.call_scenario_sources",
+            return_value=(scenarios, {}),
+        ),
+        patch(
+            "simulate.services.run_results_v3._authored_branches",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.run_results_v3.call_agent_provider",
+            return_value="livekit",
+        ),
+        patch(
+            "simulate.services.run_results_v3.derive_call_scoring",
+            return_value=SimpleNamespace(
+                status="scored",
+                csat_status="scored",
+                csat_reason=None,
+                evals={},
+                missing=(),
+            ),
+        ),
+        patch(
+            "simulate.views.run_results_v3.build_eval_configs_map",
+            return_value={},
+        ),
+        patch(
+            "simulate.views.run_results_v3.CallExecutionDetailSerializer",
+            return_value=SimpleNamespace(
+                data={"id": str(call.id), "transcript": [], "eval_metrics": {}}
+            ),
+        ),
+        patch("simulate.views.run_results_v3.call_actors", return_value=[]),
+        patch("simulate.views.run_results_v3.function_calls", return_value=[]),
+        patch("simulate.views.run_results_v3.tagged_function_calls", return_value=[]),
+        patch("simulate.views.run_results_v3.transcript_turns", return_value=[]),
+        patch(
+            "simulate.views.run_results_v3.receipt_sub_goal_names",
+            return_value=set(),
+        ),
+        patch("simulate.views.run_results_v3.tool_call_count", return_value=0),
+        patch("simulate.views.run_results_v3.participants", return_value=[]),
+        patch("simulate.views.run_results_v3.has_customer", return_value=True),
+        patch("simulate.views.run_results_v3.trial_state", return_value=None),
+        patch("simulate.views.run_results_v3.earlier_attempts", return_value=[]),
+        patch("simulate.views.run_results_v3.actors_enabled", return_value=False),
+        patch(
+            "simulate.views.run_results_v3.comparability",
+            return_value={"comparable": True, "not_comparable_reason": None},
+        ),
+        patch("simulate.views.run_results_v3.build_visual_evidence", return_value=[]),
+        patch(
+            "simulate.views.run_results_v3._call_detail_recordings_kept",
+            return_value=True,
+        ),
+    ):
+        detail = build_call_execution_detail(call)
+
+    for key, value in expected.items():
+        assert detail[key] == value
+
+
+def test_response_serializers_expose_background_noise_fields() -> None:
+    for serializer_cls in (RunCallSerializer, CallExecutionV3DetailResponseSerializer):
+        fields = serializer_cls().fields
+        assert isinstance(fields["background_noise"], serializers.CharField)
+        assert fields["background_noise"].allow_null is True
+        assert isinstance(fields["background_noise_label"], serializers.CharField)
+        assert fields["background_noise_label"].allow_null is True
+        assert isinstance(fields["background_noise_on"], serializers.BooleanField)
+        assert fields["background_noise_on"].allow_null is True

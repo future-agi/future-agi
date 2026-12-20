@@ -37,8 +37,10 @@ from simulate.services.call_provider import (
 from simulate.services.harness_eval_suggestions import is_required
 from simulate.services.harness_evals import runnable_eval_config_ids
 from simulate.services.harness_scenarios import (
+    NOISE_LABELS,
     authored_scenarios_for_calls,
     call_row_metadata,
+    level_label,
     pinned_scenarios,
 )
 from simulate.services.harness_workers import recorded_worker_names
@@ -1126,14 +1128,12 @@ def _background_noise_fields(
             "background_noise_label": None,
             "background_noise_on": None,
         }
-    from simulate.services.harness_scenarios import NOISE_LABELS, level_label
-
-    key = raw.lower()
-    label = NOISE_LABELS.get(key) or NOISE_LABELS.get(raw) or level_label(raw)
+    normalized_key = " ".join(raw.lower().replace("_", " ").split())
+    label = NOISE_LABELS.get(normalized_key) or level_label(raw)
     return {
         "background_noise": raw,
         "background_noise_label": label or None,
-        "background_noise_on": key != "quiet line",
+        "background_noise_on": normalized_key != "quiet line",
     }
 
 
