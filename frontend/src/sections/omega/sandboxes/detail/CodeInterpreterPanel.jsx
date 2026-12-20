@@ -368,8 +368,9 @@ export default function CodeInterpreterPanel({ sandbox, caps = null }) {
           value={snippet}
           onChange={(e) => setSnippet(e.target.value)}
           InputProps={{
-            sx: { fontFamily: "monospace", fontSize: 12, px: 1.5, py: 1 },
+            sx: { fontFamily: "monospace", fontSize: 12 },
           }}
+          sx={{ "& .MuiInputBase-input": { px: 1.5, py: 1 } }}
           inputProps={{ "aria-label": "Code interpreter cell" }}
         />
 

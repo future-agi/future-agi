@@ -343,6 +343,40 @@ class ErrorFeedReferenceTests(unittest.TestCase):
         self.assertFalse(hasattr(driver,'_error_feed_reference_pending'))
         self.assertFalse(hasattr(driver,'_error_feed_reference'))
 
+    def test_prepare_allows_only_reviewed_post_0117_optional_fields(self):
+        # The post-0117 fields are part of the reviewed shapes, and PREPARE
+        # accepts only an exact reviewed shape.
+        self.assertIn("inventory_shape(model,INVENTORY[model.__name__],'error_feed')", s.ERROR_FEED_REFERENCE_PREPARE)
+        reviewed = {name for shapes in s.ERROR_FEED_REFERENCE_INVENTORY.values()
+                    for names in shapes.values() for name in names}
+        for field in ('status_origin', 'status_changed_at', 'status_changed_by',
+                'status_revision', 'escalation_state', 'escalation_next_evaluation_at',
+                'occurred_at', 'occurrence_time_source'):
+            self.assertIn(field, reviewed)
+
+    def test_prepare_allows_v1_68_eval_logger_retry_fields_with_defaults(self):
+        # v1.68.0 sources add these EvalLogger columns; CHUNK leaves them to their defaults.
+        shapes = s.ERROR_FEED_REFERENCE_INVENTORY['EvalLogger']
+        common = set.intersection(*(set(names) for names in shapes.values()))
+        for field in ('next_attempt_at', 'upstream_wait'):
+            self.assertIn(field, shapes['v1.68.0'])
+            self.assertNotIn(field, common)
+        self.assertIn('unwritten field without default', s.ERROR_FEED_REFERENCE_PREPARE)
+
+    def test_chunk_marks_post_0117_groups_manual_so_the_escalation_sweep_skips_them(self):
+        self.assertIn("dict(status_origin='manual') if 'status_origin' in", s.ERROR_FEED_REFERENCE_CHUNK)
+        self.assertIn('**group_origin,', s.ERROR_FEED_REFERENCE_CHUNK)
+        self.assertIn("'error_feed_reference: status origin drift'", s.ERROR_FEED_REFERENCE_PREPARE)
+
+
+class ErrorFeedInventoryTests(unittest.TestCase):
+    def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
+        from deploy.tests.reference_inventory_sources import inventory_mismatches
+        models = {name: (app, name) for app, name in s.ERROR_FEED_REFERENCE_MODELS}
+        self.assertEqual(set(models), set(s.ERROR_FEED_REFERENCE_INVENTORY))
+        problems = inventory_mismatches(s.ERROR_FEED_REFERENCE_INVENTORY, models)
+        self.assertFalse(problems, '\n'.join(problems))
+
 
 if __name__ == '__main__':
     unittest.main()

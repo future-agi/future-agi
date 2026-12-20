@@ -35,6 +35,7 @@ const BaseNode = ({
   const outputPortLabel = outputPort?.display_name;
   const typeConfig = NODE_TYPE_CONFIG[type] ?? {};
   const iconColor = typeConfig.color ?? "status.warning.fg";
+  const accessibleNodeLabel = label || typeConfig.title || type;
 
   const state = useBaseNodeState({ id, data });
   const {
@@ -159,9 +160,6 @@ const BaseNode = ({
             {label}
           </Typography>
           {!preview && !isWorkflowRunning && !isReadOnly && (
-            // Never disabled, so the tooltip wraps the button itself and
-            // anchors to it (a wrapping span would not follow its absolute
-            // position).
             <CustomTooltip
               show
               title="Delete node"
@@ -169,34 +167,40 @@ const BaseNode = ({
               arrow
               placement="bottom"
             >
-              <IconButton
-                className="node-delete-btn"
-                aria-label="Delete node"
+              <Box
+                component="span"
                 sx={{
-                  color: "status.danger.fg",
-                  bgcolor: "background.paper",
-                  border: "1px solid",
-                  borderColor: "status.danger.solid",
-                  marginLeft: "auto",
-                  p: 0.5,
                   position: "absolute",
                   right: 4,
                   top: "50%",
                   transform: "translateY(-50%)",
-                  "&:hover": {
-                    bgcolor: "status.danger.bg",
-                  },
+                  display: "inline-flex",
                 }}
-                onClick={handleDeleteClick}
               >
-                <SvgColor
-                  src="/assets/icons/ic_delete.svg"
+                <IconButton
+                  className="node-delete-btn"
+                  aria-label={`Delete canvas node: ${accessibleNodeLabel}`}
                   sx={{
-                    width: 16,
-                    height: 16,
+                    color: "status.danger.fg",
+                    bgcolor: "background.paper",
+                    border: "1px solid",
+                    borderColor: "status.danger.solid",
+                    p: 0.5,
+                    "&:hover": {
+                      bgcolor: "status.danger.bg",
+                    },
                   }}
-                />
-              </IconButton>
+                  onClick={handleDeleteClick}
+                >
+                  <SvgColor
+                    src="/assets/icons/ic_delete.svg"
+                    sx={{
+                      width: 16,
+                      height: 16,
+                    }}
+                  />
+                </IconButton>
+              </Box>
             </CustomTooltip>
           )}
         </Stack>

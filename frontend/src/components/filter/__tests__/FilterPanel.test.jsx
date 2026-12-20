@@ -96,6 +96,34 @@ describe("fieldSchema", () => {
     expect(property.type).toBe("string");
   });
 
+  it("marks only a pick-several enum as multiValue", () => {
+    const [several, typed, one, plain, text, selectable] = fieldsToProperties([
+      { id: "a", label: "A", type: "enum", multiple: true, options: ["x"] },
+      {
+        id: "b",
+        label: "B",
+        type: "enum",
+        multiple: true,
+        options: [],
+        allowCustomValue: true,
+      },
+      { id: "c", label: "C", type: "enum", multiple: false, options: ["x"] },
+      { id: "d", label: "D", type: "enum", options: ["x"] },
+      { id: "e", label: "E", type: "text", multiple: true },
+      {
+        id: "f",
+        label: "F",
+        type: "enum",
+        multiple: true,
+        typeSelectable: true,
+      },
+    ]);
+    expect(several).toMatchObject({ multiValue: true, allowCustomValue: false });
+    expect(typed).toMatchObject({ multiValue: true, allowCustomValue: true });
+    for (const property of [one, plain, text, selectable])
+      expect(property).not.toHaveProperty("multiValue");
+  });
+
   it("adds a category sidebar only when fields come from several groups", () => {
     expect(fieldsToCategories(fields)).toEqual([]);
     const grouped = fieldsToCategories(
@@ -106,6 +134,39 @@ describe("fieldSchema", () => {
       { one: "First" },
     );
     expect(grouped.map((c) => c.label)).toEqual(["All", "First", "two"]);
+  });
+
+  const twoGroups = [
+    { id: "a", label: "A", category: "one" },
+    { id: "b", label: "B", category: "two" },
+  ];
+
+  it("gives every category the one icon unless the screen names icons", () => {
+    expect(fieldsToCategories(twoGroups, { one: "First" })).toEqual([
+      { key: "all", label: "All", icon: "solar:widget-4-linear" },
+      { key: "one", label: "First", icon: "solar:tuning-2-linear" },
+      { key: "two", label: "two", icon: "solar:tuning-2-linear" },
+    ]);
+    expect(fieldsToCategories(twoGroups, { one: "First" }, {})).toEqual(
+      fieldsToCategories(twoGroups, { one: "First" }),
+    );
+  });
+
+  it("uses the screen's icon for each category it names", () => {
+    expect(
+      fieldsToCategories(twoGroups, undefined, {
+        all: "solar:list-linear",
+        one: "solar:book-bookmark-linear",
+      }),
+    ).toEqual([
+      { key: "all", label: "All", icon: "solar:list-linear" },
+      { key: "one", label: "one", icon: "solar:book-bookmark-linear" },
+      { key: "two", label: "two", icon: "solar:tuning-2-linear" },
+    ]);
+    // One category still gets no sidebar, icons or not.
+    expect(
+      fieldsToCategories([twoGroups[0]], {}, { one: "solar:list-linear" }),
+    ).toEqual([]);
   });
 });
 
@@ -874,6 +935,95 @@ describe("FilterPanel opt-ins", () => {
     await toAgentValue("loading values...");
     expect(queryValueStatus()).toHaveTextContent("Loading values…");
   });
+
+  // A pick-several field that takes typed values, with a row group of its
+  // own, as a Tag field is; and its one row, holding `value`.
+  const tagFields = (more = {}) => [
+    {
+      id: "tag",
+      label: "Tag",
+      type: "enum",
+      multiple: true,
+      options: ["billing"],
+      allowCustomValue: true,
+      operators: ["in"],
+      rowGroup: "tag",
+      ...more,
+    },
+    { id: "kind", label: "Kind", type: "text" },
+  ];
+  // The same field as one typed value, as before it took several.
+  const oneTextTag = () =>
+    tagFields({ type: "text", multiple: undefined, options: undefined });
+  const tagRow = (value) => [
+    { field: "tag", fieldType: "string", operator: "in", value },
+  ];
+
+  it("keeps a pick-several field's value list for typed values while it has no options", async () => {
+    const without = renderPanel({ fields: oneTextTag(), value: tagRow([]) });
+    expect(screen.getByPlaceholderText("Enter text...")).toBeInTheDocument();
+    without.unmount();
+
+    const { onChange } = renderPanel({
+      fields: tagFields({ options: [] }),
+      value: tagRow([]),
+    });
+    expect(screen.queryByPlaceholderText("Enter text...")).toBeNull();
+    fireEvent.click(
+      document.querySelector('[data-filter-value-trigger="tag"]'),
+    );
+    // "+ Specify" takes each typed value, and the list stays open between them.
+    for (const typed of ["billing", "ops"]) {
+      fireEvent.change(screen.getByPlaceholderText("Search values..."), {
+        target: { value: typed },
+      });
+      fireEvent.click(
+        document.querySelector(`[data-filter-value-option="${typed}"]`),
+      );
+    }
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ field: "tag", value: ["billing", "ops"] }),
+      ]),
+    );
+  });
+
+  it("adds a Query token's value for a pick-several field to its row's list, and × takes the row", async () => {
+    // A field that takes one value: its token holds the group, as before.
+    const without = renderPanel({
+      fields: oneTextTag(),
+      value: tagRow(["billing"]),
+    });
+    await openQueryFields();
+    expect(offered("Tag")).toBe(false);
+    without.unmount();
+
+    const { onChange } = renderPanel({
+      fields: tagFields(),
+      value: tagRow(["billing"]),
+    });
+    await openQueryFields();
+    expect(offered("Tag")).toBe(true);
+    await queryStep("Tag", "pick operator...");
+    const input = await queryStep("equals", "type or pick value...");
+    fireEvent.change(input, { target: { value: "ops" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({
+          field: "tag",
+          operator: "in",
+          value: ["billing", "ops"],
+        }),
+      ]),
+    );
+    // One token for the one row, its values joined; nothing was refused.
+    expect(queryTokens()).toHaveLength(1);
+    expect(queryTokens()[0]).toHaveTextContent("Tag equals billing – ops");
+    expect(screen.queryByText(/was not added/)).toBeNull();
+    fireEvent.click(queryTokens()[0].querySelector(".MuiChip-deleteIcon"));
+    await waitFor(() => expect(onChange.mock.lastCall[0] ?? []).toEqual([]));
+  });
 });
 
 describe("FilterButton", () => {
@@ -920,5 +1070,135 @@ describe("FilterButton", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /filter/i }));
     expect(onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it("draws Tracing's pill when asked, with the count in its name", async () => {
+    const { rerender } = render(
+      wrap(
+        <FilterButton
+          appearance="pill"
+          fields={fields}
+          value={[]}
+          onChange={vi.fn()}
+        />,
+      ),
+    );
+    const empty = screen.getByRole("button", { name: "Filter" });
+    expect(empty.textContent).toBe("Filter");
+    expect(empty.querySelector(".MuiBadge-dot")).toBeNull();
+
+    rerender(
+      wrap(
+        <FilterButton
+          appearance="pill"
+          fields={fields}
+          value={[
+            {
+              field: "name",
+              fieldType: "string",
+              operator: "contains",
+              value: ["x"],
+            },
+          ]}
+          onChange={vi.fn()}
+        />,
+      ),
+    );
+    const button = screen.getByRole("button", { name: "Filter, 1 active" });
+    expect(button.textContent).toBe("Filter");
+    expect(button.querySelector(".MuiBadge-dot")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(button).toHaveAttribute("aria-expanded", "true"),
+    );
+    expect(await screen.findByText("Name")).toBeInTheDocument();
+  });
+
+  it("shows the screen's categories in the property picker's sidebar", async () => {
+    const grouped = [
+      { ...fields[0], category: "run" },
+      { ...fields[1], category: "meta" },
+    ];
+    render(
+      wrap(
+        <FilterButton
+          appearance="pill"
+          fields={grouped}
+          value={[]}
+          onChange={vi.fn()}
+          categoryLabels={{ run: "Run", meta: "Meta" }}
+          categoryIcons={{ run: "solar:play-linear" }}
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Property" }));
+    expect(await screen.findByText("Run")).toBeInTheDocument();
+    expect(screen.getByText("Meta")).toBeInTheDocument();
+    expect(screen.getByLabelText("Run property count")).toHaveTextContent(
+      "1",
+    );
+    expect(screen.getByLabelText("All property count")).toHaveTextContent(
+      "2",
+    );
+  });
+
+  it("lets the keyboard choose a sidebar category, and says which is chosen", async () => {
+    const grouped = [
+      { ...fields[0], category: "run" },
+      { ...fields[1], category: "meta" },
+    ];
+    render(
+      wrap(
+        <FilterButton
+          fields={grouped}
+          value={[]}
+          onChange={vi.fn()}
+          categoryLabels={{ run: "Run", meta: "Meta" }}
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Property" }));
+    // A sidebar entry is the parent of its count.
+    const entry = (label) =>
+      screen.getByLabelText(`${label} property count`).parentElement;
+    const listed = () =>
+      [...document.querySelectorAll("[data-filter-property-option]")].map(
+        (option) => option.getAttribute("data-filter-property-option"),
+      );
+    await screen.findByLabelText("Run property count");
+    const run = entry("Run");
+    expect(run).toHaveAttribute("role", "button");
+    expect(run).toHaveAttribute("tabindex", "0");
+    expect(run).toHaveAccessibleName("Run, 1 property");
+    expect(run).toHaveAttribute("aria-pressed", "false");
+    expect(entry("All")).toHaveAccessibleName("All, 2 properties");
+    expect(entry("All")).toHaveAttribute("aria-pressed", "true");
+    expect(listed()).toHaveLength(2);
+
+    fireEvent.keyDown(run, { key: "Enter" });
+    expect(run).toHaveAttribute("aria-pressed", "true");
+    expect(entry("All")).toHaveAttribute("aria-pressed", "false");
+    expect(listed()).toEqual(["status"]);
+  });
+
+  it("hands its trigger to triggerRef, so a screen can move focus to it", () => {
+    const triggerRef = { current: null };
+    render(
+      wrap(
+        <FilterButton
+          fields={fields}
+          value={[]}
+          onChange={vi.fn()}
+          triggerRef={triggerRef}
+        />,
+      ),
+    );
+    expect(triggerRef.current).toBe(
+      screen.getByRole("button", { name: "Filter" }),
+    );
   });
 });

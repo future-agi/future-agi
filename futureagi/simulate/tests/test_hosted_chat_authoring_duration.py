@@ -118,6 +118,10 @@ def test_a_chat_sandbox_of_its_own_carries_the_derived_duration(
     )
     monkeypatch.setattr(f"{_GATEWAY}.record_runtime_started", lambda _c: None)
     monkeypatch.setattr(
+        f"{_GATEWAY}.HostedHarnessGateway._start_still_holds_lease",
+        staticmethod(lambda *_a, **_k: True),
+    )
+    monkeypatch.setattr(
         "simulate.services.evidence_drafts.sandbox_evidence", lambda _c: None
     )
 

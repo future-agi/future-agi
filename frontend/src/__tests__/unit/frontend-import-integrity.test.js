@@ -18,16 +18,25 @@ const MOCK_BASELINE_PATH = path.resolve(
   "../scripts/frontend-test-mock-baseline.json",
 );
 
+// The live check reads every file under frontend/src in one synchronous pass,
+// so its time grows with the tree: about 14 s on a pull request shard, and
+// past the 30 s default on a push shard, where coverage is collected.
+const LIVE_TREE_TIMEOUT_MS = 120_000;
+
 describe("frontend import and export integrity (OME-2019)", () => {
-  it("passes on the live frontend/src tree with zero missing exports or unresolved reachable imports", () => {
-    const mockBaseline = loadMockBaseline(MOCK_BASELINE_PATH);
-    const result = checkFrontendImports(SRC_ROOT, { mockBaseline });
-    expect(result.unresolvedImports).toEqual([]);
-    expect(result.missingExports).toEqual([]);
-    expect(result.staticTestFixtureImports).toEqual([]);
-    expect(result.unresolvedTestImports).toEqual([]);
-    expect(result.unresolvedTestMocks).toEqual([]);
-  });
+  it(
+    "passes on the live frontend/src tree with zero missing exports or unresolved reachable imports",
+    () => {
+      const mockBaseline = loadMockBaseline(MOCK_BASELINE_PATH);
+      const result = checkFrontendImports(SRC_ROOT, { mockBaseline });
+      expect(result.unresolvedImports).toEqual([]);
+      expect(result.missingExports).toEqual([]);
+      expect(result.staticTestFixtureImports).toEqual([]);
+      expect(result.unresolvedTestImports).toEqual([]);
+      expect(result.unresolvedTestMocks).toEqual([]);
+    },
+    LIVE_TREE_TIMEOUT_MS,
+  );
 
   it("detects missing named exports and unresolved relative imports while ignoring commented imports", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fe-import-check-"));

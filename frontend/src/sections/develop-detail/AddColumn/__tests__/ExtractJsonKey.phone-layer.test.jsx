@@ -14,6 +14,9 @@ vi.mock("../../states", () => ({
     openExtractJsonKey: true,
     setOpenExtractJsonKey: () => {},
   }),
+  // The drawer offers to rerun dependent columns after an edit (#10628).
+  useRerunDependentColumnsStore: (selector) =>
+    selector({ setRerunDependentColumns: () => {} }),
 }));
 vi.mock("../../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({ refreshGrid: () => {} }),
@@ -66,6 +69,8 @@ describe("extract JSON key drawer on a phone", () => {
     expect(cssPx(form.base.width, 390)).toBeLessThanOrEqual(390);
     expect(cssPx(width, 900)).toBe(550);
     expect(cssPx(width, 1440)).toBe(550);
-    expect(cssPx(rulesOf(paper).base["max-width"], 390)).toBeLessThanOrEqual(390);
+    expect(cssPx(rulesOf(paper).base["max-width"], 390)).toBeLessThanOrEqual(
+      390,
+    );
   });
 });

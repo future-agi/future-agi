@@ -389,7 +389,7 @@ const ArtifactsTab = ({
           {art.container?.reason ? (
             <Typography
               typography="s2"
-              color={infra ? "warning.dark" : "error.main"}
+              color={infra ? "status.warning.fg" : "status.danger.fg"}
             >
               {infra
                 ? `${art.container.reason} (not counted in pass rates)`

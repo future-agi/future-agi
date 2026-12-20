@@ -217,6 +217,9 @@ jobs:
       # the profiled ordinary suite runs the Insights hub flows on the shared
       # default frontend image and :frontend layer cache.
       VITE_INSIGHTS_HUB: "on"
+      VITE_TOPICS_TAB: "on"
+      VITE_TOPICS_EXPLORE: "on"
+      VITE_WHY_EXPLAINER: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
     steps:
@@ -297,6 +300,13 @@ jobs:
           --build-arg BASE_TAG="$IMAGE_TAG"
           -t "futureagi/future-agi:$IMAGE_TAG"
           -f e2e/stack/backend/Dockerfile .
+
+      # Distributed boots attachments-s3 from this local image (pull_policy: never).
+      # After the overlay, as in e2e-ci.yml, so the overlay stays the first build
+      # from e2e/stack/backend/Dockerfile.
+      - name: Build the local attachment byte store
+        if: env.BUILD_BACKEND == 'true' && matrix.stack == 'distributed'
+        run: docker build --target attachments-s3 -t "futureagi-e2e-attachments-s3:$IMAGE_TAG" -f e2e/stack/backend/Dockerfile .
 
       # Both topologies exercise the mandatory executor's policy propagation.
       # Never select :latest for a PR: it cannot contain the unmerged source.

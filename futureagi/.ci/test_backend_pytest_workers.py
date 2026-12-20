@@ -56,10 +56,10 @@ class WorkerCountTest(unittest.TestCase):
                 self.assertEqual(self.count(requested)[0], expected)
 
     def test_more_than_the_cap_runs_the_cap(self):
-        for requested in ("15", "999"):
+        for requested in ("33", "999"):
             with self.subTest(requested=requested):
                 count, stdout = self.count(requested)
-                self.assertEqual(count, "count=14")
+                self.assertEqual(count, "count=32")
                 self.assertIn("::warning title=Pytest workers::", stdout)
 
     def test_anything_but_a_number_warns_and_runs_one_process(self):

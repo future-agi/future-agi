@@ -17,6 +17,10 @@ from tracer.services.clickhouse.cluster_rca_spans import (
     _AGENT_SPAN_KEYS,
     _SEARCH_COUNT_EXECUTION_CAP_MS,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 
 def _bare_agent() -> ClusterAnalysisAgent:
@@ -317,11 +321,7 @@ class TestSearchSpansPrevalence:
                 "tracer.services.clickhouse.cluster_rca_spans._execute_read",
                 side_effect=_fake_read,
             ),
-            patch(
-                "tracer.services.clickhouse.v2.trajectory_hydration."
-                "is_trajectory_store_read_enabled",
-                return_value=False,
-            ),
+            pinned_read_state(TrajectoryReadState.NOT_READY),
         ):
             res = agent._search_spans(
                 "RateLimitReached", {"cluster_id": "S-CLUSTER1"}, limit=20
@@ -350,11 +350,7 @@ class TestSearchSpansPrevalence:
                     _ch_result(["s", "t"], [{"s": 47, "t": 20}]),
                 ],
             ),
-            patch(
-                "tracer.services.clickhouse.v2.trajectory_hydration."
-                "is_trajectory_store_read_enabled",
-                return_value=False,
-            ),
+            pinned_read_state(TrajectoryReadState.NOT_READY),
         ):
             res = agent._search_spans(
                 "RateLimitReached", {"cluster_id": "S-CLUSTER1"}, limit=20
@@ -376,11 +372,7 @@ class TestSearchSpansPrevalence:
                     _ch_result(["s", "t"], [{"s": 0, "t": 0}]),
                 ],
             ),
-            patch(
-                "tracer.services.clickhouse.v2.trajectory_hydration."
-                "is_trajectory_store_read_enabled",
-                return_value=False,
-            ),
+            pinned_read_state(TrajectoryReadState.NOT_READY),
         ):
             res = agent._search_spans("absent", {"cluster_id": "S-CLUSTER1"}, limit=20)
 
@@ -567,11 +559,7 @@ class TestSearchPredicateConsistency:
                 side_effect=_eval_sql,
             ),
             patch("ee.agenthub.cluster_rca.agent.trace_roots", return_value={}),
-            patch(
-                "tracer.services.clickhouse.v2.trajectory_hydration."
-                "is_trajectory_store_read_enabled",
-                return_value=False,
-            ),
+            pinned_read_state(TrajectoryReadState.NOT_READY),
         ):
             spans_res = agent._search_spans(
                 "UpstreamQuotaExhausted", {"cluster_id": "S-CLUSTER1"}, limit=20

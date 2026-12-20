@@ -351,7 +351,8 @@ class FixedObserver:
                                    dict(members) if members is not None else None)
 
 
-def render(inst, raw):
+def render(inst, raw, *, extra_env_changes=None):
+    # extra_env_changes: the engine's declared non-pin commit values; this fixture renders every byte anyway.
     fresh = inst.fresh()
     # Same fixed Compose fixture evaluation, including every env byte's parsed value.
     from deploy.update.envfile import _definitions

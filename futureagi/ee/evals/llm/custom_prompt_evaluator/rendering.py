@@ -4,36 +4,37 @@ import json
 
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
     nest_dotted_value,
+    render_variables,
 )
 
 _AUTO_CONTEXT_ROOTS = ("row", "span", "trace", "session", "call")
+_SPACED_POSITION_ERROR_MESSAGE = (
+    "A variable whose name contains spaces can only be used on its "
+    "own, as {{Variable Name}}."
+)
 
 
 def render_prompt(prompt, template_context, template_format, env):
-    # Pre-process: handle variable names with spaces (e.g., {{TTS Testing}})
-    # Jinja2 doesn't allow spaces in variable names. Rewrite references to
-    # identifiers, never values, so input text cannot become template source.
-    import re
-
+    # Pre-process: variable names with spaces are not valid Jinja identifiers.
+    # Bind their values as render variables via the shared jinja_utils helpers
+    # so mapped data is never compiled as template source.
     safe_context = dict(template_context)
-    spaced_values: dict[str, str] = {}
-
-    def replace_spaced_variable(match):
-        name = match.group(1).strip()
-        if " " not in name or name not in template_context:
-            return match.group(0)
-
-        alias = f"_fa_spaced_var_{len(spaced_values)}"
-        while alias in safe_context or alias in prompt:
-            alias += "_"
-        spaced_values[alias] = str(template_context[name])
-        safe_context.pop(name, None)
-        return "{{" + alias + "}}"
-
-    prompt_to_render = re.sub(
-        r"\{\{\s*([^{}]+?)\s*\}\}", replace_spaced_variable, prompt
-    )
+    try:
+        prompt_to_render, bound_values = bind_spaced_placeholders(
+            prompt, safe_context, env=env
+        )
+    except SpacedPlaceholderPositionError as exc:
+        raise ValueError(_SPACED_POSITION_ERROR_MESSAGE) from exc
+    except SpacedPlaceholderUnclassifiableError as exc:
+        # Template cannot be parsed by Jinja even with placeholders replaced as
+        # plain text; compile the original prompt so callers receive Jinja's
+        # normal TemplateSyntaxError.
+        env.from_string(prompt)
+        raise ValueError(_SPACED_POSITION_ERROR_MESSAGE) from exc
 
     # Preserve the existing flat dotted-key handling.
     # Dotted variable names (e.g., {{json_col.field}}) are flat keys in
@@ -67,5 +68,10 @@ def render_prompt(prompt, template_context, template_format, env):
     template = env.from_string(prompt_to_render)
     # Spaced values retain their original string formatting, outside JSON
     # normalization. Internal aliases are not exposed in the returned context.
-    rendered_prompt = template.render(**safe_context, **spaced_values)
+    render_ctx = (
+        render_variables(safe_context, bound_values, env)
+        if bound_values
+        else safe_context
+    )
+    rendered_prompt = template.render(**render_ctx)
     return rendered_prompt, safe_context

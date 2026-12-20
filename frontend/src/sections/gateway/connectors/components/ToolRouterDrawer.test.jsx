@@ -59,8 +59,8 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
       stats.catalogListedConnectorCount,
     );
     // Every parity tool is either indexed or excluded. Connectors whose
-    // upstream host is used only by sunset catalog providers are excluded, so
-    // the routable set is a strict subset of the catalog's inline tools.
+    // upstream host is recorded dead in dead-hosts.json are excluded, so the
+    // routable set is a strict subset of the catalog's inline tools.
     expect(stats.toolCount + stats.excludedToolCount).toBe(
       CATALOG_PARITY_STATS.indexedSchemaToolCount,
     );
@@ -97,9 +97,8 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     const akeneoRes = routeCatalogTools("akeneo products", { topK: 5 });
     expect(akeneoRes.matches.some((m) => m.connector === "akeneo")).toBe(true);
 
-    // Dead or sunset hosts AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
+    // Dead hosts (dead-hosts.json) AND the 80 unserved vendor_mcp-only apps are excluded from REST routing
     for (const [query, blocked] of [
-      ["invoke AWS Lambda function", "aws-lambda"],
       ["marketo leads programs", "marketo"],
       ["clarifai inference", "clarifai"],
       ["create a GitHub pull request", "github"],
@@ -396,5 +395,70 @@ describe("Dynamic BM25-IDF Tool Router & Virtual MCP Bundle Builder", () => {
     expect(
       await screen.findByRole("button", { name: /Direct tools \(7 schemas\)/i }),
     ).toBeInTheDocument();
+  });
+});
+
+describe("ToolRouterDrawer write-approval preview", () => {
+  it("previews held read-only tools on unreviewed servers and lets trusted read-only tools pass", async () => {
+    axios.get.mockResolvedValue({
+      data: {
+        result: [
+          {
+            server_id: "aws-knowledge",
+            upstream_name: "aws___list_regions",
+            name: "aws-knowledge__aws___list_regions",
+            annotations: { readOnlyHint: true, destructiveHint: false },
+          },
+          {
+            server_id: "docs",
+            upstream_name: "search_docs",
+            name: "docs__search_docs",
+            annotations: { readOnlyHint: true, destructiveHint: false },
+          },
+          {
+            server_id: "docs",
+            upstream_name: "update_page",
+            name: "docs__update_page",
+            annotations: { readOnlyHint: false, destructiveHint: false },
+          },
+        ],
+      },
+    });
+
+    const apps = [
+      {
+        id: "aws-knowledge",
+        name: "AWS Knowledge",
+        servers: [{ server_id: "aws-knowledge", trusted_annotations: false }],
+      },
+      {
+        id: "docs",
+        name: "Docs",
+        servers: [{ server_id: "docs", trusted_annotations: true }],
+      },
+    ];
+
+    renderMcp(
+      <ToolRouterDrawer
+        open
+        onClose={() => {}}
+        gatewayId="default"
+        apps={apps}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /Virtual MCP/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("bundle-approval-preview").textContent,
+      ).toContain("2 of 3 candidate tools will wait for approval");
+    });
+    expect(
+      screen.getByTestId("bundle-approval-preview-reads").textContent,
+    ).toContain("aws-knowledge/aws___list_regions");
+    expect(
+      screen.getByTestId("bundle-approval-preview-reads").textContent,
+    ).not.toContain("docs/search_docs");
   });
 });

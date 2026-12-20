@@ -1,7 +1,8 @@
 // Helpers of the gateway-to-Prompts handoff (PlaygroundHandoff.jsx).
 import { createDraftPayload } from "src/sections/workbench/constant";
 
-export const PROMPTS_EXECUTOR_NOTICE = "Prompts runs with keys from Settings > AI Providers, not through this gateway.";
+export const PROMPTS_EXECUTOR_NOTICE =
+  "Prompts uses keys from Settings > AI Providers first, and falls back to configured AI Gateway BYOK keys when no platform key is set.";
 const HANDOFF_TIMEOUT_MS = 15000;
 
 // A local deadline also settles when a transport never responds. Aborting a

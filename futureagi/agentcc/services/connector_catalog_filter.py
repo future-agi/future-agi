@@ -16,9 +16,17 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from agentcc.mcp_features import k2_apps_enabled, upstream_oauth_enabled
+from agentcc.services.connector_oauth_readiness import (
+    K2_PILOT_APPS,
+    platform_client_installed,
+    provider_client_group,
+    requires_preregistered_client,
+)
 from agentcc.services.unreachable_hosts import UNREACHABLE_CONNECTOR_HOSTS
 
 ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
+OAUTH_NOT_BUILT = "connector_oauth_not_built"
 OAUTH_NOT_BUILT_REASON = "oauth_not_built"
 OAUTH_OWN_APP_REQUIRED_REASON = "registration_required"
 REST_RUNTIME_NOT_CONFIGURED_REASON = "rest_runtime_not_configured"
@@ -26,7 +34,7 @@ REST_RUNTIME_NOT_CONFIGURED_REASON = "rest_runtime_not_configured"
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 _VERIFIED_TIERS = frozenset({"verified", "optimized"})
 _OAUTH_AUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
-_MANAGED_AUTH_KINDS = frozenset({"managed", "none", "instant"})
+_MANAGED_AUTH_KINDS = frozenset({"managed", "managed_vendor", "none", "instant"})
 _REST_PROVIDER_KINDS = frozenset({"rest", "rest_mcp", "openapi_rest"})
 _LOCAL_STDIO_PROVIDER_KINDS = frozenset(
     {"vendor_local", "local_stdio", "stdio", "local"}
@@ -225,7 +233,11 @@ def is_rest_oauth_unsupported(provider: Mapping[str, Any] | None) -> bool:
     return False
 
 
-def classify_oauth_readiness(provider: Mapping[str, Any] | None) -> str:
+def classify_oauth_readiness(
+    provider: Mapping[str, Any] | None,
+    *,
+    platform_client_checker=None,
+) -> str:
     """Return honest OAuth readiness for ``provider``.
 
     One of: ``"ready"``, ``"own_app_required"``, ``"oauth_not_built"``, or
@@ -254,12 +266,21 @@ def classify_oauth_readiness(provider: Mapping[str, Any] | None) -> str:
         return "own_app_required"
 
     auth = provider.get("auth")
+    explicitly_configured = (
+        provider.get("client_configured") is True
+        or provider.get("platform_client_configured") is True
+    )
     if isinstance(auth, Mapping):
         if (
             auth.get("client_configured") is False
             or auth.get("platform_client_configured") is False
         ):
             return "own_app_required"
+        if (
+            auth.get("client_configured") is True
+            or auth.get("platform_client_configured") is True
+        ):
+            explicitly_configured = True
         client_source = (
             str(auth.get("client_source") or provider.get("client_source") or "")
             .strip()
@@ -268,7 +289,118 @@ def classify_oauth_readiness(provider: Mapping[str, Any] | None) -> str:
         if client_source == "org" and provider.get("client_configured") is not True:
             return "own_app_required"
 
+    if requires_preregistered_client(provider) and not explicitly_configured:
+        group = provider_client_group(provider)
+        checker = (
+            platform_client_checker
+            if platform_client_checker is not None
+            else platform_client_installed
+        )
+        if not group or not checker(group):
+            return "own_app_required"
+
     return "ready"
+
+
+def _credential_plan(
+    provider: Mapping[str, Any] | None,
+    *,
+    app_id: str = "",
+    platform_client_checker=None,
+    upstream_oauth: bool | None = None,
+    k2_apps: bool | None = None,
+) -> dict[str, Any]:
+    """Build the credential and OAuth readiness plan for ``provider``."""
+    mode = classify_auth_mode(provider)
+    auth_kind = _provider_auth_kind(provider)
+    if mode != "oauth":
+        return {
+            "mode": mode,
+            "kind": auth_kind or mode,
+            "state": "ready",
+            "reason": None,
+            "served": True,
+            "oauth_readiness": "not_oauth",
+            "own_app": {"required": False},
+            "api_key_only": mode == "api_key",
+        }
+
+    group = provider_client_group(provider, app_id=app_id)
+    checker = (
+        platform_client_checker
+        if platform_client_checker is not None
+        else platform_client_installed
+    )
+    has_platform_client = bool(group and checker(group))
+    resolved_app = (
+        str(
+            app_id
+            or (provider.get("app") if isinstance(provider, Mapping) else "")
+            or ""
+        )
+        .strip()
+        .lower()
+    )
+
+    if is_rest_oauth_unsupported(provider):
+        k2_on = k2_apps_enabled() if k2_apps is None else bool(k2_apps)
+        return {
+            "mode": "oauth",
+            "kind": auth_kind,
+            "state": "coming_soon",
+            "reason": OAUTH_NOT_BUILT,
+            "served": False,
+            "oauth_readiness": "oauth_not_built",
+            "own_app": {"required": False},
+            "platform_client_installed": has_platform_client,
+            "k2_pilot": resolved_app in K2_PILOT_APPS,
+            "k2_apps_enabled": k2_on,
+            "api_key_only": False,
+        }
+
+    upstream_on = (
+        upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
+    )
+    readiness = classify_oauth_readiness(
+        provider, platform_client_checker=platform_client_checker
+    )
+    if not upstream_on:
+        return {
+            "mode": "oauth",
+            "kind": auth_kind,
+            "state": "disabled",
+            "reason": "upstream_oauth_disabled",
+            "served": False,
+            "oauth_readiness": readiness,
+            "own_app": {"required": readiness == "own_app_required"},
+            "platform_client_installed": has_platform_client,
+            "api_key_only": False,
+        }
+
+    if readiness == "own_app_required":
+        return {
+            "mode": "oauth",
+            "kind": auth_kind,
+            "state": OAUTH_OWN_APP_REQUIRED_REASON,
+            "reason": OAUTH_OWN_APP_REQUIRED_REASON,
+            "served": True,
+            "oauth_readiness": "own_app_required",
+            "own_app": {"required": True, "client_group": group},
+            "platform_client_installed": has_platform_client,
+            "api_key_only": False,
+        }
+
+    return {
+        "mode": "oauth",
+        "kind": auth_kind,
+        "state": "ready",
+        "reason": None,
+        "served": True,
+        "oauth_readiness": "ready",
+        "own_app": {"required": False},
+        "platform_client_installed": has_platform_client,
+        "api_key_only": False,
+    }
 
 
 def classify_auth_mode(provider: Mapping[str, Any] | None) -> str:
@@ -286,11 +418,23 @@ def is_oauth_first_provider(provider: Mapping[str, Any] | None) -> bool:
     return classify_oauth_readiness(provider) == "ready"
 
 
+MANAGED_VENDOR_UNAVAILABLE_REASON = "managed_vendor_key_not_configured"
+
+
+def _is_marked_unready_managed(provider: Mapping[str, Any]) -> bool:
+    if provider.get("managed_ready") is False:
+        return True
+    credential = provider.get("credential")
+    return isinstance(credential, Mapping) and credential.get("managed_ready") is False
+
+
 def rank_providers_oauth_first(
     providers: Sequence[Mapping[str, Any]],
+    *,
+    managed_ready_fn=None,
 ) -> list[Mapping[str, Any]]:
-    """Order providers ready OAuth first, then managed, own-app OAuth, API key,
-    and unbuilt OAuth last.
+    """Order providers ready OAuth first, then ready managed, own-app OAuth,
+    API key, unbuilt OAuth, and unready managed last.
 
     Within the same auth class, verified/optimized tiers sort ahead of listed.
     """
@@ -305,6 +449,11 @@ def rank_providers_oauth_first(
                 return 2
             return 4  # oauth_not_built sorts behind runnable providers
         if mode == "managed":
+            if managed_ready_fn is not None:
+                if not managed_ready_fn(prov):
+                    return 5  # unready managed sorts behind runnable fallback providers
+            elif _is_marked_unready_managed(prov):
+                return 5
             return 1
         return 3  # api_key
 
@@ -322,6 +471,7 @@ def filter_app_providers(
     *,
     extra_unreachable_hosts: frozenset[str] = frozenset(),
     rest_runtime_configured: bool | None = None,
+    managed_ready_fn=None,
 ) -> dict[str, Any]:
     """Return a normalized app record with dead hosts removed and OAuth ranked first."""
     raw_providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
@@ -330,7 +480,7 @@ def filter_app_providers(
         for p in raw_providers
         if not has_unreachable_host(p, extra_unreachable_hosts=extra_unreachable_hosts)
     ]
-    ranked = rank_providers_oauth_first(reachable)
+    ranked = rank_providers_oauth_first(reachable, managed_ready_fn=managed_ready_fn)
     result = dict(app)
     result["providers"] = ranked
     if ranked and all(is_local_stdio_provider(p) for p in ranked):
@@ -341,12 +491,23 @@ def filter_app_providers(
         result["default_provider"] = None
         result["unavailable_reason"] = ENDPOINT_UNREACHABLE_REASON
     elif ranked:
+        all_unready_managed = all(
+            classify_auth_mode(p) == "managed"
+            and (
+                not managed_ready_fn(p)
+                if managed_ready_fn is not None
+                else _is_marked_unready_managed(p)
+            )
+            for p in ranked
+        )
         if all(classify_oauth_readiness(p) == "oauth_not_built" for p in ranked):
             result["status"] = "coming_soon"
             result["default_provider"] = None
             result["unavailable_reason"] = OAUTH_NOT_BUILT_REASON
             result["auth_mode"] = "oauth"
             result["oauth_readiness"] = "oauth_not_built"
+            result["api_key_only"] = False
+            result["auth_label"] = "Not available yet"
         elif rest_runtime_configured is False and all(
             is_rest_provider(p) for p in ranked
         ):
@@ -357,11 +518,26 @@ def filter_app_providers(
             primary = ranked[0]
             result["auth_mode"] = classify_auth_mode(primary)
             result["oauth_readiness"] = classify_oauth_readiness(primary)
+        elif all_unready_managed:
+            result["status"] = "coming_soon"
+            result["default_provider"] = None
+            result["unavailable_reason"] = MANAGED_VENDOR_UNAVAILABLE_REASON
+            primary = ranked[0]
+            result["auth_mode"] = classify_auth_mode(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(primary)
         else:
             primary = ranked[0]
             result["default_provider"] = primary.get("id")
             result["auth_mode"] = classify_auth_mode(primary)
             result["oauth_readiness"] = classify_oauth_readiness(primary)
+            runnable_modes = {
+                classify_auth_mode(p)
+                for p in ranked
+                if classify_oauth_readiness(p) != "oauth_not_built"
+            }
+            if runnable_modes == {"api_key"}:
+                result["api_key_only"] = True
+                result["auth_label"] = "API key only"
     return result
 
 
@@ -520,8 +696,14 @@ def search_and_paginate_catalog(
             continue
         if cat and str(app.get("category") or "").strip().lower() != cat:
             continue
-        if mode_filter and str(app.get("auth_mode") or "").lower() != mode_filter:
-            continue
+        if mode_filter:
+            if str(app.get("auth_mode") or "").lower() != mode_filter:
+                continue
+            if mode_filter == "oauth" and (
+                app.get("oauth_readiness") == "oauth_not_built"
+                or app.get("unavailable_reason") == OAUTH_NOT_BUILT_REASON
+            ):
+                continue
         if q:
             haystack = " ".join(
                 (

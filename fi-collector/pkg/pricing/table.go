@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"time"
 )
 
 //go:embed model_prices.json
@@ -51,6 +52,9 @@ type Table struct {
 	// logs this so a malformed litellm entry doesn't silently disable
 	// pricing for every other model.
 	Skipped int
+
+	// sched dates the prices of the keys it lists; nil dates nothing.
+	sched schedule
 
 	usable int // entries that state a token price; the count a fetch is checked against
 }
@@ -116,7 +120,7 @@ func parseTable(raw []byte, strict bool) (*Table, error) {
 			providers[name] = meta.Provider
 		}
 	}
-	return &Table{prices: m, providers: providers, Skipped: skipped, usable: usable}, nil
+	return &Table{prices: m, providers: providers, sched: embeddedSched, Skipped: skipped, usable: usable}, nil
 }
 
 // statesTokenPrice reports whether an entry can be priced from a download:
@@ -151,6 +155,7 @@ func (t *Table) overlay(other *Table) *Table {
 	merged := &Table{
 		prices:    make(map[string]modelPrice, len(t.prices)+len(other.prices)),
 		providers: make(map[string]string, len(t.providers)+len(other.providers)),
+		sched:     t.sched,
 		Skipped:   other.Skipped,
 	}
 	for k, v := range t.prices {
@@ -184,9 +189,18 @@ func (t *Table) Len() int { return len(t.prices) }
 // above-rate (not just the marginal tokens past the threshold); a zero or
 // absent above-rate falls back to the base rate.
 func (t *Table) Cost(model string, promptTokens, completionTokens int32) (float64, bool) {
+	return t.CostAt(model, promptTokens, completionTokens, clock())
+}
+
+// CostAt is Cost at an instant.
+func (t *Table) CostAt(model string, promptTokens, completionTokens int32, at time.Time) (float64, bool) {
 	p, ok := t.prices[model]
 	if !ok {
 		return 0, false
+	}
+	// The schedule dates the key that resolved, whichever lookup got here.
+	if row, ok := t.sched.rowAt(model, at); ok {
+		p.InputCostPerToken, p.OutputCostPerToken = row.input, row.output
 	}
 
 	inRate := p.InputCostPerToken
@@ -213,6 +227,11 @@ func (t *Table) Cost(model string, promptTokens, completionTokens int32) (float6
 // This is a collector-only fallback; Django priced exact keys only. Pricer
 // tries it after the exact table and per-org custom lookups miss.
 func (t *Table) ProviderPrefixedCost(model string, promptTokens, completionTokens int32) (float64, bool) {
+	return t.ProviderPrefixedCostAt(model, promptTokens, completionTokens, clock())
+}
+
+// ProviderPrefixedCostAt is ProviderPrefixedCost at an instant.
+func (t *Table) ProviderPrefixedCostAt(model string, promptTokens, completionTokens int32, at time.Time) (float64, bool) {
 	prefix, name, ok := strings.Cut(model, "/")
 	if !ok || prefix == "" || name == "" {
 		return 0, false
@@ -220,7 +239,7 @@ func (t *Table) ProviderPrefixedCost(model string, promptTokens, completionToken
 	if t.providers[name] != prefix {
 		return 0, false
 	}
-	return t.Cost(name, promptTokens, completionTokens)
+	return t.CostAt(name, promptTokens, completionTokens, at)
 }
 
 // openRouterPrefix namespaces OpenRouter's own rates in the litellm table
@@ -236,11 +255,16 @@ const openRouterPrefix = "openrouter/"
 // Collector-only, like ProviderPrefixedCost; Pricer uses it only for spans
 // that came through OpenRouter.
 func (t *Table) OpenRouterCost(slug string, promptTokens, completionTokens int32) (float64, bool) {
+	return t.OpenRouterCostAt(slug, promptTokens, completionTokens, clock())
+}
+
+// OpenRouterCostAt is OpenRouterCost at an instant.
+func (t *Table) OpenRouterCostAt(slug string, promptTokens, completionTokens int32, at time.Time) (float64, bool) {
 	if slug == "" {
 		return 0, false
 	}
 	if !strings.HasPrefix(slug, openRouterPrefix) {
 		slug = openRouterPrefix + slug
 	}
-	return t.Cost(slug, promptTokens, completionTokens)
+	return t.CostAt(slug, promptTokens, completionTokens, at)
 }

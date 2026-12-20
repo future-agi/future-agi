@@ -21,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
         upgradeToPayg: "/usage/v2/upgrade-to-payg/",
         addAddon: "/usage/v2/add-addon/",
         removeAddon: "/usage/v2/remove-addon/",
+        downgradeToFree: "/usage/v2/downgrade-to-free/",
       },
     },
   },
@@ -264,7 +265,9 @@ describe("PricingPage", () => {
     expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
     // No hard-coded discount: without pricing_v2 annual prices there is
     // nothing to state, so neither the switch nor a "Save" chip renders.
-    expect(screen.queryByTestId("annual-billing-toggle")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("annual-billing-toggle"),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/Save \d+%/)).not.toBeInTheDocument();
     expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
     // Add-on cards keep their monthly price.
@@ -354,6 +357,14 @@ describe("PricingPage", () => {
     expect(rateTable).toHaveTextContent(
       "Active sandbox compute + model credits + Evals",
     );
+    const rlRow = screen.getByText("RL Environments & Simulate").closest("tr");
+    expect(rlRow).toHaveTextContent(
+      "Active sandbox time ($0.048/vCPU-hr + $0.015/GiB-hr) + model credits + Evals",
+    );
+    expect(rlRow).toHaveTextContent("Includes Text & Voice Simulation");
+    expect(rateTable).not.toHaveTextContent("$0.25/min");
+    expect(rateTable).not.toHaveTextContent("$0.20/min");
+    expect(rlRow?.textContent || "").not.toMatch(/\$0\s*model fee|on BYOK/i);
     expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
     expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
     expectOnlyGatewayRateFactor(rateTable.textContent);
@@ -476,7 +487,7 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /Switch to Free/i }),
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
     );
     const details = await screen.findByTestId("downgrade-preview-details");
     expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
@@ -489,6 +500,59 @@ describe("PricingPage", () => {
     );
     expect(screen.getByTestId("downgrade-lost-features")).toHaveTextContent(
       "Workspaces: 10 -> 1",
+    );
+  });
+
+  it("uses Developer wording, never 'Free', from the switch button to the success toast (OME-1622)", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              target_plan: "developer",
+              billing_interval: "monthly",
+              direction: "downgrade",
+              estimated_charge_today_usd: 0.0,
+              recurring_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              removed_addons: [],
+              lost_features: [],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Switch to Free/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
+    );
+    await screen.findByTestId("downgrade-preview-details");
+    expect(screen.getByText("Switch to Developer plan?")).toBeInTheDocument();
+    expect(screen.queryByText(/downgrade to free/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Downgrade Plan/i }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/downgrade-to-free/", {}),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Downgraded to Developer plan",
+        { variant: "success" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Downgraded to Free plan",
+      expect.anything(),
     );
   });
 
@@ -507,7 +571,9 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     expect(
-      await screen.findByText(/Additional organization — one-time sign-up credits/i),
+      await screen.findByText(
+        /Additional organization — one-time sign-up credits/i,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
   });
@@ -613,7 +679,6 @@ describe("PricingPage", () => {
     ).toBeInTheDocument();
   });
 
-
   it("renders V2 plan columns in Compare plans and catalog-driven usage rates without $0-only rows", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -714,7 +779,11 @@ describe("PricingPage", () => {
     vi.useFakeTimers();
     const { enqueueSnackbar } = await import("notistack");
     const originalUrl = window.location.href;
-    window.history.replaceState({}, "", "/pricing?upgrade=success&session_id=cs_pending_123");
+    window.history.replaceState(
+      {},
+      "",
+      "/pricing?upgrade=success&session_id=cs_pending_123",
+    );
 
     mockPut.mockResolvedValueOnce({
       status: 202,
@@ -828,11 +897,15 @@ describe("PricingPage", () => {
 
     expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
     // Expired Enterprise must NOT mark Pay-as-you-go as Current plan or mark Team/Business as Included
-    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Upgrade to PAYG" }),
+    ).toBeEnabled();
     expect(screen.queryByText("Included in your plan")).not.toBeInTheDocument();
     expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Current:\s*Pay-as-you-go/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Current:\s*Pay-as-you-go/i),
+    ).not.toBeInTheDocument();
   });
 
   it("shows immediate-removal and proration copy when removing Security Pack instead of end-of-period text", async () => {
@@ -921,8 +994,12 @@ describe("PricingPage", () => {
 
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
-    expect(await screen.findByText(/Team \(\$49\.00\/mo\)/)).toBeInTheDocument();
-    expect(screen.queryByText(/Current:\s*Pay-as-you-go/i)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/Team \(\$49\.00\/mo\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Current:\s*Pay-as-you-go/i),
+    ).not.toBeInTheDocument();
   });
 
   it("allows upgrade confirmation when plan-change preview endpoint returns 404 or 501 (PR #9895)", async () => {

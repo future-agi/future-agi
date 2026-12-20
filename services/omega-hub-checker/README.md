@@ -26,8 +26,8 @@ npm test                                                             # unit test
 ```
 
 Set `OMEGA_HUB_CHECKER_HEALTH_PORT` for the private `/healthz` and `/metrics`
-listener. It binds `0.0.0.0` by default so a container probe can reach it; set
-`OMEGA_HUB_CHECKER_HEALTH_HOST` when the runtime needs a narrower interface.
+listener. It binds `127.0.0.1` by default; set `OMEGA_HUB_CHECKER_HEALTH_HOST`
+(for example `0.0.0.0`) when a probe must reach it from outside the container.
 `/healthz` judges an idle checker by its polling loop: 503 when the loop has
 not run within `OMEGA_HUB_CHECKER_HEALTH_TIMEOUT_MS` (default: three poll
 intervals, at least 30 seconds), even if the process is still alive. A busy
@@ -48,7 +48,12 @@ packages and `scripts/hub/preload.mjs`), plus the judge below. Each job runs in 
 --security-opt no-new-privileges --pids-limit 256 --memory 1g --cpus 1`, tmpfs `/tmp` and `/work`,
 the canonical bundle over stdin, no bind mounts and no host environment. The container starts as the
 judge; every piece of entry code runs as uid 10001 with no capabilities (below). The total time limit
-is 240 s; past it the container is killed and the step fails.
+is 240 s; past it the container is killed and the step fails. The same limit also holds inside the
+container (`timeout -s KILL` around the judge node), so a run ends even when the worker that started it
+has died. Each container is labelled with its checker replica (`OMEGA_HUB_CHECKER_ID`, else the host
+name), and a checker that restarts removes only its own leftovers, never a peer replica's on a shared
+runner daemon. A stop (SIGTERM) kills the running container and ends the job as an infrastructure
+error, which the registry requeues up to its attempt limit; it never becomes a finding.
 
 Until the hub-cli lane's C1 lands, the pinned CLI has no `check --only R14,R15`; the checker runs
 `omega hub check <id> --json` and keeps only the R14 and R15 findings (it has already run R1-R13

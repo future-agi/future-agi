@@ -505,3 +505,109 @@ def test_active_source_still_allows_new_captured_values(snapshot_dataset, user):
     assert child.items.get().input == "later"
     assert child.items.get().metadata == {"split_names": ["new"]}
     assert parent.items.get().input == "first"
+
+
+@pytest.mark.django_db
+def test_service_preserves_identity_on_successive_uploads_without_parent(
+    snapshot_dataset, user
+):
+    first = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[
+            _item(external_id="case-1", text="unchanged-keyed"),
+            _item(text="unchanged-anon"),
+            _item(text="duplicate-anon"),
+            _item(text="duplicate-anon"),
+        ],
+    )
+    second = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[
+            _item(external_id="case-1", text="unchanged-keyed"),
+            _item(text="unchanged-anon"),
+            _item(text="duplicate-anon"),
+            _item(text="duplicate-anon"),
+        ],
+    )
+
+    first_ids = sorted(first.items.values_list("example_id", flat=True))
+    second_ids = sorted(second.items.values_list("example_id", flat=True))
+    assert second_ids == first_ids
+    assert second.content_hash == first.content_hash
+
+
+@pytest.mark.django_db
+def test_service_preserves_unchanged_anonymous_rows_and_mints_only_changed_rows(
+    snapshot_dataset, user
+):
+    first = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[
+            _item(text="keep-1"),
+            _item(text="keep-2"),
+            _item(text="replace-me"),
+        ],
+    )
+    second = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        parent_version=first,
+        items=[
+            _item(text="keep-1"),
+            _item(text="keep-2"),
+            _item(text="new-value"),
+        ],
+    )
+
+    first_by_text = {item.input["text"]: item.example_id for item in first.items.all()}
+    second_by_text = {
+        item.input["text"]: item.example_id for item in second.items.all()
+    }
+    assert second_by_text["keep-1"] == first_by_text["keep-1"]
+    assert second_by_text["keep-2"] == first_by_text["keep-2"]
+    assert second_by_text["new-value"] != first_by_text["replace-me"]
+
+
+@pytest.mark.django_db
+def test_service_does_not_steal_external_id_row_for_anonymous_item(
+    snapshot_dataset, user
+):
+    first = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[_item(external_id="case-1", text="same-content")],
+    )
+    second = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[_item(text="same-content")],
+    )
+
+    assert second.items.get().example_id != first.items.get().example_id
+
+
+@pytest.mark.django_db
+def test_service_skips_capture_versions_when_resolving_implicit_identity(
+    snapshot_dataset, user
+):
+    first = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[_item(text="stable-row")],
+    )
+    create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        metadata={"capture": "native-snapshot-v1"},
+        items=[_item(text="capture-only")],
+    )
+    third = create_dataset_version(
+        dataset=snapshot_dataset,
+        created_by=user,
+        items=[_item(text="stable-row")],
+    )
+
+    assert third.items.get().example_id == first.items.get().example_id

@@ -62,6 +62,7 @@ describe("each view's filter panel", () => {
         attributeSource: "traces",
         isSpansView: false,
         filterFields: SESSION_FILTER_FIELDS,
+        aiPlaceholder: "Ask AI — e.g. 'show sessions with errors'",
       },
       users: {
         source: "sessions",
@@ -70,8 +71,22 @@ describe("each view's filter panel", () => {
         attributeSource: "traces",
         isSpansView: false,
         filterFields: USER_FILTER_FIELDS,
+        aiPlaceholder: "Ask AI — e.g. 'show users with more than 5 sessions'",
       },
     });
+  });
+
+  it("hints at the AI filter in the unit's own words", () => {
+    const { traces, spans, sessions, users } = OBSERVE_FILTER_CONFIG;
+    // Sessions and users never suggest traces or a model; traces and spans
+    // keep the panel's own hint.
+    expect(sessions.aiPlaceholder).toMatch(/sessions/);
+    expect(users.aiPlaceholder).toMatch(/users/);
+    for (const { aiPlaceholder } of [sessions, users]) {
+      expect(aiPlaceholder).not.toMatch(/traces|gpt/);
+    }
+    expect(traces.aiPlaceholder).toBeUndefined();
+    expect(spans.aiPlaceholder).toBeUndefined();
   });
 });
 

@@ -95,7 +95,7 @@ show_help() {
     echo "  up            Start test services"
     echo "  down          Stop test services"
     echo "  logs          Show service logs"
-    echo "  reset         Reset test database"
+    echo "  reset         Recreate the test services (drops all test data) and migrate test_tfc"
     echo "  status        Show service status"
     echo ""
     echo "Options:"
@@ -103,6 +103,7 @@ show_help() {
     echo "  -v            Verbose output"
     echo "  -k <pattern>  Run tests matching pattern"
     echo "  -n <N>        Run on N pytest-xdist workers (--dist worksteal unless --dist is given)"
+    echo "                (16 was fastest for the full suite on a 32-core machine)"
     echo "  --no-services Skip starting services"
     echo ""
     echo "Examples:"
@@ -187,7 +188,8 @@ stop_services() {
     echo -e "${GREEN}Services stopped${NC}"
 }
 
-# Run migrations
+# Migrate test_tfc (reset only). pytest builds and migrates its own test database,
+# as Backend CI does, so the pytest commands do not run this.
 run_migrations() {
     echo -e "${YELLOW}Running migrations...${NC}"
     local log_file
@@ -302,7 +304,6 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running unit tests...${NC}"
         run_pytest -m "unit" "$@"
@@ -311,7 +312,6 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running integration tests...${NC}"
         run_pytest -m "integration" "$@"
@@ -325,7 +325,6 @@ case "${1:-}" in
         shift 2
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running tests for $app_name...${NC}"
         run_pytest "$app_name/tests/" -v "$@"
@@ -334,7 +333,6 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running stress suite (manual only)...${NC}"
         run_pytest -m stress tests/stress/ "$@"
@@ -348,7 +346,6 @@ case "${1:-}" in
         fi
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running tests for changed files:${NC}"
         echo "$changed_files"
@@ -358,14 +355,12 @@ case "${1:-}" in
         shift
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         watch_mode "$@"
         ;;
     *)
         if [ "$NO_SERVICES" = false ]; then
             start_services
-            run_migrations
         fi
         echo -e "${GREEN}Running tests...${NC}"
         run_pytest "$@"

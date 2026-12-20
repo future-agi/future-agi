@@ -46,6 +46,8 @@ def _authorization_server_changed(previous: dict, current: dict) -> bool:
 
 logger = structlog.get_logger(__name__)
 
+REGISTERED_REDIRECT_URI_KEY = "_registered_redirect_uri"
+
 HTTP_TIMEOUT = 15.0
 
 _REFRESH_LOCKS_GUARD = threading.Lock()
@@ -370,22 +372,64 @@ def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) ->
                 "oauth_refresh_token",
                 "oauth_token_expires_at",
             ]
+        elif (
+            not needs_registration
+            and isinstance(previous.get(REGISTERED_REDIRECT_URI_KEY), str)
+            and previous[REGISTERED_REDIRECT_URI_KEY]
+        ):
+            metadata = {
+                **metadata,
+                REGISTERED_REDIRECT_URI_KEY: previous[REGISTERED_REDIRECT_URI_KEY],
+            }
+            connector.oauth_server_metadata = metadata
 
     # The sign-in link opens in the person's browser; no link is built on an
     # address that is not allowed for it, and nothing is registered or saved.
     if not _authorization_address_allowed(metadata.get("authorization_endpoint")):
         raise RuntimeError("OAuth authorization address not allowed")
 
+    registered_redirect_uri = (
+        metadata.get(REGISTERED_REDIRECT_URI_KEY)
+        if isinstance(metadata, dict)
+        else None
+    )
+    refresh_registration = bool(
+        not needs_registration
+        and isinstance(registered_redirect_uri, str)
+        and registered_redirect_uri
+        and registered_redirect_uri != redirect_uri
+        and metadata.get("registration_endpoint")
+    )
+
     # Step 2: Replace an unreadable confidential registration, not just its
     # authorization grant. A public replacement must also clear the old secret.
-    if needs_registration:
-        reg_result = register_client(metadata, redirect_uri)
-        client_id = reg_result.get("client_id")
-        if not isinstance(client_id, str) or not client_id:
-            raise RuntimeError("OAuth registration failed")
+    # A registration refreshed only because the callback address changed keeps
+    # the working client, its grant and its verified state if the server
+    # refuses the new registration.
+    reg_result: dict | None = None
+    if needs_registration or refresh_registration:
+        try:
+            reg_result = register_client(metadata, redirect_uri)
+            registered_client_id = reg_result.get("client_id")
+            if not isinstance(registered_client_id, str) or not registered_client_id:
+                raise RuntimeError("OAuth registration failed")
+        except Exception:  # noqa: BLE001 - a working client outlives a failed refresh
+            if needs_registration:
+                raise
+            logger.warning(
+                "oauth_client_re_registration_failed_keeping_client",
+                connector_id=str(getattr(connector, "id", "")),
+            )
+            reg_result = None
+        else:
+            needs_registration = True
+    if needs_registration and reg_result is not None:
+        client_id = reg_result["client_id"]
         client_secret = _encode_token(reg_result.get("client_secret", ""))
         connector.oauth_client_id = client_id
         connector.oauth_client_secret = client_secret
+        metadata = {**metadata, REGISTERED_REDIRECT_URI_KEY: redirect_uri}
+        connector.oauth_server_metadata = metadata
         # Never pair a replacement identity with the superseded grant.
         connector.oauth_access_token = ""
         connector.oauth_refresh_token = ""

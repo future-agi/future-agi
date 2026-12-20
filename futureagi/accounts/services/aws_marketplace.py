@@ -63,6 +63,14 @@ class AWSMarketplaceService:
             customer_aws_account_id = response["CustomerAWSAccountId"]
             product_code = response["ProductCode"]
 
+            expected_product_code = (
+                os.getenv("AWS_MARKETPLACE_PRODUCT_CODE") or ""
+            ).strip()
+            if expected_product_code and product_code != expected_product_code:
+                raise ValueError(
+                    "Resolved product code does not match configured product code"
+                )
+
             return (customer_identifier, customer_aws_account_id, product_code)
         except Exception as e:
             # The error type only: AWS error text can repeat the request.

@@ -722,7 +722,10 @@ export function RunCompare({ env, envState }) {
         }}
         executionId={openCall?.run.id ?? null}
         agentType={openCall?.run.agentType}
-        onClose={() => setOpenCall(null)}
+        onClose={() => {
+          setOpenRowSnapshot(openCall?.row ?? null);
+          setOpenCall(null);
+        }}
       />
     </Box>
   );

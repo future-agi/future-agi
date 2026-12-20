@@ -91,7 +91,9 @@ describe("Integrations stays while MCP status loads, fails or a switch is off", 
     state.current = { isLoading: true, isPending: true };
     render(tree());
     expect(screen.queryByText(OFF_SENTENCE)).toBeNull();
-    expect(screen.getByText("Loading apps…")).toBeVisible();
+    const loading = screen.getByRole("status", { name: "Loading apps" });
+    expect(loading).toBeVisible();
+    expect(loading.querySelectorAll(".MuiSkeleton-root").length).toBeGreaterThan(0);
     expect(screen.queryByText("catalogue filters")).toBeNull();
     expect(screen.queryByTestId("catalogue-drawer")).toBeNull();
   });

@@ -35,6 +35,9 @@ import {
   useSessions,
 } from "./hooks/useSessions";
 import ConfirmDialog from "../components/ConfirmDialog";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { cardMenuAnchor } from "../components/StackedRowCards";
 import WhyDisabled from "../components/WhyDisabled";
 import { useWorkspaceWrite } from "../hooks/useWorkspaceWrite";
@@ -209,6 +212,8 @@ SessionActions.propTypes = {
 
 export default function SessionExplorerSection() {
   const { canWrite, disabledReason } = useWorkspaceWrite();
+  const { gatewayId } = useGatewayContext();
+  const gatewayConfig = useGatewayConfig(gatewayId);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -481,6 +486,11 @@ export default function SessionExplorerSection() {
         />
       </GatewayFilterBar>
 
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       {closeError && (
         <Alert severity="error" aria-label="Session close failed">
           {closeError}

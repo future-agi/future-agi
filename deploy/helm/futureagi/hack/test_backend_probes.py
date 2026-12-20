@@ -89,8 +89,7 @@ class BackendProbeRenderTests(unittest.TestCase):
         self.assertEqual(len(backends), 1)
         return backends[0]["spec"]["template"]["spec"]["containers"][0]
 
-    # The c2.5 chart keeps the hosted readiness ternary: /readyz/ only with
-    # hosted.enabled (hack/test_chart_union_preservation.py), /health/ here.
+    # Backend readiness uses /health/ in this chart.
     def test_self_hosted_readiness_uses_health(self):
         self.assertEqual(
             self.backend(self.render())["readinessProbe"]["httpGet"]["path"], "/health/"

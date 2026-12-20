@@ -256,7 +256,7 @@ describe("ImprovementsPanel", () => {
     expect(row.getByText("From run: Run 1")).toBeInTheDocument();
     expect(row.getByText("v8")).toBeInTheDocument();
     expect(row.getByText("Ready for review")).toBeInTheDocument();
-    expect(row.getByText("Held back 17% → 83%")).toBeInTheDocument();
+    expect(row.getByText("Tests it never saw 17% → 83%")).toBeInTheDocument();
     // It counts must-pass regressions, so it says so.
     expect(row.getByText("broke 1 must-pass")).toBeInTheDocument();
   });

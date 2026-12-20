@@ -3,10 +3,14 @@
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v2"
-# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
-# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
-KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
+# v3 scores agent-domain errored trials with policy calls as 0.0 and leaves all-not_applicable or
+# proof-withheld passes ungraded (None with code ``no_score`` or ``inconclusive``).
+REWARD_DEFINITION = "futureagi.reward.v3"
+# The definitions whose verdicts this mapping turns into rewards. Prior v1/v2 receipts remain
+# accepted so they are scored under v3's receipt_reward rules rather than rejected.
+KNOWN_REWARD_DEFINITIONS = frozenset(
+    {"futureagi.reward.v1", "futureagi.reward.v2", REWARD_DEFINITION}
+)
 
 # The optional weighted reward a session may ask for, by definition id, as agent-learning-kit
 # ``fi/alk/harness/reward_weighting.py`` defines it (the web backend does not ship that package).

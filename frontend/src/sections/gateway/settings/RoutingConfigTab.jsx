@@ -523,6 +523,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                   Tiers
                 </Typography>
                 <Button
+                  variant="outlined"
                   size="small"
                   onClick={handleAddComplexityTier}
                   startIcon={<Iconify icon="solar:add-linear" width={16} />}
@@ -903,7 +904,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       <ConfigSection
         title="Circuit breaker"
         subtitle="Automatically stop sending requests to failing providers"
-        icon="mdi:electric-switch"
+        icon="solar:bolt-linear"
       >
         <Stack spacing={2}>
           <FormControlLabel

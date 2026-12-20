@@ -59,6 +59,8 @@ describe("Insights pages and APIs", () => {
   it.each([
     "/dashboard/insights",
     "/dashboard/insights/",
+    "/dashboard/topics/p1?view=map",
+    "/dashboard/topics/p1/changes/e1",
     "/dashboard/Insights/p1/ASK",
     "/dashboard/insights/p1/reports/",
     "/dashboard/insights/p1/topics/failures/t1",
@@ -93,12 +95,13 @@ describe("Insights pages and APIs", () => {
     );
   });
 
-  it("pins the four API namespaces shared with the backend", () => {
+  it("pins private analysis API namespaces", () => {
     expect(INSIGHTS_API_PREFIXES).toEqual([
       "/tracer/insights/",
       "/tracer/internal/insights/",
       "/tracer/instant-eval/",
       "/tracer/why/",
+      "/tracer/topics/",
     ]);
   });
 
@@ -136,6 +139,14 @@ describe("Insights pages and APIs", () => {
 
   it.each([
     ["/dashboard/insights", "/dashboard/insights"],
+    [
+      "/dashboard/topics/p1/topic/want/refunds",
+      "/dashboard/topics/:observeId/topic/:lens/:topicId",
+    ],
+    [
+      "/dashboard/topics/p1/changes/e1",
+      "/dashboard/topics/:observeId/changes/:explanationId",
+    ],
     ["/dashboard/insights/ask", "/dashboard/insights/ask"],
     ["/dashboard/insights/p1/ask/", "/dashboard/insights/:observeId/ask"],
     [
@@ -652,18 +663,18 @@ describe("Replay metadata (insightsUrlPrivacyIntegration)", () => {
     ).toBe(null);
   });
 
-  it.each([
-    `${app}/saml2_auth/acs/?SAMLResponse=example`,
-    `${app}/saml2_auth`,
-  ])("drops a replay segment that lists the sign-in protocol page %s", (url) => {
-    visit("/dashboard/develop");
-    expect(
-      insightsUrlPrivacyIntegration().processEvent({
-        type: "replay_event",
-        urls: [url],
-      }),
-    ).toBe(null);
-  });
+  it.each([`${app}/saml2_auth/acs/?SAMLResponse=example`, `${app}/saml2_auth`])(
+    "drops a replay segment that lists the sign-in protocol page %s",
+    (url) => {
+      visit("/dashboard/develop");
+      expect(
+        insightsUrlPrivacyIntegration().processEvent({
+          type: "replay_event",
+          urls: [url],
+        }),
+      ).toBe(null);
+    },
+  );
 
   it("drops a replay segment sent while a sign-in protocol page is open", () => {
     visit("/saml2_auth/acs/");

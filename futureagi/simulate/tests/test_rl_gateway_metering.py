@@ -17,7 +17,12 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import (
+    AgentccAPIKey,
+    AgentccOrgConfig,
+    AgentccRequestLog,
+    AgentccRequestMetricBucket,
+)
 from agentcc.services import gateway_client
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.log_ingestion import ingest_request_logs
@@ -370,7 +375,10 @@ def test_a_sandbox_amount_of_one_is_charged_the_metered_tokens(
         _finished(session, _tampered(), graded=False)
     assert charges == []
     [start] = scheduled
-    assert start["args"] == [str(session.id), _tampered(), False, 1]
+    # A finished answer the relay carried is charged whatever it says about
+    # grading (OME-1938), so the settle is scheduled billable even when the
+    # sandbox reports the episode ungraded.
+    assert start["args"] == [str(session.id), _tampered(), True, 1]
     assert start["start_delay"] == timedelta(seconds=120)
     assert start["task_id"] == f"rl-metering-settle-{session.id}-1"
 
@@ -764,3 +772,187 @@ def test_keys_that_keep_failing_never_hold_back_newer_ones(
         0,
     )
     assert gateway.revoked == [newer.metering_gateway_key_id]
+
+
+def test_zdr_log_storage_off_settles_metered_tokens_without_storing_bodies(
+    lock,
+    platform,
+    gateway,
+    charges,
+    scheduled,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    """When platform gateway_log_storage_mode is off (Cloud ZDR default), settle
+    meters exact tokens from per-minute metric buckets, never stores request or
+    response bodies, and ignores other keys and other organizations."""
+    from accounts.models import Organization
+    from ee.usage.deployment import DeploymentMode
+
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
+    session, _raw = _bound(lock)
+    other_session, _ = _bound(lock)
+    key_id = session.metering_gateway_key_id
+    customer = session.organization
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(session, _tampered(), graded=False)
+    [start] = scheduled
+
+    entry_with_total = {
+        **_gateway_entry(
+            key_id,
+            platform,
+            prompt=900,
+            completion=300,
+            model="vertex_ai/gemini-3.8-flash",
+        ),
+        "request_body": {
+            "messages": [{"role": "user", "content": "secret-zdr-prompt"}]
+        },
+        "response_body": {"choices": [{"message": {"content": "secret-zdr-reply"}}]},
+    }
+    entry_missing_total = {
+        **_gateway_entry(
+            key_id,
+            platform,
+            prompt=400,
+            completion=150,
+            model="vertex_ai/gemini-3.7-flash",
+        ),
+        "total_tokens": 0,
+        "request_body": {"messages": [{"role": "user", "content": "secret-zdr-2"}]},
+        "response_body": {"choices": [{"message": {"content": "secret-zdr-reply-2"}}]},
+    }
+    other_key_entry = _gateway_entry(
+        other_session.metering_gateway_key_id,
+        platform,
+        prompt=5000,
+        completion=5000,
+        model="vertex_ai/gemini-3.8-flash",
+        session_header=str(session.id),
+    )
+    ingest_request_logs([entry_with_total, entry_missing_total, other_key_entry])
+
+    # Unrelated organization with a bucket reusing the same api_key_id must be ignored.
+    other_org = Organization.objects.create(name="Unrelated tenant org")
+    AgentccRequestMetricBucket.no_workspace_objects.create(
+        organization=other_org,
+        bucket_start=timezone.now().replace(second=0, microsecond=0),
+        api_key_id=key_id,
+        model="vertex_ai/gemini-3.8-flash",
+        provider="vertex_ai",
+        request_count=2,
+        input_tokens=7000,
+        output_tokens=3000,
+        total_tokens=10000,
+    )
+
+    assert AgentccRequestLog.no_workspace_objects.count() == 0
+    assert AgentccRequestMetricBucket.no_workspace_objects.filter(
+        organization=platform, api_key_id=key_id
+    ).exists()
+    assert _gateway_requests(charges) == []
+    assert _gateway_log_bytes(charges) == []
+
+    assert (
+        _settle(
+            session, *start["args"][1:3], captured=django_capture_on_commit_callbacks
+        )
+        == "metered"
+    )
+    [charge] = _text_charges(charges)
+    assert charge.amount == (900 + 300) + (400 + 150)
+    assert charge.org_id == str(customer.id)
+    assert charge.event_id == str(rl_sessions._usage_event_id(session))
+    assert (
+        _settle(
+            session, *start["args"][1:3], captured=django_capture_on_commit_callbacks
+        )
+        == "settled"
+    )
+    assert len(_text_charges(charges)) == 1
+
+
+def test_mixed_log_storage_mode_sums_logs_and_metric_buckets_without_double_count(
+    lock,
+    platform,
+    gateway,
+    charges,
+    django_capture_on_commit_callbacks,
+):
+    """Requests ingested before and after toggling gateway_log_storage_mode are
+    summed across AgentccRequestMetricBucket and AgentccRequestLog exactly once."""
+    session, _ = _bound(lock)
+    key_id = session.metering_gateway_key_id
+
+    cfg = AgentccOrgConfig.no_workspace_objects.create(
+        organization=platform,
+        is_active=True,
+        privacy={"gateway_log_storage_mode": "off"},
+    )
+    ingest_request_logs(
+        [
+            _gateway_entry(
+                key_id,
+                platform,
+                prompt=200,
+                completion=50,
+                model="vertex_ai/gemini-3.8-flash",
+            )
+        ]
+    )
+    cfg.privacy = {"gateway_log_storage_mode": "raw_050"}
+    cfg.save(update_fields=["privacy"])
+    ingest_request_logs(
+        [
+            _gateway_entry(
+                key_id,
+                platform,
+                prompt=300,
+                completion=100,
+                model="vertex_ai/gemini-3.8-flash",
+            )
+        ]
+    )
+
+    assert AgentccRequestLog.no_workspace_objects.filter(api_key_id=key_id).count() == 1
+    assert (
+        AgentccRequestMetricBucket.no_workspace_objects.filter(
+            organization=platform, api_key_id=key_id
+        ).count()
+        == 1
+    )
+    assert (
+        _settle(
+            session,
+            _record(1),
+            billable=True,
+            captured=django_capture_on_commit_callbacks,
+        )
+        == "metered"
+    )
+    [charge] = _text_charges(charges)
+    assert charge.amount == 250 + 400
+
+
+def test_metered_tokens_fails_closed_without_owning_organization(settings, monkeypatch):
+    """An unbound key with no resolved owning organization returns (0, 0)."""
+    from accounts.models import Organization
+
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
+    other_org = Organization.objects.create(name="Orphan bucket org")
+    AgentccRequestMetricBucket.no_workspace_objects.create(
+        organization=other_org,
+        bucket_start=timezone.now().replace(second=0, microsecond=0),
+        api_key_id="gk-orphan-key",
+        model="m",
+        provider="vertex_ai",
+        request_count=1,
+        input_tokens=100,
+        output_tokens=50,
+        total_tokens=150,
+    )
+    assert rl_gateway_metering.metered_tokens("") == (0, 0)
+    assert rl_gateway_metering.metered_tokens("gk-orphan-key") == (0, 0)

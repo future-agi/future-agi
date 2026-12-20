@@ -305,8 +305,15 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         """
         return query, params
 
-    def build_session_navigation_query(self) -> tuple[str, dict[str, Any]]:
-        """Return latest-live session aggregates and root messages in one read."""
+    def build_session_navigation_query(
+        self, *, message_refs: bool = True
+    ) -> tuple[str, dict[str, Any]]:
+        """Return latest-live session aggregates and root messages in one read.
+
+        ``message_refs=False`` (the navigation's filters and sorts read no
+        message) keeps the stored column even while the store is readable:
+        nothing reads the messages, so no row carries a content ref.
+        """
 
         params = dict(self.params)
         time_scope = self._time_scope(params)
@@ -320,6 +327,18 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         if self.end_user_ids:
             params["end_user_ids"] = self.end_user_ids
             user_predicate = f"AND {resolved_user} IN %(end_user_ids)s"
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            trajectory_read_state,
+        )
+
+        # While the store is readable, each root's message is a content ref
+        # (``trajectory_refs``): the caller hydrates the ones it reads under
+        # the read state this SQL was built with (one snapshot for both).
+        message_value = "input"
+        if message_refs and trajectory_read_state().projects_pointers:
+            from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+            message_value = content_ref_sql("input")
 
         query = f"""
         WITH
@@ -342,7 +361,7 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
                     AS latest_trace_session_id,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
                 argMax(tuple(end_time), _version).1 AS latest_end_time,
-                argMax(tuple(input), _version).1 AS latest_input,{usage_state},
+                argMax(tuple({message_value}), _version).1 AS latest_input,{usage_state},
                 argMax(is_deleted, _version) AS latest_is_deleted
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}{time_scope}

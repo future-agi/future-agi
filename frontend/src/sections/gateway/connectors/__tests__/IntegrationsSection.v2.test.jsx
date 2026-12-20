@@ -115,13 +115,16 @@ describe("the Connectors page frame", () => {
     await waitFor(() => expect(document.title).toBe("Connectors"));
   });
 
-  it("offers Custom MCP at the native button size, on the MCP page's Servers tab", async () => {
+  it("offers Custom MCP inside the More actions menu, pointing to the MCP page's Servers tab", async () => {
     renderPage();
-    const link = await screen.findByRole("link", { name: "Custom MCP server" });
-    expect(link.getAttribute("href")).toBe(
+    await screen.findByTestId("row-acme-docs");
+    await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
+    const item = await screen.findByRole("menuitem", {
+      name: "Custom MCP server",
+    });
+    expect(item.getAttribute("href")).toBe(
       "/dashboard/gateway/mcp?tab=servers",
     );
-    expect(link.className).not.toMatch(/MuiButton-sizeSmall/);
   });
 
   it("lists the apps in the gateway grid", async () => {

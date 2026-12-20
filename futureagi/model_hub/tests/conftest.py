@@ -20,6 +20,19 @@ def load_model_hub_routes():
     import_module("model_hub.urls")
 
 
+@pytest.fixture(scope="module")
+def urlconf_loaded_without_workspace_context():
+    """The URLconf import with no workspace context, for modules that ask for it.
+
+    ``load_model_hub_routes`` already imports it once per session; the results
+    suites name this fixture explicitly, so it clears any context and imports
+    again (a no-op once loaded) before their ``reverse()`` calls.
+    """
+    clear_workspace_context()
+    import_module("model_hub.urls")
+    yield
+
+
 @pytest.fixture(autouse=True)
 def set_workspace_context_fixture(request):
     """Ensure workspace context is set for each test via thread-local storage.

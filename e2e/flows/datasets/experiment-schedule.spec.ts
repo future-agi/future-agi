@@ -12,7 +12,7 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiments import ExperimentsTable
 args = json.loads(os.environ["SEED_ARGS"])
 ds = Dataset.no_workspace_objects.get(id=args["datasetId"], organization_id=args["organizationId"])
-exp = ExperimentsTable.no_workspace_objects.create(dataset=ds, user_id=args["userId"], name=f"e2e-sched-{args[chr(34)+chr(115)+chr(117)+chr(102)+chr(102)+chr(105)+chr(120)+chr(34)]}")
+exp = ExperimentsTable.no_workspace_objects.create(dataset=ds, user_id=args["userId"], name="e2e-sched-" + args["suffix"])
 print(json.dumps({"experimentId": str(exp.id)}))
 `;
 

@@ -26,6 +26,8 @@ test('PROMPT-E2E-002: a prompt created from the workbench appears in All Prompts
     steps: ['open All Prompts',
             'click Create prompt',
             'choose "Start from scratch"',
+            'land on the unsaved editor, which has created nothing yet',
+            'type the first user message, which creates the draft',
             'land on the editor for the new draft',
             'return to All Prompts',
             'read the new row'],
@@ -61,6 +63,10 @@ test('PROMPT-E2E-002: a prompt created from the workbench appears in All Prompts
   });
 
   const created = await test.step('UI: create a prompt from scratch', async () => {
+    const draftPosts: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().includes(CREATE_DRAFT_PATH)) draftPosts.push(r.url());
+    });
     await page.goto('/dashboard/workbench/all', { waitUntil: 'domcontentloaded' });
     // An empty org renders a second "Create prompt" in the empty layout
     // (FolderListView.jsx:156-165) beside the header's own; both open the same
@@ -68,17 +74,28 @@ test('PROMPT-E2E-002: a prompt created from the workbench appears in All Prompts
     const createPrompt = page.getByRole('button', { name: 'Create prompt' }).first();
     await expect(createPrompt).toBeEnabled({ timeout: UI_READY });
 
-    const drafted = page.waitForResponse(
-      (r) => r.url().includes(CREATE_DRAFT_PATH) && r.ok(), { timeout: UI_READY });
     await createPrompt.click();
-    // CreateNewPrompt.jsx:182-201 renders each option as a clickable Stack;
+    // CreateNewPrompt.jsx renders each option as a clickable Stack;
     // the click bubbles from the option's title to that handler.
     await page.getByText('Start from scratch', { exact: true }).click();
-    const body = (await (await drafted).json()) as DraftEnvelope;
+    // CreateNewPrompt opens an unsaved prompt at /create/new; opening it
+    // creates nothing until the first edit, rename, save or run.
+    await expect(page).toHaveURL(/\/dashboard\/workbench\/create\/new(?:[?#]|$)/, { timeout: UI_READY });
+    // PromptCard/PromptEditor uses Quill. The default cards are system, user.
+    const editors = page.locator('.ql-editor[contenteditable="true"]');
+    await expect(editors).toHaveCount(2, { timeout: UI_READY });
+    expect(draftPosts).toHaveLength(0);
 
-    // CreateNewPrompt.jsx:99-104 navigates to the editor for the new draft.
+    // The first edit's autosave makes WorkbenchProvider create the draft.
+    const drafted = page.waitForResponse(
+      (r) => r.url().includes(CREATE_DRAFT_PATH) && r.ok(), { timeout: UI_READY });
+    await editors.nth(1).fill('Say hello.');
+    const body = (await (await drafted).json()) as DraftEnvelope;
+    expect(draftPosts).toHaveLength(1);
+
+    // WorkbenchProvider moves the editor onto the new draft's URL.
     await expect(page).toHaveURL(
-      `/dashboard/workbench/create/${body.result.root_template}`, { timeout: UI_READY });
+      new RegExp(`/dashboard/workbench/create/${body.result.root_template}(?:[?#]|$)`), { timeout: UI_READY });
     return body.result;
   });
 

@@ -1,8 +1,10 @@
 import json
+from collections.abc import Iterable
 
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
+from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -26,6 +28,7 @@ from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_CHOICES,
     SIMULATION_FILTER_EXCLUDE,
@@ -34,6 +37,17 @@ from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
 from tracer.utils.request_authority import project_queryset_for_request
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+)
+
+
+def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
+    """Skill file-read evidence is never served under a requested column."""
+    if reserved_keys(keys):
+        raise serializers.ValidationError({"attribute_keys": RESERVED_KEY_MESSAGE})
 
 
 class TraceSerializer(serializers.ModelSerializer):
@@ -69,6 +83,11 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # With FI_SAVED_TAGS_ENABLED on, tags change only through the tags
+        # endpoint, which writes the saved tags. Creation still takes them as
+        # source data.
+        if self.instance is not None and saved_tags_enabled():
+            self.fields["tags"].read_only = True
         # References resolve only within the projects the request can read now;
         # without a request they resolve to nothing.
         projects = project_queryset_for_request(self.context.get("request"))
@@ -178,6 +197,15 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField(required=False)
     project_version_id = serializers.UUIDField(required=False)
     session_id = serializers.UUIDField(required=False)
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
     filters = bounded_filter_list_query_param_field(required=False, default=list)
     page_number = serializers.IntegerField(
         required=False,
@@ -240,6 +268,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         if attrs.get("sort_params"):
             from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -310,6 +339,9 @@ class TraceObserveListMetadataSerializer(serializers.Serializer):
     total_rows = serializers.IntegerField()
     total_rows_exact = serializers.IntegerField(required=False, allow_null=True)
     total_rows_is_lower_bound = serializers.BooleanField(required=False)
+    # Set only with a ``bookmarked`` filter: True when the bookmarked-id set
+    # was capped, so the list is limited to the most recent bookmarks.
+    bookmark_filter_truncated = serializers.BooleanField(required=False)
     has_more = serializers.BooleanField(required=False)
     next_cursor = serializers.CharField(required=False, allow_null=True)
     next_cursor_fingerprint = serializers.RegexField(
@@ -375,6 +407,25 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_source = serializers.CharField(required=False, allow_null=True)
 
 
+class TraceBookmarkUpdateSerializer(serializers.Serializer):
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+
+
+class TraceBookmarkResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    project_id = serializers.UUIDField()
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceBookmarkResultSerializer()
+
+
 class TraceObserveListResultSerializer(serializers.Serializer):
     # The dynamic table must retain arbitrary eval/attribute columns. A typed,
     # page-bounded sidecar gives generators a stable coverage contract without
@@ -420,6 +471,26 @@ class TraceNavigationResponseSerializer(serializers.Serializer):
 class TracePropertiesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = serializers.ListField(child=serializers.CharField())
+
+
+class TraceEvalNamesQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    eval_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
+
+
+class TraceEvalOptionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    output_type = serializers.ChoiceField(choices=EvalOutputType.choices)
+    choices = serializers.ListField(child=JsonValueField(), allow_null=True)
+
+
+class TraceEvalNamesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceEvalOptionSerializer(many=True)
 
 
 class _ExtraSessionCellsMixin:
@@ -544,6 +615,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         return attrs
 
@@ -1123,6 +1195,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        _refuse_reserved_attribute_keys(attribute_keys)
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
             raise serializers.ValidationError(
@@ -1146,6 +1219,13 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
+        # A filter on a key reads it back into the rows like a requested one,
+        # and a filter on a container key matches the evidence stored inside it.
+        if any(
+            reserved_value_key(item.get("column_id") or item.get("columnId"))
+            for item in attrs.get("filters", [])
+        ):
+            raise serializers.ValidationError({"filters": RESERVED_KEY_MESSAGE})
         attrs["requested_columns"] = list(requested_columns)
         attrs["attribute_keys"] = list(attribute_keys)
         return validate_cursor_exclusivity(

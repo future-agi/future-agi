@@ -691,9 +691,10 @@ describe("only what works today", () => {
   it("links Custom MCP to the MCP servers page", async () => {
     renderPage();
     await rowsLoaded();
+    await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
       screen
-        .getByRole("link", { name: "Custom MCP server" })
+        .getByRole("menuitem", { name: "Custom MCP server" })
         .getAttribute("href"),
     ).toBe("/dashboard/gateway/mcp?tab=servers");
   });
@@ -1014,7 +1015,9 @@ describe("catalog gate and switch precedence", () => {
       runtime.config = offConfig();
       runtime.status = { ...runtime.status, data: undefined, isPending: true };
       const page = renderPage();
-      expect(await screen.findByText("Loading apps…")).toBeVisible();
+      expect(
+        await screen.findByRole("status", { name: "Loading apps" }),
+      ).toBeVisible();
       expect(screen.queryByRole("textbox", { name: "Search apps" })).toBeNull();
       expect(screen.queryByTestId("integrations-count")).toBeNull();
       const pending = runtime.status;
@@ -1106,8 +1109,9 @@ describe("catalog gate and switch precedence", () => {
       runtime.config = { isError: true };
       page.refresh();
       assertReadOnlyList();
+      await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
       expect(
-        Boolean(screen.queryByRole("link", { name: "Custom MCP server" })),
+        Boolean(screen.queryByRole("menuitem", { name: "Custom MCP server" })),
       ).toBe(role === 8);
     },
   );
@@ -2265,7 +2269,9 @@ describe("viewer-scoped catalog views", () => {
         });
       }
       const page = renderPage();
-      expect(await screen.findByText("Loading apps…")).toBeVisible();
+      expect(
+        await screen.findByRole("status", { name: "Loading apps" }),
+      ).toBeVisible();
       const assertNotEmpty = () => {
         expect(
           screen.queryByRole("heading", { name: /^No (apps|confirmed)/ }),

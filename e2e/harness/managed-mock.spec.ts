@@ -634,7 +634,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
     mounts: [[gatewayConfig, '/app/config.yaml']] }, mock, mockSlack, mockGoogle,
   { service: 'backend', ports: { '80/tcp': port(E2E.apiUrl) }, env: { OPENAI_API_KEY: 'e2e-mock', REQUESTS_CA_BUNDLE: '/run/google-fixture-tls/ca.pem' },
     volumes: [['/owned/google-tls', '/run/google-fixture-tls', false]] },
-  { service: 'worker' }, { service: 'frontend', ports: { '80/tcp': port(E2E.appUrl) } }, ...stores];
+  { service: 'worker' }, { service: 'frontend', ports: { '8080/tcp': port(E2E.appUrl) } }, ...stores];
   const containers = services.map((c, i) => ({
     Id: String(i + 1).repeat(64), Image: `sha256:${String(i + 1).repeat(64)}`,
     State: { Running: true, StartedAt: '2999-01-01T00:00:00Z' },

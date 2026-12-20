@@ -971,7 +971,7 @@ export default function AddCheckDialog({
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: 11.5, fontWeight: 500 }}
+                    sx={{ fontSize: 12, fontWeight: 500 }}
                   >
                     {unconfigured.length} available
                   </Typography>

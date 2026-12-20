@@ -1,10 +1,12 @@
-import json
-import uuid
-
 from rest_framework import serializers
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from simulate.models import Scenarios
+from simulate.serializers.requests.query_params import (
+    MAX_JSON_ARRAY_QUERY_ITEMS,
+    parse_json_array_query_param,
+    parse_uuid_query_item,
+)
 from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
 
@@ -75,21 +77,17 @@ class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
     )
 
     def validate_scenarios(self, value):
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise serializers.ValidationError(
-                "Must be a valid JSON array of scenario UUIDs."
-            ) from exc
-        if not isinstance(parsed, list):
-            raise serializers.ValidationError("Must be a JSON array.")
-        validated_ids = []
-        for item in parsed:
-            try:
-                validated_ids.append(uuid.UUID(str(item)))
-            except (ValueError, AttributeError) as exc:
-                raise serializers.ValidationError(f"Invalid UUID: {item}") from exc
-        return validated_ids
+        return parse_json_array_query_param(
+            value,
+            allow_empty=True,
+            max_items=MAX_JSON_ARRAY_QUERY_ITEMS,
+            item_validator=parse_uuid_query_item,
+            invalid_json_message="Must be a valid JSON array of scenario UUIDs.",
+            not_array_message="Must be a JSON array.",
+            too_many_message=(
+                f"Cannot specify more than {MAX_JSON_ARRAY_QUERY_ITEMS} scenario IDs."
+            ),
+        )
 
 
 class ScenarioCreateRequestSerializer(serializers.Serializer):

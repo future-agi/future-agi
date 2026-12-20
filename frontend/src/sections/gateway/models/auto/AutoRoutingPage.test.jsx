@@ -80,6 +80,7 @@ const open = (r = responses()) => {
 
 // Every request the page sent must pass the API contract.
 afterEach(async () => {
+  vi.unstubAllGlobals();
   expect(await contractFailures(api)).toEqual([]);
 });
 
@@ -478,6 +479,15 @@ describe("auto routing page", () => {
   // R-LIT classified (UI copy): the placeholder is literal text the reader
   // replaces, pinned as written; the reported address is the local default.
   it("calls auto at the placeholder on a self-hosted deployment, not the address the platform reports", async () => {
+    // A remote browser: on a loopback page (jsdom's default) a loopback
+    // gateway address is shown as reported (gatewayEndpoint.loopback.test.js).
+    // R-LIT synthetic: RFC 2606 .test host.
+    vi.stubGlobal(
+      "location",
+      new globalThis.URL(
+        "https://console.example.test/dashboard/gateway/models/auto",
+      ),
+    );
     open();
     const call = (
       await screen.findByRole("heading", { name: "Call auto" })

@@ -1,17 +1,42 @@
 """Change events of one project in a window, from every lane with a collector."""
 
+from collections.abc import Callable
 from datetime import timedelta
+from uuid import UUID
 
+from tracer.models.project import Project
+from tracer.models.why import RELEASE, SENT_KINDS, ChangeMarker
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import lanes
-from tracer.services.why.collectors import model, prompt
+from tracer.services.why import explain, gate, lanes
+from tracer.services.why.collectors import agent, model, prompt, tool
+from tracer.services.why.collectors import eval as eval_lane
 
-COLLECTORS = {"prompt": prompt.collect, "model": model.collect}
+COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
+    "prompt": prompt.collect,
+    "model": model.collect,
+    "agent": agent.collect,
+    "eval": eval_lane.collect,
+    "tool": tool.collect,
+}
+# Lanes that answer from Postgres: the agent lane reads only Postgres, and the
+# eval lane reads its versions there and ClickHouse only for the definition
+# hash. They answer when ClickHouse cannot, so they do not decide whether a
+# budget error of the other lanes propagates, and their own budget error only
+# marks them unavailable.
+POSTGRES_LANES = frozenset({"agent", "eval"})
 # Wall-time cap for one read, enforced by ClickHouse.
 READ_CAP_MS = 20_000
 HOUR = timedelta(hours=1)
+# A release that names a prompt version or a model the spans show landing
+# within this of it is that change, sent once more from CI: one change.
+SAME_CHANGE = timedelta(days=1)
+# The lanes a release can name, by its metadata's ``component``.
+NAMED_LANES = ("prompt", "model")
+# A release left on its own that shares its label with another lane's change
+# says which of the two it is.
+RELEASE_WORD = "release"
 
 
 class NotConnected(Exception):
@@ -56,32 +81,210 @@ def whole_hours(start, end):
     return start, end.replace(minute=0, second=0, microsecond=0) + HOUR
 
 
-def collect(project, start, end, kinds=None, run=None) -> dict:
+def marked_changes(project, start, end, kinds=None):
+    """Explicit, in-window context only. A manual marker has no observed
+    exposure, so it cannot enter the matched-group comparison as a rollout."""
+    if not isinstance(project, Project):
+        return []
+    selected = [
+        kind
+        for kind in SENT_KINDS
+        if kind != RELEASE
+        and (not kinds or ("agent" if kind == "other" else kind) in kinds)
+    ]
+    if not selected:
+        return []
+    markers = (
+        ChangeMarker.no_workspace_objects.filter(
+            project_id=project.pk,
+            organization_id=project.organization_id,
+            kind__in=selected,
+            at__gte=start,
+            at__lt=end,
+            deleted=False,
+        )
+        .order_by("-at", "id")
+        .values("id", "kind", "at", "name")[: lanes.MAX_NEW_KEYS]
+    )
+    return [
+        lanes.event(
+            "agent" if marker["kind"] == "other" else marker["kind"],
+            f"marked-{marker['id']}",
+            marker["at"],
+            marker["name"],
+            "from marked changes",
+            ref="",
+            ramp=None,
+        )
+        for marker in markers
+    ]
+
+
+def _words(text) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def names(release: dict, change: dict, meta: dict | None = None) -> bool:
+    """Whether a release names ``change``: the same label, or metadata whose
+    ``component`` is the change's lane and whose ``current`` is its label,
+    ends with its version ("Prompt v2.4" names "support prompt v2.4") or is
+    its model without the provider ("gpt-5.1-mini" names
+    "openai/gpt-5.1-mini")."""
+    label = _words(change.get("label"))
+    if not label:
+        return False
+    if _words(release.get("label")) == label:
+        return True
+    meta = meta if isinstance(meta, dict) else {}
+    current = _words(meta.get("current"))
+    if not current or _words(meta.get("component")) != change.get("kind"):
+        return False
+    if current == label:
+        return True
+    if change.get("kind") == "model":
+        return label.split("/")[-1] == current.split("/")[-1]
+    return label.split()[-1] == current.split()[-1]
+
+
+def _apart(one: dict, other: dict) -> timedelta:
+    gap: timedelta = abs(lanes.utc(one["at"]) - lanes.utc(other["at"]))
+    return gap
+
+
+def fold_releases(
+    found: list[dict],
+    metadata: Callable[[list[str]], dict[str, dict]] | None = None,
+) -> list[dict]:
+    """``found`` with each release that names a prompt version or a model
+    landing within ``SAME_CHANGE`` of it folded into that change: the
+    release's own event is left out, and the change keeps it under
+    ``explain.FOLDED`` (``{kind, id, label, at}``). ``metadata`` maps release
+    refs to their metadata; it is asked only for releases with such a change
+    that close. A release left on its own whose label another lane's change
+    has too reads "<label> (release)". Only events read from the release
+    markers are releases: a manual note the agent lane shows is neither
+    folded nor relabelled. The order is kept."""
+    releases = [
+        event
+        for event in found
+        if event["kind"] == "agent" and event.get("origin") == agent.FROM_MARKERS
+    ]
+    released = {release["id"] for release in releases}
+    changes = [event for event in found if event["kind"] in NAMED_LANES]
+    near = {
+        release["id"]: [
+            change for change in changes if _apart(release, change) <= SAME_CHANGE
+        ]
+        for release in releases
+    }
+    refs = [
+        str(release["ref"])
+        for release in releases
+        if near[release["id"]] and release.get("ref")
+    ]
+    meta = metadata(refs) if metadata is not None and refs else {}
+    into: dict[str, dict] = {}
+    for release in releases:
+        gaps = [
+            (_apart(release, change), change["id"])
+            for change in near[release["id"]]
+            if change["id"] not in into
+            and names(release, change, meta.get(str(release.get("ref"))))
+        ]
+        if gaps:
+            into[min(gaps)[1]] = release
+    gone = {release["id"] for release in into.values()}
+    taken = {_words(event["label"]) for event in found if event["kind"] != "agent"}
+    kept = []
+    for event in found:
+        if event["id"] in gone:
+            continue
+        release_in = into.get(event["id"])
+        if release_in is not None:
+            folded = {key: release_in[key] for key in ("kind", "id", "label", "at")}
+            event = {**event, explain.FOLDED: folded}
+        elif event["id"] in released and _words(event["label"]) in taken:
+            event = {**event, "label": f"{event['label']} ({RELEASE_WORD})"}
+        kept.append(event)
+    return kept
+
+
+def _marker_metadata(project) -> Callable[[list[str]], dict[str, dict]]:
+    """Reads the project's release markers' metadata by their ids."""
+
+    def read(refs: list[str]) -> dict[str, dict]:
+        ids = []
+        for ref in refs:
+            try:
+                ids.append(UUID(ref))
+            except ValueError:
+                continue
+        if not ids or not isinstance(project, Project):
+            return {}
+        rows = ChangeMarker.no_workspace_objects.filter(
+            project_id=project.pk, kind=RELEASE, id__in=ids
+        ).values("id", "metadata")
+        return {
+            str(row["id"]): row["metadata"]
+            for row in rows
+            if isinstance(row["metadata"], dict)
+        }
+
+    return read
+
+
+def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -> dict:
     """Events and source states. A lane whose read runs out of budget is
-    reported unavailable and the others still answer; when every lane that
-    ran did, the budget error propagates."""
+    reported unavailable and the others still answer; when at least one
+    ClickHouse lane ran and none of them answered, the budget error
+    propagates. A Postgres lane's budget error never does. A lane switched
+    off read nothing, so it neither answers nor fails."""
     run = run or clickhouse_rows
     start, end = whole_hours(start, end)
     claimed, unavailable, events = {}, set(), []
-    error, answered = None, False
+    error, ran, answered = None, False, False
     for lane, collector in COLLECTORS.items():
         if kinds and lane not in kinds:
             continue
+        clickhouse = lane not in POSTGRES_LANES
+        ran = ran or clickhouse
         try:
-            origin, lane_events = collector(project, start, end, run)
+            if lane == "eval" and settings_since is not None:
+                origin, lane_events = collector(
+                    project, start, end, run, settings_since=settings_since
+                )
+            else:
+                origin, lane_events = collector(project, start, end, run)
+        except lanes.SwitchedOff:
+            continue
         except Exception as exc:
             if not is_clickhouse_api_read_unavailable_error(exc):
                 raise
             unavailable.add(lane)
-            error = exc
+            if clickhouse:
+                error = exc
             continue
-        answered = True
+        if clickhouse:
+            answered = True
         if origin:
             claimed[lane] = origin
         events.extend(lane_events)
-    if error is not None and not answered:
+    if ran and not answered and error is not None:
         raise error
+    # Manual notes share the explainer gate even when the selected collector is off.
+    if isinstance(project, Project) and project.organization_id:
+        from accounts.models.organization import Organization
+
+        enabled = gate.enabled_for(Organization(pk=project.organization_id))
+    else:
+        enabled = False
+    for marker in marked_changes(project, start, end, kinds) if enabled else []:
+        events.append(marker)
+        claimed.setdefault(marker["kind"], marker["origin"])
     events.sort(key=lambda event: event["at"])
+    # A release that names a prompt version or a model seen on the spans is
+    # one change, not two; its lane stays connected.
+    events = fold_releases(events, _marker_metadata(project))
     return {
         "sources": lanes.source_states(claimed, kinds, unavailable),
         "events": events,

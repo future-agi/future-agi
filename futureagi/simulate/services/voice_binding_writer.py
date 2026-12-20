@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
@@ -174,6 +175,13 @@ class WritePlan:
             version = self.successor
             version.description = version.agent_definition.description or ""
             version.save(force_insert=True)
+            # A destination edit that forks a version is use of the agent, and
+            # it may not have saved the agent row itself (a LiveKit destination
+            # or a credential-only edit): the Agents list orders by this. A
+            # queryset update, so no stale copy of the row is written back.
+            AgentDefinition.no_workspace_objects.using("default").filter(
+                pk=version.agent_definition_id
+            ).update(updated_at=timezone.now())
         if (
             not self.row_values
             and not self.identity_fields
@@ -635,6 +643,7 @@ def plan_write(
             require_persistent_key()
             vapi_secret = vapi_incoming
             vapi_config = deepcopy(existing_vapi_config)
+            vapi_config.pop("public_api_key", None)
             monitor_plan = vapi_config.get("monitorPlan")
             monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
             monitor_plan["controlAuthenticationEnabled"] = True
@@ -684,6 +693,11 @@ def plan_write(
         plan.stamp = bool(raw_key and (fresh or proven)) or (
             proven and MARKER in source.snapshot
         )
+    elif copying and provider == "retell" and not moved_provider:
+        # No row will be written (e.g. a copy that resends provider without
+        # credentials). Keep the selected copy base so Retell import follows
+        # the copied version rather than guessing across archived siblings.
+        plan.retell_copy_base = source.version.version_number if source.version else 0
     plan.assistant = assistant
     plan.identity_fields = {"provider": provider_label, "assistant_id": assistant}
     if legacy_compat:
@@ -780,6 +794,7 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
     data = ProviderCredentialsInput.from_request(values, submitted, fallback)
     plan = plan_write(source, data)
     merge_definition_identity(agent, values, plan)
+    saved_at = agent.updated_at
     yield
     version = source.version
     if version is None and plan.row_values:
@@ -792,6 +807,14 @@ def edit_binding(agent, values, submitted, *, workspace, selection=CURRENT):
         )
     if version is not None:
         plan.apply(version)
+    # An in-place edit of the version's provider row (LiveKit settings, the
+    # Vapi public key) changes no column of the definition, so the caller never
+    # saved it; the agents list orders by when it was last used.
+    if plan.successor is None and plan.row_values and agent.updated_at == saved_at:
+        agent.updated_at = timezone.now()
+        AgentDefinition.no_workspace_objects.using("default").filter(
+            pk=agent.pk
+        ).update(updated_at=agent.updated_at)
 
 
 @primary_required

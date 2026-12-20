@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { refreshGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { CATALOG_QUERY_KEY } from "./useConnectorCatalog";
@@ -9,7 +9,7 @@ import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 
 const route = (appId) =>
-  uncontractedApiPath("/agentcc/connectors/apps/{app_id}/oauth/", { app_id: appId });
+  apiPath("/agentcc/connectors/apps/{app_id}/oauth/", { app_id: appId });
 
 const READ_FAILED = "Setup read was not confirmed";
 const REQUEST = { timeout: 30000, _retry: true };
@@ -174,7 +174,7 @@ export function useMCPOAuthApp(appId, { enabled = true, providerId } = {}) {
       queryClient.invalidateQueries({ queryKey: MY_CONNECTIONS_QUERY_KEY }),
     ]);
   const discover = async (body) => {
-    const target = uncontractedApiPath(
+    const target = apiPath(
       "/agentcc/connectors/apps/{app_id}/oauth/discovery/",
       {
         app_id: appId,

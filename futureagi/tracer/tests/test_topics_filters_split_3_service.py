@@ -1,0 +1,1003 @@
+"""Split by, the service (tracer/services/topics/split.py).
+
+Rules, value groups, cell math, blocked states, the suggested ranking and its
+copy, and parity with measures.value(). Live facts are written through the
+store; report runs (the bridge) are read through a patched store.report_facts
+and unit data, so their sessions need no ClickHouse.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from tracer.models.insights import InsightConfig, InsightRun
+from tracer.services.topics import split as split_service
+from tracer.services.topics import store
+from tracer.tests._topics import topic
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+
+pytestmark = pytest.mark.django_db
+
+NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+WINDOW = (NOW - timedelta(days=7), NOW)
+REFUND = "c-refund"
+LOGIN = "c-login"
+
+
+# ── Fixtures ────────────────────────────────────────────────────────────────
+def report_run(project, categories=None):
+    config = InsightConfig.objects.create(
+        project=project,
+        organization=project.organization,
+        workspace=project.workspace,
+        name="Usage",
+        question="What do users want?",
+        lens="usage",
+        unit="sessions",
+    )
+    return InsightRun.objects.create(
+        config=config,
+        project=project,
+        organization=project.organization,
+        workspace=project.workspace,
+        unit="sessions",
+        status="completed",
+        scope={"window": [WINDOW[0].isoformat(), WINDOW[1].isoformat()]},
+        result={
+            "categories": categories
+            or [
+                {"id": REFUND, "name": "Refund status", "level": 1},
+                {"id": LOGIN, "name": "Login help", "level": 1},
+            ]
+        },
+    )
+
+
+class Bridge:
+    """A report run's kept sessions: report facts plus their attributes."""
+
+    def __init__(self, monkeypatch):
+        self.facts = []
+        self.attrs = {}
+        monkeypatch.setattr(store, "report_facts", self._report_facts)
+        monkeypatch.setattr(split_service, "_bridge_unit_data", self._unit_data)
+
+    def _report_facts(self, run, lens):
+        return [dict(fact) for fact in self.facts]
+
+    def _unit_data(self, project, ids, window, reader):
+        if reader != "attrs_for_units":
+            return {}
+        return {unit_id: dict(self.attrs.get(unit_id, {})) for unit_id in ids}
+
+    def add(self, topic_id, n, resolved, attrs=None, **fields):
+        """``n`` sessions in ``topic_id`` with ``attrs``; the first
+        ``resolved`` of them resolved, the rest unresolved."""
+        ids = []
+        for i in range(n):
+            unit_id = str(uuid.uuid4())
+            self.facts.append(
+                {
+                    "unit_id": unit_id,
+                    "started_at": NOW - timedelta(hours=1),
+                    "outcome": "resolved" if i < resolved else "unresolved",
+                    "sentiment": None,
+                    "feeling": "",
+                    "failure_present": False,
+                    "signals": {},
+                    "metrics": dict(fields.get("metrics") or {}),
+                    "attrs": {},
+                    "evals": {},
+                    "topic_id": topic_id,
+                    "sub_topic_id": None,
+                }
+            )
+            if attrs is not None:
+                self.attrs[unit_id] = dict(attrs)
+            ids.append(unit_id)
+        return ids
+
+
+def bridge_split(
+    project,
+    run,
+    key,
+    *,
+    kind="attribute",
+    label="",
+    measure="resolution_rate",
+    filters=None,
+    unit_ids=None,
+):
+    return split_service.split(
+        project,
+        lens="want",
+        prop={"key": key, "type": kind, "value_type": "string", "label": label},
+        measure_id=measure,
+        window=WINDOW,
+        unit_ids=unit_ids,
+        topic_ids=None,
+        source="insights_report",
+        run_id=str(run.id),
+        filters=filters or [],
+    )
+
+
+def bridge_suggest(project, run, measure="resolution_rate"):
+    return split_service.suggest(
+        project,
+        lens="want",
+        measure_id=measure,
+        window=WINDOW,
+        unit_ids=None,
+        source="insights_report",
+        run_id=str(run.id),
+        topic_id=None,
+    )
+
+
+def wire(column, op, value):
+    return {
+        "column_id": column,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+def live_fact(project, owner, *, lens="want", attrs=None, evals=None, **fields):
+    started = NOW - timedelta(hours=1)
+    row = {
+        "user_id": "",
+        "started_at": started,
+        "last_seen_at": started,
+        "summary": "A session",
+        "lens_readings": {},
+        "outcome": "resolved",
+        "sentiment": None,
+        "feeling": "",
+        "failure_present": False,
+        "failure_mode": "",
+        "signals": {},
+        "no_tool": False,
+        "silent_failure": False,
+        "language": "",
+        "quotes": [],
+        "broke_turn": None,
+        "metrics": {},
+        "attrs": attrs or {},
+        "evals": evals or {},
+        "embeddings": {},
+        "embed_model": "hash-v1",
+        "reading_mode": "model",
+        "read_at": started,
+    }
+    row.update(fields)
+    fact = store.upsert_fact(project, "sessions", str(uuid.uuid4()), **row)
+    store.assign(
+        project,
+        lens,
+        fact,
+        str(owner.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    return fact
+
+
+def live_split(project, key, *, kind="attribute", label="", measure="resolution_rate"):
+    return split_service.split(
+        project,
+        lens="want",
+        prop={"key": key, "type": kind, "value_type": "string", "label": label},
+        measure_id=measure,
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+        source="live",
+        run_id=None,
+        filters=[],
+    )
+
+
+def by_v(result):
+    return {value["v"]: value for value in result["values"]}
+
+
+def row_of(result, topic_id):
+    return next(row for row in result["rows"] if row["topic_id"] == topic_id)
+
+
+def cell_of(row, v):
+    return next(cell for cell in row["cells"] if cell["v"] == v)
+
+
+# ── eligible() ──────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(
+    "prop, reason",
+    [
+        ({"key": "trace_id", "type": "system"}, split_service.ID_REASON),
+        ({"key": "session.id", "type": "attribute"}, split_service.ID_REASON),
+        ({"key": "gen_ai.tool.call.id", "type": "attribute"}, split_service.ID_REASON),
+        ({"key": "llm.response_id", "type": "attribute"}, split_service.ID_REASON),
+        (
+            {"key": "tags", "type": "attribute", "value_type": "array"},
+            split_service.LIST_REASON,
+        ),
+        ({"key": "annotator", "type": "annotation"}, split_service.LIST_REASON),
+        (
+            {"key": "signup", "type": "attribute", "value_type": "date"},
+            split_service.DATE_REASON,
+        ),
+        (
+            {"key": "note", "type": "annotation", "value_type": "text"},
+            split_service.TEXT_REASON,
+        ),
+        (
+            {"key": "latency", "type": "system", "value_type": "number"},
+            split_service.METRIC_REASON,
+        ),
+        (
+            {"key": "cfg-1", "type": "eval", "value_type": "number"},
+            split_service.METRIC_REASON,
+        ),
+        (
+            {"key": "stars", "type": "annotation", "value_type": "number"},
+            split_service.METRIC_REASON,
+        ),
+    ],
+)
+def test_properties_that_cannot_split_say_why(prop, reason):
+    assert split_service.eligible(prop) == (False, reason)
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"key": "user_id", "type": "system"},
+        {"key": "user.id", "type": "attribute"},
+        {"key": "model", "type": "system", "value_type": "string"},
+        {"key": "plan_tier", "type": "attribute"},
+        {"key": "retries", "type": "attribute", "value_type": "number"},
+        {"key": "is_beta", "type": "attribute", "value_type": "bool"},
+        {"key": "cfg-1", "type": "eval", "value_type": "string"},
+        {"key": "label-1", "type": "annotation", "value_type": "string"},
+    ],
+)
+def test_groups_users_and_attribute_numbers_split(prop):
+    assert split_service.eligible(prop) == (True, None)
+
+
+def test_the_id_reason_comes_before_any_other():
+    assert split_service.eligible(
+        {"key": "trace_id", "type": "system", "value_type": "array"}
+    ) == (False, split_service.ID_REASON)
+
+
+@pytest.mark.parametrize(
+    "prop",
+    [
+        {"key": "fi.skill.files_read.path", "type": "attribute"},
+        {"key": "fi.skill", "type": "attribute"},
+        {"key": "fi", "type": "system"},
+        {"key": "fi.skill.files_read.path", "type": "annotation"},
+    ],
+)
+def test_a_skill_file_read_key_cannot_split(prop):
+    assert split_service.eligible(prop) == (False, RESERVED_KEY_MESSAGE)
+
+
+@pytest.mark.parametrize("key", ["fi.skill", "fi.skill.files_read.dropped_count"])
+def test_a_skill_file_read_measure_reads_no_attribute(key):
+    # Handled as any id split does not know: measures.value() refuses it.
+    measure = split_service._measure(f"attr:{key}", split_service.LIVE)
+    assert measure.fallback is True
+    assert measure.needs is None
+    plain = split_service._measure("attr:retries", split_service.LIVE)
+    assert plain.needs == ("attrs", "retries")
+
+
+def test_split_values_are_read_without_skill_file_read_evidence():
+    path = "/srv/skills/pdf-tools/SKILL.md"
+    read = split_service._read_spec({"key": "agent.fi.skill", "type": "attribute"})
+    stored = json.dumps({"name": "pdf-tools", "files_read": {"path": path}})
+
+    assert split_service._read_value(read, [stored]) == '{"name": "pdf-tools"}'
+    # A reserved annotation label is not read; the key itself still is.
+    annotation = split_service._read_spec(
+        {"key": "quality", "type": "annotation", "label": "fi.skill.files_read.path"}
+    )
+    assert annotation.keys == ("annotation.quality",)
+
+
+# ── Value groups ────────────────────────────────────────────────────────────
+def test_more_than_ten_values_fold_into_other(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    for i in range(10):
+        bridge.add(REFUND, 20, 20, {"region": f"r{i:02d}"})
+    # The two smallest values fold; all of them ended badly.
+    bridge.add(REFUND, 18, 0, {"region": "r10"})
+    bridge.add(REFUND, 18, 0, {"region": "r11"})
+
+    result = bridge_split(observe_project, run, "region")
+
+    assert result["blocked"] is None
+    assert result["property"]["kind"] == "topN"
+    assert result["property"]["distinct"] == 12
+    assert result["note"] == "Top 10 of 12 values · rest in Other"
+    values = result["values"]
+    assert len(values) == 11
+    assert [v["v"] for v in values[:10]] == [f"r{i:02d}" for i in range(10)]
+    other = values[-1]
+    assert other == {
+        "v": "__other__",
+        "label": "Other",
+        "sessions": 36,
+        "is_other": True,
+        "is_unset": False,
+        "cut": None,
+    }
+    folded = cell_of(row_of(result, REFUND), "__other__")
+    # 36 sessions, all unresolved against a fully resolved rest: never flagged.
+    assert folded["value"] == 0.0
+    assert folded["worse"] is False
+    assert row_of(result, REFUND)["quiet"] is True
+
+
+def test_sessions_without_a_value_go_to_not_set_last(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 50, 40, {"plan_tier": "free"})
+    bridge.add(REFUND, 30, 20, {})
+    bridge.add(REFUND, 60, 50, {"plan_tier": "business"})
+
+    result = bridge_split(observe_project, run, "plan_tier")
+
+    values = result["values"]
+    assert [v["v"] for v in values] == ["business", "free", "__unset__"]
+    assert values[-1]["label"] == "Not set"
+    assert values[-1]["is_unset"] is True
+    assert values[-1]["sessions"] == 30
+
+
+def test_numbers_split_at_quartiles_with_a_point_mass_at_zero(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 30, 30, {"cache_tokens": 0})
+    for tokens in range(1, 71):
+        bridge.add(REFUND, 1, 1, {"cache_tokens": tokens * 10})
+
+    result = bridge_split(observe_project, run, "cache_tokens")
+
+    assert result["property"]["kind"] == "buckets"
+    assert result["property"]["value_type"] == "number"
+    first = result["values"][0]
+    assert first["v"] == "q0"
+    assert first["label"] == "None"
+    assert first["sessions"] == 30
+    assert first["cut"] == {"lo": 0.0, "hi": 0.0}
+    labels = [v["label"] for v in result["values"][1:]]
+    assert labels
+    assert not any(label.startswith("< 0") for label in labels)
+    assert all("–" in label or label.startswith("≥ ") for label in labels)
+    assert sum(v["sessions"] for v in result["values"]) == 100
+
+
+def test_numbers_without_a_point_mass_start_below_the_first_quartile(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    for i in range(1, 121):
+        bridge.add(REFUND, 1, 1, {"retries": i})
+
+    result = bridge_split(observe_project, run, "retries")
+
+    labels = [v["label"] for v in result["values"]]
+    assert labels[0].startswith("< ")
+    assert labels[-1].startswith("≥ ")
+    assert all("–" in label for label in labels[1:-1])
+    assert result["values"][0]["cut"]["lo"] is None
+
+
+def test_quartile_labels_shorten_big_numbers():
+    assert split_service._fmt_num(1_250_000) == "1.2M"
+    assert split_service._fmt_num(12_340) == "12.3k"
+    assert split_service._fmt_num(1_250) == "1,250"
+    assert split_service._fmt_num(3.14159) == "3.14"
+    assert split_service._fmt_num(2.0) == "2"
+
+
+def test_a_tool_name_split_counts_each_session_under_its_most_called_tool(
+    observe_project,
+):
+    refunds = topic(observe_project, "Refund status")
+    for _ in range(3):
+        live_fact(observe_project, refunds, attrs={"tool_name": "search"})
+    live_fact(observe_project, refunds, attrs={"tool_name": "refund_api"})
+
+    result = live_split(observe_project, "tool.name")
+
+    assert result["rule"] == "most_called"
+    assert by_v(result)["search"]["sessions"] == 3
+    assert by_v(result)["refund_api"]["sessions"] == 1
+    assert row_of(result, str(refunds.id))["sessions"] == 4
+
+
+def test_an_eval_split_reads_its_label_or_passed_and_failed(observe_project):
+    refunds = topic(observe_project, "Refund status")
+    config_id = str(uuid.uuid4())
+    for passed in (True, True, False):
+        live_fact(
+            observe_project,
+            refunds,
+            evals={config_id: {"passed": passed, "score": None, "label": None}},
+        )
+
+    result = live_split(observe_project, config_id, kind="eval", label="Tone")
+
+    assert result["rule"] == "session"
+    assert by_v(result)["Passed"]["sessions"] == 2
+    assert by_v(result)["Failed"]["sessions"] == 1
+    assert result["property"]["label"] == "Tone"
+
+
+def test_other_properties_read_the_last_root_span(observe_project):
+    refunds = topic(observe_project, "Refund status")
+    live_fact(observe_project, refunds, attrs={"plan_tier": "free"})
+    assert live_split(observe_project, "plan_tier")["rule"] == "last_root_span"
+
+
+# ── Cells and rows ──────────────────────────────────────────────────────────
+def test_a_value_clearly_worse_than_the_rest_of_its_topic_is_flagged(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 22, {"prompt_version": "v2.4"})
+    bridge.add(REFUND, 100, 91, {"prompt_version": "v2.3"})
+
+    result = bridge_split(observe_project, run, "prompt_version", kind="system")
+
+    assert result["property"]["label"] == "Prompt version"
+    row = row_of(result, REFUND)
+    worse = cell_of(row, "v2.4")
+    assert worse["value"] == pytest.approx(0.55)
+    assert worse["worse"] is True
+    assert worse["too_few"] is False
+    assert row["gap"] == pytest.approx(-0.36, abs=1e-4)
+    assert row["gap_label"] == "↓36"
+    assert row["quiet"] is False
+    assert cell_of(row, "v2.3")["worse"] is False
+
+
+def test_a_gap_on_fewer_than_thirty_sessions_is_not_flagged(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 29, 16, {"prompt_version": "v2.4"})
+    bridge.add(REFUND, 100, 91, {"prompt_version": "v2.3"})
+
+    result = bridge_split(observe_project, run, "prompt_version", kind="system")
+
+    cell = cell_of(row_of(result, REFUND), "v2.4")
+    assert cell["too_few"] is True
+    assert cell["worse"] is False
+    assert row_of(result, REFUND)["quiet"] is True
+
+
+def test_other_measures_use_a_relative_gap(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(
+        REFUND, 40, 40, {"model": "big"}, metrics={"cost_usd": 0.115, "latency_ms": 900}
+    )
+    bridge.add(
+        REFUND,
+        100,
+        100,
+        {"model": "small"},
+        metrics={"cost_usd": 0.1, "latency_ms": 900},
+    )
+
+    result = bridge_split(
+        observe_project, run, "model", kind="system", measure="cost_per_session"
+    )
+
+    row = row_of(result, REFUND)
+    assert cell_of(row, "big")["worse"] is True
+    assert row["gap_label"] == "↓15%"
+
+
+def test_a_value_is_better_only_beside_more_than_two_named_values(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 50, 45, {"region": "eu"})
+    bridge.add(REFUND, 50, 39, {"region": "us"})
+    bridge.add(REFUND, 50, 40, {"region": "apac"})
+    bridge.add(REFUND, 50, 39, {"region": "latam"})
+    bridge.add(LOGIN, 50, 45, {"region": "eu"})
+    bridge.add(LOGIN, 50, 39, {"region": "us"})
+
+    result = bridge_split(observe_project, run, "region")
+
+    assert cell_of(row_of(result, REFUND), "eu")["better"] is True
+    # Two values: the second is only the rest of the first.
+    assert cell_of(row_of(result, LOGIN), "eu")["better"] is False
+
+
+def test_quiet_rows_follow_clear_rows_with_their_spread(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 22, {"prompt_version": "v2.4"})
+    bridge.add(REFUND, 100, 91, {"prompt_version": "v2.3"})
+    bridge.add(LOGIN, 100, 84, {"prompt_version": "v2.4"})
+    bridge.add(LOGIN, 100, 89, {"prompt_version": "v2.3"})
+
+    result = bridge_split(observe_project, run, "prompt_version", kind="system")
+
+    assert [row["topic_id"] for row in result["rows"]] == [REFUND, LOGIN]
+    quiet = row_of(result, LOGIN)
+    assert quiet["quiet"] is True
+    assert quiet["gap"] is None
+    assert quiet["gap_label"] == "5-point spread"
+    assert result["quiet_count"] == 1
+    assert result["sessions_total"] == 340
+
+
+def test_a_filter_on_the_split_key_keeps_only_its_values(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 30, {"plan_tier": "business"})
+    bridge.add(REFUND, 40, 35, {"plan_tier": "enterprise"})
+    bridge.add(REFUND, 40, 20, {"plan_tier": "free"})
+
+    result = bridge_split(
+        observe_project,
+        run,
+        "plan_tier",
+        filters=[wire("plan_tier", "in", ["business", "enterprise"])],
+    )
+
+    assert result["blocked"] is None
+    assert set(by_v(result)) == {"business", "enterprise"}
+    assert result["note"] == "Filtered to 2 values of plan_tier"
+    assert result["sessions_total"] == 80
+
+
+def test_a_filter_keeping_one_value_of_the_split_key_blocks_the_split(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 60, 30, {"plan_tier": "business"})
+    bridge.add(REFUND, 60, 50, {"plan_tier": "free"})
+
+    result = bridge_split(
+        observe_project,
+        run,
+        "plan_tier",
+        filters=[wire("plan_tier", "in", ["business"])],
+    )
+
+    assert result["blocked"]["reason"] == "single_value_filter"
+    assert result["blocked"]["message"] == (
+        "Your filter keeps one plan_tier value (business), so there is nothing to split."
+    )
+
+
+def test_an_alias_filter_keeping_one_model_blocks_a_model_split(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    base = {"model": "gpt-5.1-mini", "provider": "openai"}
+    bridge.add(REFUND, 50, 25, {**base, "plan_tier": "business"})
+    bridge.add(REFUND, 60, 54, {**base, "plan_tier": "free"})
+
+    result = bridge_split(
+        observe_project,
+        run,
+        "model",
+        kind="system",
+        filters=[wire("provider", "in", ["openai"])],
+    )
+
+    blocked = result["blocked"]
+    assert blocked["reason"] == "single_value_filter"
+    assert blocked["message"] == (
+        "Your filter keeps one Model value (gpt-5.1-mini), so there is nothing to split."
+    )
+    keys = [s["key"] for s in blocked["suggestions"]]
+    assert keys == ["plan_tier"]
+    assert not {"model", "provider"} & set(keys)
+
+
+def test_a_property_no_session_records_is_blocked(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 120, 100, {"plan_tier": "free"})
+
+    result = bridge_split(observe_project, run, "missing_key")
+
+    assert result["blocked"]["reason"] == "no_values"
+    assert result["blocked"]["message"] == (
+        "No values of missing_key are recorded on these sessions."
+    )
+    assert result["rows"] == []
+
+
+def test_a_report_sample_below_the_floor_is_blocked(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 99, 80, {"plan_tier": "free"})
+
+    result = bridge_split(observe_project, run, "plan_tier")
+
+    assert result["blocked"] == {
+        "reason": "below_floor",
+        "message": "Needs 100 sessions in the sample",
+        "suggestions": [],
+    }
+    assert result["floor"] == 100
+
+    bridge.add(REFUND, 1, 1, {"plan_tier": "free"})
+    assert bridge_split(observe_project, run, "plan_tier")["blocked"] is None
+
+
+def test_the_floor_counts_the_filtered_sample(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    kept = bridge.add(REFUND, 60, 50, {"plan_tier": "free"})
+    bridge.add(REFUND, 60, 50, {"plan_tier": "free"})
+
+    result = bridge_split(observe_project, run, "plan_tier", unit_ids=set(kept))
+
+    assert result["blocked"]["reason"] == "below_floor"
+
+
+def test_an_ineligible_property_is_refused(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    Bridge(monkeypatch).add(REFUND, 120, 100, {"trace_id": "t"})
+
+    result = bridge_split(observe_project, run, "trace_id", kind="system")
+
+    assert result["blocked"]["reason"] == "ineligible"
+    assert result["blocked"]["message"] == "Per-session ID: can’t be split"
+
+
+def test_the_result_has_exactly_the_contract_keys(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 60, 50, {"plan_tier": "free"})
+    bridge.add(REFUND, 60, 30, {"plan_tier": "business"})
+
+    result = bridge_split(observe_project, run, "plan_tier")
+
+    assert set(result) == {
+        "property",
+        "rule",
+        "note",
+        "values",
+        "rows",
+        "quiet_count",
+        "sessions_total",
+        "floor",
+        "blocked",
+    }
+    assert set(result["property"]) == {
+        "key",
+        "label",
+        "type",
+        "value_type",
+        "kind",
+        "distinct",
+    }
+    assert set(result["rows"][0]) == {
+        "topic_id",
+        "sessions",
+        "value",
+        "gap",
+        "gap_label",
+        "quiet",
+        "cells",
+    }
+    assert set(result["rows"][0]["cells"][0]) == {
+        "v",
+        "sessions",
+        "value",
+        "worse",
+        "better",
+        "too_few",
+    }
+
+
+# ── Suggested ───────────────────────────────────────────────────────────────
+def suggest_fixture(bridge):
+    # plan_tier: business 50% against free 90% (40 points);
+    # region: eu 65% against us 75% (10 points); device: one value only.
+    bridge.add(
+        REFUND, 50, 20, {"plan_tier": "business", "region": "eu", "device": "ios"}
+    )
+    bridge.add(
+        REFUND, 50, 30, {"plan_tier": "business", "region": "us", "device": "ios"}
+    )
+    bridge.add(REFUND, 50, 45, {"plan_tier": "free", "region": "eu", "device": "ios"})
+    bridge.add(REFUND, 50, 45, {"plan_tier": "free", "region": "us", "device": "ios"})
+
+
+def test_suggestions_rank_by_how_much_they_explain(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    suggest_fixture(Bridge(monkeypatch))
+
+    items = bridge_suggest(observe_project, run)
+
+    assert [item["key"] for item in items] == ["plan_tier", "region"]
+    assert items[0]["key"] == "plan_tier"
+    assert items[0]["top"] is True
+    assert all(item["top"] is False for item in items[1:])
+    assert "device" not in [item["key"] for item in items]
+    assert items[0]["type"] == "attribute"
+    assert items[0]["topic_id"] == REFUND
+    assert items[0]["gap_label"] == "↓40"
+    # A raw key with no product name reads in sentence case, in the menu and
+    # in the reason next to it alike.
+    assert items[0]["why"] == "Plan tier = business is 40 points lower on Refund status"
+    assert [item["label"] for item in items] == ["Plan tier", "Region"]
+
+
+def test_property_labels_are_sentence_case():
+    assert split_service.property_label("prompt_version") == "Prompt version"
+    assert split_service.property_label("service_version") == "Service version"
+    assert split_service.property_label("language") == "Language"
+    assert split_service.property_label("metadata.plan_tier") == "Plan tier"
+
+
+def test_system_fields_use_their_name_in_the_reason(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 22, {"prompt_version": "v2.4"})
+    bridge.add(REFUND, 100, 91, {"prompt_version": "v2.3"})
+
+    (item,) = bridge_suggest(observe_project, run)
+
+    assert item["type"] == "system"
+    # Sentence case, as every other attribute name.
+    assert item["label"] == "Prompt version"
+    assert item["why"] == "Prompt version = v2.4 is 36 points lower on Refund status"
+
+
+def test_a_lower_is_better_measure_reads_higher(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 40, {"route": "slow"}, metrics={"cost_usd": 0.13})
+    bridge.add(REFUND, 100, 100, {"route": "fast"}, metrics={"cost_usd": 0.1})
+
+    (item,) = bridge_suggest(observe_project, run, measure="cost_per_session")
+
+    assert item["gap_label"] == "↑30%"
+    assert item["why"] == "Route = slow is 30% higher on Refund status"
+
+
+def test_many_valued_and_annotation_keys_are_never_suggested(
+    observe_project, monkeypatch
+):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    for i in range(12):
+        bridge.add(REFUND, 12, 0 if i == 0 else 12, {"customer": f"c{i}"})
+    bridge.add(LOGIN, 40, 10, {"annotation.Quality": "bad"})
+    bridge.add(LOGIN, 60, 55, {"annotation.Quality": "good"})
+
+    assert bridge_suggest(observe_project, run) == []
+
+
+def test_skill_file_read_keys_are_never_suggested(observe_project, monkeypatch):
+    # fi.skill groups the sessions exactly as plan_tier does, so it would tie
+    # with it and come first by key.
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 22, {"fi.skill": True, "plan_tier": "business"})
+    bridge.add(REFUND, 100, 91, {"fi.skill": False, "plan_tier": "free"})
+
+    items = bridge_suggest(observe_project, run)
+
+    assert [item["key"] for item in items] == ["plan_tier"]
+
+
+def test_ties_are_ordered_by_key(observe_project, monkeypatch):
+    run = report_run(observe_project)
+    bridge = Bridge(monkeypatch)
+    bridge.add(REFUND, 40, 20, {"zone": "a", "area": "a"})
+    bridge.add(REFUND, 100, 90, {"zone": "b", "area": "b"})
+
+    items = bridge_suggest(observe_project, run)
+
+    assert [item["key"] for item in items] == ["area", "zone"]
+    assert items == bridge_suggest(observe_project, run)
+
+
+# ── Parity with measures.value() ────────────────────────────────────────────
+PARITY_MEASURES = (
+    "resolution_rate",
+    "ended_badly",
+    "escalation_rate",
+    "unresolved_rate",
+    "error_share",
+    "cost_per_session",
+    "latency_p50",
+    "latency_p95",
+    "sentiment_avg",
+    "signal_reasked",
+    "signal_corrected",
+    "signal_left_mid",
+    "signal_asked_human",
+    "frustrated_share",
+    "satisfied_share",
+    "confused_share",
+)
+
+
+@pytest.mark.parametrize("measure_id", PARITY_MEASURES)
+def test_a_split_row_matches_measures_value(observe_project, measure_id):
+    from tracer.models.topics import TopicSessionFact
+    from tracer.services.topics import measures
+
+    refunds = topic(observe_project, "Refund status")
+    outcomes = [
+        "resolved",
+        "partially_resolved",
+        "escalated",
+        "unresolved",
+        "abandoned",
+        "unclear",
+    ]
+    feelings = ["satisfied", "neutral", "confused", "frustrated", ""]
+    for i in range(23):
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"env": "prod"},
+            outcome=outcomes[i % len(outcomes)],
+            sentiment=(i % 5) + 1 if i % 4 else None,
+            feeling=feelings[i % len(feelings)],
+            failure_present=i % 3 == 0,
+            signals={
+                "reasked": i % 2,
+                "corrected": int(i % 3 == 0),
+                "left_mid": int(i % 5 == 0),
+                "asked_human": int(i % 7 == 0),
+            },
+            metrics={
+                "cost_usd": 0.01 * (i + 1),
+                "latency_ms": 100 + 37 * i,
+                "error_count": i % 4,
+            },
+        )
+
+    result = live_split(observe_project, "env", measure=measure_id)
+    expected = measures.value(
+        measure_id,
+        TopicSessionFact.objects.filter(project=observe_project, deleted=False),
+    )
+
+    row = row_of(result, str(refunds.id))
+    assert expected is not None
+    assert row["value"] == pytest.approx(round(float(expected), 4), abs=1e-9)
+
+
+# ── Many properties over one read ───────────────────────────────────────────
+def prop_of(key, kind="attribute", value_type="string"):
+    return {"key": key, "type": kind, "value_type": value_type, "label": ""}
+
+
+BATCH_PROPS = [
+    prop_of("prompt_version", "system"),
+    prop_of("plan_tier"),
+    prop_of("retries", value_type="number"),
+    prop_of("missing_key"),
+]
+
+
+def test_a_batch_split_equals_the_split_of_each_property(observe_project):
+    refunds = topic(observe_project, "Refund status")
+    login = topic(observe_project, "Login")
+    for i in range(90):
+        live_fact(
+            observe_project,
+            refunds if i % 2 else login,
+            attrs={
+                "prompt_version": "v2.4" if i % 3 else "v2.3",
+                "plan_tier": ["free", "business", "team"][i % 3],
+                "retries": i % 5,
+            },
+            outcome="resolved" if i % 4 else "unresolved",
+        )
+
+    batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=BATCH_PROPS,
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+    )
+
+    assert len(batch.units) == 90
+    for prop in BATCH_PROPS:
+        alone = live_split(observe_project, prop["key"], kind=prop["type"])
+        together = split_service.split_batch(batch, prop=prop, filters=[])
+        if alone["blocked"] is None:
+            assert together == alone
+        else:
+            # A batch split suggests no other property.
+            assert together["blocked"]["reason"] == alone["blocked"]["reason"]
+            assert together["blocked"]["message"] == alone["blocked"]["message"]
+            assert together["blocked"]["suggestions"] == []
+
+
+def test_a_batch_refuses_a_property_it_did_not_read(observe_project):
+    batch = split_service.read_batch(
+        observe_project,
+        lens="want",
+        props=[prop_of("plan_tier")],
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+    )
+    with pytest.raises(LookupError):
+        split_service.split_batch(batch, prop=prop_of("region"), filters=[])
+    blocked = split_service.split_batch(
+        batch, prop={"key": "trace_id", "type": "system"}, filters=[]
+    )
+    assert blocked["blocked"]["reason"] == "ineligible"
+
+
+# ── unit_values() ───────────────────────────────────────────────────────────
+def test_unit_values_read_facts_then_unit_data(observe_project, monkeypatch):
+    from tracer.services.topics import unit_data
+
+    refunds = topic(observe_project, "Refund status")
+    config_id = str(uuid.uuid4())
+    fact = live_fact(
+        observe_project,
+        refunds,
+        attrs={"tool_name": "search", "annotation.Quality": "good"},
+        evals={config_id: {"passed": False, "score": None, "label": None}},
+    )
+    report_only = str(uuid.uuid4())
+    calls = []
+
+    def attrs_for_units(project_id, unit, ids, window):
+        calls.append(list(ids))
+        assert window[1] - window[0] == timedelta(days=30)
+        return {report_only: {"tool_name": "refund_api"}}
+
+    monkeypatch.setattr(unit_data, "attrs_for_units", attrs_for_units)
+
+    values = split_service.unit_values(
+        observe_project, "sessions", [fact.unit_id, report_only], "tool.name"
+    )
+    assert values == {fact.unit_id: "search", report_only: "refund_api"}
+    assert calls == [[report_only]]
+
+    assert split_service.unit_values(
+        observe_project, "sessions", [fact.unit_id], f"eval:{config_id}"
+    ) == {fact.unit_id: "Failed"}
+    assert split_service.unit_values(
+        observe_project, "sessions", [fact.unit_id], "annotation:Quality"
+    ) == {fact.unit_id: "good"}

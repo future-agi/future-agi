@@ -40,7 +40,7 @@ test('DATA-E2E-007: a dataset grid on a keyless install shows no AG Grid trial w
     id: 'DATA-E2E-007', area: 'datasets',
     userGoal: 'A self-hosted customer without an AG Grid licence opens a dataset and works in its table without a trial watermark or licence errors',
     steps: ['sign in through the sign-in page',
-      'click Dataset in the sidebar, then Add dataset and Upload a file (JSON, CSV)',
+      'click Dataset in the sidebar, then New dataset and Upload a file',
       'upload the synthetic catalog-regions.csv as a new dataset',
       'watch the dataset table load and fill with the uploaded rows',
       'open the region column\'s menu and see the dataset column actions'],
@@ -62,14 +62,18 @@ test('DATA-E2E-007: a dataset grid on a keyless install shows no AG Grid trial w
 
   await signInThroughPage(page, actor);
   await page.getByRole('navigation').getByRole('link', { name: NAV_DATASET, exact: true }).click();
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  // The datasets page's labels, as DATA-E2E-002 pins them: the "New dataset" button (DevelopView.jsx),
+  // the "Upload a file" option (importOptions.js), and the upload dialog's "Dataset name" field and Import button.
+  await page.getByRole('button', { name: 'New dataset', exact: true }).click();
+  await page.getByRole('button', {
+    name: 'Upload a file CSV, JSON or JSONL, up to 25 MB CSV format (opens in a new tab)', exact: true,
+  }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploaded = page.waitForResponse(r => new URL(r.url()).pathname === UPLOAD
     && r.request().method() === 'POST', { timeout: UI_READY });
-  await uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click();
   const uploadResponse = await uploaded;
   expect(uploadResponse.status()).toBe(200);
   const datasetId: string = (await uploadResponse.json()).result.dataset_id;
@@ -102,7 +106,9 @@ test('DATA-E2E-007: a dataset grid on a keyless install shows no AG Grid trial w
       .toEqual(cells.map(c => c.value).sort());
 
     // The column menu still offers the dataset's column actions without AG Grid Enterprise.
-    await page.locator(`.ag-header-cell[col-id="${regionId}"]`).getByRole('button').click();
+    // The header also holds the role/stats line (a second button), so name the menu button.
+    await page.locator(`.ag-header-cell[col-id="${regionId}"]`)
+      .getByRole('button', { name: 'region column menu', exact: true }).click();
     await expect(page.getByRole('menuitem', { name: 'Edit Column Name', exact: true })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Delete Column', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');

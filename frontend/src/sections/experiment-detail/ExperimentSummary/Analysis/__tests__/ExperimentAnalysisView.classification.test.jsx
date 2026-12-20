@@ -26,6 +26,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("src/api/develop/runs", () => ({
   useExperimentDetail: () => ({ data: { dataset_id: DATASET, runs } }),
+  shouldUseClassicSummaryFallback: () => false,
 }));
 vi.mock("../../../ExperimentRunHistory", () => ({
   default: () => null,

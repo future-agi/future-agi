@@ -2,9 +2,11 @@ import { describe, it, expect } from "vitest";
 import {
   buildVersionPayload,
   parseVersionResponse,
+  sanitizeNodePosition,
 } from "../versionPayloadUtils";
+import { calculateNodePosition } from "../../store/agent-playground-store";
 import { createPromptNode, createAgentNode, createEdge } from "./fixtures";
-import { API_NODE_TYPES, VERSION_STATUS } from "../constants";
+import { API_NODE_TYPES, NODE_X_OFFSET, VERSION_STATUS } from "../constants";
 
 // ---------------------------------------------------------------------------
 // buildVersionPayload
@@ -712,6 +714,75 @@ describe("edge cases", () => {
       const pt = result.nodes[0].prompt_template;
       // non-array content gets wrapped with the raw value
       expect(pt.messages[0].content).toEqual([{ type: "text", text: 42 }]);
+    });
+  });
+
+  describe("position sanitization and fallback placement", () => {
+    it("coerces malformed positions to {} in buildVersionPayload while preserving valid coordinates", () => {
+      const nodes = [
+        { id: "n1", type: "llm_prompt", position: { x: null }, data: {} },
+        {
+          id: "n2",
+          type: "llm_prompt",
+          position: { x: NaN, y: undefined },
+          data: {},
+        },
+        { id: "n3", type: "llm_prompt", position: { x: 1 }, data: {} },
+        { id: "n4", type: "llm_prompt", position: [1, 2], data: {} },
+        {
+          id: "n5",
+          type: "llm_prompt",
+          position: { x: 120, y: 240, z: 3 },
+          data: {},
+        },
+      ];
+      const result = buildVersionPayload(nodes, []);
+      expect(result.nodes.map((n) => n.position)).toEqual([
+        {},
+        {},
+        {},
+        {},
+        { x: 120, y: 240, z: 3 },
+      ]);
+    });
+
+    it("coerces malformed stored positions to { x: 0, y: 0 } in parseVersionResponse", () => {
+      const result = parseVersionResponse({
+        nodes: [
+          { id: "n1", type: "atomic", name: "Bad null", position: { x: null } },
+          { id: "n2", type: "atomic", name: "Empty", position: {} },
+          { id: "n3", type: "atomic", name: "List", position: [1, 2] },
+          {
+            id: "n4",
+            type: "atomic",
+            name: "Valid",
+            position: { x: 10, y: 20 },
+          },
+        ],
+        node_connections: [],
+      });
+      expect(result.nodes.map((n) => n.position)).toEqual([
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 0 },
+        { x: 10, y: 20 },
+      ]);
+      expect(sanitizeNodePosition({ x: 5, y: 6 })).toEqual({ x: 5, y: 6 });
+      expect(sanitizeNodePosition({ x: "5", y: 6 })).toEqual({});
+    });
+
+    it("guards calculateNodePosition when the last node has an empty or non-finite position", () => {
+      expect(calculateNodePosition([])).toEqual({ x: 100, y: 0 });
+      expect(calculateNodePosition([{ id: "n1", position: {} }])).toEqual({
+        x: 100,
+        y: 0,
+      });
+      expect(
+        calculateNodePosition([{ id: "n1", position: { x: null } }]),
+      ).toEqual({ x: 100, y: 0 });
+      expect(
+        calculateNodePosition([{ id: "n1", position: { x: 50, y: 25 } }]),
+      ).toEqual({ x: 50 + NODE_X_OFFSET, y: 25 });
     });
   });
 });

@@ -1,5 +1,6 @@
 import uuid
 
+import structlog
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
@@ -17,6 +18,8 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tfc.utils.base_model import BaseModel
+
+logger = structlog.get_logger(__name__)
 
 VALID_STATUS_TRANSITIONS = {
     AnnotationQueueStatusChoices.DRAFT.value: {
@@ -84,6 +87,28 @@ def annotation_queue_role_q(*roles):
     for role in normalized:
         query |= Q(roles__contains=[role])
     return query
+
+
+def is_current_queue_scope_member(queue, user) -> bool:
+    """Return whether *user* is a current member of *queue*'s org and workspace."""
+    if queue is None or user is None or getattr(user, "is_active", True) is False:
+        return False
+
+    organization = getattr(queue, "organization", None)
+    if organization is None:
+        return False
+
+    can_access_org = getattr(user, "can_access_organization", None)
+    if not callable(can_access_org) or not can_access_org(organization):
+        return False
+
+    workspace = getattr(queue, "workspace", None)
+    if workspace is not None:
+        can_access_ws = getattr(user, "can_access_workspace", None)
+        if not callable(can_access_ws) or not can_access_ws(workspace):
+            return False
+
+    return True
 
 
 class AnnotationQueue(BaseModel):
@@ -224,6 +249,15 @@ class AnnotationQueue(BaseModel):
         super().save(*args, **kwargs)
 
         if not is_new or not self.created_by_id:
+            return
+
+        creator = self.created_by if self.is_default else None
+        if creator is not None and not is_current_queue_scope_member(self, creator):
+            logger.debug(
+                "default_queue_creator_membership_skipped_non_member",
+                queue_id=str(self.id),
+                user_id=str(self.created_by_id),
+            )
             return
 
         AnnotationQueueAnnotator.objects.get_or_create(
@@ -397,7 +431,7 @@ def user_has_annotation_queue_admin_access(queue, user):
         .order_by("-updated_at")
         .first()
     )
-    return seat_admits_workspace_admin(membership)
+    return bool(membership and seat_admits_workspace_admin(membership))
 
 
 def annotation_queue_scope_users(queue):
@@ -714,6 +748,31 @@ class QueueItem(BaseModel):
 
     def clean(self):
         super().clean()
+        if self.source_type == "pairwise":
+            if (
+                not self.queue_id
+                or self.queue.mode != "pairwise"
+                or not self.source_a
+                or not self.source_b
+            ):
+                raise ValidationError(
+                    "Pairwise items require a pairwise queue and two sources."
+                )
+            if self.source_a == self.source_b:
+                raise ValidationError("A pair must contain two different sources.")
+            if any(
+                getattr(self, f"{field}_id") for field in SOURCE_TYPE_FK_MAP.values()
+            ):
+                raise ValidationError(
+                    "Pairwise items cannot have single-source references."
+                )
+            return
+        if (
+            (self.queue_id and self.queue.mode == "pairwise")
+            or self.source_a
+            or self.source_b
+        ):
+            raise ValidationError("Standard items cannot contain pairwise sources.")
         fk_field = SOURCE_TYPE_FK_MAP.get(self.source_type)
         if not fk_field:
             raise ValidationError(f"Invalid source_type: {self.source_type}")
@@ -1117,7 +1176,7 @@ class QueueItemReviewComment(BaseModel):
 
 
 class AutomationRule(BaseModel):
-    """Rule-based auto-routing of items to annotation queues."""
+    """Rule-based, sampled routing to a queue or dataset, a webhook, or trace tags."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
@@ -1125,7 +1184,44 @@ class AutomationRule(BaseModel):
         AnnotationQueue,
         on_delete=models.CASCADE,
         related_name="automation_rules",
+        null=True,
+        blank=True,
     )
+    destination = models.CharField(
+        max_length=20,
+        choices=[
+            ("queue", "Annotation queue"),
+            ("dataset", "Dataset"),
+            ("webhook", "Webhook"),
+            ("add_tags", "Add tags"),
+        ],
+        default="queue",
+        db_default="queue",
+    )
+    # Webhook action: public https URL and an HMAC signing secret stored
+    # encrypted at rest. action_config holds per-action options (webhook
+    # include_io/rate_limit_per_hour, add_tags tags).
+    webhook_url = models.URLField(
+        max_length=2048, blank=True, default="", db_default=""
+    )
+    webhook_secret = models.TextField(blank=True, default="", db_default="")
+    action_config = models.JSONField(default=dict, db_default={}, blank=True)
+    sampling_rate = models.FloatField(default=100, db_default=100)
+    project = models.ForeignKey(
+        "tracer.Project",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="automation_rules",
+    )
+    dataset = models.ForeignKey(
+        "model_hub.Dataset",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="destination_automation_rules",
+    )
+    column_span_mapping = models.JSONField(default=list, db_default=[], blank=True)
     source_type = models.CharField(
         max_length=50,
         choices=QueueItemSourceType.get_choices(),
@@ -1151,9 +1247,58 @@ class AutomationRule(BaseModel):
     )
     last_triggered_at = models.DateTimeField(null=True, blank=True)
     trigger_count = models.IntegerField(default=0)
+    # Historical execution counts cannot be converted into item counts. This
+    # counter starts at zero and only counts confirmed inserts after migration.
+    routed_count = models.PositiveBigIntegerField(default=0, db_default=0)
+
+    class Meta(BaseModel.Meta):
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(sampling_rate__gte=0, sampling_rate__lte=100),
+                name="automation_sampling_rate_range",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(destination="queue", queue__isnull=False)
+                    | models.Q(destination="dataset", dataset__isnull=False)
+                    | (
+                        models.Q(destination="webhook", project__isnull=False)
+                        & ~models.Q(webhook_url="")
+                        & ~models.Q(webhook_secret="")
+                    )
+                    | models.Q(destination="add_tags", project__isnull=False)
+                ),
+                name="automation_destination_present",
+            ),
+        ]
 
     def __str__(self):
-        return f"AutomationRule: {self.name} (queue={self.queue_id})"
+        return f"AutomationRule: {self.name} ({self.destination})"
+
+
+class AutomationRuleReceipt(models.Model):
+    """Durable routing identity, independent of a destination item's lifetime.
+
+    Receipts are internal to the locked evaluator, not workspace-managed API
+    objects. Every lookup is constrained by the already-authorized rule.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    rule = models.ForeignKey(
+        AutomationRule, on_delete=models.CASCADE, related_name="routing_receipts"
+    )
+    source_type = models.CharField(max_length=50)
+    source_scope = models.CharField(max_length=255, default="")
+    source_id = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["rule", "source_type", "source_scope", "source_id"],
+                name="automation_rule_source_receipt_unique",
+            )
+        ]
 
 
 class AnnotationNotificationState(BaseModel):
