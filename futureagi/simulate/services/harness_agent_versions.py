@@ -557,10 +557,11 @@ def merged_choices(
     runtime: HarnessAgentVersionRuntime,
     choices: Iterable[Iterable[str]],
     required: Iterable[str] | None,
+    *,
+    replace: bool = False,
 ) -> list[list[str]]:
-    return user_env_choices(
-        [*(runtime.required_variable_choices or []), *choices], required or ()
-    )
+    existing = () if replace else (runtime.required_variable_choices or ())
+    return user_env_choices([*existing, *choices], required or ())
 
 
 _RUN_AGENT_FIELDS = ("connector", "mode", "call_direction", "target_speaks_first")
@@ -6157,6 +6158,10 @@ def _write_preflight_pass(
         "preflight_report": merged_report,
         "updated_at": now,
     }
+    mark = (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
+    replacing_parent = (
+        runtime.required_variable_names is None or mark is True or mark is None
+    )
     if required_variable_names is not None:
         required, own_payload = merge_required_names(
             runtime.required_variable_names,
@@ -6167,11 +6172,14 @@ def _write_preflight_pass(
         finished["required_variable_names"] = required
         if own_payload is not None:
             finished["agent_payload"] = own_payload
-    if required_variable_choices:
+    if required_variable_choices is not None and (
+        required_variable_choices or replacing_parent
+    ):
         finished["required_variable_choices"] = merged_choices(
             runtime,
             required_variable_choices,
             finished.get("required_variable_names", runtime.required_variable_names),
+            replace=replacing_parent,
         )
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id)
     if only_if_pending:

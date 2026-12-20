@@ -994,3 +994,40 @@ def test_a_row_filled_while_the_command_reads_its_contract_is_left_alone(
     assert _names(unknown) == ["FILLED_ELSEWHERE"]
     assert "Filled 0 version(s)" in out.getvalue()
     assert "1 changed meanwhile." in out.getvalue()
+
+
+@pytest.mark.usefixtures("storage")
+def test_preflight_pass_replaces_inherited_parent_choices(agent):
+    version = _connect(agent)
+    runtime = _runtime(version)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        required_variable_names=["OLD_VAR"],
+        required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+        agent_payload={**(runtime.agent_payload or {}), REQUIRED_NAMES_FROM_PARENT: True},
+    )
+    runtime.refresh_from_db()
+
+    updated = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["NEW_VAR"],
+        required_variable_choices=[],
+    )
+
+    assert updated is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["NEW_VAR"]
+    assert runtime.required_variable_choices == []
+    assert (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
+
+    # A subsequent write after the version owns its names still merges choices.
+    updated_again = service._write_preflight_pass(
+        runtime,
+        report={"ok": True},
+        required_variable_names=["EXTRA_VAR"],
+        required_variable_choices=[["GEMINI_API_KEY", "VERTEX_API_KEY"]],
+    )
+    assert updated_again is True
+    runtime.refresh_from_db()
+    assert runtime.required_variable_names == ["EXTRA_VAR", "NEW_VAR"]
+    assert runtime.required_variable_choices == [["GEMINI_API_KEY", "VERTEX_API_KEY"]]
