@@ -1,0 +1,741 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.splunk.com/observability/reference/api/",
+    "sha256": "62abee76908d4aab56d14a938e7ae468d480ca85261c5659a69abd00ab7f8aa1"
+  },
+  "tools": [
+    {
+      "name": "list_sfx_detectors",
+      "title": "List Splunk Observability Cloud sfx detectors",
+      "description": "Retrieve a paginated list of sfx detectors from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/detector"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sfx detectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sfx_detector",
+      "title": "Get Splunk Observability Cloud sfx detector",
+      "description": "Fetch full details for one Splunk Observability Cloud sfx detector by detector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/detector/{detector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "detector_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx detector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "detector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sfx_detector",
+      "title": "Create Splunk Observability Cloud sfx detector",
+      "description": "Create a new sfx detector record in Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/detector"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Detector name"
+          },
+          "programText": {
+            "type": "string",
+            "description": "SignalFlow program script"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Alert rule definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "name",
+          "programText",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sfx_detector",
+      "title": "Update Splunk Observability Cloud sfx detector",
+      "description": "Update fields on an existing Splunk Observability Cloud sfx detector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/detector/{detector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "detector_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx detector identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Detector name"
+          },
+          "programText": {
+            "type": "string",
+            "description": "SignalFlow program script"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Alert rule definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "detector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sfx_detector",
+      "title": "Delete Splunk Observability Cloud sfx detector",
+      "description": "Permanently delete a sfx detector from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/detector/{detector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "detector_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx detector identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "detector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sfx_muting_rules",
+      "title": "List Splunk Observability Cloud sfx muting rules",
+      "description": "Retrieve a paginated list of sfx muting rules from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alertmuting"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sfx muting rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sfx_muting_rule",
+      "title": "Get Splunk Observability Cloud sfx muting rule",
+      "description": "Fetch full details for one Splunk Observability Cloud sfx muting rule by muting_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alertmuting/{muting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "muting_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx muting rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "muting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sfx_muting_rule",
+      "title": "Create Splunk Observability Cloud sfx muting rule",
+      "description": "Create a new sfx muting rule record in Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alertmuting"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Muting reason"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Dimension filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startTime": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "description",
+          "filters",
+          "startTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sfx_muting_rule",
+      "title": "Update Splunk Observability Cloud sfx muting rule",
+      "description": "Update fields on an existing Splunk Observability Cloud sfx muting rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/alertmuting/{muting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "muting_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx muting rule identifier"
+          },
+          "description": {
+            "type": "string",
+            "description": "Muting reason"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Dimension filters",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startTime": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "muting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sfx_muting_rule",
+      "title": "Delete Splunk Observability Cloud sfx muting rule",
+      "description": "Permanently delete a sfx muting rule from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/alertmuting/{muting_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "muting_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx muting rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "muting_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sfx_charts",
+      "title": "List Splunk Observability Cloud sfx charts",
+      "description": "Retrieve a paginated list of sfx charts from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/chart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sfx charts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sfx_chart",
+      "title": "Get Splunk Observability Cloud sfx chart",
+      "description": "Fetch full details for one Splunk Observability Cloud sfx chart by chart_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/chart/{chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chart_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx chart identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sfx_chart",
+      "title": "Create Splunk Observability Cloud sfx chart",
+      "description": "Create a new sfx chart record in Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/chart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Chart name"
+          },
+          "programText": {
+            "type": "string",
+            "description": "SignalFlow query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "name",
+          "programText"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sfx_chart",
+      "title": "Delete Splunk Observability Cloud sfx chart",
+      "description": "Permanently delete a sfx chart from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/chart/{chart_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chart_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx chart identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "chart_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sfx_slos",
+      "title": "List Splunk Observability Cloud sfx slos",
+      "description": "Retrieve a paginated list of sfx slos from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/slo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sfx slos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sfx_slo",
+      "title": "Get Splunk Observability Cloud sfx slo",
+      "description": "Fetch full details for one Splunk Observability Cloud sfx slo by slo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx slo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sfx_slo",
+      "title": "Create Splunk Observability Cloud sfx slo",
+      "description": "Create a new sfx slo record in Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/slo"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SLO name"
+          },
+          "type": {
+            "type": "string",
+            "description": "RequestBased or WindowBased"
+          },
+          "input": {
+            "type": "object",
+            "description": "Good/total SignalFlow"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "name",
+          "type",
+          "input"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sfx_slo",
+      "title": "Delete Splunk Observability Cloud sfx slo",
+      "description": "Permanently delete a sfx slo from Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/slo/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "Splunk Observability Cloud sfx slo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clear_sfx_incident",
+      "title": "Clear Splunk Observability incident",
+      "description": "Manually clear a stuck alert incident in Splunk Observability Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/incident/{incident_id}/clear"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incident_id": {
+            "type": "string",
+            "description": "Incident ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "incident_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_sfx_signalflow",
+      "title": "Validate SignalFlow detector",
+      "description": "Dry-run syntax and semantic checks on a SignalFlow program.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/detector/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Detector name"
+          },
+          "programText": {
+            "type": "string",
+            "description": "SignalFlow text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us1.signalfx.com",
+        "required": [
+          "name",
+          "programText"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

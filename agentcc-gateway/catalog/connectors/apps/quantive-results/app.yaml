@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "quantive-results"
+version: "1.0.0"
+name: "Quantive Results"
+description: "Enterprise strategy execution and automated OKR key-result tracking via MCP."
+vendor:
+  name: "Quantive"
+  domains:
+    - "quantive.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "okrs"
+  - "strategy-execution"
+  - "goal-tracking"
+tags:
+  - "quantive"
+  - "gtmhub"
+  - "okrs"
+  - "key-results"
+docsUrl: "https://docs.quantive.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.quantive.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -28,11 +28,17 @@ describe("ScenarioView persona", () => {
     );
     expect(screen.getByText("Persona")).toBeInTheDocument();
     expect(screen.getByText(/Name: Siddharth/i)).toBeInTheDocument();
-    expect(screen.getByText(/Traits: Anxious, Questioning/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Traits: Anxious, Questioning/i),
+    ).toBeInTheDocument();
   });
 
   it("shows the persona even when the call has no persona column at all", () => {
-    render(<ScenarioView data={{ scenario: "Riley", persona_details: PERSONA_DETAILS }} />);
+    render(
+      <ScenarioView
+        data={{ scenario: "Riley", persona_details: PERSONA_DETAILS }}
+      />,
+    );
     expect(screen.getByText(/Name: Siddharth/i)).toBeInTheDocument();
   });
 
@@ -42,7 +48,10 @@ describe("ScenarioView persona", () => {
         data={{
           scenario: "Riley",
           scenario_columns: {
-            persona: { column_name: "persona", value: { name: "Helena Rostova" } },
+            persona: {
+              column_name: "persona",
+              value: { name: "Helena Rostova" },
+            },
           },
           persona_details: PERSONA_DETAILS,
         }}
@@ -70,7 +79,9 @@ describe("ScenarioView persona", () => {
       <ScenarioView
         data={{
           scenario: "Riley",
-          scenario_columns: { persona: { column_name: "persona", value: "{}" } },
+          scenario_columns: {
+            persona: { column_name: "persona", value: "{}" },
+          },
           persona_details: PERSONA_DETAILS,
         }}
       />,
@@ -83,7 +94,9 @@ describe("ScenarioView persona", () => {
       <ScenarioView
         data={{
           scenario: "Riley",
-          scenario_columns: { persona: { column_name: "persona", value: "{'name': None}" } },
+          scenario_columns: {
+            persona: { column_name: "persona", value: "{'name': None}" },
+          },
           persona_details: PERSONA_DETAILS,
         }}
       />,
@@ -96,11 +109,46 @@ describe("ScenarioView persona", () => {
       <ScenarioView
         data={{
           scenario: "Riley",
-          scenario_columns: { persona: { column_name: "persona", value: "{'name': 'Helena Rostova'}" } },
+          scenario_columns: {
+            persona: {
+              column_name: "persona",
+              value: "{'name': 'Helena Rostova'}",
+            },
+          },
           persona_details: PERSONA_DETAILS,
         }}
       />,
     );
     expect(screen.getByText(/Name: Helena/i)).toBeInTheDocument();
+  });
+});
+
+describe("ScenarioView fields", () => {
+  const columns = {
+    a: { column_name: "your_details", value: "Topic: SSO" },
+    b: { column_name: "Ideal Outcome", value: "SSO is set up" },
+    c: { column_name: "situation", value: "Setting up SSO for the team" },
+  };
+
+  it("drops the scenario text when a situation field says it", () => {
+    render(
+      <ScenarioView
+        data={{
+          scenario: "Setting up SSO for the team",
+          scenario_columns: columns,
+          persona_details: PERSONA_DETAILS,
+        }}
+      />,
+    );
+    expect(screen.queryByText("Scenario")).toBeNull();
+    const labels = screen
+      .getAllByText(/^(Situation|Ideal Outcome|Your Details)$/)
+      .map((node) => node.textContent);
+    expect(labels).toEqual(["Situation", "Ideal Outcome", "Your Details"]);
+  });
+
+  it("keeps the scenario text when there is no situation field", () => {
+    render(<ScenarioView data={{ scenario: "Riley", scenario_columns: {} }} />);
+    expect(screen.getByText("Scenario")).toBeInTheDocument();
   });
 });

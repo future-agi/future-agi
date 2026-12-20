@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db.models import Q
 from rest_framework.response import Response
 
+from model_hub.selectors.skills_hub import any_label_q, any_tag_q
 from model_hub.selectors.skills_hub_v12 import get_resource, resources_for_scope
 from model_hub.serializers import skills_context_authoring as s
 from model_hub.serializers import skills_hub as leaf
@@ -13,7 +14,10 @@ from model_hub.services.skills_hub.drafts import _tombstone
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.r3.draft_recovery import draft_recovery_digest
 from model_hub.services.skills_hub.v12 import authoring, campaigns, releases
-from model_hub.services.skills_hub.v12.compiler import with_configured_bounds
+from model_hub.services.skills_hub.v12.compiler import (
+    check_context_files,
+    with_configured_bounds,
+)
 from model_hub.views.skills_context_foundation import IDEMPOTENCY, contract, header_uuid
 from model_hub.views.skills_hub import SkillsView, page
 
@@ -65,9 +69,46 @@ class ContextHumanView(SkillsView):
                 )
             if revision is not None:
                 authoring.require_draft_revision(draft, revision)
-            compiled = authoring.compile_owned_draft(
-                context=context, draft=draft, stored=True
-            )
+            digest: str | None
+            try:
+                compiled = authoring.compile_owned_draft(
+                    context=context, draft=draft, stored=True
+                )
+            except SkillsHubError as exc:
+                digest = None
+                if exc.code == "checks_failed":
+                    checks = exc.detail
+                elif exc.code == "context_closure_too_large":
+                    checks = exc.detail["checks"]
+                elif (
+                    exc.code == "invalid_context_definition"
+                    and exc.detail.get("field") == "description"
+                ):
+                    # Older saves accepted blank purposes. Keep them repairable
+                    # without swallowing unrelated definition or lock errors.
+                    checks = check_context_files(
+                        files=draft.files, complete=False, stored=True
+                    )
+                    checks["items"].append(
+                        {
+                            "code": "purpose_missing",
+                            "severity": "error",
+                            "message": "Enter a nonblank context purpose.",
+                            "detail": {"field": "description"},
+                        }
+                    )
+                    checks["summary"]["errors"] += 1
+                else:
+                    raise
+                # Even if no complete tree exists, report the configured bounds
+                # that the owned files alone already exceed.
+                checks = with_configured_bounds(checks=checks, files=draft.files)
+            else:
+                digest = compiled.digest
+                # Report what publish's configured bounds will reject.
+                checks = with_configured_bounds(
+                    checks=compiled.checks, files=compiled.files
+                )
             return self.output(
                 request,
                 s.Draft,
@@ -79,12 +120,9 @@ class ContextHumanView(SkillsView):
                     "note": draft.note,
                     "context_spec": draft.context_spec,
                     "resolved_lock": draft.resolved_lock,
-                    "digest": compiled.digest,
+                    "digest": digest,
                     "recovery_digest": draft_recovery_digest(draft),
-                    # Report what publish's configured bounds will reject.
-                    "checks": with_configured_bounds(
-                        checks=compiled.checks, files=compiled.files
-                    ),
+                    "checks": checks,
                     "updated_at": draft.updated_at,
                     "expected_head_version": draft.expected_head_version,
                     "head_acknowledged": bool(draft.head_review_fingerprint),
@@ -105,10 +143,12 @@ class ContextListView(ContextHumanView):
                 Q(name__icontains=query["search"])
                 | Q(description__icontains=query["search"])
             )
+        # Several values match a context with any of them. Contexts have no
+        # virtual latest label: every name is matched as stored.
         if query.get("tag"):
-            rows = rows.filter(tags__contains=[query["tag"]])
+            rows = rows.filter(any_tag_q(query["tag"]))
         if query.get("label"):
-            rows = rows.filter(labels__name=query["label"])
+            rows = rows.filter(any_label_q(query["label"]))
         sort_field = {"updated": "updated_at", "created": "created_at", "name": "name"}[
             query["sort"]
         ]

@@ -2,9 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SnackbarProvider } from "notistack";
 
 import { render } from "src/utils/test-utils";
+import { fixtureBrief } from "src/api/simulate-environments/__tests__/fixtures/codingAgent";
 import { FIX_RUN_FIXTURES } from "src/api/simulate-environments/__tests__/fixtures/fixRuns";
+import type { AgentFixCandidateApi } from "src/generated/api-contracts/api.schemas";
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock("react-router-dom", async (importOriginal) => ({
@@ -17,6 +20,13 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal<typeof import("src/utils/axios")>();
   return { ...actual, default: { get: api.get, post: api.post } };
 });
+
+const clipboard = vi.hoisted(() => ({
+  copy: vi.fn(async (_text: unknown) => true),
+}));
+vi.mock("src/utils/copyToClipboard", () => ({
+  copyToClipboard: clipboard.copy,
+}));
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -87,7 +97,9 @@ function renderWithQuery(ui: React.ReactElement) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <SnackbarProvider>{ui}</SnackbarProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -96,6 +108,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
     navigate.mockReset();
     api.get.mockReset();
     api.post.mockReset();
+    clipboard.copy.mockClear();
   });
 
   it("loads verify-options, shows scenario split + Charged like a run, and submits verify-change", async () => {
@@ -124,7 +137,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith(
         "/simulate/api/agent-fix-runs/verify-change/",
-        { source_run_id: RUN_ID, agent_version_id: V4_ID },
+        { source_run_id: RUN_ID, agent_version_id: V4_ID, notify_me: true },
       ),
     );
     expect(onClose).toHaveBeenCalled();
@@ -155,15 +168,53 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
     expect(screen.getByTestId("verify-submit")).toBeDisabled();
   });
 
+  it("keeps Copy brief working when an epoch is running in the environment", async () => {
+    const user = userEvent.setup();
+    const activeBrief = fixtureBrief({
+      blocked: {
+        code: "fix_run_active",
+        message:
+          "An epoch is already running in this environment. Open it, or wait for it to finish.",
+      },
+    });
+    api.get.mockImplementation((url: string) => {
+      if (url.includes("coding-agent-brief")) {
+        return Promise.resolve({ data: activeBrief });
+      }
+      return Promise.resolve({
+        data: baseOptions({
+          blocked: {
+            code: "fix_run_active",
+            message:
+              "An epoch is already running in this environment. Open it, or wait for it to finish.",
+          },
+        }),
+      });
+    });
+
+    renderWithQuery(
+      <VerifyChangeDrawer open onClose={vi.fn()} envId={ENV_ID} />,
+    );
+
+    expect(await screen.findByTestId("verify-blocked")).toBeInTheDocument();
+    expect(screen.getByTestId("verify-submit")).toBeDisabled();
+
+    await user.click(screen.getByTestId("verify-copy-brief"));
+    await waitFor(() => expect(clipboard.copy).toHaveBeenCalledTimes(1));
+    expect(clipboard.copy.mock.calls[0][0]).toContain(activeBrief.instructions);
+    expect(screen.getByTestId("verify-copy-brief")).toHaveTextContent("Copied");
+  });
+
   it("formats verify title, candidate cost (X6), and hides patch download on Ship drawer", () => {
     const base = structuredClone(
-      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github"),
+      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github")!,
     );
     const verifyFix = {
       ...base,
-      mode: "verify",
+      mode: "verify" as const,
       baseline_run: {
         id: RUN_ID,
+        run_id: null,
         number: 2,
         agent_version_id: V1_ID,
         agent_version_label: "v1",
@@ -185,7 +236,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
           number: 1,
         },
       },
-      candidates: base.candidates.map((c: Record<string, unknown>) => ({
+      candidates: base.candidates.map((c: AgentFixCandidateApi) => ({
         ...c,
         cost_credits: c.outcome === "winner" ? 125 : 90,
       })),
@@ -229,7 +280,7 @@ describe("VerifyChangeDrawer & Flow D result surfaces", () => {
 
   it("populates verify baseline check run for Scenarios diff and preserves earlier chain winners", () => {
     const base = structuredClone(
-      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github"),
+      FIX_RUN_FIXTURES.find((f) => f.id === "fix-ready-github")!,
     );
     const verifyChainWithEarlierWinner = {
       ...base,

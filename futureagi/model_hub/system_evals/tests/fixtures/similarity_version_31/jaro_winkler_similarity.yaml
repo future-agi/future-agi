@@ -1,5 +1,6 @@
 eval_id: 145
 name: jaro_winkler_similarity
+display_name: "Jaro Winkler Similarity"
 description: Computes Jaro-Winkler similarity between two strings. Particularly effective for short strings like names, labels,
   and identifiers. Adds a prefix bonus to the base Jaro distance.
 criteria: Measures string similarity using character matching with transposition counting and common prefix boosting.

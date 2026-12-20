@@ -66,8 +66,8 @@ export default function WidgetDescriptionPopover({
         fullWidth
         autoFocus
         sx={{
-          "& .MuiOutlinedInput-root": { p: 1.25 },
           "& .MuiOutlinedInput-input": {
+            p: 1.25,
             fontSize: "12px",
             lineHeight: 1.6,
           },

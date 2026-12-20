@@ -559,7 +559,11 @@ def test_the_cast_carries_what_the_server_decides_about_each_actor(
     manager, rep = actors["manager"], actors["rep"]
 
     assert (manager["removable"], manager["scenarios"]) == (False, 1)
-    assert manager["removal_blocked_by"][0].startswith("Priya Raman is in 1 scenario")
+    assert manager["scenario_names"] == ["book-ride-airport"]
+    assert (
+        manager["removal_blocked_by"][0]
+        == "Priya Raman is in 1 scenario. Take Priya Raman out of that scenario first."
+    )
     assert (
         "Sam has Priya Raman answer instead when Sam does not"
         in manager["removal_blocked_by"][1]

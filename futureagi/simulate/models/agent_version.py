@@ -21,6 +21,10 @@ def merged_snapshot(**fields):
     )
 
 
+class AgentVersionRestoreError(ValueError):
+    """Expected restore refusal with a fixed, client-safe validation message."""
+
+
 class AgentVersion(BaseModel):
     """
     Model to store different versions of agent definitions
@@ -267,9 +271,11 @@ class AgentVersion(BaseModel):
         )
 
         snake = schema.model_dump(exclude_none=True)
-        from simulate.services.voice_binding import MARKER
+        from simulate.services.voice_binding import MARKER, RETELL_COPY_BASE
 
         existing = self.configuration_snapshot or {}
+        if RETELL_COPY_BASE in existing:
+            snake[RETELL_COPY_BASE] = existing[RETELL_COPY_BASE]
         if MARKER in existing:
             # The definition is mutable. Preserve this version's authored identity.
             for key in (
@@ -318,7 +324,7 @@ class AgentVersion(BaseModel):
         lock_source(agent, version)
         snapshot = version.configuration_snapshot
         if not snapshot:
-            raise ValueError("No configuration snapshot available")
+            raise AgentVersionRestoreError("No configuration snapshot available")
         # Import readers still use the definition key. Keep the current key for
         # the same destination; never move it or copy a key from history.
         provider = snapshot.get("provider")
@@ -346,7 +352,15 @@ class AgentVersion(BaseModel):
         for name in fields.intersection(snapshot):
             setattr(agent, name, snapshot[name])
         if "knowledge_base" in snapshot:
-            agent.knowledge_base_id = snapshot["knowledge_base"]
+            from simulate.services.agent_definition import knowledge_base_in_scope
+
+            kb_id = snapshot["knowledge_base"]
+            if kb_id is not None and knowledge_base_in_scope(kb_id, agent=agent):
+                agent.knowledge_base_id = (
+                    kb_id if isinstance(kb_id, uuid.UUID) else uuid.UUID(str(kb_id))
+                )
+            else:
+                agent.knowledge_base_id = None
         from simulate.models.agent_skill import AgentVersionSkill
         from simulate.models.harness_versioning import HarnessAgentVersionRuntime
         from simulate.services.agent_skills import (
@@ -382,7 +396,7 @@ class AgentVersion(BaseModel):
                     HarnessAgentVersionRuntime.PreflightStatus.LEGACY,
                 )
             ):
-                raise ValueError(
+                raise AgentVersionRestoreError(
                     "Only a checked version can be restored while a production version is active."
                 )
             agent.save()

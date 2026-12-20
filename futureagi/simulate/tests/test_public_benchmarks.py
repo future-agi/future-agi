@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.conf import settings as django_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -51,6 +52,7 @@ from simulate.services.harness_releases import (
 )
 from simulate.services.harness_scenario_actions import (
     archive_scenario,
+    archive_scenarios,
     restore_scenario,
 )
 from simulate.services.hosted_harness import (
@@ -257,6 +259,7 @@ def _write_seal_result(
     *,
     benchmark_import: HarnessBenchmarkImport,
     tamper_env_file: bool = False,
+    scenario_origins: dict[str, str] | None = None,
 ) -> Path:
     spec = get_benchmark_spec(
         benchmark_import.benchmark_id,
@@ -349,6 +352,8 @@ def _write_seal_result(
     personas: list[dict[str, Any]] = []
     scenarios_manifest: list[dict[str, Any]] = []
     suite_files: dict[str, bytes] = {}
+    if scenario_origins is None:
+        scenario_origins = dict.fromkeys(selected_tasks, "base")
     for task_id in selected_tasks:
         slug = safe_task_slug(task_id)
         folder = f"scenarios/{slug}"
@@ -393,11 +398,12 @@ def _write_seal_result(
                 "name": task_id,
                 "path": folder,
                 "folder": folder,
-                "origin": "base",
                 "use_case": spec.domain,
                 "split": split_name,
             }
         )
+        if task_id in scenario_origins:
+            scenarios_manifest[-1]["origin"] = scenario_origins[task_id]
     suite_files["provision.json"] = canonical_json_bytes({"personas": personas})
     suite_files["proofs.json"] = canonical_json_bytes(
         {
@@ -457,6 +463,7 @@ def _import_and_lock_via_e2b(
     repeats: int | None = None,
     supersedes_environment_id: str | None = None,
     name: str | None = None,
+    scenario_origins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "benchmark_id": benchmark_id,
@@ -504,7 +511,11 @@ def _import_and_lock_via_e2b(
     assert lock_data["status"] == BenchmarkImportStatus.LOCKING
     lock_job = HostedHarnessJob.no_workspace_objects.get(id=lock_data["lock_job_id"])
     imp.refresh_from_db()
-    out_seal = _write_seal_result(tmp_path / f"seal-{import_id}", benchmark_import=imp)
+    out_seal = _write_seal_result(
+        tmp_path / f"seal-{import_id}",
+        benchmark_import=imp,
+        scenario_origins=scenario_origins,
+    )
     complete_benchmark_job(lock_job, out_seal)
 
     fetched = auth_client.get(f"{IMPORTS_URL}{import_id}/")
@@ -651,6 +662,36 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
 
 
 class TestE2BThinControlPlaneBenchmarkFlow:
+    def test_locked_suite_origins_in_environment_detail_and_gallery(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-retail",
+            selected_task_ids=["retail-1", "retail-2"],
+            scenario_origins={"retail-2": "custom"},
+        )
+
+        detail = auth_client.get(f"{ENVIRONMENTS_URL}{locked['environment_id']}/")
+        assert detail.status_code == 200, detail.content
+        scenarios = detail.json()["composition"]["suite"]["scenarios"]
+        assert {entry["key"]: entry["origin"] for entry in scenarios} == {
+            "retail-1": "base",
+            "retail-2": "custom",
+        }
+
+        gallery = auth_client.get(RELEASES_URL)
+        assert gallery.status_code == 200, gallery.content
+        suite = next(
+            suite
+            for release in gallery.json()["results"]
+            for suite in release["suites"]
+            if suite["id"] == locked["locked_suite_release_id"]
+        )
+        assert suite["scenario_count"] == 2
+        assert suite["origins"] == {"base": 1, "specialized": 0, "custom": 1}
+
     def test_full_e2b_parity_fix_seal_and_selector_exclusion(
         self, auth_client, dispatch_spy, release_archives, tmp_path
     ):
@@ -855,6 +896,12 @@ class TestE2BThinControlPlaneBenchmarkFlow:
             idempotency_key=f"bench-run-{uuid.uuid4()}",
         )
         assert run_job.environment_id == env_job.id
+        # A locked benchmark run asks for parallel worlds; admission still clamps them.
+        assert env_job.payload["runtime"]["parallelism"] == 1
+        assert (
+            run_job.payload["runtime"]["parallelism"]
+            == django_settings.HARNESS_MAX_WORLD_SLOTS
+        )
 
         # Repeats override on locked release refused (400)
         with pytest.raises(HostedHarnessError) as exc_info:
@@ -1044,8 +1091,9 @@ class TestE2BJobFailureAndReconciliation:
                 "message": "provider sandbox disappeared before terminal delivery",
             },
         )
+        p_job.state = HostedHarnessJob.State.RUNNING
         p_job.current_attempt_number = 1
-        p_job.save(update_fields=["current_attempt_number"])
+        p_job.save(update_fields=["state", "current_attempt_number"])
 
         record_cleanup(
             attempt.id,
@@ -1060,6 +1108,56 @@ class TestE2BJobFailureAndReconciliation:
         assert imp.status == BenchmarkImportStatus.PARITY_FAILED
         assert imp.parity_matched is False
         assert imp.job_failure["code"] == "sandbox_disappeared"
+
+    def test_output_streaming_past_its_limit_fails_parity_and_deletes_the_sandbox(
+        self, auth_client, dispatch_spy, monkeypatch
+    ):
+        from simulate.services.hosted_harness import register_attempt
+        from simulate.services.public_benchmark_runtime import e2b_jobs
+        from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
+
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "task_selection_mode": "subset",
+                "subset_size": 5,
+            },
+            format="json",
+        ).json()
+        import_id = created["id"]
+        p_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        ).json()
+        p_job = HostedHarnessJob.no_workspace_objects.get(id=p_resp["parity_job_id"])
+        attempt = register_attempt(
+            p_job.id,
+            endpoint_base_url="https://platform.test.futureagi.com",
+            provider_ref="e2b-output-over-limit-sbx",
+        ).attempt
+        monkeypatch.setattr(e2b_jobs, "BENCHMARK_OUTPUT_MAX_BYTES", 1024)
+        client = _Daytona()
+        streamed = []
+
+        def download_file_stream(path, timeout=None):
+            # Larger than the size checked when it was packed.
+            streamed.append(path)
+            yield b"\0" * 1025
+
+        client.sandbox.fs.download_file_stream = download_file_stream
+
+        settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+        assert streamed == ["/tmp/benchmark-output.tar.gz"]
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "benchmark_result_missing"
+        attempt.refresh_from_db()
+        assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+        assert attempt.cleanup_verified_at is not None
+        assert client.lifecycle == ["delete"]
+        imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+        assert imp.status == BenchmarkImportStatus.PARITY_FAILED
+        assert imp.job_failure["code"] == "benchmark_result_missing"
 
     def test_scheduler_outage_reverts_import_and_returns_503(
         self, auth_client, monkeypatch
@@ -1097,6 +1195,45 @@ class TestE2BJobFailureAndReconciliation:
 
 
 class TestImmutabilitySpoofingAndTestOnlyRL:
+    def test_locked_benchmark_refuses_bulk_scenario_archive(
+        self, auth_client, user, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-airline",
+            upstream_revision="14bf0ef",
+            task_selection_mode="subset",
+            selected_task_ids=["airline-1", "airline-2"],
+        )
+        env_id = locked["environment_id"]
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=env_id)
+        rows = list(
+            HostedHarnessScenario.no_workspace_objects.filter(job=env_job).order_by(
+                "scenario_key"
+            )
+        )
+        keys = [row.scenario_key for row in rows]
+        assert len(keys) == 2
+        assert all(row.archived_at is None for row in rows)
+
+        with pytest.raises(HostedHarnessError) as exc_bulk:
+            archive_scenarios(env_job, keys, reason="bulk archive test", user=user)
+        assert exc_bulk.value.status_code == 409
+        assert exc_bulk.value.code == "benchmark_release_immutable"
+
+        resp = auth_client.post(
+            f"{ENVIRONMENTS_URL}{env_id}/scenarios/archive/",
+            {"scenario_keys": keys, "reason": "bulk archive test"},
+            format="json",
+        )
+        assert resp.status_code == 409, resp.content
+        assert resp.json().get("error") == "benchmark_release_immutable"
+
+        for row in rows:
+            row.refresh_from_db()
+            assert row.archived_at is None
+
     def test_immutability_reserved_metadata_and_test_only_rl_gate(
         self, auth_client, user, dispatch_spy, tmp_path
     ):
@@ -1629,7 +1766,8 @@ class TestBenchmarkVerdictIngestionAndOfficialScores:
         assert score["ungraded_trials"] == 1
         assert score["grading_status"] == "partial"
         assert "—" not in score["note"]
-        assert "not directly comparable" in score["note"]
+        assert "Not comparable to official leaderboard scores." in score["note"]
+        assert "user simulator" not in score["note"]
 
         # When any task has fewer than k graded trials, withhold score instead of inflating
         partial_rows = rows[:2]  # only retail-1 has 2 graded trials; retail-2 has 0
@@ -2965,3 +3103,175 @@ class TestMultiArchetypeBenchmarkSuite:
         assert missing_kind_score["score"] is None
         assert missing_kind_score["grading_status"] == "ungraded"
         assert missing_kind_score["ungraded_trials"] == 1
+
+
+@pytest.mark.django_db
+def test_serialize_benchmark_import_exposes_adaptation_notices(
+    organization, workspace, user
+) -> None:
+    from simulate.serializers.harness_benchmark import HarnessBenchmarkImportSerializer
+    from simulate.services.public_benchmarks import (
+        create_benchmark_import,
+        serialize_benchmark_import,
+    )
+
+    imp = create_benchmark_import(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        benchmark_id="gsm8k",
+        name="GSM8K Notice Test",
+        task_selection_mode="subset",
+        subset_size=5,
+    )
+    baseline = serialize_benchmark_import(imp)
+    assert baseline["unadapted_tasks"] == []
+    assert baseline["grader_substitutions"] == []
+
+    imp.parity_report = {
+        "benchmark_id": "gsm8k",
+        "upstream_revision": imp.upstream_revision,
+        "matched": 4,
+        "total": 5,
+        "is_matched": False,
+        "known_failures": 0,
+        "known_failure_task": "gsm8k-0",
+        "known_failure_matched": True,
+        "reference_agent": "oracle",
+        "verification_mode": "reference_agent",
+        "fixture_digest": "sha256:test",
+        "rows": [],
+        "mismatch": None,
+        "determinism": "deterministic",
+        "deterministic_checks": ["numeric_exact"],
+        "llm_judged_checks": [],
+        "determinism_note": "",
+        "non_deterministic_pinning": None,
+        "unadapted_tasks": [
+            {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
+        ],
+        "grader_substitutions": [
+            {
+                "original": "numeric_exact",
+                "used": "regex_exact",
+                "reason": "Matched final numeric line using regex.",
+            }
+        ],
+    }
+    imp.save(update_fields=["parity_report"])
+
+    serialized = serialize_benchmark_import(imp)
+    assert serialized["unadapted_tasks"] == [
+        {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
+    ]
+    assert serialized["grader_substitutions"] == [
+        {
+            "original": "numeric_exact",
+            "used": "regex_exact",
+            "reason": "Matched final numeric line using regex.",
+        }
+    ]
+    check = HarnessBenchmarkImportSerializer(data=serialized)
+    assert check.is_valid(), check.errors
+
+
+@pytest.mark.django_db
+def test_validate_parity_result_accepts_tolerant_notice_shapes_and_survives_serialize(
+    organization, workspace, user
+) -> None:
+    from simulate.serializers.harness_benchmark import HarnessBenchmarkImportSerializer
+    from simulate.services.public_benchmark_runtime.e2b_jobs import (
+        _validate_parity_result,
+    )
+    from simulate.services.public_benchmarks import (
+        create_benchmark_import,
+        serialize_benchmark_import,
+    )
+
+    imp = create_benchmark_import(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        benchmark_id="gsm8k",
+        name="GSM8K Producer Path Notice Test",
+        task_selection_mode="subset",
+        subset_size=5,
+    )
+    meta = {
+        "benchmark_id": imp.benchmark_id,
+        "upstream_revision": imp.upstream_revision,
+    }
+    worker_result = {
+        "parity_report": {
+            "benchmark_id": imp.benchmark_id,
+            "upstream_revision": imp.upstream_revision,
+            "matched": 2,
+            "total": 5,
+            "is_matched": False,
+            "known_failures": 0,
+            "known_failure_task": "gsm8k-0",
+            "known_failure_matched": True,
+            "reference_agent": "oracle",
+            "verification_mode": "reference_agent",
+            "fixture_digest": "sha256:test-producer",
+            "rows": [],
+            "mismatch": None,
+            "determinism": "deterministic",
+            "deterministic_checks": ["numeric_exact"],
+            "llm_judged_checks": [],
+            "determinism_note": "",
+            "non_deterministic_pinning": None,
+            "unadapted_tasks": [
+                "gsm8k-bare",
+                {
+                    "task_id": "gsm8k-alias",
+                    "message": "E2B sandboxes could not mount e2b_template.",
+                },
+                {"id": "gsm8k-blank", "reason": ""},
+            ],
+            "grader_substitutions": [
+                {
+                    "original_grader": "numeric_exact",
+                    "used_grader": "regex_exact",
+                    "detail": "Daytona workspace ran regex fallback.",
+                }
+            ],
+        }
+    }
+
+    report, _, _ = _validate_parity_result(meta, worker_result)
+    imp.parity_report = report
+    imp.save(update_fields=["parity_report"])
+
+    serialized = serialize_benchmark_import(imp)
+    expected_unadapted = [
+        {
+            "task": "gsm8k-bare",
+            "reason": "Task could not be adapted for this runtime.",
+        },
+        {
+            "task": "gsm8k-alias",
+            "reason": "sandboxes could not mount sandbox_template.",
+        },
+        {
+            "task": "gsm8k-blank",
+            "reason": "Task could not be adapted for this runtime.",
+        },
+    ]
+    expected_subs = [
+        {
+            "original": "numeric_exact",
+            "used": "regex_exact",
+            "reason": "sandbox workspace ran regex fallback.",
+        }
+    ]
+    assert serialized["unadapted_tasks"] == expected_unadapted
+    assert serialized["grader_substitutions"] == expected_subs
+    assert serialized["parity"]["unadapted_tasks"] == expected_unadapted
+    assert serialized["parity"]["grader_substitutions"] == expected_subs
+    parity_json = json.dumps(serialized["parity"]).lower()
+    assert "e2b" not in parity_json
+    assert "daytona" not in parity_json
+
+    check = HarnessBenchmarkImportSerializer(data=serialized)
+    assert check.is_valid(), check.errors

@@ -33,7 +33,7 @@ build_local_images() { # standalone|distributed, [what], [tag]
       ${backend_variant[@]+"${backend_variant[@]}"} futureagi
   fi
   if [[ "$what" == all || "$what" == frontend ]]; then
-    build_local_image "futureagi/frontend:$tag" --build-arg "VITE_SKILL_TRACES=${VITE_SKILL_TRACES:-off}" --build-arg "VITE_INSIGHTS_HUB=${VITE_INSIGHTS_HUB:-off}" frontend
+    build_local_image "futureagi/frontend:$tag" --build-arg "VITE_SKILL_TRACES=${VITE_SKILL_TRACES:-off}" --build-arg "VITE_INSIGHTS_HUB=${VITE_INSIGHTS_HUB:-off}" --build-arg "VITE_TOPICS_TAB=${VITE_TOPICS_TAB:-off}" --build-arg "VITE_TOPICS_EXPLORE=${VITE_TOPICS_EXPLORE:-off}" --build-arg "VITE_WHY_EXPLAINER=${VITE_WHY_EXPLAINER:-off}" frontend
   fi
   if [[ "$what" == all || "$what" == collector ]]; then
     build_local_image "futureagi/fi-collector:$tag" fi-collector
@@ -44,6 +44,23 @@ build_local_images() { # standalone|distributed, [what], [tag]
   if [[ "$setup" == standalone ]]; then
     build_local_standalone_app "$tag"
   fi
+}
+
+# The code-evaluation sandbox, tagged TAG (default `local`). The stack runs it
+# as a non-root user on a read-only root filesystem, settings a published
+# executor of another release may not support. Its Dockerfile builds FROM the
+# base image it pins (ARG CODE_EXECUTOR_BASE); a pin that is neither on this
+# host nor published yet is built first, under that tag, from Dockerfile.base.
+build_local_code_executor() { # [tag]
+  local base
+  [[ -f futureagi/code-executor/Dockerfile ]] ||
+    die "futureagi/code-executor/Dockerfile is missing, so the code executor cannot be built from this checkout."
+  base="$(sed -n 's/^ARG CODE_EXECUTOR_BASE=//p' futureagi/code-executor/Dockerfile | head -n 1)"
+  [[ -n "$base" ]] || die "futureagi/code-executor/Dockerfile pins no CODE_EXECUTOR_BASE, so the code executor cannot be built from this checkout."
+  if ! docker image inspect "$base" >/dev/null 2>&1 && ! docker manifest inspect "$base" >/dev/null 2>&1; then
+    build_local_image "$base" -f futureagi/code-executor/Dockerfile.base futureagi/code-executor
+  fi
+  build_local_image "futureagi/code-executor:${1:-local}" futureagi/code-executor
 }
 
 # Standalone's app image alone, over the four component images already built

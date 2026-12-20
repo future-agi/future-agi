@@ -204,22 +204,31 @@ describe("Integration: model filter browsing and persisted draft requests", () =
         url.endsWith("add-new-draft/"),
       );
       expect(draftRequests).toHaveLength(isDraft ? 0 : 1);
+      const savedConfig = [
+        {
+          configuration: {
+            model: "synthetic-image",
+            output_format: "image",
+            tools: configuration.tools,
+          },
+        },
+      ];
+      if (!isDraft) {
+        // A committed prompt is never edited in place: the edit, with the
+        // selected model, goes into the new draft that add-new-draft makes.
+        expect(draftRequests[0][1]).toMatchObject({
+          new_prompts: [{ prompt_config: savedConfig }],
+        });
+        return;
+      }
       const saves = axios.post.mock.calls.filter(([url]) =>
         url.endsWith("run_template/"),
       );
       expect(saves).toHaveLength(1);
       expect(saves[0][1]).toMatchObject({
-        version: isDraft ? "v1" : "v2",
+        version: "v1",
         is_run: false,
-        prompt_config: [
-          {
-            configuration: {
-              model: "synthetic-image",
-              output_format: "image",
-              tools: configuration.tools,
-            },
-          },
-        ],
+        prompt_config: savedConfig,
       });
     },
   );

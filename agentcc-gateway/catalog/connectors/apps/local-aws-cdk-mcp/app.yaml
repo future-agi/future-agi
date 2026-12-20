@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-aws-cdk-mcp"
+version: "1.0.0"
+name: "AWS CDK Local MCP"
+description: "Local stdio MCP server for AWS CDK construct patterns, Nag security checks, and IaC synthesis."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "github.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "aws"
+  - "iac"
+  - "mcp"
+tags:
+  - "aws"
+  - "cdk"
+  - "cloudformation"
+  - "stdio"
+docsUrl: "https://awslabs.github.io/mcp/servers/cdk-mcp-server/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://awslabs.github.io/mcp/servers/cdk-mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

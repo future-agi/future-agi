@@ -33,6 +33,21 @@ const ERROR_FEED_STACK_ONLY = listEntitledErrorFeedSpecs();
 // The cohort fixture takes its own masked screenshot; don't also record an unmasked one.
 const skillsCapture = Boolean(process.env.SKILLS_FAILURE_SCREENSHOT_DIR);
 
+// CI worker concurrency: Standalone runs 2 Granian workers + a separate
+// Temporal worker on a 4-vCPU/16-GiB runner (~3-4 GiB stack RSS); Distributed
+// defaults to 2 until RSS-profiled. Override with E2E_PW_WORKERS.
+function ciWorkers(): number {
+  const raw = process.env.E2E_PW_WORKERS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      throw new Error(`E2E_PW_WORKERS must be a positive integer, got "${raw}"`);
+    }
+    return parsed;
+  }
+  return process.env.E2E_STACK === 'standalone' ? 3 : 2;
+}
+
 export default defineConfig({
   testDir: '.',
   globalSetup: process.env.SKILLS_CAMPAIGN_PREFLIGHT === '1' ? './stack/check-skills-capabilities.ts' : undefined,
@@ -48,9 +63,12 @@ export default defineConfig({
   grepInvert: grepInvertPattern(),
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: 0,
-  // 4+ concurrent browsers overwhelm the stack's single-Granian-worker backend and the app never finishes booting; CI already runs 2.
-  workers: process.env.CI ? 2 : 3,
+  // CI re-runs a failed test once; the report job lists the tests that passed
+  // on retry (scripts/shard-report.mjs). Live-provider flows never retry, and
+  // the paid or receipt-checked suites pass --retries=0 themselves.
+  retries: process.env.CI && !process.env.E2E_LIVE_LLM ? 1 : 0,
+  // Local runs 3 workers; CI scales via ciWorkers() (Standalone 3, Distributed 2, or E2E_PW_WORKERS).
+  workers: process.env.CI ? ciWorkers() : 3,
   // Covers ordinary flows; a flow waiting on a longer POLL budget (e.g. CDC_VISIBLE, 180s) raises its own limit via test.setTimeout.
   timeout: 120_000,
   expect: { timeout: 10_000 },

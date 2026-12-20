@@ -116,12 +116,10 @@ export default function FixRunPage({ fixId, runTestId }) {
         log={fixLog}
         loading={fixLogQuery.isLoading}
         error={fixLogQuery.error}
+        onRetry={fixLogQuery.refetch}
+        retrying={Boolean(fixLogQuery.isFetching)}
         title={`${fixName(fix)} · logs`}
-        subtitle={
-          fixLog?.sandbox?.id
-            ? `Improvement engine sandbox ${fixLog.sandbox.id}`
-            : "Improvement engine"
-        }
+        subtitle="Improvement engine"
         focusLineId={!live ? firstErrorOf(fixLog)?.line?.id : undefined}
         emptyText="No sandbox log for this Epoch yet."
         onDownload={fixLog ? fixLogQuery.download : undefined}

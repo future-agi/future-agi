@@ -2,19 +2,16 @@
 
 import mimetypes
 import re
-from collections.abc import Iterator
-from typing import cast
 from uuid import UUID
 
-from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.http import StreamingHttpResponse
 from django.utils.http import content_disposition_header
 from minio.error import S3Error
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
+from accounts.stream_access import IncrementalStreamingHttpResponse, recheck_access
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from tfc.constants.levels import Level
@@ -22,47 +19,19 @@ from tfc.utils.storage_client import get_storage_client
 
 
 class _StorageDownload:
-    def __init__(self, response):
+    def __init__(self, response, still_allowed):
         self.response = response
+        self.still_allowed = still_allowed
 
     def __iter__(self):
-        return self.response.stream(64 * 1024)
+        # The body stops once the requester can no longer open the file.
+        return recheck_access(self.response.stream(64 * 1024), self.still_allowed)
 
     def close(self):
         try:
             self.response.close()
         finally:
             self.response.release_conn()
-
-
-_STREAM_END = object()
-
-
-def _next_chunk(chunks: Iterator[bytes]) -> bytes | object:
-    return next(chunks, _STREAM_END)
-
-
-class _StorageStreamingResponse(StreamingHttpResponse):
-    """Stream storage chunks one at a time under both WSGI and ASGI.
-
-    Django's ASGI handler collects a synchronous iterator into a list before
-    sending the body. Reading one chunk per worker-thread call keeps memory
-    bounded by the chunk size instead of the file size.
-
-    Reads run on the request's thread-sensitive worker, the same one Django
-    uses for response.close(), so a close after a client disconnect waits for
-    the read in progress instead of releasing the connection during it.
-    """
-
-    async def __aiter__(self):
-        # _StorageDownload only supplies synchronous byte chunks.
-        chunks = iter(cast(Iterator[bytes], self.streaming_content))
-        read_chunk = sync_to_async(_next_chunk)
-        while True:
-            chunk = await read_chunk(chunks)
-            if chunk is _STREAM_END:
-                return
-            yield chunk
 
 
 def authorized_knowledge_base(request, kb_id):
@@ -163,8 +132,18 @@ def download_knowledge_base_file(request, kb_id, file_id):
         if exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket"}:
             raise NotFound("Knowledge base file not found.") from exc
         raise
-    response = _StorageStreamingResponse(
-        _StorageDownload(stored),
+
+    def still_allowed() -> bool:
+        try:
+            authorized_knowledge_base_file(request, kb_id, file_id)
+        except (NotFound, PermissionDenied):
+            return False
+        return True
+
+    # Sent a chunk at a time under ASGI too: memory stays bounded by the chunk
+    # size and the access re-check runs while the file is being sent.
+    response = IncrementalStreamingHttpResponse(
+        _StorageDownload(stored, still_allowed),
         content_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
     )
     disposition = content_disposition_header(True, filename)

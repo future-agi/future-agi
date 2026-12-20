@@ -74,8 +74,7 @@ export function useCrossWorkspaceRecovery({
   ]);
 
   // When the resolve call returns a workspace different from the current one,
-  // switch to it and save the current URL so the hard page-reload redirects
-  // back here. `switchAttempted` keeps a failed switch from retrying in a
+  // switch to it and land the hard page-reload back on this page. `switchAttempted` keeps a failed switch from retrying in a
   // loop; `retryResolve()` is the way back in.
   useEffect(() => {
     if (!resolveAttempted || switchAttempted || isSwitching) return;
@@ -86,10 +85,14 @@ export function useCrossWorkspaceRecovery({
     setSwitchAttempted(true);
     setIsSwitching(true);
     setSwitchError(null);
+    // The landing must be an in-app path (switchWorkspace ignores anything
+    // else and reloads on the product home), so pass the path, query and hash
+    // of this page rather than the absolute URL.
+    const { pathname, search, hash } = window.location;
     switchWorkspace(
       targetWorkspaceId,
       currentWorkspaceId,
-      window.location.href,
+      `${pathname}${search}${hash}`,
     ).catch((switchFailure) => {
       // switchWorkspace already surfaced the error via snackbar. Keep the
       // failure so the caller can offer a retry instead of dead-ending on

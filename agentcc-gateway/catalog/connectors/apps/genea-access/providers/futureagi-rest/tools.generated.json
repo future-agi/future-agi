@@ -1,0 +1,804 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.getgenea.com/",
+    "sha256": "58d684400d5f4a70ac3dbe08c7175ae7f60a4ca682ce981ac1c6fd6d32ca7448"
+  },
+  "tools": [
+    {
+      "name": "list_genea_users",
+      "title": "List Genea Security genea users",
+      "description": "Retrieve a paginated list of genea users from Genea Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea building location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum genea users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_genea_user",
+      "title": "Get Genea Security genea user",
+      "description": "Fetch full details for one Genea Security genea user by user_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/user/{user_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea building location UUID"
+          },
+          "user_uuid": {
+            "type": "string",
+            "description": "Genea Security genea user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "user_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_genea_users",
+      "title": "Search Genea Security genea users",
+      "description": "Search and filter Genea Security genea users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/user/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea building location UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for genea users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_genea_user",
+      "title": "Create Genea Security genea user",
+      "description": "Create a new genea user record in Genea Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/location/{location_uuid}/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea building location UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "email",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_genea_user",
+      "title": "Update Genea Security genea user",
+      "description": "Update fields on an existing Genea Security genea user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/location/{location_uuid}/user/{user_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea building location UUID"
+          },
+          "user_uuid": {
+            "type": "string",
+            "description": "Genea Security genea user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee work email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "user_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_genea_user",
+      "title": "Delete Genea Security genea user",
+      "description": "Permanently delete a genea user from Genea Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/location/{location_uuid}/user/{user_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea building location UUID"
+          },
+          "user_uuid": {
+            "type": "string",
+            "description": "Genea Security genea user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "user_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_genea_doors",
+      "title": "List Genea Security genea doors",
+      "description": "Retrieve a paginated list of genea doors from Genea Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/door"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum genea doors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_genea_door",
+      "title": "Get Genea Security genea door",
+      "description": "Fetch full details for one Genea Security genea door by door_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/door/{door_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "door_uuid": {
+            "type": "string",
+            "description": "Genea Security genea door identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "door_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_genea_doors",
+      "title": "Search Genea Security genea doors",
+      "description": "Search and filter Genea Security genea doors by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/door/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for genea doors"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_levels",
+      "title": "List Genea Security access levels",
+      "description": "Retrieve a paginated list of access levels from Genea Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/access_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access levels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_level",
+      "title": "Get Genea Security access level",
+      "description": "Fetch full details for one Genea Security access level by access_group_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/access_group/{access_group_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "access_group_uuid": {
+            "type": "string",
+            "description": "Genea Security access level identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "access_group_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_access_level",
+      "title": "Create Genea Security access level",
+      "description": "Create a new access level record in Genea Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/location/{location_uuid}/access_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Door security clearance tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_access_level",
+      "title": "Update Genea Security access level",
+      "description": "Update fields on an existing Genea Security access level.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/location/{location_uuid}/access_group/{access_group_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "access_group_uuid": {
+            "type": "string",
+            "description": "Genea Security access level identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Door security clearance tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "access_group_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_access_level",
+      "title": "Delete Genea Security access level",
+      "description": "Permanently delete a access level from Genea Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/location/{location_uuid}/access_group/{access_group_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "access_group_uuid": {
+            "type": "string",
+            "description": "Genea Security access level identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "access_group_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_genea_keys",
+      "title": "List Genea Security genea keys",
+      "description": "Retrieve a paginated list of genea keys from Genea Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum genea keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_genea_key",
+      "title": "Get Genea Security genea key",
+      "description": "Fetch full details for one Genea Security genea key by key_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/location/{location_uuid}/key/{key_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "key_uuid": {
+            "type": "string",
+            "description": "Genea Security genea key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "key_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_genea_key",
+      "title": "Create Genea Security genea key",
+      "description": "Create a new genea key record in Genea Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/location/{location_uuid}/key"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "user_uuid": {
+            "type": "string",
+            "description": "Target employee UUID"
+          },
+          "key_type": {
+            "type": "string",
+            "description": "PHYSICAL or MOBILE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "user_uuid",
+          "key_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_genea_key",
+      "title": "Delete Genea Security genea key",
+      "description": "Permanently delete a genea key from Genea Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/location/{location_uuid}/key/{key_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Genea location UUID"
+          },
+          "key_uuid": {
+            "type": "string",
+            "description": "Genea Security genea key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "key_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlock_genea_door",
+      "title": "Unlock Genea controlled door",
+      "description": "Remotely pulse a Mercury panel door strike for an authorized visitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/location/{location_uuid}/door/{door_uuid}/unlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "door_uuid": {
+            "type": "string",
+            "description": "Door UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "door_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "deactivate_offboard_keys",
+      "title": "Revoke offboarded employee keys",
+      "description": "Immediately disable all physical and mobile door badges for a user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/location/{location_uuid}/user/{user_uuid}/deactivate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_uuid": {
+            "type": "string",
+            "description": "Location UUID"
+          },
+          "user_uuid": {
+            "type": "string",
+            "description": "Employee UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sequr.io",
+        "required": [
+          "location_uuid",
+          "user_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

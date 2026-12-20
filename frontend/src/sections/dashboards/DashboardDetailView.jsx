@@ -57,11 +57,17 @@ import {
 } from "./constants";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { ShareDialog } from "src/components/share-dialog";
 import { useSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
 import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
-import { resolveGlobalDateRange } from "./dashboardDateRange";
+import {
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
+  resolveGlobalDateRange,
+} from "./dashboardDateRange";
 import useCanEditDashboard from "./hooks/useCanEditDashboard";
 import TruncatedTooltipText from "./TruncatedTooltipText";
 import {
@@ -98,10 +104,15 @@ function computeRows(widgets) {
   return rows;
 }
 
-const widgetEditPath = (widget, dashboardId, datePreset) =>
+// Widget editor routes carry the dashboard's time selection (`timeQuery`, from
+// dashboardTimeSearch) so the editor opens on, and returns to, the same window.
+const widgetEditorPath = (dashboardId, widgetId, timeQuery = "") =>
+  `/dashboard/dashboards/${dashboardId}/widget/${widgetId}${timeQuery}`;
+
+const widgetEditPath = (widget, dashboardId, timeQuery) =>
   widget.query_config?.source === "sql"
     ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
-    : `/dashboard/dashboards/${dashboardId}/widget/${widget.id}${datePreset ? `?timePreset=${datePreset}` : ""}`;
+    : widgetEditorPath(dashboardId, widget.id, timeQuery);
 
 const widgetPropType = PropTypes.shape({
   id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
@@ -491,7 +502,7 @@ function DraggableWidgetCard({
   globalDateRange,
   _isDragActive,
   rowHeight,
-  datePreset,
+  timeQuery,
   isReadOnly,
   refreshRequestId,
   onQuerySettled,
@@ -528,6 +539,7 @@ function DraggableWidgetCard({
     >
       <Section
         variant="panel"
+        fillBody
         sx={{
           height: widgetHeight,
           display: "flex",
@@ -538,6 +550,7 @@ function DraggableWidgetCard({
         <Box
           sx={{
             flex: 1,
+            minHeight: 0,
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
@@ -580,7 +593,7 @@ function DraggableWidgetCard({
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() =>
-                  navigate(widgetEditPath(widget, dashboardId, datePreset))
+                  navigate(widgetEditPath(widget, dashboardId, timeQuery))
                 }
               >
                 {widget.name}
@@ -599,9 +612,7 @@ function DraggableWidgetCard({
                     <IconButton
                       size="small"
                       onClick={() =>
-                        navigate(
-                          widgetEditPath(widget, dashboardId, datePreset),
-                        )
+                        navigate(widgetEditPath(widget, dashboardId, timeQuery))
                       }
                     >
                       <Iconify icon="solar:pen-linear" width={16} />
@@ -657,11 +668,6 @@ function DraggableWidgetCard({
               />
             ) : (
               <WidgetChart
-                key={`${widget.id}${
-                  globalDateRange
-                    ? `:${globalDateRange.start}:${globalDateRange.end}`
-                    : ""
-                }`}
                 widget={widget}
                 dashboardId={dashboardId}
                 globalDateRange={globalDateRange}
@@ -686,7 +692,7 @@ DraggableWidgetCard.propTypes = {
   globalDateRange: PropTypes.object,
   _isDragActive: PropTypes.bool,
   rowHeight: PropTypes.number,
-  datePreset: PropTypes.string,
+  timeQuery: PropTypes.string,
   isReadOnly: PropTypes.bool,
   refreshRequestId: PropTypes.number,
   onQuerySettled: PropTypes.func,
@@ -796,15 +802,37 @@ export default function DashboardDetailView() {
   const createWidget = useCreateWidget();
 
   // Global date filter — restore from URL so returning from widget editor
-  // preserves the previously selected preset.
+  // preserves the previously selected preset and, for a custom range, its
+  // exact bounds.
   const [searchParams] = useSearchParams();
   const [datePreset, setDatePreset] = useState(
     () => searchParams.get("timePreset") || null,
   );
-  const [customDateRange, setCustomDateRange] = useState(null); // [start, end]
+  // [start, end] exact wire bounds. The calendar and the chip label read the
+  // millisecond Dates derived from them.
+  const [customDateRange, setCustomDateRange] = useState(() =>
+    dashboardCustomDates(searchParams),
+  );
+  const calendarDates = useMemo(
+    () => dashboardDisplayDates(customDateRange),
+    [customDateRange],
+  );
+  // Every link into the widget editor carries this; the editor hands it back.
+  const timeQuery = dashboardTimeSearch(datePreset, customDateRange);
   const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
   const customDateAnchorRef = useRef(null);
-  const [appliedDatePreset, setAppliedDatePreset] = useState(datePreset);
+  // The applied preset and the time its relative range is resolved from.
+  // Refresh moves that time to now; custom and Default ranges ignore it.
+  const [appliedDate, setAppliedDate] = useState(() => ({
+    preset: datePreset,
+    reference: new Date(),
+  }));
+  const setAppliedDatePreset = (preset) => {
+    const reference = new Date();
+    setAppliedDate((current) =>
+      current.preset === preset ? current : { preset, reference },
+    );
+  };
   const presetTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(presetTimerRef.current), []);
 
@@ -830,14 +858,19 @@ export default function DashboardDetailView() {
   };
 
   const globalDateRange = useMemo(
-    () => resolveGlobalDateRange(appliedDatePreset, customDateRange),
-    [appliedDatePreset, customDateRange],
+    () =>
+      resolveGlobalDateRange(
+        appliedDate.preset,
+        customDateRange,
+        appliedDate.reference,
+      ),
+    [appliedDate, customDateRange],
   );
 
   // Widget context menu
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [menuWidget, setMenuWidget] = useState(null);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
   // Width submenu
   const [widthMenuAnchor, setWidthMenuAnchor] = useState(null);
@@ -874,6 +907,7 @@ export default function DashboardDetailView() {
     refreshTimesRef.current = [];
     setIsRefreshing(false);
     setLastUpdated(null);
+    setShareDialogOpen(false);
   }, [dashboardId]);
 
   // DnD sensors
@@ -910,6 +944,14 @@ export default function DashboardDetailView() {
     refreshFailedRef.current = false;
     refreshPausedRef.current = false;
     refreshTimesRef.current = [];
+    // Re-anchor the applied relative preset; a pending selection still
+    // applies on its own timer.
+    const reference = new Date();
+    setAppliedDate((current) =>
+      current.preset && current.preset !== "custom"
+        ? { ...current, reference }
+        : current,
+    );
     setIsRefreshing(true);
     setRefreshRequestId(refreshSequenceRef.current);
   }, [widgets]);
@@ -1273,12 +1315,12 @@ export default function DashboardDetailView() {
         await reorderWidgets.mutateAsync({ dashboardId, order: newOrder });
 
         // Navigate to edit the new widget
-        navigate(`/dashboard/dashboards/${dashboardId}/widget/${newWidgetId}`);
+        navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
       } catch (err) {
         // error handled silently
       }
     },
-    [dashboardId, rows, createWidget, reorderWidgets, navigate],
+    [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
   );
 
   // --- Render ---
@@ -1437,22 +1479,14 @@ export default function DashboardDetailView() {
               {isRefreshing ? "Refreshing" : "Refresh"}
             </Button>
           )}
-          <Tooltip title={linkCopied ? "Copied!" : "Copy link to share"}>
+          <Tooltip title="Share dashboard">
             <IconButton
               size="small"
-              onClick={() => {
-                navigator.clipboard.writeText(window.location.href);
-                setLinkCopied(true);
-                setTimeout(() => setLinkCopied(false), 2000);
-              }}
-              sx={{
-                color: linkCopied ? "primary.main" : "text.secondary",
-              }}
+              aria-label="Share dashboard"
+              onClick={() => setShareDialogOpen(true)}
+              sx={{ color: "text.secondary" }}
             >
-              <Iconify
-                icon={linkCopied ? "solar:check-linear" : "solar:share-linear"}
-                width={20}
-              />
+              <Iconify icon="solar:share-linear" width={20} />
             </IconButton>
           </Tooltip>
           {!isReadOnly && (
@@ -1495,8 +1529,8 @@ export default function DashboardDetailView() {
                 />
               }
               label={
-                datePreset === "custom" && customDateRange
-                  ? `${format(customDateRange[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(customDateRange), "MMM dd")}`
+                datePreset === "custom" && calendarDates
+                  ? `${format(calendarDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(calendarDates), "MMM dd")}`
                   : "Custom"
               }
               size="small"
@@ -1535,9 +1569,12 @@ export default function DashboardDetailView() {
             onClose={() => setIsDatePickerOpen(false)}
             anchorEl={customDateAnchorRef.current}
             value={customDateRange}
+            displayValue={calendarDates}
             setDateFilter={(filter) => {
-              if (filter && filter[0] && filter[1]) {
-                setCustomDateRange([new Date(filter[0]), new Date(filter[1])]);
+              // Store the bounds as given, not as Dates: an unchanged
+              // selection comes back with its exact wire bounds.
+              if (filter?.[0] && filter?.[1]) {
+                setCustomDateRange([filter[0], filter[1]]);
               }
             }}
             setDateOption={applyCustomDatePreset}
@@ -1608,9 +1645,7 @@ export default function DashboardDetailView() {
                     size="small"
                     disabled={isReadOnly}
                     onClick={() =>
-                      navigate(
-                        `/dashboard/dashboards/${dashboardId}/widget/new${datePreset ? `?timePreset=${datePreset}` : ""}`,
-                      )
+                      navigate(widgetEditorPath(dashboardId, "new", timeQuery))
                     }
                   >
                     Add widget
@@ -1715,7 +1750,7 @@ export default function DashboardDetailView() {
                               globalDateRange={globalDateRange}
                               isDragActive={!!activeWidget}
                               rowHeight={rowHeight}
-                              datePreset={datePreset}
+                              timeQuery={timeQuery}
                               isReadOnly={isReadOnly}
                               refreshRequestId={refreshRequestId}
                               onQuerySettled={handleWidgetQuerySettled}
@@ -1777,9 +1812,7 @@ export default function DashboardDetailView() {
                   variant="outlined"
                   startIcon={<Iconify icon="solar:add-linear" />}
                   onClick={() =>
-                    navigate(
-                      `/dashboard/dashboards/${dashboardId}/widget/new${datePreset ? `?timePreset=${datePreset}` : ""}`,
-                    )
+                    navigate(widgetEditorPath(dashboardId, "new", timeQuery))
                   }
                   sx={{ borderStyle: "dashed" }}
                 >
@@ -1803,7 +1836,7 @@ export default function DashboardDetailView() {
         <MenuItem
           onClick={() => {
             if (menuWidget) {
-              navigate(widgetEditPath(menuWidget, dashboardId, datePreset));
+              navigate(widgetEditPath(menuWidget, dashboardId, timeQuery));
             }
             closeWidgetMenu();
           }}
@@ -1883,7 +1916,7 @@ export default function DashboardDetailView() {
         <MenuItem
           onClick={() => {
             setDashMenuAnchor(null);
-            navigate(`/dashboard/dashboards/${dashboardId}/widget/new`);
+            navigate(widgetEditorPath(dashboardId, "new", timeQuery));
           }}
         >
           <ListItemIcon>
@@ -1899,6 +1932,13 @@ export default function DashboardDetailView() {
           <ListItemText>Delete Dashboard</ListItemText>
         </MenuItem>
       </Menu>
+
+      <ShareDialog
+        open={shareDialogOpen}
+        onClose={() => setShareDialogOpen(false)}
+        resourceType="dashboard"
+        resourceId={dashboardId}
+      />
 
       <ConfirmDialog
         open={!!confirmDelete}

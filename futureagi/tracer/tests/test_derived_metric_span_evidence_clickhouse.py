@@ -162,6 +162,7 @@ def test_span_capture_above_the_row_budget_is_paged_by_identity_not_refused(
     pages = writer.store.execute(
         "SELECT written_rows FROM system.query_log WHERE type = 'QueryFinish' "
         "AND query LIKE 'INSERT INTO metric_span_capture_%%' "
+        "AND current_database = currentDatabase() "
         "AND event_time >= %(since)s",
         {"since": since.replace(tzinfo=None)},
     )

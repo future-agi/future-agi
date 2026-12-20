@@ -178,6 +178,354 @@ async def test_deterministic_selection_rejection_is_non_retryable(monkeypatch):
     assert "cannot be resolved safely" in str(captured.value)
 
 
+def _refused_selection(monkeypatch, error):
+    """Drive reconcile_eval_task_activity through a row selection that raises
+    ``error``; the pause it may ask for is recorded, not written."""
+    import tfc.temporal.eval_tasks.activities as activities
+
+    class NoopHeartbeater:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+    def fake_sync_to_async(function, **_kwargs):
+        async def invoke(*args, **kwargs):
+            return function(*args, **kwargs)
+
+        return invoke
+
+    def refuse(_task_id):
+        raise error
+
+    paused = []
+
+    def pause(task_id, code):
+        paused.append((task_id, code))
+        return {
+            "task_id": task_id,
+            "created": 0,
+            "requeued": 0,
+            "dropped": 0,
+            "inactive_status": "paused",
+        }
+
+    monkeypatch.setattr(activities, "Heartbeater", NoopHeartbeater)
+    monkeypatch.setattr(activities, "otel_sync_to_async", fake_sync_to_async)
+    monkeypatch.setattr(activities, "_reconcile_sync", refuse)
+    monkeypatch.setattr(activities, "_pause_unreadable_selection_sync", pause)
+    return activities, paused
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code",
+    [
+        "kill_switch",
+        "items_not_yet_visible",
+        "logical_content_not_yet_visible",
+        "items_query_failed",
+        "read_state_probe_failed",
+    ],
+)
+async def test_temporary_trajectory_refusal_defers_the_selection(monkeypatch, code):
+    """Replica lag, the read kill switch or a failed items read: retried by
+    the activity, then waited out by the workflow, never a task failure."""
+    from temporalio.exceptions import ApplicationError
+
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    activities, paused = _refused_selection(
+        monkeypatch, TrajectoryHydrationUnavailable(code)
+    )
+
+    with pytest.raises(ApplicationError) as captured:
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+
+    assert captured.value.type == "EvalTaskSelectionDeferred"
+    assert captured.value.type == activities.SELECTION_DEFERRED_TYPE
+    assert captured.value.non_retryable is False
+    assert code in str(captured.value)
+    assert paused == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code",
+    [
+        "logical_attribute_unsupported:sampling",
+        "logical_session_message_unsupported",
+        "logical_content_unavailable",
+        "items_query_row_cap",
+    ],
+)
+async def test_permanent_trajectory_refusal_pauses_instead_of_failing(
+    monkeypatch, code
+):
+    """A selection that can never be read exactly pauses the task with its
+    reason and returns a result: no non-retryable failure reaches the
+    workflow's fail path."""
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    activities, paused = _refused_selection(
+        monkeypatch, TrajectoryHydrationUnavailable(code)
+    )
+
+    out = await activities.reconcile_eval_task_activity(
+        ReconcileActivityInput(task_id="task-id")
+    )
+
+    assert paused == [("task-id", code)]
+    assert out.inactive_status == "paused"
+    assert (out.created, out.requeued, out.dropped) == (0, 0, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,deferred", [("ready", False), ("killed", True)])
+async def test_content_gone_pauses_unless_the_kill_switch_hides_it(
+    monkeypatch, state, deferred
+):
+    """Content that is gone does not come back, so that selection pauses;
+    content the kill switch hides comes back when the switch is lifted, so
+    that selection waits."""
+    from temporalio.exceptions import ApplicationError
+
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    activities, paused = _refused_selection(
+        monkeypatch, TrajectoryContentUnavailable(surface="span_activity")
+    )
+
+    with pinned_read_state(TrajectoryReadState(state)):
+        if deferred:
+            with pytest.raises(ApplicationError) as captured:
+                await activities.reconcile_eval_task_activity(
+                    ReconcileActivityInput(task_id="task-id")
+                )
+            assert captured.value.type == "EvalTaskSelectionDeferred"
+            assert captured.value.non_retryable is False
+            assert paused == []
+        else:
+            out = await activities.reconcile_eval_task_activity(
+                ReconcileActivityInput(task_id="task-id")
+            )
+            assert out.inactive_status == "paused"
+            assert paused == [("task-id", "content_unavailable")]
+
+
+@pytest.mark.asyncio
+async def test_content_hidden_by_a_kill_switch_lifted_since_still_waits(monkeypatch):
+    """The selection read its content while the kill switch was on and was
+    refused; the switch is lifted before the refusal is classified. The state
+    the selection used decides, so the task waits (the next selection reads
+    the content) instead of pausing until someone resumes it."""
+    from temporalio.exceptions import ApplicationError
+
+    import tracer.services.clickhouse.v2.trajectory_hydration as hydration
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+
+    switch = {"on": True}
+    ready = hydration.TrajectoryReadState.READY
+    monkeypatch.setattr(hydration, "_base_read_state", lambda _probe: ready)
+    monkeypatch.setattr(hydration, "_kill_switch", lambda: switch["on"])
+
+    def refuse_under_the_switch(_task_id):
+        killed = hydration.TrajectoryReadState.KILLED
+        assert hydration.trajectory_read_state() is killed
+        switch["on"] = False
+        # The rest of the selection keeps the state it started with.
+        assert hydration.trajectory_read_state() is killed
+        raise hydration.TrajectoryContentUnavailable(surface="span_activity")
+
+    activities, paused = _refused_selection(monkeypatch, RuntimeError("unused"))
+    monkeypatch.setattr(activities, "_reconcile_sync", refuse_under_the_switch)
+
+    with pytest.raises(ApplicationError) as captured:
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+
+    assert captured.value.type == "EvalTaskSelectionDeferred"
+    assert captured.value.non_retryable is False
+    assert paused == []
+    # A state read now is READY: deciding by it would have paused the task.
+    assert hydration.trajectory_read_state() is hydration.TrajectoryReadState.READY
+
+
+@pytest.mark.asyncio
+async def test_the_selection_state_is_kept_across_the_selection_thread(monkeypatch):
+    """The selection runs in a worker thread (``otel_sync_to_async``), not in
+    the activity's own: the state it reads there is still the state its
+    refusal is classified by."""
+    import threading
+
+    from temporalio.exceptions import ApplicationError
+
+    import tfc.temporal.eval_tasks.activities as activities
+    import tracer.services.clickhouse.v2.trajectory_hydration as hydration
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+
+    real_sync_to_async = activities.otel_sync_to_async
+    switch = {"on": True}
+    threads = []
+    ready = hydration.TrajectoryReadState.READY
+    monkeypatch.setattr(hydration, "_base_read_state", lambda _probe: ready)
+    monkeypatch.setattr(hydration, "_kill_switch", lambda: switch["on"])
+
+    def refuse_under_the_switch(_task_id):
+        threads.append(threading.get_ident())
+        killed = hydration.TrajectoryReadState.KILLED
+        assert hydration.trajectory_read_state() is killed
+        switch["on"] = False
+        raise hydration.TrajectoryContentUnavailable(surface="span_activity")
+
+    activities, paused = _refused_selection(monkeypatch, RuntimeError("unused"))
+    monkeypatch.setattr(activities, "otel_sync_to_async", real_sync_to_async)
+    monkeypatch.setattr(activities, "_reconcile_sync", refuse_under_the_switch)
+
+    with pytest.raises(ApplicationError) as captured:
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+
+    assert threads and threads[0] != threading.get_ident()
+    assert captured.value.type == "EvalTaskSelectionDeferred"
+    assert paused == []
+
+
+@pytest.mark.parametrize(
+    ("selection_state", "current_state", "retryable"),
+    [
+        ("killed", "ready", True),
+        ("ready", "killed", False),
+        (None, "killed", True),
+        (None, "ready", False),
+    ],
+)
+def test_content_gone_is_classified_by_the_state_its_selection_used(
+    selection_state, current_state, retryable
+):
+    """Only a selection that read no state is decided by the state now."""
+    import tfc.temporal.eval_tasks.activities as activities
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+
+    used = None if selection_state is None else TrajectoryReadState(selection_state)
+    with pinned_read_state(TrajectoryReadState(current_state)):
+        assert (
+            activities._selection_refusal_retryable(
+                TrajectoryContentUnavailable(surface="span_activity"), used
+            )
+            is retryable
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_untyped_logical_content_marker_is_classified(monkeypatch):
+    """A ClickHouse statement failed by a logical-content marker that reached
+    the activity untyped is read by its marker: not yet visible waits."""
+    from temporalio.exceptions import ApplicationError
+
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+
+    class _ServerError(Exception):
+        code = 395
+
+    activities, paused = _refused_selection(
+        monkeypatch,
+        _ServerError(
+            "Code: 395. DB::Exception: TRAJECTORY_LOGICAL_CONTENT_NOT_YET_VISIBLE: "
+            "while executing function throwIf"
+        ),
+    )
+
+    with pytest.raises(ApplicationError) as captured:
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+
+    assert captured.value.type == "EvalTaskSelectionDeferred"
+    assert "logical_content_not_yet_visible" in str(captured.value)
+    assert paused == []
+
+
+@pytest.mark.asyncio
+async def test_other_selection_errors_are_not_reclassified(monkeypatch):
+    from tfc.temporal.eval_tasks.types import ReconcileActivityInput
+
+    activities, paused = _refused_selection(monkeypatch, RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await activities.reconcile_eval_task_activity(
+            ReconcileActivityInput(task_id="task-id")
+        )
+    assert paused == []
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+class TestPauseUnreadableSelectionSync:
+    def test_an_active_task_is_paused_once_with_its_reason(
+        self, monkeypatch, eval_task
+    ):
+        import tfc.temporal.eval_tasks.activities as act
+
+        monkeypatch.setattr(act, "close_old_connections", lambda: None)
+        EvalTask.objects.filter(id=eval_task.id).update(status=EvalTaskStatus.RUNNING)
+
+        out = act._pause_unreadable_selection_sync(
+            str(eval_task.id), "logical_session_message_unsupported"
+        )
+
+        task = EvalTask.objects.get(id=eval_task.id)
+        assert out["inactive_status"] == EvalTaskStatus.PAUSED
+        assert task.status == EvalTaskStatus.PAUSED
+        [reason] = task.failed_spans
+        assert "logical_session_message_unsupported" in reason["error"]
+        assert reason["observation_span_id"] is None
+
+        # Resumed, then refused the same way: the reason is not repeated.
+        EvalTask.objects.filter(id=eval_task.id).update(status=EvalTaskStatus.RUNNING)
+        act._pause_unreadable_selection_sync(
+            str(eval_task.id), "logical_session_message_unsupported"
+        )
+        task = EvalTask.objects.get(id=eval_task.id)
+        assert task.status == EvalTaskStatus.PAUSED
+        assert task.failed_spans == [reason]
+
+    def test_an_inactive_task_keeps_its_status(self, monkeypatch, eval_task):
+        import tfc.temporal.eval_tasks.activities as act
+
+        monkeypatch.setattr(act, "close_old_connections", lambda: None)
+        EvalTask.objects.filter(id=eval_task.id).update(status=EvalTaskStatus.FAILED)
+
+        out = act._pause_unreadable_selection_sync(
+            str(eval_task.id), "logical_session_message_unsupported"
+        )
+
+        task = EvalTask.objects.get(id=eval_task.id)
+        assert out["inactive_status"] == EvalTaskStatus.FAILED
+        assert task.status == EvalTaskStatus.FAILED
+        assert not task.failed_spans
+
+
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
 class TestReconcileActivitySync:
@@ -441,6 +789,71 @@ class TestReapActivitySync:
         # does not make the reap indiscriminate.
         assert fresh.status == EvalEntryStatus.RUNNING
 
+    def test_a_periodic_reap_takes_only_the_runs_own_stale_rows(
+        self, eval_task, make_pending_entries
+    ):
+        """A live run's periodic reap waives the floor only for rows stamped
+        since the run started. A row from before the start may belong to an
+        execution that left an activity queued, and a Recalculate replacement
+        is evaluated inside the user's request: both keep the floor. Without
+        the run's start, nothing is waived."""
+        from tfc.temporal.eval_tasks.activities import _reap_sync
+        from tfc.temporal.eval_tasks.types import ReapInput
+        from tracer.models.observation_span import EvalRecalculation
+        from tracer.services.eval_tasks.reaper import MIN_STALE_RUNNING_SECONDS
+
+        task_id = str(eval_task.id)
+        asked = ReapInput(task_id=task_id).older_than_seconds
+        now = timezone.now()
+        run_started = now - timedelta(seconds=asked + 300)
+        inherited, own, recalculating, previous = make_pending_entries(
+            eval_task, 4, status=EvalEntryStatus.RUNNING
+        )
+        # Stamped before this run started, 1,000 s ago: under the floor.
+        EvalLogger.objects.filter(id=inherited.id).update(
+            updated_at=run_started - timedelta(seconds=100), attempts=0
+        )
+        EvalLogger.objects.filter(id__in=[own.id, recalculating.id]).update(
+            updated_at=now - timedelta(seconds=asked + 60), attempts=0
+        )
+        EvalLogger.objects.filter(id=previous.id).update(
+            status=EvalEntryStatus.COMPLETED
+        )
+        EvalRecalculation.objects.create(
+            replacement=recalculating,
+            previous=previous,
+            eval_task_id=task_id,
+            started_at=now - timedelta(seconds=asked + 60),
+        )
+
+        def statuses():
+            return dict(
+                EvalLogger.objects.filter(
+                    id__in=[inherited.id, own.id, recalculating.id]
+                ).values_list("id", "status")
+            )
+
+        blind = _reap_sync(task_id, asked, 3, no_dispatch_in_flight=True)
+        assert (blind["requeued"], blind["failed"]) == (0, 0)
+        assert "own_claims_older_than_seconds" not in blind
+
+        out = _reap_sync(
+            task_id,
+            asked,
+            3,
+            no_dispatch_in_flight=True,
+            own_claims_since=run_started.isoformat(),
+        )
+
+        assert (out["requeued"], out["failed"]) == (1, 0)
+        assert out["older_than_seconds"] == MIN_STALE_RUNNING_SECONDS
+        assert out["own_claims_older_than_seconds"] == asked
+        assert statuses() == {
+            inherited.id: EvalEntryStatus.RUNNING,
+            own.id: EvalEntryStatus.PENDING,
+            recalculating.id: EvalEntryStatus.RUNNING,
+        }
+
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
@@ -633,3 +1046,156 @@ async def test_the_reap_activity_carries_the_workflows_evidence_through(monkeypa
 
     await activities.reap_stale_running_activity(ReapInput(task_id="task-id"))
     assert seen == {"asked": 600, "confirmed": False}
+
+
+def test_a_reap_with_nothing_in_flight_uses_the_requested_threshold():
+    from tfc.temporal.eval_tasks.types import ReapInput
+    from tracer.services.eval_tasks.reaper import (
+        MIN_STALE_RUNNING_SECONDS,
+        effective_stale_seconds,
+    )
+
+    asked = ReapInput.older_than_seconds
+    assert effective_stale_seconds(asked, no_dispatch_in_flight=True) == asked
+    assert effective_stale_seconds(asked) == MIN_STALE_RUNNING_SECONDS
+    assert ReapInput(task_id="t").no_dispatch_in_flight is False
+
+
+@pytest.mark.asyncio
+async def test_the_reap_activity_passes_no_dispatch_in_flight_through(monkeypatch):
+    import tfc.temporal.eval_tasks.activities as activities
+    from tfc.temporal.eval_tasks.types import ReapInput
+
+    seen = {}
+
+    class NoopHeartbeater:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+    def fake_sync_to_async(function, **_kwargs):
+        async def invoke(*args, **kwargs):
+            return function(*args, **kwargs)
+
+        return invoke
+
+    def capture(task_id, older_than_seconds, max_attempts, confirmed, **kwargs):
+        seen.update(confirmed=confirmed, **kwargs)
+        return {"requeued": 0, "failed": 0, "older_than_seconds": older_than_seconds}
+
+    monkeypatch.setattr(activities, "Heartbeater", NoopHeartbeater)
+    monkeypatch.setattr(activities, "otel_sync_to_async", fake_sync_to_async)
+    monkeypatch.setattr(activities, "_reap_sync", capture)
+
+    await activities.reap_stale_running_activity(
+        ReapInput(task_id="task-id", no_dispatch_in_flight=True)
+    )
+    assert seen == {"confirmed": False, "no_dispatch_in_flight": True}
+
+    seen.clear()
+    since = "2026-01-01T00:00:00+00:00"
+    await activities.reap_stale_running_activity(
+        ReapInput(task_id="task-id", no_dispatch_in_flight=True, own_claims_since=since)
+    )
+    assert seen == {
+        "confirmed": False,
+        "no_dispatch_in_flight": True,
+        "own_claims_since": since,
+    }
+    assert ReapInput(task_id="t").own_claims_since is None
+
+
+def test_the_periodic_reap_is_due_once_its_interval_has_passed():
+    from datetime import UTC, datetime
+
+    from tfc.temporal.eval_tasks import workflows
+
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    interval = workflows._PERIODIC_REAP_INTERVAL
+    assert interval == timedelta(seconds=600)
+    assert not workflows._periodic_reap_due(start + interval / 2, start)
+    assert workflows._periodic_reap_due(start + interval, start)
+
+
+class TestReapStep:
+    """The reap decision the continuous database-backoff loop makes before
+    each claim. The loop itself is only driven end to end in e2e tests."""
+
+    @staticmethod
+    def _step(reaped, now, last_reap, patched=True):
+        from tfc.temporal.eval_tasks import workflows
+
+        asked = []
+
+        def periodic_patched():
+            asked.append(True)
+            return patched
+
+        result = workflows._reap_step(
+            reaped=reaped,
+            now=now,
+            last_reap=last_reap,
+            periodic_patched=periodic_patched,
+        )
+        return result, bool(asked)
+
+    def test_the_start_reap_is_a_floor_reap(self):
+        from datetime import UTC, datetime
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        (do_reap, periodic, last_reap), asked = self._step(False, start, start)
+        assert (do_reap, periodic, last_reap) == (True, False, start)
+        # Not due, so the patch is not consulted and no marker is recorded.
+        assert not asked
+
+    def test_idle_floor_reaps_do_not_restart_the_interval(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = workflows._PERIODIC_REAP_INTERVAL
+        last_reap = start
+        # An idle poll that finds undrained work reaps at the floor every poll.
+        for step in range(1, 5):
+            now = start + step * interval / 5
+            (do_reap, periodic, last_reap), _asked = self._step(False, now, last_reap)
+            assert (do_reap, periodic, last_reap) == (True, False, start)
+        (do_reap, periodic, last_reap), _asked = self._step(
+            False, start + interval, last_reap
+        )
+        assert (do_reap, periodic) == (True, True)
+        assert last_reap == start + interval
+
+    def test_a_due_interval_reaps_periodically_and_restarts(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        interval = workflows._PERIODIC_REAP_INTERVAL
+        (do_reap, periodic, last_reap), asked = self._step(True, start, start)
+        assert (do_reap, periodic, last_reap) == (False, False, start)
+        now = start + interval
+        (do_reap, periodic, last_reap), asked = self._step(True, now, start)
+        assert (do_reap, periodic, last_reap) == (True, True, now)
+        assert asked
+
+    def test_without_the_patch_there_is_no_periodic_reap(self):
+        from datetime import UTC, datetime
+
+        from tfc.temporal.eval_tasks import workflows
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        now = start + 3 * workflows._PERIODIC_REAP_INTERVAL
+        (do_reap, periodic, last_reap), asked = self._step(
+            True, now, start, patched=False
+        )
+        assert (do_reap, periodic, last_reap) == (False, False, start)
+        assert asked
+        (do_reap, periodic, last_reap), _asked = self._step(
+            False, now, start, patched=False
+        )
+        assert (do_reap, periodic, last_reap) == (True, False, start)

@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useRef } from "react";
 import PropTypes from "prop-types";
-import { Box, Typography, IconButton, Button } from "@mui/material";
+import { Box, Typography, IconButton, Button, Tooltip } from "@mui/material";
 import { ShowComponent } from "src/components/show";
 import { allExpanded, defaultStyles } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
@@ -18,7 +18,29 @@ export const CONVERSATION_CARD_CONTENT_SX = {
   overflow: "hidden",
 };
 
-const ConversationCard = ({ value, column }) => {
+const COPY_UNAVAILABLE_TOOLTIP =
+  "Full content unavailable. Copying the shortened preview is disabled.";
+const COPY_UNAVAILABLE_ARIA_LABEL =
+  "Copy unavailable: full content could not be loaded";
+
+const COPY_BUTTON_POSITION_SX = {
+  position: "absolute",
+  top: 12,
+  right: 12,
+  zIndex: 2,
+};
+
+const COPY_BUTTON_SX = {
+  backgroundColor: "background.paper",
+  color: "text.primary",
+  "&:hover": {
+    backgroundColor: "background.neutral",
+  },
+};
+
+const ConversationCard = ({ value, column, contentUnavailable = false }) => {
+  // The shown text is only a stored preview: copying it is never offered.
+  const copyDisabled = Boolean(contentUnavailable);
   const { viewType: tabValue } = useTraceDrawerStore();
   const [isExpanded, setIsExpanded] = useState(false);
   const markdownRef = useRef(null);
@@ -91,6 +113,14 @@ const ConversationCard = ({ value, column }) => {
     return formattedValue;
   }, [tabValue, formattedValue, dataType]);
 
+  const handleCopy = () => {
+    if (copyDisabled) return;
+    copyToClipboard(contentToCopy);
+    enqueueSnackbar("Copied to clipboard", {
+      variant: "success",
+    });
+  };
+
   const wordCount = useMemo(() => {
     if (typeof formattedValue === "string") {
       const trimmed = formattedValue.trim();
@@ -141,34 +171,50 @@ const ConversationCard = ({ value, column }) => {
   return (
     <Box sx={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
       {/* Copy Button */}
-      <IconButton
-        onClick={() => {
-          copyToClipboard(contentToCopy);
-          enqueueSnackbar("Copied to clipboard", {
-            variant: "success",
-          });
-        }}
-        sx={{
-          position: "absolute",
-          top: 12,
-          right: 12,
-          zIndex: 2,
-          backgroundColor: "background.paper",
-          color: "text.primary",
-          "&:hover": {
-            backgroundColor: "background.neutral",
-          },
-        }}
-        size="small"
-      >
-        <SvgColor
-          src={"/assets/icons/ic_copy.svg"}
-          sx={{
-            height: "16px",
-            width: "16px",
-          }}
-        />
-      </IconButton>
+      {copyDisabled ? (
+        // Disabled buttons fire no hover events, so the span carries the
+        // tooltip and the position (the button has pointer-events: none).
+        <Tooltip title={COPY_UNAVAILABLE_TOOLTIP} arrow>
+          <Box
+            component="span"
+            sx={{
+              ...COPY_BUTTON_POSITION_SX,
+              display: "inline-flex",
+              borderRadius: "50%",
+              backgroundColor: "background.paper",
+            }}
+          >
+            <IconButton
+              disabled
+              aria-label={COPY_UNAVAILABLE_ARIA_LABEL}
+              sx={COPY_BUTTON_SX}
+              size="small"
+            >
+              <SvgColor
+                src={"/assets/icons/ic_copy.svg"}
+                sx={{
+                  height: "16px",
+                  width: "16px",
+                }}
+              />
+            </IconButton>
+          </Box>
+        </Tooltip>
+      ) : (
+        <IconButton
+          onClick={handleCopy}
+          sx={{ ...COPY_BUTTON_POSITION_SX, ...COPY_BUTTON_SX }}
+          size="small"
+        >
+          <SvgColor
+            src={"/assets/icons/ic_copy.svg"}
+            sx={{
+              height: "16px",
+              width: "16px",
+            }}
+          />
+        </IconButton>
+      )}
 
       <Box sx={CONVERSATION_CARD_CONTENT_SX}>
         <ShowComponent condition={tabValue === "raw"}>
@@ -260,6 +306,9 @@ const ConversationCard = ({ value, column }) => {
 ConversationCard.propTypes = {
   value: PropTypes.object,
   column: PropTypes.object,
+  // True when `value.cellValue` is only the stored, shortened preview of
+  // content that could not be loaded in full. Copy is then disabled.
+  contentUnavailable: PropTypes.bool,
 };
 
 export default ConversationCard;

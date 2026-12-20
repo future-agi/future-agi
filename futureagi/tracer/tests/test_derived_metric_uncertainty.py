@@ -37,6 +37,7 @@ from tracer.services.derived_metrics.uncertainty import (
     CI_REASONS,
     T_975,
     t_quantile_975,
+    uncertainty_array_sql,
 )
 from tracer.tests.test_derived_metric_clickhouse import (  # noqa: F401 -- fixture
     metric_ch,
@@ -248,12 +249,12 @@ def test_uncertainty_expression_tree_does_not_expand_recursively(metric_ch):
     formula = compile_formula("mean(y)", ["y"])
     source = "SELECT * FROM derived_metric_inputs"
     query = aggregate_select(source, formula, rollup="overall")
-    # EXPLAIN emits plan metadata, not result rows. Its output budget is the
-    # structural bound below; the production query still has its 101-row cap.
+    # EXPLAIN QUERY TREE requires the new analyzer (enable_analyzer=1) and emits
+    # plan metadata, not result rows. The production query still uses QUERY_SETTINGS.
     tree = metric_ch.execute(
         "EXPLAIN QUERY TREE " + query,
         formula.parameters,
-        settings={**QUERY_SETTINGS, "max_result_rows": 10_000},
+        settings={**QUERY_SETTINGS, "enable_analyzer": 1, "max_result_rows": 10_000},
     )
     plan = metric_ch.execute(
         "EXPLAIN PLAN " + query, formula.parameters, settings=QUERY_SETTINGS
@@ -264,6 +265,35 @@ def test_uncertainty_expression_tree_does_not_expand_recursively(metric_ch):
     # wall time on a shared host. No production resource ceiling is increased.
     assert len(tree) < 10_000
     assert len(plan) < 100
+
+
+@pytest.mark.parametrize("kind", [(True, True), (True, False), (False, False)])
+def test_interval_stages_read_group_columns_only_through_the_seed(metric_ch, kind):
+    """A stage that captures a group column is slow to plan, not wrong.
+
+    The new analyzer then hashes the whole query under that column for every
+    expression over it. Rename the seed's columns: a captured name cannot resolve.
+    """
+    sql = uncertainty_array_sql(
+        kind[0], rate_eligible=kind[1], value="computed_value", status="status"
+    )
+    # The seed is the innermost chain element, the last "[tuple(" in the text.
+    # Close it by balancing parentheses, not by searching for a closing marker.
+    start = sql.rindex("[tuple(")
+    depth = 0
+    for end in range(start + len("[tuple"), len(sql)):
+        depth += {"(": 1, ")": -1}.get(sql[end], 0)
+        if depth == 0:
+            break
+    seed = sql[start : end + 2]
+    assert seed.endswith(")]")
+    names = seed.removeprefix("[tuple(").removesuffix(")]").split(", ")
+    assert {"computed_value", "status", "weighted_n"} < set(names)
+    bound = sql.replace(seed, f"[tuple({', '.join(f'bound_{n}' for n in names)})]")
+    texts = {"status": "'ok'", "design_low": "'closed'", "design_high": "'closed'"}
+    source = ", ".join(f"{texts.get(n, 'toInt64(2)')} AS bound_{n}" for n in names)
+    rows = metric_ch.execute(f"SELECT arrayJoin({bound}) FROM (SELECT {source})")
+    assert len(rows) == 1
 
 
 def test_closed_stratified_ratio_matches_hand_computation(metric_ch):

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -11,7 +11,8 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { useSnackbar } from "notistack";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 
 import Iconify from "src/components/iconify";
 import { filterKeyOf } from "src/components/filter-panel/filterKeys";
@@ -42,7 +43,10 @@ import {
   useEnvironmentTags,
 } from "src/api/simulate-environments/scenarioTags";
 import { useEnvironmentVersions } from "src/api/simulate-environments/versions";
-import { useEvidenceImports } from "src/api/simulate-environments/evidenceImports";
+import {
+  evidenceImportsKey,
+  useEvidenceImports,
+} from "src/api/simulate-environments/evidenceImports";
 import {
   QUALITY_REVIEW_STATUS,
   buildQualityReviewSummary,
@@ -57,9 +61,15 @@ import AddScenariosDrawer from "./AddScenariosDrawer";
 import ScenarioEditor from "./ScenarioEditor";
 import ScenarioDrawer from "./ScenarioDrawer";
 import EvidenceReviewDrawer from "../../evidence/EvidenceReviewDrawer";
+import BlockedHandoffAlert from "../../evidence/BlockedHandoffAlert";
 import DraftImports from "../../evidence/DraftImports";
 import { IMPORT_PARAM } from "../../evidence/evidence.constants";
-import { ADD_PARAM, HANDOFF_PARAMS } from "../../evidence/sourcePanel";
+import {
+  ADD_PARAM,
+  HANDOFF_PARAMS,
+  readHandoff,
+} from "../../evidence/sourcePanel";
+import { SCENARIO_PARAM } from "../helpers/useWorkspaceTab";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -97,6 +107,7 @@ import usePlanSelectionSync, {
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
 import BulkTagMenu from "./BulkTagMenu";
+import { refusalText } from "../evals/refusalText";
 import BulkSuitePopover from "./BulkSuitePopover";
 import BulkActionConfirmDialog from "./BulkActionConfirmDialog";
 import GroupsBar from "./GroupsBar";
@@ -237,10 +248,14 @@ export default function ScenariosStep({
   onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
+  onOpenOverview,
 }) {
   // An evidence import opened from Observe or a dataset, or a transcript added
   // here, lands as `?import=`.
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const [blockedHandoff, setBlockedHandoff] = useState(null);
   const evidenceEnvId =
     env?.supportsEvidenceImports === false ||
     env?.designBuild ||
@@ -298,6 +313,7 @@ export default function ScenariosStep({
   );
   const setQualityReview = useSetScenarioQualityReview(env?.id ?? null);
   const { canEdit } = useSimulationAccess();
+  const isBenchmark = Boolean(env?.benchmarkRelease);
   const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const lockedRepeats =
     benchmarkLocked && env?.benchmarkRelease?.repeats > 0
@@ -386,18 +402,32 @@ export default function ScenariosStep({
   const closeAdding = (reviewId) => {
     setAdding(false);
     setResumeId(null);
+    if (evidenceEnvId) {
+      queryClient.invalidateQueries({
+        queryKey: evidenceImportsKey(evidenceEnvId),
+      });
+    }
     const next = new URLSearchParams(searchParams);
     HANDOFF_PARAMS.forEach((key) => next.delete(key));
     if (reviewId) next.set(IMPORT_PARAM, reviewId);
     if (next.toString() !== searchParams.toString())
       setSearchParams(next, { replace: !reviewId });
   };
-  // A hand-off this person can't act on would sit in the URL: drop it.
-  const staleHandoff = editLocked && searchParams.has(ADD_PARAM);
+  // A hand-off this environment can't accept yet: capture it into a visible
+  // warning before clearing the URL params so selected traces are never
+  // silently dropped.
+  const staleHandoff = Boolean(addLockReason) && searchParams.has(ADD_PARAM);
   useEffect(() => {
-    if (staleHandoff) closeAdding();
+    if (!staleHandoff || !env?.id) return;
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
+    closeAdding();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staleHandoff]);
+  }, [staleHandoff, env?.id]);
+  const activeBlockedHandoff =
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
+      ? blockedHandoff.handoff
+      : null;
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -417,6 +447,7 @@ export default function ScenariosStep({
   // Hidden groups — click-to-hide directly on the group header. IDs are
   // dimension-specific, so switching the axis clears the hidden set.
   const [hiddenGroupIds, setHiddenGroupIds] = useState([]);
+  const groupTotals = useRef({ key: null, totals: {} });
   const setGroupBy = (next) => {
     setGroupByRaw(next);
     setHiddenGroupIds([]);
@@ -480,6 +511,26 @@ export default function ScenariosStep({
   const drawerRow = openRow
     ? pageData.rows.find((one) => one.id === openRow.id) ?? openRow
     : null;
+  // `?scenario=<key>` (Review changes' Open) opens that scenario, wherever the list's page is.
+  // A review change names the scenario's folder, which is its name, else its key.
+  const openKey = searchParams.get(SCENARIO_PARAM);
+  const openLookup = useHarnessScenarios({
+    jobId: openKey ? env?.id : null,
+    search: openKey ?? "",
+    pageSize: 10,
+  });
+  useEffect(() => {
+    if (!openKey || !openLookup.isFetched || openLookup.isPlaceholderData)
+      return;
+    const row = openLookup.data?.rows?.find(
+      (one) => one.name === openKey || one.scenarioKey === openKey,
+    );
+    if (row) setOpenRow(row);
+    const next = new URLSearchParams(searchParams);
+    next.delete(SCENARIO_PARAM);
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once the lookup for this key answers
+  }, [openKey, openLookup.isFetched, openLookup.isPlaceholderData]);
   const retryLoad = () => {
     if (pageData.isError) pageData.refetch();
     if (suiteQuery.isError) suiteQuery.refetch();
@@ -623,11 +674,13 @@ export default function ScenariosStep({
   };
 
   // Only versioned environments carry lifecycle counts; unversioned ones show no line and no State filter.
-  const countsText = countsLine(pageData.proofCounts);
+  const countsText = isBenchmark
+    ? "Graded by the benchmark"
+    : countsLine(pageData.proofCounts);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
-    pageData.proofCounts ? env?.id : null,
+    versioningEnabled && pageData.proofCounts ? env?.id : null,
   );
   // Every scenario not archived, which is what Re-prove all proves again.
   const reproveCount = pageData.proofCounts
@@ -636,6 +689,24 @@ export default function ScenariosStep({
       (pageData.proofCounts.not_proved ?? 0)
     : 0;
   const hiddenCount = hiddenGroupIds.length;
+  // Each group's total from every page seen for this list, so a hidden group
+  // still counts on a page where none of its rows land.
+  const totalsKey = JSON.stringify([debouncedQuery, listFilters, groupBy]);
+  if (groupTotals.current.key !== totalsKey)
+    groupTotals.current = { key: totalsKey, totals: {} };
+  if (!pageData.loading && !pageData.switching)
+    (pageData.pageGroups || []).forEach((group) => {
+      groupTotals.current.totals[group.id] = group.totalInGroup ?? 0;
+    });
+  // shortcut: a row in several hidden list-field groups (sub-goals, tags) is subtracted once per group; exact needs a server count.
+  const shownAfterHiding = Math.max(
+    0,
+    (pageData.total ?? 0) -
+      hiddenGroupIds.reduce(
+        (sum, id) => sum + (groupTotals.current.totals[id] ?? 0),
+        0,
+      ),
+  );
   const hasSearchOrFilters = query.length > 0 || filterCount > 0;
   const showingArchived = filters[STATE_FIELD]?.[0] === ARCHIVED_LABEL;
   const toggleArchived = () => {
@@ -1184,14 +1255,23 @@ export default function ScenariosStep({
     });
   };
 
+  const pickLiveSuiteScenarioKey = (row) => {
+    const key = runnableScenarioKey(row);
+    if (!key || row?.draft_change === "dropped" || isArchived(row)) {
+      return null;
+    }
+    return key;
+  };
+
   const handleCreateSuiteFromBar = async (suiteName) => {
     if (!env?.id) return;
     let scenarioKeys = [];
+    const fromSelectionOrFilter = sel.count > 0 || hasSearchOrFilters;
     if (sel.count > 0) {
       try {
-        scenarioKeys = (await resolveSelection(runnableScenarioKey)).filter(
-          Boolean,
-        );
+        scenarioKeys = (
+          await resolveSelection(pickLiveSuiteScenarioKey)
+        ).filter(Boolean);
       } catch {
         enqueueSnackbar("Couldn't read selected scenarios. Try again", {
           variant: "error",
@@ -1205,7 +1285,7 @@ export default function ScenariosStep({
             search: debouncedQuery,
             filters: listFilters,
             mode: "all",
-            pick: runnableScenarioKey,
+            pick: pickLiveSuiteScenarioKey,
           })
         ).filter(Boolean);
       } catch {
@@ -1214,6 +1294,13 @@ export default function ScenariosStep({
         });
         return;
       }
+    }
+    if (fromSelectionOrFilter && scenarioKeys.length === 0) {
+      enqueueSnackbar(
+        "Only saved, non-archived scenarios can be added to a suite.",
+        { variant: "info" },
+      );
+      return;
     }
     createNamedSuite.mutate(
       { name: suiteName, scenario_keys: scenarioKeys },
@@ -1468,8 +1555,10 @@ export default function ScenariosStep({
               : `Deleted ${names.length} scenarios`,
           );
         },
-        onError: () =>
-          enqueueSnackbar("Couldn't delete. Try again", { variant: "error" }),
+        onError: (error) =>
+          enqueueSnackbar(refusalText(error, "Couldn't delete. Try again"), {
+            variant: "error",
+          }),
       },
     );
   };
@@ -1486,9 +1575,10 @@ export default function ScenariosStep({
         (one) => one.outcome === "refused",
       );
       return { refused, failed: false };
-    } catch {
-      enqueueSnackbar("Couldn't save. Try again", { variant: "error" });
-      return { refused: [], failed: true };
+    } catch (error) {
+      const message = refusalText(error, "Couldn't save. Try again");
+      enqueueSnackbar(message, { variant: "error" });
+      return { refused: [], failed: true, error: message };
     }
   };
 
@@ -1499,6 +1589,22 @@ export default function ScenariosStep({
     <Box
       sx={{ p: 2, height: "100%", display: "flex", flexDirection: "column" }}
     >
+      {activeBlockedHandoff ? (
+        <BlockedHandoffAlert
+          handoff={activeBlockedHandoff}
+          buildStatus={env?.buildStatus}
+          lockReason={addLockReason}
+          onOpenOverview={
+            onOpenOverview
+              ? () => {
+                  setBlockedHandoff(null);
+                  onOpenOverview();
+                }
+              : undefined
+          }
+          onDismiss={() => setBlockedHandoff(null)}
+        />
+      ) : null}
       {loadFailed && !pageData.rows.length ? (
         <EmptyState
           icon="solar:danger-triangle-linear"
@@ -1527,7 +1633,7 @@ export default function ScenariosStep({
                 severity="error"
                 sx={{ mb: 2, flexShrink: 0 }}
                 action={
-                  <Button color="inherit" size="small" onClick={retryLoad}>
+                  <Button variant="outlined" color="inherit" size="small" onClick={retryLoad}>
                     Retry
                   </Button>
                 }
@@ -1634,7 +1740,7 @@ export default function ScenariosStep({
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
                             onValidateNotProved={
-                              !editLocked
+                              versioningEnabled && !editLocked
                                 ? () => void handleValidateNotProved()
                                 : undefined
                             }
@@ -1831,12 +1937,25 @@ export default function ScenariosStep({
               onToggleArchived={toggleArchived}
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
-              onFilterNotProved={hasStates ? handleFilterNotProved : undefined}
+              onFilterNotProved={
+                hasStates && !isBenchmark ? handleFilterNotProved : undefined
+              }
               showValidateControls={Boolean(
-                !rowsLocked && env?.id && pageData.proofCounts,
+                !isBenchmark &&
+                  versioningEnabled &&
+                  !rowsLocked &&
+                  env?.id &&
+                  pageData.proofCounts,
               )}
               reproveCount={reproveCount}
             />
+            {!isBenchmark && !rowsLocked && env?.id && !versioningEnabled && (
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", pb: 1 }}
+              >
+                Validating scenarios requires environment versioning.
+              </Typography>
+            )}
 
             {/* The table's own bordered box, its edges on the toolbar's. */}
             <Box
@@ -1868,7 +1987,9 @@ export default function ScenariosStep({
                   canEditMustPass ? toggleRowMustPass : undefined
                 }
                 onValidateRow={
-                  pageData.proofCounts ? validateSingleRow : undefined
+                  !isBenchmark && pageData.proofCounts
+                    ? validateSingleRow
+                    : undefined
                 }
                 onArchiveRow={
                   pageData.proofCounts ? archiveRowAction : undefined
@@ -1881,6 +2002,9 @@ export default function ScenariosStep({
                 onPageChange={setPage}
                 query={query}
                 filters={listFilters}
+                suiteHasBatches={Boolean(
+                  suiteQuery.data?.rows?.some((row) => Boolean(row.batch)),
+                )}
                 isValidating={(row) => isBeingValidated(row, runningValidation)}
                 groupBy={activeGroupBy}
                 locked={rowsLocked}
@@ -1890,7 +2014,7 @@ export default function ScenariosStep({
                 readout={
                   hasSearchOrFilters || hiddenCount > 0
                     ? {
-                        shown: pageData.total,
+                        shown: shownAfterHiding,
                         total: suiteTotal,
                         hiddenCount,
                         onShowAll: () => setHiddenGroupIds([]),
@@ -1921,6 +2045,8 @@ export default function ScenariosStep({
       />
       <ScenarioDrawer
         envId={env?.id}
+        worldSurface={env?.worldSurface || null}
+        isBenchmark={isBenchmark}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>
             prev && lifecycle ? { ...prev, lifecycle } : prev,
@@ -2121,4 +2247,6 @@ ScenariosStep.propTypes = {
   canRun: PropTypes.bool,
   // Why it can't run yet; Run shows disabled with this instead of hiding.
   runBlockedReason: PropTypes.string,
+  // Navigates to the environment's Overview tab (e.g. from a blocked hand-off alert).
+  onOpenOverview: PropTypes.func,
 };

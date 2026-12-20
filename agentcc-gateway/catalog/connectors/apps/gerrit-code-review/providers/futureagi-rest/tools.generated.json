@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://gerrit-review.googlesource.com/Documentation/rest-api.html",
+    "sha256": "bcb042cf81127917e733f1c1821b6ed914157bff7a3de2b430e1d23e5ed066e0"
+  },
+  "tools": [
+    {
+      "name": "list_gerrit_changes",
+      "title": "List Gerrit Code Review gerrit changes",
+      "description": "Retrieve a paginated list of gerrit changes from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/changes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Gerrit change query (e.g. status:open)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gerrit changes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gerrit_change",
+      "title": "Get Gerrit Code Review gerrit change",
+      "description": "Fetch full details for one Gerrit Code Review gerrit change by change_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/changes/{change_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Gerrit change query (e.g. status:open)"
+          },
+          "change_id": {
+            "type": "string",
+            "description": "Gerrit Code Review gerrit change identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gerrit_change",
+      "title": "Create Gerrit Code Review gerrit change",
+      "description": "Create a new gerrit change record in Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/a/changes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Gerrit change query (e.g. status:open)"
+          },
+          "project": {
+            "type": "string",
+            "description": "Gerrit project name"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Target branch"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Commit subject line"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "project",
+          "branch",
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gerrit_change",
+      "title": "Delete Gerrit Code Review gerrit change",
+      "description": "Permanently delete a gerrit change from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/a/changes/{change_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Gerrit change query (e.g. status:open)"
+          },
+          "change_id": {
+            "type": "string",
+            "description": "Gerrit Code Review gerrit change identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gerrit_projects",
+      "title": "List Gerrit Code Review gerrit projects",
+      "description": "Retrieve a paginated list of gerrit projects from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gerrit projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gerrit_project",
+      "title": "Get Gerrit Code Review gerrit project",
+      "description": "Fetch full details for one Gerrit Code Review gerrit project by project_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Gerrit Code Review gerrit project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gerrit_project",
+      "title": "Create Gerrit Code Review gerrit project",
+      "description": "Create a new gerrit project record in Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/a/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Project repository name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Project description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gerrit_project",
+      "title": "Delete Gerrit Code Review gerrit project",
+      "description": "Permanently delete a gerrit project from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/a/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Gerrit Code Review gerrit project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gerrit_groups",
+      "title": "List Gerrit Code Review gerrit groups",
+      "description": "Retrieve a paginated list of gerrit groups from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gerrit groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gerrit_group",
+      "title": "Get Gerrit Code Review gerrit group",
+      "description": "Fetch full details for one Gerrit Code Review gerrit group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Gerrit Code Review gerrit group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gerrit_group",
+      "title": "Create Gerrit Code Review gerrit group",
+      "description": "Create a new gerrit group record in Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/a/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Gerrit ACL group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Group purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gerrit_reviewers",
+      "title": "List Gerrit Code Review gerrit reviewers",
+      "description": "Retrieve a paginated list of gerrit reviewers from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/a/changes/{change_id}/reviewers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Change-Id or numeric ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gerrit reviewers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gerrit_reviewer",
+      "title": "Create Gerrit Code Review gerrit reviewer",
+      "description": "Create a new gerrit reviewer record in Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/a/changes/{change_id}/reviewers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Change-Id or numeric ID"
+          },
+          "reviewer": {
+            "type": "string",
+            "description": "Account email or group ID"
+          },
+          "state": {
+            "type": "string",
+            "description": "REVIEWER or CC"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id",
+          "reviewer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gerrit_reviewer",
+      "title": "Delete Gerrit Code Review gerrit reviewer",
+      "description": "Permanently delete a gerrit reviewer from Gerrit Code Review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/a/changes/{change_id}/reviewers/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Change-Id or numeric ID"
+          },
+          "account_id": {
+            "type": "string",
+            "description": "Gerrit Code Review gerrit reviewer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id",
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_gerrit_review",
+      "title": "Vote and comment on Gerrit change",
+      "description": "Post Code-Review/Verified labels and inline comments on a Gerrit revision.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/a/changes/{change_id}/revisions/{revision_id}/review"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Change ID"
+          },
+          "revision_id": {
+            "type": "string",
+            "description": "Patchset revision or current"
+          },
+          "message": {
+            "type": "string",
+            "description": "Review summary"
+          },
+          "labels": {
+            "type": "object",
+            "description": "Label votes e.g. Code-Review:+2"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id",
+          "revision_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_gerrit_change",
+      "title": "Submit Gerrit change",
+      "description": "Submit an approved and verified Gerrit change to the target branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/a/changes/{change_id}/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Change ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abandon_gerrit_change",
+      "title": "Abandon Gerrit change",
+      "description": "Abandon an obsolete Gerrit code review change with a note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/a/changes/{change_id}/abandon"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Change ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Abandon reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gerrit-review.googlesource.com",
+        "required": [
+          "change_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

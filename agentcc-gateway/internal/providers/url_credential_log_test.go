@@ -154,7 +154,7 @@ func TestProviderURLLogsOmitURLCredentials(t *testing.T) {
 
 	t.Run("connectivity check", func(t *testing.T) {
 		logs := captureProviderLogs(t)
-		connectivityCheck("custom", base, "")
+		connectivityCheck("custom", base, "", "")
 		out := logs.String()
 		if !strings.Contains(out, "connectivity check: provider unreachable") {
 			t.Fatalf("the failed check was not logged: %s", out)

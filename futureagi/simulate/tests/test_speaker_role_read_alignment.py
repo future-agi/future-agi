@@ -102,6 +102,14 @@ class TestGetRecordingsSwap:
     recordings.assistant <-> recordings.customer for VAPI inbound so the
     yellow-color track carries the tested agent's audio in the FE."""
 
+    @pytest.fixture(autouse=True)
+    def _run_keeps_recordings(self, monkeypatch):
+        # These calls stand in for calls of a run that keeps its recordings.
+        monkeypatch.setattr(
+            "simulate.serializers.test_execution.call_recordings_kept",
+            lambda *_args, **_kwargs: True,
+        )
+
     def _get_recordings(self, obj):
         from simulate.serializers.test_execution import CallExecutionDetailSerializer
 
@@ -184,6 +192,14 @@ class TestStereoChannelRoles:
 
     CUSTOMER_LEFT = {"left": "customer", "right": "assistant"}
     ASSISTANT_LEFT = {"left": "assistant", "right": "customer"}
+
+    @pytest.fixture(autouse=True)
+    def _run_keeps_recordings(self, monkeypatch):
+        # These calls stand in for calls of a run that keeps its recordings.
+        monkeypatch.setattr(
+            "simulate.serializers.test_execution.call_recordings_kept",
+            lambda *_args, **_kwargs: True,
+        )
 
     def _get_recordings(self, obj):
         from simulate.serializers.test_execution import CallExecutionDetailSerializer

@@ -19,6 +19,7 @@ import { SCENARIO_SHAPE } from "./scenarios.shapes";
 import { ACTORS_COPY } from "../actors/actors.constants";
 import { LifecycleHeaderLine, LifecycleSection } from "./ScenarioLifecycle";
 import ArchiveScenarioButton from "./ArchiveScenarioButton";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 import ValidateScenariosButton from "./ValidateScenariosButton";
 import ScenarioRowMenu from "./ScenarioRowMenu";
 import StatusBadge from "src/components/status-badge/StatusBadge";
@@ -206,6 +207,8 @@ ConnectedDrawerMoreMenu.propTypes = {
 
 export default function ScenarioDrawer({
   envId,
+  worldSurface = null,
+  isBenchmark = false,
   row,
   onClose,
   onEdit,
@@ -327,6 +330,8 @@ export default function ScenarioDrawer({
           <Box sx={{ flex: 1, overflow: "auto" }}>
             <ScenarioSheet
               envId={envId}
+              worldSurface={worldSurface}
+              isBenchmark={isBenchmark}
               row={row}
               testConditions={testConditions}
               locked={locked}
@@ -341,6 +346,8 @@ export default function ScenarioDrawer({
 
 ScenarioDrawer.propTypes = {
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
+  isBenchmark: PropTypes.bool,
   row: SCENARIO_SHAPE,
   onClose: PropTypes.func.isRequired,
   onEdit: PropTypes.func,
@@ -445,6 +452,8 @@ SheetCard.propTypes = {
 
 function ScenarioSheet({
   envId,
+  worldSurface = null,
+  isBenchmark = false,
   row,
   testConditions = false,
   locked = false,
@@ -462,8 +471,15 @@ function ScenarioSheet({
   // The same fields the table's Situation and Ideal outcome cells read.
   const situation = row.situation || row.task;
   const idealOutcome = row.outcome || row.expected;
-
   const instructionRows = [
+    (row.surfaceTask || worldSurface) && (
+      <Row key="surface_task" label="Surface task">
+        <SurfaceTaskChips
+          surfaceTask={row.surfaceTask}
+          worldSurface={worldSurface}
+        />
+      </Row>
+    ),
     persona && (
       <Row key="caller" label="Caller">
         <Stack direction="row" alignItems="center" spacing={1}>
@@ -652,7 +668,7 @@ function ScenarioSheet({
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
-      {showSummary && <ScenarioDrawerSummary row={row} />}
+      {showSummary && <ScenarioDrawerSummary row={row} isBenchmark={isBenchmark} />}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}
@@ -786,6 +802,8 @@ function ScenarioSheet({
 
 ScenarioSheet.propTypes = {
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
+  isBenchmark: PropTypes.bool,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
   locked: PropTypes.bool,

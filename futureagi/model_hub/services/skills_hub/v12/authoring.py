@@ -41,6 +41,7 @@ from model_hub.services.skills_hub.v11.types import SkillPrincipal
 from model_hub.services.skills_hub.v12.compiler import (
     check_context_files,
     compile_context,
+    validate_context_purpose,
     validate_links,
     with_configured_bounds,
 )
@@ -281,7 +282,9 @@ def create_context(
 ) -> dict:
     require_private_principal(principal=principal)
     require_scope_access(principal=principal, write=True)
-    Workspace.no_workspace_objects.select_for_update().get(
+    # NO KEY UPDATE: serializes context creation without blocking the foreign
+    # key checks other transactions run on this workspace at COMMIT.
+    Workspace.no_workspace_objects.select_for_update(no_key=True).get(
         pk=principal.scope.workspace_id, organization_id=principal.scope.organization_id
     )
     request = {"name": name, "description": description, "tags": tags, "files": files}
@@ -299,6 +302,7 @@ def create_context(
         )
         return replay
     _validate_identity(name, description, tags)
+    validate_context_purpose(description)
     files = (
         files
         if files is not None

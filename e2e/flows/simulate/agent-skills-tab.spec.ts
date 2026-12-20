@@ -59,7 +59,7 @@ test(
 
       await page.getByRole('button', { name: 'Attach skill' }).first().click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog.getByText('Attach library skill')).toBeVisible({ timeout: UI_READY });
+      await expect(dialog.getByText('Attach skill').first()).toBeVisible({ timeout: UI_READY });
 
       // Wait for the workspace skill list to settle, then ensure our seeded skill is selected.
       const skillSelect = dialog.getByRole('combobox', { name: 'Skill' });

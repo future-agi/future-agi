@@ -152,6 +152,26 @@ describe("runHarnessEnvironment", () => {
     expect(body).not.toHaveProperty("scenario_ids");
   });
 
+  it("re-runs a run's flaky scenarios by naming the run, not the scenarios", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      ["scenario-a", "scenario-b"],
+      5,
+      "request-5",
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { sourceRunId: "ex-1", only: "flaky" },
+    );
+    expect(axios.post.mock.calls.at(-1)[1]).toStrictEqual({
+      trials: 5,
+      source_run_id: "ex-1",
+      only: "flaky",
+    });
+  });
+
   it("runs the whole suite but the left-out ones, naming only those", async () => {
     await runHarnessEnvironment(
       "env-6",

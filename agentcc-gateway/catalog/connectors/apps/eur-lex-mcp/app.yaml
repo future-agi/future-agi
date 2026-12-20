@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "eur-lex-mcp"
+version: "1.0.0"
+name: "EUR-Lex EU Law MCP"
+description: "Local stdio MCP server retrieving EU treaties, directives, GDPR, DORA, and AI Act legal texts."
+vendor:
+  name: "Publications Office of the EU"
+  domains:
+    - "eur-lex.europa.eu"
+eeCategory: "research"
+group: "other"
+categories:
+  - "regulatory"
+  - "europe"
+  - "case-law"
+tags:
+  - "eur-lex"
+  - "gdpr"
+  - "ai-act"
+  - "dora"
+  - "eu-directives"
+docsUrl: "https://eur-lex.europa.eu/content/help/data-reuse/webservice.html"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://eur-lex.europa.eu/content/help/data-reuse/webservice.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

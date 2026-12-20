@@ -1,0 +1,719 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.zyte.com",
+    "sha256": "b322ca0f97362c8e5dc4f906ce1a562efa668783de38f19d3133a6fbf28d436c"
+  },
+  "tools": [
+    {
+      "name": "list_zyte_spiders",
+      "title": "List Zyte zyte spiders",
+      "description": "Retrieve a paginated list of zyte spiders from Zyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/spiders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Scrapy Cloud project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zyte spiders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zyte_spider",
+      "title": "Get Zyte zyte spider",
+      "description": "Fetch full details for one Zyte zyte spider by zyte_spider_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/spiders/{zyte_spider_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Scrapy Cloud project ID"
+          },
+          "zyte_spider_id": {
+            "type": "string",
+            "description": "Zyte zyte spider identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "zyte_spider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zyte_spider",
+      "title": "Create Zyte zyte spider",
+      "description": "Create a new zyte spider record in Zyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/spiders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Scrapy Cloud project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Spider name"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Crawl settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zyte_spider",
+      "title": "Update Zyte zyte spider",
+      "description": "Update fields on an existing Zyte zyte spider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/spiders/{zyte_spider_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Scrapy Cloud project ID"
+          },
+          "zyte_spider_id": {
+            "type": "string",
+            "description": "Zyte zyte spider identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Spider name"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Crawl settings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "zyte_spider_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crawl_jobs",
+      "title": "List Zyte crawl jobs",
+      "description": "Retrieve a paginated list of crawl jobs from Zyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crawl jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crawl_job",
+      "title": "Get Zyte crawl job",
+      "description": "Fetch full details for one Zyte crawl job by crawl_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/jobs/{crawl_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "crawl_job_id": {
+            "type": "string",
+            "description": "Zyte crawl job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "crawl_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crawl_job",
+      "title": "Create Zyte crawl job",
+      "description": "Create a new crawl job record in Zyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "spider": {
+            "type": "string",
+            "description": "Spider name"
+          },
+          "units": {
+            "type": "integer",
+            "description": "Compute units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "spider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_crawl_job",
+      "title": "Update Zyte crawl job",
+      "description": "Update fields on an existing Zyte crawl job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project_id}/jobs/{crawl_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "crawl_job_id": {
+            "type": "string",
+            "description": "Zyte crawl job identifier"
+          },
+          "spider": {
+            "type": "string",
+            "description": "Spider name"
+          },
+          "units": {
+            "type": "integer",
+            "description": "Compute units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "crawl_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crawl_job",
+      "title": "Delete Zyte crawl job",
+      "description": "Permanently delete a crawl job from Zyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project_id}/jobs/{crawl_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "crawl_job_id": {
+            "type": "string",
+            "description": "Zyte crawl job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "crawl_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_extraction_schemas_zyte",
+      "title": "List Zyte extraction schemas zyte",
+      "description": "Retrieve a paginated list of extraction schemas zyte from Zyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum extraction schemas zyte per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_extraction_schema_zyte",
+      "title": "Get Zyte extraction schema zyte",
+      "description": "Fetch full details for one Zyte extraction schema zyte by extraction_schema_zyte_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schemas/{extraction_schema_zyte_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extraction_schema_zyte_id": {
+            "type": "string",
+            "description": "Zyte extraction schema zyte identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "extraction_schema_zyte_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_extraction_schema_zyte",
+      "title": "Create Zyte extraction schema zyte",
+      "description": "Create a new extraction schema zyte record in Zyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schemas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom extraction schema name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "JSON schema fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "name",
+          "properties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_extraction_schema_zyte",
+      "title": "Update Zyte extraction schema zyte",
+      "description": "Update fields on an existing Zyte extraction schema zyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/schemas/{extraction_schema_zyte_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extraction_schema_zyte_id": {
+            "type": "string",
+            "description": "Zyte extraction schema zyte identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom extraction schema name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "JSON schema fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "extraction_schema_zyte_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scraped_collections",
+      "title": "List Zyte scraped collections",
+      "description": "Retrieve a paginated list of scraped collections from Zyte.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scraped collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scraped_collection",
+      "title": "Get Zyte scraped collection",
+      "description": "Fetch full details for one Zyte scraped collection by scraped_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/collections/{scraped_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "scraped_collection_id": {
+            "type": "string",
+            "description": "Zyte scraped collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "scraped_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scraped_collection",
+      "title": "Create Zyte scraped collection",
+      "description": "Create a new scraped collection record in Zyte.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Item collection name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "extract_zyte_webpage",
+      "title": "Extract structured data via Zyte",
+      "description": "Fetch a webpage with browser rendering and AI structured extraction.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/extract"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "product": {
+            "type": "boolean",
+            "description": "Extract e-commerce product schema"
+          },
+          "article": {
+            "type": "boolean",
+            "description": "Extract news article schema"
+          },
+          "browser_html": {
+            "type": "boolean",
+            "description": "Render JavaScript DOM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_zyte_crawl_job",
+      "title": "Stop Zyte crawl job",
+      "description": "Terminate an active Scrapy Cloud spider crawl job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project_id}/jobs/{job_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zyte.com",
+        "required": [
+          "project_id",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

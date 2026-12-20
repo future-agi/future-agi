@@ -1,14 +1,20 @@
 import PropTypes from "prop-types";
-import ActorField, { ActorFieldView } from "./ActorField";
 import { ACTORS_COPY } from "./actors.constants";
 import { ACTOR_FORM_SHAPE, OPTIONS_SHAPE } from "./actors.shapes";
-import { KEPT, presetOf, presetsFor, whereProblem, words } from "./actorUtils";
+import { KEPT, TRIGGER_INPUTS, whereProblem, words } from "./actorUtils";
+import {
+  FieldToken,
+  Hint,
+  Problems,
+  Sentence,
+  Step,
+  Words,
+} from "./ActorSentence";
 
 const F = ACTORS_COPY.worldActors.form;
 
-// Comes in is a join preset over the trigger kinds the chosen way of joining offers; a preset covering several asks
-// which one. Only the inputs the picked kind takes (`triggerKeys`) show. Waits and the fallback are in
-// ActorFallbackFields.
+// Comes in: one of the trigger kinds the chosen way of joining runs, then, in the same sentence, the inputs that kind
+// takes (`triggerKeys`). Waits and the fallback are in ActorFallbackFields.
 export default function ActorTriggerFields({
   form,
   actor,
@@ -26,137 +32,141 @@ export default function ActorTriggerFields({
       : triggerOptions.find((one) => one.value === initial.mode)?.label ||
         words(initial.mode);
   const where = takes("where") ? whereProblem(form.value("triggerWhere")) : "";
-  const presets = presetsFor(triggerOptions);
-  const mode = form.value("mode");
-  const current = presets.find((one) => one.id === presetOf(mode, presets));
-  const several = Boolean(current) && current.kinds.length > 1;
-  // Ways in this environment can't use, each with why: there is nothing for them to name.
+  // Ways this environment can't use, each with why: there is nothing for them to name.
   const missing = {
     ...(actionIds.length ? {} : { on_tool: F.kindNoActions }),
     ...(collections.length ? {} : { conditional: F.kindNoCollections }),
   };
-  const usable = (preset) => preset.kinds.filter((kind) => !missing[kind]);
-  // Picking a preset keeps the way already picked inside it, else the stored one, else its first usable one.
-  const choosePreset = (id) => {
-    if (id === KEPT) {
-      form.put("mode", KEPT);
-      return;
-    }
-    const next = presets.find((one) => one.id === id);
-    if (!next || next.kinds.includes(mode)) return;
-    const ways = usable(next);
-    form.put("mode", ways.includes(initial.mode) ? initial.mode : ways[0]);
-  };
-  // "Comes in" is worked out from the trigger kind, so it is not a form value of its own.
-  const presetForm = {
-    ...form,
-    initial: { ...initial, preset: presetOf(initial.mode, presets) },
-    // With a second select, a problem with how they come in shows under that one.
-    problems: several
-      ? form.problems
-      : { ...form.problems, preset: form.problems.mode },
-  };
-  const field = (name, label, extra = {}) => (
-    <ActorField form={form} name={name} label={label} {...extra} />
+  const token = (name, label, extra = {}) => (
+    <FieldToken form={form} name={name} label={label} {...extra} />
   );
   return (
-    <>
-      <ActorFieldView
-        form={presetForm}
-        name="preset"
-        value={presetOf(mode, presets)}
-        onChange={(event) => choosePreset(event.target.value)}
-        label={F.trigger}
-        options={presets.map((one) => ({
-          value: one.id,
-          label: one.label || F.presets[one.id],
-          ...(usable(one).length
-            ? {}
-            : {
-                disabled: true,
-                note: [...new Set(one.kinds.map((kind) => missing[kind]))].join(
-                  ". ",
-                ),
-              }),
-        }))}
-        helperText={F.triggerHelp}
-        startLabel={startModeLabel}
+    <Step n={1} label={F.trigger}>
+      <Sentence>
+        {token("mode", F.trigger, {
+          options: triggerOptions.map((one) =>
+            missing[one.value]
+              ? { ...one, disabled: true, note: missing[one.value] }
+              : one,
+          ),
+          startLabel: startModeLabel,
+          sentenceCase: false,
+          note: F.triggerHelp,
+          width: 320,
+        })}
+        {takes("tool") && (
+          <>
+            <Words>: </Words>
+            {token("triggerTool", F.triggerTool, {
+              options: actionIds.map((id) => ({ value: id, label: id })),
+              startLabel: initial.triggerTool,
+              emptyLabel: F.triggerToolEmpty,
+              disabled: actionIds.length === 0,
+              describedBy: actionIds.length ? undefined : "actor-no-actions",
+              mono: true,
+              width: 320,
+            })}
+          </>
+        )}
+        {takes("on_call") && (
+          <>
+            <Words>{F.onCallWord}</Words>
+            {token("triggerCall", F.triggerCall, {
+              type: "number",
+              emptyLabel: F.firstCall,
+              helper: F.triggerCallHelp,
+              inputProps: { min: 1, step: 1 },
+            })}
+          </>
+        )}
+        {takes("words") && (
+          <>
+            <Words>: </Words>
+            {token("triggerWords", F.triggerWords, {
+              required: true,
+              emptyLabel: F.triggerWordsEmpty,
+              placeholder: F.triggerWordsPlaceholder,
+              helper: F.triggerWordsHelp,
+            })}
+          </>
+        )}
+        {takes("turn") && (
+          <>
+            <Words> </Words>
+            {token("triggerTurn", F.triggerTurn, {
+              required: true,
+              type: "number",
+              emptyLabel: F.triggerTurnEmpty,
+              inputProps: { min: 1, step: 1 },
+            })}
+          </>
+        )}
+        {takes("seconds") && (
+          <>
+            <Words>, </Words>
+            {token("triggerSeconds", F.triggerSeconds, {
+              required: true,
+              type: "number",
+              suffix: F.secondsSuffix,
+              emptyLabel: F.triggerSecondsEmpty,
+              inputProps: { min: 0 },
+            })}
+            <Words>{F.inWord}</Words>
+          </>
+        )}
+        {takes("collection") && (
+          <>
+            <Words>{F.inRecordsWord}</Words>
+            {token("triggerCollection", F.triggerCollection, {
+              options: collections.map((one) => ({ value: one, label: one })),
+              startLabel: initial.triggerCollection,
+              emptyLabel: F.triggerCollectionEmpty,
+              disabled: collections.length === 0,
+              describedBy: collections.length ? undefined : "actor-no-records",
+              mono: true,
+            })}
+          </>
+        )}
+        {takes("where") && (
+          <>
+            <Words>{F.matchingWord}</Words>
+            {token("triggerWhere", F.triggerWhere, {
+              emptyLabel: F.anyRecord,
+              placeholder: F.wherePlaceholder,
+              helper: F.triggerWhereHelp,
+              danger: Boolean(where),
+              mono: true,
+            })}
+          </>
+        )}
+        {takes("p") && (
+          <>
+            <Words>{F.onWord}</Words>
+            {token("triggerChance", F.triggerChance, {
+              required: true,
+              type: "number",
+              suffix: "%",
+              emptyLabel: F.triggerChanceEmpty,
+              helper: F.triggerChanceHelp,
+              inputProps: { min: 0, max: 100, step: "any" },
+            })}
+            <Words>{F.ofCallsWord}</Words>
+          </>
+        )}
+        <Words>.</Words>
+      </Sentence>
+      <Problems
+        form={form}
+        names={["mode", ...Object.values(TRIGGER_INPUTS)]}
+        extra={[where && F.whereWrong(where)]}
       />
-      {several && (
-        <ActorField
-          // The stored way is listed here only when it belongs to this preset.
-          form={{
-            ...form,
-            initial: {
-              ...initial,
-              mode: current.kinds.includes(initial.mode) ? initial.mode : "",
-            },
-          }}
-          name="mode"
-          label={F.presetWay}
-          options={triggerOptions
-            .filter((one) => current.kinds.includes(one.value))
-            .map((one) =>
-              missing[one.value]
-                ? { ...one, disabled: true, note: missing[one.value] }
-                : one,
-            )}
-        />
+      {takes("tool") && actionIds.length === 0 && (
+        <Hint id="actor-no-actions">{F.triggerToolNone}</Hint>
       )}
-      {takes("p") &&
-        field("triggerChance", F.triggerChance, {
-          required: true,
-          type: "number",
-          helperText: F.triggerChanceHelp,
-          inputProps: { min: 0, max: 100, step: "any" },
-        })}
-      {takes("tool") &&
-        field("triggerTool", F.triggerTool, {
-          required: true,
-          disabled: actionIds.length === 0,
-          ...(actionIds.length ? {} : { helperText: F.triggerToolNone }),
-          options: actionIds.map((id) => ({ value: id, label: id })),
-          startLabel: initial.triggerTool,
-        })}
-      {takes("on_call") &&
-        field("triggerCall", F.triggerCall, {
-          type: "number",
-          helperText: F.triggerCallHelp,
-          inputProps: { min: 1, step: 1 },
-        })}
-      {takes("words") &&
-        field("triggerWords", F.triggerWords, {
-          required: true,
-          helperText: F.triggerWordsHelp,
-        })}
-      {takes("turn") &&
-        field("triggerTurn", F.triggerTurn, {
-          required: true,
-          type: "number",
-          inputProps: { min: 1 },
-        })}
-      {takes("seconds") &&
-        field("triggerSeconds", F.triggerSeconds, {
-          required: true,
-          type: "number",
-          inputProps: { min: 0 },
-        })}
-      {takes("collection") &&
-        field("triggerCollection", F.triggerCollection, {
-          required: true,
-          disabled: collections.length === 0,
-          ...(collections.length
-            ? {}
-            : { helperText: F.triggerCollectionNone }),
-          options: collections.map((one) => ({ value: one, label: one })),
-          startLabel: initial.triggerCollection,
-        })}
-      {takes("where") &&
-        field("triggerWhere", F.triggerWhere, {
-          error: Boolean(where),
-          helperText: where || F.triggerWhereHelp,
-        })}
-    </>
+      {takes("collection") && collections.length === 0 && (
+        <Hint id="actor-no-records">{F.triggerCollectionNone}</Hint>
+      )}
+    </Step>
   );
 }
 

@@ -1,0 +1,790 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.timescale.com/api/latest/",
+    "sha256": "70dfd15bf2400cce62b463787de9e2dd995db6f6c5f46d83630b4039307687cb"
+  },
+  "tools": [
+    {
+      "name": "list_ts_services",
+      "title": "List Timescale Cloud ts services",
+      "description": "Retrieve a paginated list of ts services from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Timescale project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ts services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ts_service",
+      "title": "Get Timescale Cloud ts service",
+      "description": "Fetch full details for one Timescale Cloud ts service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Timescale project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ts_service",
+      "title": "Create Timescale Cloud ts service",
+      "description": "Create a new ts service record in Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/projects/{project_id}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Timescale project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Timescale service name"
+          },
+          "region_code": {
+            "type": "string",
+            "description": "AWS region code"
+          },
+          "cpu_millis": {
+            "type": "integer",
+            "description": "CPU millicores"
+          },
+          "memory_gbs": {
+            "type": "integer",
+            "description": "Memory GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "name",
+          "region_code",
+          "cpu_millis",
+          "memory_gbs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ts_service",
+      "title": "Update Timescale Cloud ts service",
+      "description": "Update fields on an existing Timescale Cloud ts service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Timescale project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Timescale service name"
+          },
+          "region_code": {
+            "type": "string",
+            "description": "AWS region code"
+          },
+          "cpu_millis": {
+            "type": "integer",
+            "description": "CPU millicores"
+          },
+          "memory_gbs": {
+            "type": "integer",
+            "description": "Memory GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ts_service",
+      "title": "Delete Timescale Cloud ts service",
+      "description": "Permanently delete a ts service from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Timescale project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ts_vpcs",
+      "title": "List Timescale Cloud ts vpcs",
+      "description": "Retrieve a paginated list of ts vpcs from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ts vpcs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ts_vpc",
+      "title": "Get Timescale Cloud ts vpc",
+      "description": "Fetch full details for one Timescale Cloud ts vpc by vpc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "vpc_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts vpc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ts_vpc",
+      "title": "Create Timescale Cloud ts vpc",
+      "description": "Create a new ts vpc record in Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/projects/{project_id}/vpcs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "VPC name"
+          },
+          "cidr": {
+            "type": "string",
+            "description": "IPv4 CIDR block"
+          },
+          "region_code": {
+            "type": "string",
+            "description": "Region code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "name",
+          "cidr",
+          "region_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ts_vpc",
+      "title": "Delete Timescale Cloud ts vpc",
+      "description": "Permanently delete a ts vpc from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/api/v1/projects/{project_id}/vpcs/{vpc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "vpc_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts vpc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "vpc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ts_replicas",
+      "title": "List Timescale Cloud ts replicas",
+      "description": "Retrieve a paginated list of ts replicas from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/replicas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Primary service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ts replicas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ts_replica",
+      "title": "Get Timescale Cloud ts replica",
+      "description": "Fetch full details for one Timescale Cloud ts replica by replica_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/replicas/{replica_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Primary service ID"
+          },
+          "replica_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts replica identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id",
+          "replica_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ts_replica",
+      "title": "Create Timescale Cloud ts replica",
+      "description": "Create a new ts replica record in Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/replicas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Primary service ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Replica label"
+          },
+          "sync_mode": {
+            "type": "string",
+            "description": "async or sync"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ts_replica",
+      "title": "Delete Timescale Cloud ts replica",
+      "description": "Permanently delete a ts replica from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/replicas/{replica_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Primary service ID"
+          },
+          "replica_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts replica identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id",
+          "replica_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ts_connection_pools",
+      "title": "List Timescale Cloud ts connection pools",
+      "description": "Retrieve a paginated list of ts connection pools from Timescale Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/pooler"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ts connection pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ts_connection_pool",
+      "title": "Get Timescale Cloud ts connection pool",
+      "description": "Fetch full details for one Timescale Cloud ts connection pool by pool_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/pooler/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "pool_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts connection pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id",
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ts_connection_pool",
+      "title": "Update Timescale Cloud ts connection pool",
+      "description": "Update fields on an existing Timescale Cloud ts connection pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/pooler/{pool_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "pool_id": {
+            "type": "string",
+            "description": "Timescale Cloud ts connection pool identifier"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable PgBouncer pooler"
+          },
+          "mode": {
+            "type": "string",
+            "description": "transaction or session"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id",
+          "pool_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fork_ts_service",
+      "title": "Fork Timescale service",
+      "description": "Create a copy-on-write point-in-time fork of a Timescale Cloud database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/fork"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Source service ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Forked service name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_ts_service",
+      "title": "Pause Timescale service",
+      "description": "Pause compute for a Timescale Cloud service while preserving storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/public/api/v1/projects/{project_id}/services/{service_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.cloud.timescale.com",
+        "required": [
+          "project_id",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

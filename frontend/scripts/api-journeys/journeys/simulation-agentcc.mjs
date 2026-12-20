@@ -5864,12 +5864,7 @@ export const simulationAgentccJourneys = [
         name,
         description: "Temporary routing policy for API journey regression.",
         config: {
-          rules: [
-            {
-              when: { provider: "openai" },
-              route_to: { provider: "openai", model: "gpt-4o-mini" },
-            },
-          ],
+          model_fallbacks: { "gpt-4o": ["gpt-4o-mini"] },
         },
         is_active: true,
       });
@@ -5909,7 +5904,7 @@ export const simulationAgentccJourneys = [
       assert(
         detail?.id === created.id &&
           detail.name === name &&
-          detail.config?.rules?.[0]?.route_to?.model === "gpt-4o-mini",
+          detail.config?.model_fallbacks?.["gpt-4o"]?.[0] === "gpt-4o-mini",
         "Gateway routing policy detail did not return the created policy/config.",
       );
 
@@ -5933,12 +5928,7 @@ export const simulationAgentccJourneys = [
           name,
           description: "Second temporary routing policy version.",
           config: {
-            rules: [
-              {
-                when: { provider: "openai" },
-                route_to: { provider: "openai", model: "gpt-4.1-mini" },
-              },
-            ],
+            model_fallbacks: { "gpt-4o": ["gpt-4.1-mini"] },
           },
           is_active: true,
         },

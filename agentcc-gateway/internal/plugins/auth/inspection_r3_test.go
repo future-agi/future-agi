@@ -27,7 +27,7 @@ func TestInspectionPrincipalR3AuthenticatedBinding(t *testing.T) {
 		t.Fatal(result.Error)
 	}
 	orgID, keyID := state.Principal()
-	if orgID != "reader-org" || keyID != "key_1" || rc.Inspection != state {
+	if orgID != "reader-org" || keyID != "cfg_1" || rc.Inspection != state {
 		t.Fatalf("bound %q/%q attached=%v", orgID, keyID, rc.Inspection == state)
 	}
 	for _, key := range []string{"synthetic-other", "synthetic-no-org"} {

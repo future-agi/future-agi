@@ -213,7 +213,9 @@ export default function ScenarioBatchContainer({
     countIsPartial,
   );
   const relativeWhen = batch.added_at ? relativeTime(batch.added_at) : null;
-  const formattedTimestamp = batch.added_at ? fDateTimeLocal(batch.added_at) : "";
+  const formattedTimestamp = batch.added_at
+    ? fDateTimeLocal(batch.added_at)
+    : "";
   const trimmedBatchLabel =
     batch.id !== UNBATCHED_GROUP_ID ? batch.label.trim() : "";
   const tooltipText = [
@@ -245,7 +247,8 @@ export default function ScenarioBatchContainer({
       id={"batch-" + batch.id}
       data-testid={"scenario-batch-container-" + batch.id}
       sx={{
-        borderBottom: "1px solid",
+        // Open, the last row's own line closes the batch.
+        borderBottom: isOpen ? "none" : "1px solid",
         borderColor: "divider",
         borderRadius: 0,
         overflow: "visible",
@@ -260,111 +263,132 @@ export default function ScenarioBatchContainer({
           px: 1.5,
           py: 1.25,
           cursor: "pointer",
-          minWidth: 0,
-          flexWrap: "wrap",
           columnGap: 1.5,
-          rowGap: 1,
         }}
       >
-        <Box
-          aria-hidden="true"
-          sx={{
-            width: 30,
-            height: 30,
-            borderRadius: "50%",
-            flexShrink: 0,
-            display: "grid",
-            placeItems: "center",
-            bgcolor: "background.accent",
-            color: "text.primary",
-            typography: "s2",
-            fontWeight: 600,
-          }}
+        {/* The row spans the whole table; both ends stick to the scrolled view. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          columnGap={1.5}
+          sx={{ position: "sticky", left: 12, minWidth: 0 }}
         >
-          {initialsFromName(authorName)}
-        </Box>
-
-        <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Typography
-              noWrap
-              sx={{ typography: "s1", fontWeight: 500, color: "text.primary" }}
-            >
-              {headline}
-            </Typography>
-            {latest && <VersionBadge label="Latest" />}
-          </Stack>
-
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={0.75}
-            sx={{ mt: 0.25, minWidth: 0, flexWrap: "wrap", color: "text.tertiary" }}
+          <Box
+            aria-hidden="true"
+            sx={{
+              width: 30,
+              height: 30,
+              borderRadius: "50%",
+              flexShrink: 0,
+              display: "grid",
+              placeItems: "center",
+              bgcolor: "background.accent",
+              color: "text.primary",
+              typography: "s2",
+              fontWeight: 600,
+            }}
           >
-            <Tooltip arrow placement="bottom-start" title={tooltipText}>
-              <Stack
-                direction="row"
-                alignItems="center"
-                spacing={0.625}
-                sx={{ minWidth: 0 }}
-              >
-                <Iconify
-                  icon={descriptor.icon}
-                  width={12}
-                  sx={{ flexShrink: 0 }}
-                />
-                <Typography noWrap sx={{ typography: "s3", color: "inherit" }}>
-                  {detailSegments.join(" · ")}
-                </Typography>
-              </Stack>
-            </Tooltip>
+            {initialsFromName(authorName)}
+          </Box>
 
-            {runnableLine && (
+          <Box sx={{ minWidth: 0 }}>
+            <Stack direction="row" alignItems="center" spacing={1}>
               <Typography
                 noWrap
-                sx={{ typography: "s3", color: "inherit", flexShrink: 0 }}
+                sx={{
+                  typography: "s1",
+                  fontWeight: 500,
+                  color: "text.primary",
+                }}
               >
-                {"· " + runnableLine}
+                {headline}
               </Typography>
-            )}
+              {latest && <VersionBadge label="Latest" />}
+            </Stack>
 
-            {notProvedCount > 0 && (
-              <>
-                <Typography sx={{ typography: "s3", color: "inherit" }}>
-                  ·
-                </Typography>
-                {yieldSummary?.onNotProvedClick ? (
-                  <Tooltip
-                    arrow
-                    describeChild
-                    title="Scenarios still waiting on proof"
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.75}
+              sx={{
+                mt: 0.25,
+                minWidth: 0,
+                flexWrap: "wrap",
+                color: "text.tertiary",
+              }}
+            >
+              <Tooltip arrow placement="bottom-start" title={tooltipText}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={0.625}
+                  sx={{ minWidth: 0 }}
+                >
+                  <Iconify
+                    icon={descriptor.icon}
+                    width={12}
+                    sx={{ flexShrink: 0 }}
+                  />
+                  <Typography
+                    noWrap
+                    sx={{ typography: "s3", color: "inherit" }}
                   >
-                    <ButtonBase
-                      onClick={handleNotProvedClick}
+                    {detailSegments.join(" · ")}
+                  </Typography>
+                </Stack>
+              </Tooltip>
+
+              {runnableLine && (
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "inherit", flexShrink: 0 }}
+                >
+                  {"· " + runnableLine}
+                </Typography>
+              )}
+
+              {notProvedCount > 0 && (
+                <>
+                  <Typography sx={{ typography: "s3", color: "inherit" }}>
+                    ·
+                  </Typography>
+                  {yieldSummary?.onNotProvedClick ? (
+                    <Tooltip
+                      arrow
+                      describeChild
+                      title="Scenarios still waiting on proof"
+                    >
+                      <ButtonBase
+                        onClick={handleNotProvedClick}
+                        sx={{
+                          typography: "s3",
+                          color: "text.secondary",
+                          flexShrink: 0,
+                          textDecoration: "underline dotted",
+                          textUnderlineOffset: 3,
+                          "&:hover": { color: "text.primary" },
+                        }}
+                      >
+                        {String(notProvedCount) + " not proved"}
+                      </ButtonBase>
+                    </Tooltip>
+                  ) : (
+                    <Typography
+                      noWrap
                       sx={{
                         typography: "s3",
                         color: "text.secondary",
                         flexShrink: 0,
-                        textDecoration: "underline dotted",
-                        textUnderlineOffset: 3,
-                        "&:hover": { color: "text.primary" },
                       }}
                     >
                       {String(notProvedCount) + " not proved"}
-                    </ButtonBase>
-                  </Tooltip>
-                ) : (
-                  <Typography
-                    noWrap
-                    sx={{ typography: "s3", color: "text.secondary", flexShrink: 0 }}
-                  >
-                    {String(notProvedCount) + " not proved"}
-                  </Typography>
-                )}
-              </>
-            )}
-          </Stack>
-        </Box>
+                    </Typography>
+                  )}
+                </>
+              )}
+            </Stack>
+          </Box>
+        </Stack>
 
         <Button
           size="small"
@@ -382,7 +406,13 @@ export default function ScenarioBatchContainer({
               width={14}
             />
           }
-          sx={{ ml: "auto", flexShrink: 0, whiteSpace: "nowrap" }}
+          sx={{
+            position: "sticky",
+            right: 12,
+            ml: "auto",
+            flexShrink: 0,
+            whiteSpace: "nowrap",
+          }}
         >
           {isOpen
             ? "Hide " + String(scenarioCount)

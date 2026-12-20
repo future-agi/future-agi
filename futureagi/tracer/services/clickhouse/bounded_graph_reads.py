@@ -610,6 +610,7 @@ def _read_time_distributed_candidates(
         }
         if mode == "trace":
             stratum_builder_kwargs["bounded_identity_only"] = True
+            stratum_builder_kwargs["use_display_trace_name"] = False
             # The stratum constrains root seed/order only. Classification must
             # replay each finite trace across the original request window so a
             # root in one stratum can match children in another.
@@ -1271,6 +1272,7 @@ def read_graph_candidates(
     # root order only, avoiding needless presentation-column hydration.
     if mode == "trace":
         builder_kwargs["bounded_identity_only"] = True
+        builder_kwargs["use_display_trace_name"] = False
     else:
         builder_kwargs["bounded_anchor_probe"] = True
     builder = builder_class(
@@ -1336,13 +1338,8 @@ def read_graph_candidates(
             (trace_classify_batch_size * GRAPH_TRACE_CLASSIFY_BATCH_BUDGET) - 1,
         )
         if candidate_limit != GRAPH_CANDIDATE_LIMIT:
-            builder = builder_class(
-                project_id=str(project_id),
-                page_number=0,
-                page_size=candidate_limit,
-                filters=effective_filters,
-                bounded_identity_only=True,
-            )
+            builder_kwargs["page_size"] = candidate_limit
+            builder = builder_class(**builder_kwargs)
 
     try:
         page = read_bounded_filter_page(

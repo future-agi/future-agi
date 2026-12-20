@@ -8,11 +8,16 @@ when the same call with a key that cannot be valid is refused as a key error; ot
 verified, which never passes.
 """
 
+import threading
 from unittest.mock import Mock, patch
 
 import pytest
 
-from simulate.services.harness_credential_probes import INVALID_PROBE_KEY, probe
+from simulate.services.harness_credential_probes import (
+    INVALID_PROBE_KEY,
+    probe,
+    probe_all,
+)
 
 BASE = {"OPENAI_BASE_URL": "https://compat.example.com/v1/", "OPENAI_API_KEY": "k"}
 
@@ -97,6 +102,44 @@ def test_a_chat_check_that_could_not_run_says_so():
     assert (
         "chat-call check of OPENAI_API_KEY could not run (ConnectionError)"
         in result.message
+    )
+
+
+@pytest.mark.usefixtures("compat_dns")
+def test_a_control_call_past_the_budget_did_not_answer_in_time():
+    release = threading.Event()
+    answers = iter([Mock(status_code=400), Mock(status_code=400)])
+
+    def slow_control(*_args, **_kwargs):
+        answer = next(answers, None)
+        if answer is None:
+            release.wait(timeout=5.0)
+            return Mock(status_code=401)
+        return answer
+
+    try:
+        with (
+            patch(
+                "simulate.services.harness_credential_probes.PROBE_ALL_BUDGET_SECONDS",
+                0.2,
+            ),
+            patch(
+                "simulate.services.harness_credential_probes._request",
+                side_effect=slow_control,
+            ) as request,
+        ):
+            (result,) = probe_all(BASE)
+    finally:
+        release.set()
+
+    assert request.call_count == 3
+    assert result.ok is False
+    assert result.rejected is False
+    assert result.retryable is True
+    assert result.aliases == ("OPENAI_BASE_URL",)
+    assert (
+        result.message
+        == "OpenAI at OPENAI_BASE_URL did not answer in time; check OPENAI_BASE_URL"
     )
 
 

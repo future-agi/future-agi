@@ -120,6 +120,38 @@ describe("visible columns and prefs", () => {
     expect(visibleColumns(later, prefs).map((c) => c.key)).toContain("change");
   });
 
+  it("lists Change as needing a second run, never shown or switched on", () => {
+    const single = availableColumns({
+      unit: "sessions",
+      changeNeedsRun: true,
+    });
+    expect(single.find((c) => c.key === "change")).toMatchObject({
+      label: "Change",
+      disabled: true,
+      disabledReason: "Needs a second run",
+    });
+    expect(defaultColumnKeys(single)).toEqual(["share", "users", "notable"]);
+    const saved = { on: ["change"], off: [] };
+    expect(visibleColumns(single, saved).map((c) => c.key)).not.toContain(
+      "change",
+    );
+    expect(toggleColumn(single, saved, "change")).toBe(saved);
+    expect(toggleColumn(single, null, "change")).toBeNull();
+  });
+
+  it("enables Change once there is a previous run to compare with", () => {
+    const compared = availableColumns({
+      unit: "sessions",
+      hasChanges: true,
+      changeNeedsRun: true,
+    });
+    const change = compared.find((c) => c.key === "change");
+    expect(change.disabled).toBeUndefined();
+    expect(visibleColumns(compared, null).map((c) => c.key)).toContain(
+      "change",
+    );
+  });
+
   it("persists the choice per report and survives broken storage", () => {
     writeColumnPrefs("r1", { on: ["sentiment"], off: ["users"] });
     expect(readColumnPrefs("r1")).toEqual({

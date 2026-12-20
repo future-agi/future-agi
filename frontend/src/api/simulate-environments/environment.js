@@ -16,6 +16,11 @@ import {
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
 import {
   AWAITING_APPROVAL_STAGE,
+  AWAITING_USER_INPUT_STAGE,
+  READING_SOURCES_STAGE,
+  APPLYING_SOURCES_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
   ENV_STATUS,
   PARKED_REFETCH_MS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
@@ -26,6 +31,7 @@ import {
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import { usePrebuiltEnvironments } from "./prebuilt";
 import { keepChat } from "./chatHistory";
+import { automaticRunOutcome } from "./automaticRun";
 import { conversationInFlight } from "./conversationProjection";
 import { environmentVersionsKey, refreshDrafts } from "./versions";
 import { useDesignBuild } from "./designBuild";
@@ -58,6 +64,15 @@ export const SAVE_GRACE_MS = 60000;
 const lastBusyAt = new Map();
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
+  // Sealing an automatic adaptation and recording its run are separate writes.
+  // Keep its Runs tab live through that gap, including after reload.
+  const metadata = data?.job?.metadata;
+  if (
+    metadata?.adaptation?.mode === "run" &&
+    (data?.status?.state || data?.status?.stage) === "completed" &&
+    !automaticRunOutcome(data)
+  )
+    return REFETCH_MS;
   const conversationId = data?.conversation?.conversation_id;
   if (conversationInFlight(data?.conversation)) {
     if (conversationId) lastBusyAt.set(conversationId, now);
@@ -65,12 +80,24 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   }
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
+  const stage = data?.status?.stage;
+  const sourceState = metadata?.source_review?.state;
+  const sourcesInFlight =
+    sourceState === "reading" ||
+    sourceState === "accepting" ||
+    stage === READING_SOURCES_STAGE ||
+    stage === APPLYING_SOURCES_STAGE;
   if (
-    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
-    !data?.job?.metadata?.design
+    !data?.status?.cancel_requested_at &&
+    !sourcesInFlight &&
+    (stage === AWAITING_USER_INPUT_STAGE ||
+      stage === ENV_STATUS.NEEDS_INPUT ||
+      stage === SOURCE_READ_FAILED_STAGE ||
+      stage === SOURCE_NEEDS_REPAIR_STAGE ||
+      (stage === AWAITING_APPROVAL_STAGE && !data?.job?.metadata?.design))
   )
     return PARKED_REFETCH_MS;
-  return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
+  return terminalStages.has(stage) ? false : REFETCH_MS;
 };
 
 // Shared react-query config for the single harness-job poll. The build page's
@@ -106,9 +133,31 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
   }
 };
 
-const readHarnessJob = async (envId, held) => {
-  if (!held?.conversation?.events?.length) return getHarnessJob(envId);
+// A design's progress comes from its whole chat, but a plain read holds only the
+// newest events, so a design's first read takes the rest from the start. A finished
+// design shows no progress, so it skips this. If it fails, the newest events show.
+const readFirst = async (envId) => {
+  const job = await getHarnessJob(envId);
+  const { conversation } = job;
+  if (
+    !designOf(job.job?.metadata) ||
+    job.status?.stage === "completed" ||
+    !(conversation?.events?.[0]?.sequence > 1)
+  )
+    return job;
   try {
+    return await readNewer(envId, {
+      conversation_id: conversation.conversation_id,
+      events: [{ sequence: 0 }],
+    });
+  } catch {
+    return job;
+  }
+};
+
+const readHarnessJob = async (envId, held) => {
+  try {
+    if (!held?.conversation?.events?.length) return await readFirst(envId);
     return await readNewer(envId, held.conversation);
   } catch (error) {
     // Only the hosted provider reads from a cursor.
@@ -279,6 +328,20 @@ export function harnessJobToEnvironment(item) {
   const job = item?.job || {};
   const status = item?.status || {};
   const world = stageOutputsToWorld(item?.stage_outputs) ?? {};
+  const jobStatus = jobStatusFor(status, job);
+  const writtenScenarios = Array.isArray(item?.scenarios)
+    ? item.scenarios.length
+    : 0;
+  const targetScenarios =
+    typeof job.scenario_count === "number" && job.scenario_count > 0
+      ? job.scenario_count
+      : null;
+  const scenarioCount =
+    jobStatus === ENV_STATUS.BUILDING && targetScenarios != null
+      ? targetScenarios
+      : writtenScenarios > 0
+        ? writtenScenarios
+        : targetScenarios;
 
   const env = {
     id: job.job_id,
@@ -286,11 +349,12 @@ export function harnessJobToEnvironment(item) {
       designOf(job.metadata) || job.metadata?.adaptation
     ),
     name: environmentName(job),
+    source: job.source || null,
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status, job),
+    status: jobStatus,
     buildStatus: buildStatusFor(status.stage),
     awaitingApproval:
-      status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
+      jobStatus === ENV_STATUS.AWAITING_APPROVAL && !job.metadata?.design,
     designApproved: job.metadata?.design_review?.status === "approved",
     // The "whose fault" line for a failed build ({domain, stage, code, message},
     // see §7). Null unless the job stage is terminal-failed.
@@ -306,14 +370,16 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
+    // A design has no versions until an agent is connected onto it.
     versioning: designOf(job.metadata)
-      ? { ...item?.versioning, enabled: false }
+      ? { ...item?.versioning, enabled: false, untilAgent: true }
       : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(scenarioCount != null ? { counts: { scenarios: scenarioCount } } : {}),
     ...(item?.benchmark_release
       ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
       : {}),
@@ -325,11 +391,24 @@ export function harnessJobToEnvironment(item) {
   return { env, world };
 }
 
+// Versioning flags come from the harness job detail read; while that read is
+// still pending and `env.versioning` is not yet populated, the workspace must
+// not treat "versioning unknown" as "versioning off".
+export const isVersioningPending = (source, env, jobPending) =>
+  source === "harness" && env?.versioning == null && Boolean(jobPending);
+
 // Header Run-simulation gating: a built harness job can run through the product
-// bridge as soon as it has a run-test id, even before the client canRun is met.
-export const canRunHeader = (source, env, canRun) =>
+// bridge as soon as it has a run-test id, even before the client canRun is met,
+// once its versioning state is known.
+export const canRunHeader = (
+  source,
+  env,
+  canRun,
+  { versioningPending = false } = {},
+) =>
   source === "harness"
-    ? env?.status === ENV_STATUS.READY &&
+    ? !versioningPending &&
+      env?.status === ENV_STATUS.READY &&
       Boolean(env?.platform?.runTestId) &&
       canRun
     : canRun;
@@ -351,6 +430,7 @@ const EARLY_DETAIL_FIELDS = [
   "source",
   "agentMode",
   "connector",
+  "containerImage",
   "benchmarkRelease",
   "upstreamUpdate",
 ];
@@ -361,6 +441,9 @@ const withEarlyDetail = (env, detailEnv) => {
   EARLY_DETAIL_FIELDS.forEach((key) => {
     if (detailEnv[key] != null) early[key] = detailEnv[key];
   });
+  if (env.counts == null && detailEnv.counts != null) {
+    early.counts = detailEnv.counts;
+  }
   return { ...env, ...early };
 };
 
@@ -536,7 +619,11 @@ export function useEnvironment(envId) {
     const merged = detailReady
       ? overlayDefined(base, detail.env)
       : withEarlyDetail(harness?.env ?? detail?.env, detail?.env);
-    const env = base.status ? { ...merged, status: base.status } : merged;
+    const env = {
+      ...merged,
+      ...(base.status ? { status: base.status } : {}),
+      ...(base.buildStatus ? { buildStatus: base.buildStatus } : {}),
+    };
 
     // Gate the bootstrap on the detail settling so a slightly-later §6 success is
     // not lost to useEnvState's write-once seed: use the real detail state when

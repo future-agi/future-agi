@@ -57,11 +57,12 @@
 #     value never invalidates a cached layer.
 #   * HEALTHCHECK: docker/healthcheck.py, which probes only the roles that
 #     listen (backend: GET /health/ on :80).
-#   * Runs as root by default: the published cloud deployment binds :80 and
-#     mounts root-owned volumes into this image. /app/backend and the
-#     directories the app writes to are owned by appuser (uid 1000), so
-#     `--user 1000:1000` (compose `user:`, Helm runAsUser) works; Docker lets
-#     that uid bind :80 (Docker >= 20.10).
+#   * Runs as appuser (uid 1000). /app/backend stays root-owned; the
+#     directories the app writes to, and /data/telemetry (the Distributed
+#     telemetry-data volume), are appuser's. Docker lets that uid bind :80
+#     (Docker >= 20.10). Images built FROM this one (standalone, simulation
+#     runner, EE and cloud) start as root (ONBUILD USER root) and set their
+#     own final USER, so their build steps and defaults stay as they were.
 # ============================================================================
 
 # python:3.11-slim-bookworm (multi-arch index). Bump the digest to pick up
@@ -247,10 +248,11 @@ RUN groupadd --gid 1000 appuser && \
 COPY docker/image-variant.sh /usr/local/lib/futureagi/image-variant.sh
 ARG IMAGE_VARIANT
 ARG FFMPEG_FLAVOR
-# git is only used by the hosted-harness GitHub checkout
+# git is used by the hosted-harness GitHub checkout
 # (simulate/services/hosted_harness_gateway.py; needs a Daytona/E2B sandbox and
-# a GitHub App). It pulls perl: 81 MB unpacked / 29 MB gzip. Without it that
-# code path answers `git_unavailable` (HTTP 501).
+# a GitHub App) and to build Epoch candidate patches
+# (simulate/services/agent_fix_engine.py). It pulls perl: 81 MB unpacked /
+# 29 MB gzip. Without it those code paths answer `git_unavailable` (HTTP 501).
 ARG WITH_GIT=""
 
 # Runtime-only system packages. xmlsec1 (CLI) is what pysaml2 shells out to.
@@ -269,6 +271,7 @@ RUN set -eux; \
     esac; \
     if [ "$WITH_GIT" = true ]; then pkgs="$pkgs git"; fi; \
     apt-get update; \
+    apt-get upgrade -y --no-install-recommends; \
     apt-get install -y --no-install-recommends $pkgs; \
     rm -rf /var/lib/apt/lists/*; \
     apt-get clean
@@ -313,16 +316,36 @@ COPY . .
 # BASE_DIR) the log directory the settings create on import, SAML metadata
 # and logs, and dataset-compare scratch files. Helm mounts an emptyDir on
 # each (deploy/helm/futureagi/templates/_env.tpl, futureagi.python.writablePaths).
-RUN chmod +x entrypoint.sh \
+# Static files for /admin and /docs with DEBUG off on the standard image. Skip
+# on IMAGE_VARIANT=slim to keep future-agi-slim within its compressed size
+# budget (deploy/standalone/Dockerfile runs collectstatic when assembling
+# futureagi/standalone). Clear any build-time logs so root-owned files never
+# remain under tfc/logs for --user 1000:1000 runs.
+RUN test -f agentcc/connector_catalog/catalog.json.gz \
+    && chmod +x entrypoint.sh \
     && mkdir -p tfc/logs tfc/saml_logs tfc/metadata tfc/compare \
+    && if [ "${IMAGE_VARIANT:-standard}" != "slim" ]; then \
+        if ENV_TYPE=local FUTURE_AGI_TELEMETRY_DISABLED=true FUTURE_AGI_TELEMETRY_URL=http://127.0.0.1:9 \
+            timeout 600 python manage.py collectstatic --noinput --clear -v 0; then \
+            mkdir -p /etc/futureagi && touch /etc/futureagi/static-collected; \
+        else \
+            echo "collectstatic deferred to runtime"; \
+        fi; \
+    fi \
+    && find tfc/logs logs -mindepth 1 -delete \
+    && chown -R appuser:appuser static \
     && chown appuser:appuser . logs media static \
-        tfc/logs tfc/saml_logs tfc/metadata tfc/compare
+        tfc/logs tfc/saml_logs tfc/metadata tfc/compare \
+    && install -d -m 0700 -o appuser -g appuser /data/telemetry
 
 EXPOSE 80 5555 50051
 
-# Root by default; see the header and https://docs.futureagi.com/docs/self-hosting/images#users.
-# hadolint ignore=DL3002
-USER root
+# appuser; see the header and https://docs.futureagi.com/docs/self-hosting/images#users.
+# Numeric, so a runtime can tell it is not root (Kubernetes runAsNonRoot).
+USER 1000:1000
+# A build FROM this image starts as root, as it did before this image
+# dropped root: its RUN steps install packages and write under /app.
+ONBUILD USER root
 STOPSIGNAL SIGTERM
 # Roles without a listener report healthy (docker/healthcheck.py). The start
 # period covers a first boot that runs migrations and collectstatic.

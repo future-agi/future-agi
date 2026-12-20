@@ -38,12 +38,15 @@ of the perf and PG-load relief without rewriting downstream eval code.
 from __future__ import annotations
 
 import contextvars
+import json
 import os
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import structlog
 from django.conf import settings
+
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
 if TYPE_CHECKING:
     from tracer.models.observation_span import ObservationSpan
@@ -57,6 +60,23 @@ logger = structlog.get_logger(__name__)
 
 class EvalTelemetryReadError(RuntimeError):
     """A transient failure to read authoritative eval telemetry from CH."""
+
+
+class SpanContentUnavailable(RuntimeError):
+    """The span's full input or output is not in the trajectory store (a
+    missing item, a checksum mismatch or the hydration kill switch). Only a
+    preview is left, and an eval never scores a preview: the eval records an
+    error. Not retried; a fresh span whose items are not yet visible is
+    ``TrajectoryHydrationUnavailable`` instead, which is
+    ``EvalTelemetryReadError`` (retried)."""
+
+    def __init__(self, span_id: str, sides: list[str]):
+        self.span_id = span_id
+        self.sides = sides
+        super().__init__(
+            f"Span {span_id} full {'/'.join(sides)} content is unavailable; "
+            "the stored preview is not evaluated."
+        )
 
 
 # Per-execution override of the read source. The new eval engine sets this to
@@ -217,6 +237,7 @@ def filter_observation_spans_by_trace(
     *,
     project_id: str | None = None,
     heavy_span_ids: set[str] | None = None,
+    include_heavy: bool = False,
 ):
     """v2 equivalent of `ObservationSpan.objects.filter(trace=trace, deleted=False)`.
 
@@ -234,9 +255,24 @@ def filter_observation_spans_by_trace(
     first; a second heavy pass fetches only those spans in ``heavy_span_ids``
     that actually appeared in the trace, merging them back in. Spans not in
     the set stay lean. Pass ``None`` (default) for a fully lean load.
+
+    ``include_heavy=True`` reads every span of the trace with its heavy
+    columns in one pass (``heavy_span_ids`` is then not needed): for a read
+    path that must see every attribute of every span before it serves any.
+
+    A forced read raises ``EvalTelemetryReadError`` for any ClickHouse
+    failure. With the ClickHouse source set globally (not forced), a failure
+    falls back to Postgres in the same project, except a trajectory refusal
+    (``TrajectoryHydrationUnavailable`` or ``TrajectoryContentUnavailable``),
+    which is raised unchanged: Postgres holds no collector-written spans, so
+    the fallback would return the trace with spans missing.
     """
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
 
     # Refused before any read: a trace id can name another project's spans,
     # and the fallback below must not turn a missing scope into a retry or a
@@ -258,12 +294,12 @@ def filter_observation_spans_by_trace(
 
         with get_reader() as reader:
             ch_rows = reader.list_by_trace(
-                trace_id, include_heavy=False, project_id=project_id
+                trace_id, include_heavy=include_heavy, project_id=project_id
             )
 
             # Second pass: replace lean rows for the requested heavy span ids.
             wanted = set(heavy_span_ids or ()) & {r.id for r in ch_rows}
-            if wanted:
+            if wanted and not include_heavy:
                 heavy_map = {
                     r.id: r
                     for r in reader.list_by_ids(
@@ -273,10 +309,16 @@ def filter_observation_spans_by_trace(
                 ch_rows = [heavy_map.get(r.id, r) for r in ch_rows]
     except Exception as e:  # noqa: BLE001
         forced_clickhouse = _forced_clickhouse()
+        # A trajectory refusal is never answered from Postgres, which holds no
+        # collector-written spans: the trace would be evaluated with spans
+        # missing, or with none at all.
+        trajectory_refusal = isinstance(
+            e, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
+        )
         logger.warning(
             (
                 "eval_span_filter_ch_failed"
-                if forced_clickhouse
+                if forced_clickhouse or trajectory_refusal
                 else "eval_span_filter_ch_fallback_to_pg"
             ),
             trace_id=trace_id,
@@ -287,6 +329,8 @@ def filter_observation_spans_by_trace(
             raise EvalTelemetryReadError(
                 "Evaluation trace spans could not be loaded from ClickHouse."
             ) from e
+        if trajectory_refusal:
+            raise
         # The same trace id can name another project's spans.
         return list(
             ObservationSpan.objects.filter(
@@ -301,12 +345,53 @@ def filter_observation_spans_by_trace(
     return out
 
 
+def _ch_span_metadata(raw) -> dict | None:
+    """The span metadata column as the Postgres model holds it: a dict or None.
+
+    ClickHouse returns it as JSON text (``toJSONString(metadata)``). Object
+    text is decoded, and decoded once more when it held quoted JSON text, so
+    ``"{}"`` reads ``{}``. Empty, malformed or non-object text reads None;
+    nothing here raises.
+    """
+    value = raw
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        if not value.strip():
+            return None
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError, RecursionError):
+            return None
+    if not isinstance(value, dict):
+        return None
+    metadata: dict = nonspan_attributes(value)
+    return metadata
+
+
 def _construct_from_chspan(ch_row) -> ObservationSpan:
-    """Shared body of the hybrid-construct logic."""
+    """Shared body of the hybrid-construct logic.
+
+    Raises ``SpanContentUnavailable`` for a span whose full content could not
+    be read: its input/output (and any promoted attribute) would be a preview.
+    """
     import json as _j
 
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2.span_reader import _ch_span_attributes
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        content_unavailable_sides,
+    )
+
+    unavailable = content_unavailable_sides(ch_row)
+    if unavailable:
+        logger.warning(
+            "eval_span_content_unavailable",
+            span_id=str(ch_row.id),
+            project_id=str(ch_row.project_id),
+            sides=unavailable,
+        )
+        raise SpanContentUnavailable(str(ch_row.id), unavailable)
 
     obj = ObservationSpan(
         id=ch_row.id,
@@ -343,14 +428,20 @@ def _construct_from_chspan(ch_row) -> ObservationSpan:
         obj.output = ch_row.output or None
 
     obj.span_attributes = _ch_span_attributes(ch_row)
+    # Carried as the Postgres row carries it, so a read that looks for a
+    # span's simulation call in its metadata finds it on either read source.
+    obj.metadata = _ch_span_metadata(ch_row.metadata)
 
+    # Each heavy column is decoded on its own: one that does not decode
+    # blanks only itself, so the simulation mark and run references held in
+    # the resource attributes still reach the recording gate.
     try:
-        obj.span_events = _j.loads(ch_row.span_events) if ch_row.span_events else []
-        obj.resource_attributes = (
-            _j.loads(ch_row.resource_attrs) if ch_row.resource_attrs else {}
-        )
-    except Exception:  # noqa: BLE001
+        obj.span_events = stored_events(ch_row.span_events)
+    except Exception:  # noqa: BLE001 - undecodable events are served empty
         obj.span_events = []
+    try:
+        obj.resource_attributes = nonspan_attributes(ch_row.resource_attrs)
+    except Exception:  # noqa: BLE001 - undecodable resource attributes read empty
         obj.resource_attributes = {}
 
     obj._state.adding = False

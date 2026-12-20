@@ -141,7 +141,9 @@ describe("RunDialog run budgets integration", () => {
       per_call_low: 20,
       per_call_high: 40,
       basis_runs: 2,
-      assumptions: ["From 2 earlier runs of this environment at list rates."],
+      assumptions: [
+        "From 2 earlier runs of this environment at standard rates.",
+      ],
       max_allowed: 200,
     };
   });
@@ -168,6 +170,7 @@ describe("RunDialog run budgets integration", () => {
     expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
       "Covers ~5 of 6 calls",
     );
+    expect(screen.getByTestId("run-cost-total-calls")).toHaveTextContent("6");
 
     await user.clear(input);
     await user.type(input, "250");

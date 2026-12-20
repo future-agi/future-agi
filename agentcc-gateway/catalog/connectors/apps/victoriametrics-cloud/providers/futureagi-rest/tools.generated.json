@@ -1,0 +1,805 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.victoriametrics.com/victoriametrics-cloud/api/",
+    "sha256": "8c96d1de632725273cabaf48a51bd5aa0e018af2882e6a8ba39761953a7b0d5e"
+  },
+  "tools": [
+    {
+      "name": "list_vm_deployments",
+      "title": "List VictoriaMetrics Cloud vm deployments",
+      "description": "Retrieve a paginated list of vm deployments from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vm deployments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vm_deployment",
+      "title": "Get VictoriaMetrics Cloud vm deployment",
+      "description": "Fetch full details for one VictoriaMetrics Cloud vm deployment by deployment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm deployment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vm_deployment",
+      "title": "Create VictoriaMetrics Cloud vm deployment",
+      "description": "Create a new vm deployment record in VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "type": {
+            "type": "string",
+            "description": "single_node or cluster"
+          },
+          "tier": {
+            "type": "integer",
+            "description": "Compute tier ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "name",
+          "type",
+          "tier",
+          "region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vm_deployment",
+      "title": "Update VictoriaMetrics Cloud vm deployment",
+      "description": "Update fields on an existing VictoriaMetrics Cloud vm deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm deployment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deployment name"
+          },
+          "type": {
+            "type": "string",
+            "description": "single_node or cluster"
+          },
+          "tier": {
+            "type": "integer",
+            "description": "Compute tier ID"
+          },
+          "region": {
+            "type": "string",
+            "description": "AWS region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vm_deployment",
+      "title": "Delete VictoriaMetrics Cloud vm deployment",
+      "description": "Permanently delete a vm deployment from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/{deployment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm deployment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vm_access_tokens",
+      "title": "List VictoriaMetrics Cloud vm access tokens",
+      "description": "Retrieve a paginated list of vm access tokens from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/access-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vm access tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vm_access_token",
+      "title": "Get VictoriaMetrics Cloud vm access token",
+      "description": "Fetch full details for one VictoriaMetrics Cloud vm access token by token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/access-tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm access token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vm_access_token",
+      "title": "Create VictoriaMetrics Cloud vm access token",
+      "description": "Create a new vm access token record in VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/{deployment_id}/access-tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Token description"
+          },
+          "mode": {
+            "type": "string",
+            "description": "read, write, or read_write"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "description",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vm_access_token",
+      "title": "Delete VictoriaMetrics Cloud vm access token",
+      "description": "Permanently delete a vm access token from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/{deployment_id}/access-tokens/{token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "token_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm access token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vm_alert_rules",
+      "title": "List VictoriaMetrics Cloud vm alert rules",
+      "description": "Retrieve a paginated list of vm alert rules from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vm alert rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vm_alert_rule",
+      "title": "Get VictoriaMetrics Cloud vm alert rule",
+      "description": "Fetch full details for one VictoriaMetrics Cloud vm alert rule by rule_file.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/rules/{rule_file}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "rule_file": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm alert rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "rule_file"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vm_alert_rule",
+      "title": "Create VictoriaMetrics Cloud vm alert rule",
+      "description": "Create a new vm alert rule record in VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/{deployment_id}/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rule file name"
+          },
+          "content": {
+            "type": "string",
+            "description": "YAML MetricsQL alert rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vm_alert_rule",
+      "title": "Update VictoriaMetrics Cloud vm alert rule",
+      "description": "Update fields on an existing VictoriaMetrics Cloud vm alert rule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/deployments/{deployment_id}/rules/{rule_file}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "rule_file": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm alert rule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Rule file name"
+          },
+          "content": {
+            "type": "string",
+            "description": "YAML MetricsQL alert rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "rule_file"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vm_alert_rule",
+      "title": "Delete VictoriaMetrics Cloud vm alert rule",
+      "description": "Permanently delete a vm alert rule from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/{deployment_id}/rules/{rule_file}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "rule_file": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm alert rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "rule_file"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vm_notifiers",
+      "title": "List VictoriaMetrics Cloud vm notifiers",
+      "description": "Retrieve a paginated list of vm notifiers from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/notifiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vm notifiers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vm_notifier",
+      "title": "Get VictoriaMetrics Cloud vm notifier",
+      "description": "Fetch full details for one VictoriaMetrics Cloud vm notifier by notifier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/notifiers/{notifier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "notifier_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm notifier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "notifier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vm_notifier",
+      "title": "Create VictoriaMetrics Cloud vm notifier",
+      "description": "Create a new vm notifier record in VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/{deployment_id}/notifiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Notifier config label"
+          },
+          "config": {
+            "type": "string",
+            "description": "Alertmanager YAML config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "name",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vm_notifier",
+      "title": "Delete VictoriaMetrics Cloud vm notifier",
+      "description": "Permanently delete a vm notifier from VictoriaMetrics Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/deployments/{deployment_id}/notifiers/{notifier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "notifier_id": {
+            "type": "string",
+            "description": "VictoriaMetrics Cloud vm notifier identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "notifier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_vm_metricsql",
+      "title": "Evaluate VictoriaMetrics MetricsQL",
+      "description": "Execute a read-only MetricsQL range query on a VictoriaMetrics deployment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/deployments/{deployment_id}/api/v1/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "MetricsQL expression"
+          },
+          "start": {
+            "type": "string",
+            "description": "Start timestamp"
+          },
+          "end": {
+            "type": "string",
+            "description": "End timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id",
+          "query",
+          "start",
+          "end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_vm_deployment",
+      "title": "Restart VictoriaMetrics deployment",
+      "description": "Trigger a graceful restart of a VictoriaMetrics Cloud deployment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/deployments/{deployment_id}/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deployment_id": {
+            "type": "string",
+            "description": "Deployment UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.victoriametrics.cloud",
+        "required": [
+          "deployment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

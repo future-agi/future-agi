@@ -18,30 +18,79 @@ for repo in "$sdk" "$traceai"; do
 done
 contract=$(python3 -IB "$root/e2e/stack/check-skill-contract.py" "$root" "$sdk" "$product")
 mkdir -p "$dist"
-for repo in "$sdk" "$traceai"; do uv build --python 3.11 --wheel "$repo/python" --out-dir "$dist"; done
+pnpm_tools=$(mktemp -d)
+trap 'rm -rf "$pnpm_tools"' EXIT
+
 # Use the pnpm major matching each checkout's frozen lock format, not a floating CLI.
 pnpm_version() {
-  case $(sed -n "s/^lockfileVersion: ['\"]*\([0-9]*\).*/\1/p" pnpm-lock.yaml) in
+  case $(sed -n "s/^lockfileVersion: ['\"]*\([0-9]*\).*/\1/p" "$1/pnpm-lock.yaml") in
     6) echo 8.15.0 ;;
     9) echo 10.30.1 ;;
     *) echo 'Unsupported pnpm lockfile version' >&2; return 1 ;;
   esac
 }
-pnpm_locked() { local version; version=$(pnpm_version) && npx --yes "pnpm@$version" "$@"; }
-(cd "$sdk/typescript/futureagi"
- pnpm_locked install --ignore-workspace --frozen-lockfile --ignore-scripts
- pnpm_locked run build
- # Some npm releases still run the package's prepare script (`pnpm run build`)
- # during pack; give it the lockfile's pnpm instead of a missing global CLI.
- shim=$(mktemp -d)
- printf '#!/bin/sh\nexec npx --yes pnpm@%s "$@"\n' "$(pnpm_version)" > "$shim/pnpm"
- chmod +x "$shim/pnpm"
- PATH="$shim:$PATH" npm pack --ignore-scripts --pack-destination "$dist"
- rm -rf "$shim")
-(cd "$traceai/typescript"
- pnpm_locked --filter '@traceai/fi-core...' install --frozen-lockfile --ignore-scripts
- pnpm_locked --workspace-concurrency=1 --filter '@traceai/fi-core...' run build
- for pkg in fi-semantic-conventions fi-core; do pnpm_locked --dir "packages/$pkg" pack --pack-destination "$dist"; done)
+sdk_pnpm_ver=$(pnpm_version "$sdk/typescript/futureagi")
+trace_pnpm_ver=$(pnpm_version "$traceai/typescript")
+
+# Overlap Python wheel builds with installing each pinned pnpm CLI once (avoiding
+# repeated cold `npx --yes` downloads across install, build, and pack).
+(
+  for repo in "$sdk" "$traceai"; do
+    uv build --python 3.11 --wheel "$repo/python" --out-dir "$dist"
+  done
+) &
+pid_py=$!
+
+if [[ $sdk_pnpm_ver == "$trace_pnpm_ver" ]]; then
+  pnpm_versions=("$sdk_pnpm_ver")
+else
+  pnpm_versions=("$sdk_pnpm_ver" "$trace_pnpm_ver")
+fi
+pnpm_install_pids=()
+for ver in "${pnpm_versions[@]}"; do
+  npm install --prefix "$pnpm_tools/$ver" --cache "$pnpm_tools/npm-cache-$ver" --no-audit --no-fund --ignore-scripts "pnpm@$ver" &
+  pnpm_install_pids+=($!)
+done
+install_status=0
+for pid in "${pnpm_install_pids[@]}"; do wait "$pid" || install_status=$?; done
+if (( install_status != 0 )); then
+  wait "$pid_py" || true
+  exit "$install_status"
+fi
+
+sdk_pnpm="$pnpm_tools/$sdk_pnpm_ver/node_modules/.bin/pnpm"
+trace_pnpm="$pnpm_tools/$trace_pnpm_ver/node_modules/.bin/pnpm"
+
+(
+  cd "$sdk/typescript/futureagi"
+  export PATH="$(dirname "$sdk_pnpm"):$PATH"
+  XDG_CACHE_HOME="$pnpm_tools/cache-sdk" XDG_STATE_HOME="$pnpm_tools/state-sdk" \
+    pnpm install --store-dir "$pnpm_tools/store-sdk" --ignore-workspace --frozen-lockfile --ignore-scripts
+  pnpm run build
+  # Some npm releases still run the package's prepare script (`pnpm run build`)
+  # during pack; PATH already places the lockfile's pinned pnpm first.
+  npm pack --ignore-scripts --pack-destination "$dist"
+) &
+pid_sdk=$!
+
+(
+  cd "$traceai/typescript"
+  export PATH="$(dirname "$trace_pnpm"):$PATH"
+  XDG_CACHE_HOME="$pnpm_tools/cache-traceai" XDG_STATE_HOME="$pnpm_tools/state-traceai" \
+    pnpm --filter '@traceai/fi-core...' install --store-dir "$pnpm_tools/store-traceai" --frozen-lockfile --ignore-scripts
+  pnpm --workspace-concurrency=1 --filter '@traceai/fi-core...' run build
+  # Pack sequentially in dependency order: each package's `prepare` script runs
+  # `pnpm run build` (`rimraf dist && tsc ...`), so packing both concurrently
+  # wipes `fi-semantic-conventions/dist` while `fi-core`'s `tsc` reads it.
+  for pkg in fi-semantic-conventions fi-core; do
+    pnpm --dir "packages/$pkg" pack --pack-destination "$dist"
+  done
+) &
+pid_trace=$!
+
+build_status=0
+for pid in "$pid_py" "$pid_sdk" "$pid_trace"; do wait "$pid" || build_status=$?; done
+(( build_status == 0 )) || exit "$build_status"
 
 cd "$dist"
 # Match exactly one real artifact per role before issuing the source/build receipt.

@@ -1,0 +1,710 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sketch.com/",
+    "sha256": "dcc07c3fa48b9c8cbb17319084232b644f732fda49dbcbd16dae0debcfc1ef55"
+  },
+  "tools": [
+    {
+      "name": "list_sketch_documents",
+      "title": "List Sketch sketch documents",
+      "description": "Retrieve a paginated list of sketch documents from Sketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{workspace_id}/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sketch documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sketch_document",
+      "title": "Get Sketch sketch document",
+      "description": "Fetch full details for one Sketch sketch document by doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{workspace_id}/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch sketch document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sketch_documents",
+      "title": "Search Sketch sketch documents",
+      "description": "Search and filter Sketch sketch documents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{workspace_id}/documents/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sketch documents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sketch_document",
+      "title": "Update Sketch sketch document",
+      "description": "Update fields on an existing Sketch sketch document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workspaces/{workspace_id}/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch sketch document identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sketch document title"
+          },
+          "is_library": {
+            "type": "boolean",
+            "description": "Publish as shared symbol library"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sketch_document",
+      "title": "Delete Sketch sketch document",
+      "description": "Permanently delete a sketch document from Sketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workspaces/{workspace_id}/documents/{doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch sketch document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_symbol_libraries",
+      "title": "List Sketch symbol libraries",
+      "description": "Retrieve a paginated list of symbol libraries from Sketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{workspace_id}/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum symbol libraries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_symbol_library",
+      "title": "Get Sketch symbol library",
+      "description": "Fetch full details for one Sketch symbol library by lib_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{workspace_id}/libraries/{lib_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "lib_id": {
+            "type": "string",
+            "description": "Sketch symbol library identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "lib_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_symbol_library",
+      "title": "Create Sketch symbol library",
+      "description": "Create a new symbol library record in Sketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workspaces/{workspace_id}/libraries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "document_id": {
+            "type": "string",
+            "description": "Source Sketch document UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_symbol_library",
+      "title": "Delete Sketch symbol library",
+      "description": "Permanently delete a symbol library from Sketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workspaces/{workspace_id}/libraries/{lib_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Sketch workspace UUID"
+          },
+          "lib_id": {
+            "type": "string",
+            "description": "Sketch symbol library identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "workspace_id",
+          "lib_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sketch_artboards",
+      "title": "List Sketch sketch artboards",
+      "description": "Retrieve a paginated list of sketch artboards from Sketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{doc_id}/artboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sketch artboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sketch_artboard",
+      "title": "Get Sketch sketch artboard",
+      "description": "Fetch full details for one Sketch sketch artboard by artboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{doc_id}/artboards/{artboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "artboard_id": {
+            "type": "string",
+            "description": "Sketch sketch artboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "artboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sketch_artboards",
+      "title": "Search Sketch sketch artboards",
+      "description": "Search and filter Sketch sketch artboards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{doc_id}/artboards/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sketch artboards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_share_invites",
+      "title": "List Sketch share invites",
+      "description": "Retrieve a paginated list of share invites from Sketch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{doc_id}/shares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum share invites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_share_invite",
+      "title": "Get Sketch share invite",
+      "description": "Fetch full details for one Sketch share invite by share_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{doc_id}/shares/{share_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "share_id": {
+            "type": "string",
+            "description": "Sketch share invite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "share_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_share_invite",
+      "title": "Create Sketch share invite",
+      "description": "Create a new share invite record in Sketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents/{doc_id}/shares"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Collaborator email"
+          },
+          "role": {
+            "type": "string",
+            "description": "viewer or editor permission"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "email",
+          "role"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_share_invite",
+      "title": "Delete Sketch share invite",
+      "description": "Permanently delete a share invite from Sketch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/documents/{doc_id}/shares/{share_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Sketch document UUID"
+          },
+          "share_id": {
+            "type": "string",
+            "description": "Sketch share invite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "share_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_sketch_css",
+      "title": "Export Sketch layer CSS specs",
+      "description": "Retrieve CSS properties and measurements for an inspected Sketch layer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/documents/{doc_id}/artboards/{artboard_id}/specs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "artboard_id": {
+            "type": "string",
+            "description": "Artboard ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "artboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pin_sketch_version",
+      "title": "Star Sketch document version",
+      "description": "Mark a document revision as the canonical production release version.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/documents/{doc_id}/versions/{version_id}/star"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Document UUID"
+          },
+          "version_id": {
+            "type": "string",
+            "description": "Revision ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sketch.com",
+        "required": [
+          "doc_id",
+          "version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

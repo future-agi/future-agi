@@ -63,7 +63,9 @@ def _refuse(*, pickable, allowed, in_lineage, runtime, owned=False, in_scope=Tru
         stack.enter_context(patch(f"{SERVICE}.environment_owned", return_value=owned))
         stack.enter_context(patch(f"{READ}.agent_in_lineage", return_value=in_lineage))
         stack.enter_context(
-            patch(f"{READ}._agent_definition_id", return_value=OWN_DEFINITION)
+            patch(
+                f"{READ}.environment_agent_definition_id", return_value=OWN_DEFINITION
+            )
         )
         logs = stack.enter_context(capture_logs())
         with pytest.raises(HostedHarnessError) as refused:

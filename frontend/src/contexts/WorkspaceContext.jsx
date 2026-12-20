@@ -20,8 +20,10 @@ import {
   SS_KEY_WORKSPACE_ORG_ID,
   SS_KEY_WORKSPACE_ROLE,
   SS_KEY_WS_LEVEL,
-  SS_KEY_POST_SWITCH_REDIRECT,
 } from "src/utils/sessionKeys";
+
+import { useWorkspaceUnavailableRecovery } from "./useWorkspaceUnavailableRecovery";
+import { isAppPath, workspaceSwitchTarget } from "./workspaceSwitchTarget";
 
 // --- sessionStorage helpers ---------------------------------------------------
 
@@ -111,10 +113,6 @@ function clearSessionWorkspace() {
     sessionStorage.removeItem(SS_KEY_WORKSPACE_ROLE);
     sessionStorage.removeItem(SS_KEY_WS_LEVEL);
     sessionStorage.removeItem(SS_KEY_WORKSPACE_ORG_ID);
-    // A pending post-switch redirect must not survive logout — the next
-    // session (possibly a different user) would otherwise be yanked to the
-    // previous user's dashboard URL right after its workspace seeds.
-    sessionStorage.removeItem(SS_KEY_POST_SWITCH_REDIRECT);
   } catch {
     // noop
   }
@@ -164,9 +162,25 @@ export function WorkspaceProvider({ children }) {
     return { ...EMPTY_WORKSPACE };
   });
 
-  const [isReady, setIsReady] = useState(
-    () => !!readSessionWorkspaceForOrg(readSessionOrgId()),
-  );
+  // Stored selectors are hints until an access-checked user-info arrives.
+  const [isReady, setIsReady] = useState(false);
+
+  const applyUserWorkspace = useCallback((userInfo, fallbackOrgId = null) => {
+    const next = userInfo?.default_workspace_id
+      ? {
+          id: userInfo.default_workspace_id,
+          name: userInfo.default_workspace_name ?? null,
+          displayName: userInfo.default_workspace_display_name ?? null,
+          role: userInfo.default_workspace_role ?? null,
+          wsLevel: userInfo.ws_level ?? null,
+          orgId: userInfo.organization?.id || fallbackOrgId,
+        }
+      : { ...EMPTY_WORKSPACE };
+    setWorkspace(next);
+    writeSessionWorkspace(next);
+    setWorkspaceHeader(next.id);
+    setIsReady(true);
+  }, []);
 
   // When user data arrives (login / refresh), seed workspace if not already set
   useEffect(() => {
@@ -178,64 +192,75 @@ export function WorkspaceProvider({ children }) {
     // old org's workspace row, and with it the old org's role and wsLevel.
     const activeOrgId = user.organization?.id || currentOrganizationId || null;
 
-    // Trust sessionStorage only while it belongs to the org we are in
     const stored = readSessionWorkspaceForOrg(activeOrgId);
-    if (stored) {
-      // Sync axios header (might have been lost after token refresh)
+    if (stored && stored.id !== user.default_workspace_id) {
+      // Initial user-info may reflect another tab's default. Ask again with
+      // this tab's explicit selector: a valid independent selection survives,
+      // while a rejected selector resolves to an accessible landing (or none).
       setWorkspaceHeader(stored.id);
-      const updated = { ...stored };
-      // Only update role/name/wsLevel from user-info when the workspace IDs match.
-      // If they differ (e.g., another tab switched), the user-info response reflects
-      // the OTHER workspace's data — we must not overwrite this tab's stored values.
-      const userDefaultWsId = user.default_workspace_id;
-      const userDefaultWsRole = user.default_workspace_role;
-      const userWsLevel = user.ws_level;
-      const userDefaultWsName = user.default_workspace_name;
-      const userDefaultWsDisplayName = user.default_workspace_display_name;
-      if (stored.id === userDefaultWsId) {
-        updated.role = userDefaultWsRole || stored.role;
-        updated.wsLevel = userWsLevel != null ? userWsLevel : stored.wsLevel;
-        updated.name = userDefaultWsName || stored.name;
-        updated.displayName = userDefaultWsDisplayName || stored.displayName;
-      }
-      setWorkspace(updated);
-      writeSessionWorkspace(updated);
-      setIsReady(true);
-      return;
+      setIsReady(false);
+      let active = true;
+      const canApply = () =>
+        active &&
+        readSessionOrgId() === activeOrgId &&
+        readSessionWorkspaceForOrg(activeOrgId)?.id === stored.id &&
+        axios.defaults.headers.common["X-Workspace-Id"] === stored.id;
+      axios
+        .get(endpoints.auth.me, {
+          headers: {
+            "X-Workspace-Id": stored.id,
+            "X-Organization-Id": activeOrgId,
+          },
+        })
+        .then(({ data }) => {
+          if (canApply()) {
+            applyUserWorkspace(
+              data?.organization?.id === activeOrgId ? data : null,
+              activeOrgId,
+            );
+          }
+        })
+        .catch(() => {
+          // Never label an unverified selector ready or replay a mutation.
+          // The workspace list remains available for manual recovery.
+          if (canApply()) {
+            applyUserWorkspace(null);
+            enqueueSnackbar(
+              "Could not verify the selected workspace. Select a workspace to continue.",
+              {
+                variant: "error",
+                preventDuplicate: true,
+              },
+            );
+          }
+        });
+      return () => {
+        active = false;
+      };
     }
 
     // Nothing usable stored → seed from user-info (new tab / org changed)
-    const seedDefaultWsId = user.default_workspace_id;
-    if (seedDefaultWsId) {
-      const seedWsLevel = user.ws_level;
-      const initial = {
-        id: seedDefaultWsId,
-        name: user.default_workspace_name ?? null,
-        displayName: user.default_workspace_display_name ?? null,
-        role: user.default_workspace_role ?? null,
-        wsLevel: seedWsLevel != null ? seedWsLevel : null,
-        orgId: activeOrgId,
-      };
-      setWorkspace(initial);
-      writeSessionWorkspace(initial);
-      setWorkspaceHeader(initial.id);
-      setIsReady(true);
-    } else {
-      clearSessionWorkspace();
-      setWorkspaceHeader(null);
-      setWorkspace({ ...EMPTY_WORKSPACE });
-      setIsReady(true);
-    }
-  }, [authenticated, user, currentOrganizationId]);
+    applyUserWorkspace(user, activeOrgId);
+  }, [authenticated, user, currentOrganizationId, applyUserWorkspace]);
 
-  // Switch workspace — called from UI
+  // Switch workspace — called from UI. The third argument is where the hard
+  // refresh lands (a same-site path), given either as a path string or as
+  // `{ redirectTo }`; without it, the home of the product the user is in.
   const switchWorkspace = useCallback(
-    async (newWorkspaceId, oldWorkspaceId, redirectUrl) => {
+    async (newWorkspaceId, oldWorkspaceId, landing) => {
       try {
-        const response = await axios.post(endpoints.workspaces.switch, {
-          old_workspace_id: oldWorkspaceId || workspace.id,
-          new_workspace_id: newWorkspaceId,
-        });
+        // The request names the destination as its workspace, so the
+        // workspace it reads and the one it switches to agree. The tab's
+        // defaults and storage change only after the switch succeeds; a
+        // refused switch leaves the tab on its current workspace.
+        const response = await axios.post(
+          endpoints.workspaces.switch,
+          {
+            old_workspace_id: oldWorkspaceId || workspace.id,
+            new_workspace_id: newWorkspaceId,
+          },
+          { headers: { "X-Workspace-Id": newWorkspaceId } },
+        );
 
         const wsData = response?.data?.workspace || {};
         const newWs = {
@@ -260,18 +285,17 @@ export function WorkspaceProvider({ children }) {
         // 2. Update axios header
         setWorkspaceHeader(newWs.id);
 
-        // 3. Save redirect URL if provided, so the app can navigate back
-        //    after the hard reload.
-        if (redirectUrl) {
-          try {
-            sessionStorage.setItem(SS_KEY_POST_SWITCH_REDIRECT, redirectUrl);
-          } catch {
-            // sessionStorage unavailable — fall through to default redirect
-          }
-        }
-
-        // 4. Hard refresh — clears all React state, query cache, component trees
-        window.location.assign("/dashboard/develop");
+        // 3. Hard refresh — clears all React state, query cache, component
+        // trees — on the landing the caller asked for, else on the home of
+        // the product the user is in, so a switch from the AI Gateway stays
+        // in the Gateway.
+        const redirectTo =
+          landing && typeof landing === "object" ? landing.redirectTo : landing;
+        window.location.assign(
+          isAppPath(redirectTo)
+            ? redirectTo
+            : workspaceSwitchTarget(window.location?.pathname),
+        );
       } catch (error) {
         logger.error("Workspace switch failed:", error);
         enqueueSnackbar(
@@ -301,6 +325,14 @@ export function WorkspaceProvider({ children }) {
     setIsReady(false);
   }, []);
 
+  useWorkspaceUnavailableRecovery({
+    authenticated,
+    userId: user?.id,
+    organizationId: user?.organization?.id || currentOrganizationId,
+    clearWorkspace,
+    applyUserWorkspace,
+  });
+
   // Clear on logout (but NOT during initial auth loading — sessionStorage
   // must survive page refreshes for workspace switching to work correctly)
   useEffect(() => {
@@ -308,44 +340,6 @@ export function WorkspaceProvider({ children }) {
       clearWorkspace();
     }
   }, [authenticated, loading, clearWorkspace]);
-
-  // After a cross-workspace redirect, navigate back to the original URL.
-  // `switchWorkspace` saves the URL to sessionStorage before the hard reload;
-  // we restore it once the workspace context is ready.
-  useEffect(() => {
-    if (!isReady) return;
-
-    let redirectUrl;
-    try {
-      redirectUrl = sessionStorage.getItem(SS_KEY_POST_SWITCH_REDIRECT);
-    } catch {
-      return;
-    }
-
-    if (redirectUrl) {
-      try {
-        sessionStorage.removeItem(SS_KEY_POST_SWITCH_REDIRECT);
-      } catch {
-        // best effort
-      }
-      // sessionStorage is treated as untrusted input — only navigate to
-      // same-origin URLs (defense in depth against open-redirect).
-      let isSameOrigin = false;
-      try {
-        isSameOrigin =
-          new URL(redirectUrl, window.location.origin).origin ===
-          window.location.origin;
-      } catch {
-        isSameOrigin = false;
-      }
-      if (!isSameOrigin) return;
-      // Defer to next tick so React finishes the initial render first
-      const timer = setTimeout(() => {
-        window.location.replace(redirectUrl);
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-  }, [isReady]);
 
   const value = useMemo(
     () => ({

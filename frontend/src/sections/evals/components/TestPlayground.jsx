@@ -44,6 +44,15 @@ import {
 } from "../hooks/useEvalVersions";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import EvalResultDisplay from "./EvalResultDisplay";
+import {
+  clearDatasetPreviewSnapshot,
+  loadDatasetPreviewSnapshot,
+  PREVIEW_DATASET_ID_PARAM,
+  PREVIEW_DATASET_NAME_PARAM,
+  PREVIEW_SOURCE_PARAM,
+  readDatasetPreviewParams,
+  saveDatasetPreviewSnapshot,
+} from "./datasetPreviewHistory";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import VersionBadge from "./VersionBadge";
 import { useAuthContext } from "src/auth/hooks";
@@ -71,9 +80,14 @@ const CustomJsonInput = ({
   instructions,
   evalName,
   onColumnsLoaded,
+  onJsonErrorChange,
+  onJsonValidChange,
 }) => {
   const [jsonText, setJsonText] = useState("");
   const [jsonError, setJsonError] = useState(null);
+  useEffect(() => {
+    onJsonErrorChange?.(jsonError);
+  }, [jsonError, onJsonErrorChange]);
   const followUpRef = useRef(null);
   const { enqueueSnackbar } = useSnackbar();
 
@@ -213,39 +227,46 @@ const CustomJsonInput = ({
     }
   }, [variables, jsonText]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Report JSON validity to parent whenever jsonError changes.
+  useEffect(() => {
+    onJsonValidChange?.(!jsonError);
+  }, [jsonError, onJsonValidChange]);
+
   // Parse JSON and update individual input values
   const handleJsonChange = useCallback(
     (text) => {
       setJsonText(text);
       try {
         const parsed = JSON.parse(text);
-        setJsonError(null);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          Object.entries(parsed).forEach(([k, v]) => {
-            const val =
-              typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
-            onInputChange(k, val);
-          });
-          // Resolve each variable from its source — a direct key, or the
-          // key it's bound to in the mapping panel. Clear only when it has
-          // no source, so a deleted key's stale value isn't silently
-          // submitted while a mapped binding is left intact.
-          variables.forEach((v) => {
-            if (v in parsed) return;
-            const mapped = varMapping[v];
-            const val = mapped
-              ? mapped.split(".").reduce((obj, k) => obj?.[k], parsed)
-              : undefined;
-            onInputChange(
-              v,
-              val === undefined
-                ? ""
-                : typeof val === "object"
-                  ? JSON.stringify(val)
-                  : String(val ?? ""),
-            );
-          });
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          setJsonError("JSON must be an object");
+          return;
         }
+        setJsonError(null);
+        Object.entries(parsed).forEach(([k, v]) => {
+          const val =
+            typeof v === "object" ? JSON.stringify(v) : String(v ?? "");
+          onInputChange(k, val);
+        });
+        // Resolve each variable from its source — a direct key, or the
+        // key it's bound to in the mapping panel. Clear only when it has
+        // no source, so a deleted key's stale value isn't silently
+        // submitted while a mapped binding is left intact.
+        variables.forEach((v) => {
+          if (v in parsed) return;
+          const mapped = varMapping[v];
+          const val = mapped
+            ? mapped.split(".").reduce((obj, k) => obj?.[k], parsed)
+            : undefined;
+          onInputChange(
+            v,
+            val === undefined
+              ? ""
+              : typeof val === "object"
+                ? JSON.stringify(val)
+                : String(val ?? ""),
+          );
+        });
       } catch {
         setJsonError("Invalid JSON");
       }
@@ -643,6 +664,8 @@ CustomJsonInput.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   onColumnsLoaded: PropTypes.func,
+  onJsonErrorChange: PropTypes.func,
+  onJsonValidChange: PropTypes.func,
 };
 
 const TestPlayground = React.forwardRef(
@@ -652,6 +675,8 @@ const TestPlayground = React.forwardRef(
       instructions = "",
       evalName = "",
       evalType,
+      // The evaluator the template runs (config.eval_type_id), if known.
+      evalTypeId = null,
       model = "turing_large",
       requiredKeys = NO_REQUIRED_KEYS,
       showVersions,
@@ -673,11 +698,34 @@ const TestPlayground = React.forwardRef(
       codeLanguage = "python",
       isSystemEval = false,
       onReadyChange,
+      useWorkingCopy = false,
+      // The page's form has changes not saved yet: setting a version as
+      // default would load it over them.
+      unsavedChanges = false,
     },
     ref,
   ) => {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const initialDatasetPreview = readDatasetPreviewParams(searchParams);
     const [activeMainTab, setActiveMainTab] = useState("test"); // "test" or "versions"
-    const [activeTab, setActiveTab] = useState("Custom");
+    const [activeTab, setActiveTab] = useState(() =>
+      initialDatasetPreview.isDatasetSource ? "Dataset" : "Custom",
+    );
+    const [urlDatasetId, setUrlDatasetId] = useState(
+      () => initialDatasetPreview.datasetId,
+    );
+    const [urlDatasetName, setUrlDatasetName] = useState(
+      () => initialDatasetPreview.datasetName,
+    );
+    const [restoredDatasetResult, setRestoredDatasetResult] = useState(() =>
+      initialDatasetPreview.datasetId
+        ? loadDatasetPreviewSnapshot(
+            templateId,
+            initialDatasetPreview.datasetId,
+          )?.result ?? null
+        : null,
+    );
+    const [datasetResultLive, setDatasetResultLive] = useState(false);
     const { data: versionsData } = useEvalVersions(templateId);
     const setDefaultVersion = useSetDefaultVersion(templateId);
     const { enqueueSnackbar } = useSnackbar();
@@ -706,7 +754,108 @@ const TestPlayground = React.forwardRef(
     const [hoveredVersionId, setHoveredVersionId] = useState(null);
     const [menuVersion, setMenuVersion] = useState(null);
     const [selectedVersionId, setSelectedVersionId] = useState(null);
-    const [searchParams] = useSearchParams();
+    // Sync URL changes (Browser Back / Forward / deep link navigation) into
+    // Dataset preview selection and cached result state.
+    const previewParamsKey = `${searchParams.get(PREVIEW_SOURCE_PARAM) || ""}|${
+      searchParams.get(PREVIEW_DATASET_ID_PARAM) || ""
+    }|${searchParams.get(PREVIEW_DATASET_NAME_PARAM) || ""}`;
+    useEffect(() => {
+      const parsed = readDatasetPreviewParams(searchParams);
+      if (parsed.isDatasetSource) {
+        setActiveTab("Dataset");
+        setUrlDatasetId(parsed.datasetId);
+        setUrlDatasetName(parsed.datasetName);
+        if (parsed.datasetId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, parsed.datasetId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !parsed.datasetName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        }
+      }
+    }, [previewParamsKey, templateId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const handleDatasetSelect = useCallback(
+      (selection) => {
+        const nextId = (selection?.id || "").trim();
+        const nextName = (selection?.name || "").trim();
+        setUrlDatasetId(nextId);
+        setUrlDatasetName(nextName);
+        if (nextId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, nextId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !nextName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        } else {
+          setRestoredDatasetResult(null);
+          setDatasetResultLive(false);
+        }
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(PREVIEW_SOURCE_PARAM, "dataset");
+            if (nextId) {
+              next.set(PREVIEW_DATASET_ID_PARAM, nextId);
+              if (nextName) {
+                next.set(PREVIEW_DATASET_NAME_PARAM, nextName);
+              } else {
+                next.delete(PREVIEW_DATASET_NAME_PARAM);
+              }
+            } else {
+              next.delete(PREVIEW_DATASET_ID_PARAM);
+              next.delete(PREVIEW_DATASET_NAME_PARAM);
+            }
+            return next;
+          },
+          { replace: true },
+        );
+      },
+      [templateId, setSearchParams],
+    );
+
+    const handleDatasetTestResult = useCallback(
+      (success, nextResult) => {
+        if (success && nextResult && typeof nextResult === "object") {
+          setDatasetResultLive(true);
+          setRestoredDatasetResult(nextResult);
+          const activeDatasetId =
+            urlDatasetId || datasetTestRef.current?.selectedDatasetId || "";
+          const activeDatasetName =
+            urlDatasetName || datasetTestRef.current?.selectedDatasetName || "";
+          if (activeDatasetId) {
+            saveDatasetPreviewSnapshot(templateId, activeDatasetId, {
+              datasetName: activeDatasetName,
+              result: nextResult,
+            });
+          }
+        }
+        onTestResult?.(success, nextResult);
+      },
+      [onTestResult, templateId, urlDatasetId, urlDatasetName],
+    );
+
+    const handleResetRestoredDataset = useCallback(() => {
+      if (urlDatasetId) {
+        clearDatasetPreviewSnapshot(templateId, urlDatasetId);
+      }
+      setUrlDatasetId("");
+      setUrlDatasetName("");
+      setRestoredDatasetResult(null);
+      setDatasetResultLive(false);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete(PREVIEW_DATASET_ID_PARAM);
+          next.delete(PREVIEW_DATASET_NAME_PARAM);
+          return next;
+        },
+        { replace: true },
+      );
+      onClearResult?.();
+    }, [templateId, urlDatasetId, setSearchParams, onClearResult]);
 
     const urlVersionParam = searchParams.get("v");
     useEffect(() => {
@@ -734,26 +883,85 @@ const TestPlayground = React.forwardRef(
       setMenuVersion(null);
     }, []);
 
+    // Keep refs to mount/template/dirty/in-flight state for async continuations.
+    const mountedRef = useRef(true);
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+    const templateIdRef = useRef(templateId);
+    templateIdRef.current = templateId;
+    const settingDefaultRef = useRef(false);
+    const versionActionSeqRef = useRef(0);
+
+    // Set as Default loads the version into the form, so it waits for unsaved
+    // changes to be saved or discarded.
+    const setDefaultBlocked = unsavedChanges;
+    const setDefaultPending = Boolean(setDefaultVersion.isPending);
+    // Read again when the answer comes: an edit made meanwhile is kept.
+    const unsavedChangesRef = useRef(unsavedChanges);
+    unsavedChangesRef.current = unsavedChanges;
+
     const handleSetDefault = useCallback(async () => {
-      if (!menuVersion) return;
+      const target = menuVersion;
+      if (
+        !target ||
+        setDefaultBlocked ||
+        setDefaultPending ||
+        settingDefaultRef.current
+      ) {
+        return;
+      }
+      const requestTemplateId = templateIdRef.current;
+      const actionSeq = ++versionActionSeqRef.current;
+      settingDefaultRef.current = true;
+      handleVersionMenuClose();
       try {
-        await setDefaultVersion.mutateAsync(menuVersion.id);
-        enqueueSnackbar(`V${menuVersion.version_number} set as default`, {
+        await setDefaultVersion.mutateAsync({
+          templateId: requestTemplateId,
+          versionId: target.id,
+        });
+        enqueueSnackbar(`V${target.version_number} set as default`, {
           variant: "success",
         });
-      } catch {
-        enqueueSnackbar("Failed to set default version", { variant: "error" });
+        if (
+          mountedRef.current &&
+          templateIdRef.current === requestTemplateId &&
+          versionActionSeqRef.current === actionSeq &&
+          !unsavedChangesRef.current &&
+          onVersionSelect
+        ) {
+          setSelectedVersionId(target.id);
+          onVersionSelect({
+            ...target,
+            is_default: true,
+            isDefault: true,
+            activated: true,
+          });
+        }
+      } catch (error) {
+        enqueueSnackbar(
+          getSafeActionErrorMessage(error, "Failed to set default version"),
+          { variant: "error" },
+        );
+      } finally {
+        settingDefaultRef.current = false;
       }
-      handleVersionMenuClose();
     }, [
       menuVersion,
       setDefaultVersion,
       enqueueSnackbar,
       handleVersionMenuClose,
+      setDefaultBlocked,
+      setDefaultPending,
+      onVersionSelect,
     ]);
 
     const handleRestore = useCallback(() => {
       if (!menuVersion) return;
+      versionActionSeqRef.current += 1;
       setSelectedVersionId(menuVersion.id);
       onVersionSelect?.(menuVersion);
       enqueueSnackbar(
@@ -765,6 +973,7 @@ const TestPlayground = React.forwardRef(
 
     const handleVersionClick = useCallback(
       (version) => {
+        versionActionSeqRef.current += 1;
         const isAlreadySelected = selectedVersionId === version.id;
         if (isAlreadySelected) {
           setSelectedVersionId(null);
@@ -776,12 +985,6 @@ const TestPlayground = React.forwardRef(
       },
       [selectedVersionId, onVersionSelect],
     );
-
-    // Keep a ref to templateId so imperative handle always has latest value
-    const templateIdRef = useRef(templateId);
-    useEffect(() => {
-      templateIdRef.current = templateId;
-    }, [templateId]);
 
     // Extract variables from instructions
     const variables = React.useMemo(() => {
@@ -875,16 +1078,30 @@ const TestPlayground = React.forwardRef(
       );
     }, [functionParamsSchema, variables]);
 
-    // Per-tab readiness - Custom always allows running (empty strings are
-    // a valid input for exploratory testing); Dataset/Tracing/Simulation
-    // report up via their own onReadyChange callbacks because they require
-    // a row / dataset selection.
+    // Per-tab readiness - Custom allows running when its JSON input parses
+    // cleanly; Dataset/Tracing/Simulation report up via their own onReadyChange
+    // callbacks because they require a row / dataset selection.
+    const [customJsonError, setCustomJsonError] = useState(null);
+    const customJsonErrorRef = useRef(null);
+    useEffect(() => {
+      customJsonErrorRef.current = customJsonError;
+    }, [customJsonError]);
+
     const [tabReady, setTabReady] = useState({
       Custom: true,
       Dataset: false,
       Tracing: false,
       Simulation: false,
     });
+
+    const handleCustomJsonErrorChange = useCallback((err) => {
+      const nextErr = err || null;
+      setCustomJsonError(nextErr);
+      setTabReady((prev) => {
+        const nextReady = !nextErr;
+        return prev.Custom === nextReady ? prev : { ...prev, Custom: nextReady };
+      });
+    }, []);
 
     const handleDatasetReady = useCallback(
       (isReady, mapping) => {
@@ -924,6 +1141,13 @@ const TestPlayground = React.forwardRef(
     const executeCompositeAdhoc = useExecuteCompositeEvalAdhoc();
 
     const handleRunTest = useCallback(async () => {
+      if (activeTab === "Custom" && (customJsonErrorRef.current || !tabReady.Custom)) {
+        const invalidMsg =
+          "Fix invalid JSON input before running the evaluation.";
+        setError(invalidMsg);
+        onTestResult?.(false, invalidMsg);
+        return;
+      }
       const tid = templateIdRef.current;
       // Adhoc composite (eval create page) doesn't need a saved templateId.
       if (!tid && !compositeAdhocConfig) {
@@ -998,6 +1222,7 @@ const TestPlayground = React.forwardRef(
           {
             template_id: tid,
             ...(evalType !== "code" && model ? { model } : {}),
+            ...(useWorkingCopy ? { use_working_copy: true } : {}),
             error_localizer: errorLocalizerEnabled,
             config: {
               ...(runConfig ? { run_config: runConfig } : {}),
@@ -1044,6 +1269,8 @@ const TestPlayground = React.forwardRef(
         setIsRunning(false);
       }
     }, [
+      activeTab,
+      tabReady.Custom,
       variables,
       evalType,
       model,
@@ -1056,6 +1283,7 @@ const TestPlayground = React.forwardRef(
       compositeAdhocConfig,
       executeCompositeAdhoc,
       handleCreditError,
+      useWorkingCopy,
     ]);
 
     // Expose runTest and switchToVersion to parent via ref
@@ -1195,6 +1423,24 @@ const TestPlayground = React.forwardRef(
                   setError(null);
                   setResult(null);
                   setInputValues({});
+                  setSearchParams(
+                    (prev) => {
+                      const next = new URLSearchParams(prev);
+                      if (val === "Dataset") {
+                        next.set(PREVIEW_SOURCE_PARAM, "dataset");
+                      } else {
+                        setUrlDatasetId("");
+                        setUrlDatasetName("");
+                        setRestoredDatasetResult(null);
+                        setDatasetResultLive(false);
+                        next.delete(PREVIEW_SOURCE_PARAM);
+                        next.delete(PREVIEW_DATASET_ID_PARAM);
+                        next.delete(PREVIEW_DATASET_NAME_PARAM);
+                      }
+                      return next;
+                    },
+                    { replace: true },
+                  );
                   onSourceTabChange?.();
                 }}
                 sx={{ width: "fit-content" }}
@@ -1216,6 +1462,7 @@ const TestPlayground = React.forwardRef(
                     instructions={instructions}
                     evalName={evalName}
                     onColumnsLoaded={onColumnsLoaded}
+                    onJsonErrorChange={handleCustomJsonErrorChange}
                   />
 
                   {/* Result display */}
@@ -1387,21 +1634,84 @@ const TestPlayground = React.forwardRef(
               )}
 
               {activeTab === "Dataset" && (
-                <DatasetTestMode
-                  ref={datasetTestRef}
-                  templateId={templateId}
-                  model={evalType === "code" ? "" : model}
-                  variables={variables}
-                  codeParams={codeParams}
-                  runConfig={runConfig}
-                  onTestResult={onTestResult}
-                  onColumnsLoaded={onColumnsLoaded}
-                  onClearResult={onClearResult}
-                  errorLocalizerEnabled={errorLocalizerEnabled}
-                  onReadyChange={handleDatasetReady}
-                  isComposite={isComposite}
-                  compositeAdhocConfig={compositeAdhocConfig}
-                />
+                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}>
+                  {urlDatasetId && (
+                    <Box
+                      data-testid="dataset-preview-restored-bar"
+                      sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 1,
+                        px: 1.25,
+                        py: 0.75,
+                        borderRadius: 1,
+                        border: "1px solid",
+                        borderColor: "divider",
+                        bgcolor: "background.neutral",
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Dataset:{" "}
+                        <Box
+                          component="strong"
+                          sx={{ color: "text.primary", fontWeight: 600 }}
+                        >
+                          {urlDatasetName || urlDatasetId}
+                        </Box>
+                      </Typography>
+                      <Button
+                        size="small"
+                        variant="text"
+                        data-testid="dataset-preview-change-dataset"
+                        onClick={handleResetRestoredDataset}
+                        sx={{ minWidth: 0, py: 0 }}
+                      >
+                        Change dataset
+                      </Button>
+                    </Box>
+                  )}
+                  <DatasetTestMode
+                    key={urlDatasetId || "picker"}
+                    ref={datasetTestRef}
+                    templateId={templateId}
+                    initialDatasetId={urlDatasetId || undefined}
+                    onDatasetSelect={handleDatasetSelect}
+                    model={evalType === "code" ? "" : model}
+                    variables={variables}
+                    codeParams={codeParams}
+                    runConfig={runConfig}
+                    onTestResult={handleDatasetTestResult}
+                    onColumnsLoaded={onColumnsLoaded}
+                    onClearResult={onClearResult}
+                    errorLocalizerEnabled={errorLocalizerEnabled}
+                    onReadyChange={handleDatasetReady}
+                    isComposite={isComposite}
+                    compositeAdhocConfig={compositeAdhocConfig}
+                    useWorkingCopy={useWorkingCopy}
+                  />
+                  {urlDatasetId && !datasetResultLive && restoredDatasetResult && (
+                    <Box
+                      data-testid="dataset-preview-restored-result"
+                      sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}
+                    >
+                      <Typography variant="caption" color="text.secondary">
+                        Restored preview result
+                      </Typography>
+                      <EvalResultDisplay result={restoredDatasetResult} />
+                    </Box>
+                  )}
+                  {urlDatasetId && !datasetResultLive && !restoredDatasetResult && (
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      data-testid="dataset-preview-recoverable-notice"
+                    >
+                      Dataset selection restored from URL. Run preview to
+                      generate a fresh result.
+                    </Typography>
+                  )}
+                </Box>
               )}
 
               {activeTab === "Tracing" && (
@@ -1419,6 +1729,9 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleTracingReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
+                  evalType={evalType}
+                  evalTypeId={evalTypeId}
                   hostsFilter
                 />
               )}
@@ -1438,6 +1751,7 @@ const TestPlayground = React.forwardRef(
                   onReadyChange={handleSimulationReady}
                   isComposite={isComposite}
                   compositeAdhocConfig={compositeAdhocConfig}
+                  useWorkingCopy={useWorkingCopy}
                 />
               )}
 
@@ -1806,16 +2120,32 @@ const TestPlayground = React.forwardRef(
                     },
                   }}
                 >
-                  {/* A composite grades with its current children, which a
-                      version cannot put back, so it has no Set as Default. */}
-                  {!menuVersion?.is_default && !isComposite && (
-                    <MenuItem onClick={handleSetDefault} sx={{ gap: 1, py: 1 }}>
+                  {!menuVersion?.is_default && (
+                    <MenuItem
+                      onClick={handleSetDefault}
+                      disabled={setDefaultBlocked || setDefaultPending}
+                      sx={{ gap: 1, py: 1 }}
+                    >
                       <Iconify
                         icon="solar:star-bold"
                         width={16}
                         sx={{ color: "status.warning.fg" }}
                       />
-                      Set as Default
+                      <Box>
+                        Set as Default
+                        {setDefaultBlocked && (
+                          <Typography
+                            component="span"
+                            sx={{
+                              display: "block",
+                              typography: "s3",
+                              color: "text.secondary",
+                            }}
+                          >
+                            Save or discard your changes first
+                          </Typography>
+                        )}
+                      </Box>
                     </MenuItem>
                   )}
                   <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
@@ -1843,11 +2173,13 @@ TestPlayground.propTypes = {
   instructions: PropTypes.string,
   evalName: PropTypes.string,
   evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
   requiredKeys: PropTypes.array,
   showVersions: PropTypes.bool,
   onTestResult: PropTypes.func,
   onColumnsLoaded: PropTypes.func,
   onVersionSelect: PropTypes.func,
+  unsavedChanges: PropTypes.bool,
   errorLocalizerEnabled: PropTypes.bool,
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
@@ -1864,6 +2196,7 @@ TestPlayground.propTypes = {
   codeLanguage: PropTypes.string,
   onReadyChange: PropTypes.func,
   isSystemEval: PropTypes.bool,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default TestPlayground;

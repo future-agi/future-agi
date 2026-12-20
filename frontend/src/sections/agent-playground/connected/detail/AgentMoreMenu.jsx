@@ -42,6 +42,9 @@ export default function AgentMoreMenu({ agent }) {
       ["vapi", "bland"].includes(value),
     ) &&
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  // The edit route refuses an agent an environment manages (409
+  // managed_by_environment), so its credentials change from there.
+  const managed = Boolean(agent.managedByEnvironment);
   const [reentering, setReentering] = useState(false);
   const [anchor, setAnchor] = useState(null);
   const [confirm, setConfirm] = useState(false);
@@ -58,7 +61,7 @@ export default function AgentMoreMenu({ agent }) {
         navigate(CONNECTED_AGENTS_PATH);
       },
       onError: (error) =>
-        enqueueSnackbar(errorMessage(error) || "Couldn't delete this agent", {
+        enqueueSnackbar(errorMessage(error, "Couldn't delete this agent"), {
           variant: "error",
         }),
     });
@@ -88,12 +91,25 @@ export default function AgentMoreMenu({ agent }) {
       >
         {canReenter && (
           <MenuItem
+            disabled={managed}
             onClick={() => {
               setAnchor(null);
               setReentering(true);
             }}
           >
-            Re-enter voice credentials
+            <ListItemText
+              primary="Re-enter voice credentials"
+              secondary={
+                managed
+                  ? "An environment manages this agent; change it from there."
+                  : null
+              }
+              primaryTypographyProps={{ typography: "s1" }}
+              secondaryTypographyProps={{
+                typography: "s2",
+                sx: { whiteSpace: "normal" },
+              }}
+            />
           </MenuItem>
         )}
         {canDelete && (
@@ -119,7 +135,7 @@ export default function AgentMoreMenu({ agent }) {
           </MenuItem>
         )}
       </Menu>
-      {reentering && canReenter && (
+      {reentering && canReenter && !managed && (
         <VoiceCredentialsDialog
           agent={agent}
           onClose={() => setReentering(false)}

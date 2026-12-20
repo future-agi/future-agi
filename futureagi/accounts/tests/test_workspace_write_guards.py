@@ -19,6 +19,7 @@ from accounts.models import OrgApiKey
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from accounts.tests.test_rbac_regressions import (
     _jwt_client,
     _make_workspace_user,
@@ -54,9 +55,7 @@ def _scoped_write(organization, path="/simulate/run-tests/"):
     return request
 
 
-def test_a_viewer_removed_from_every_workspace_comes_back_as_a_viewer(
-    organization, workspace
-):
+def test_read_does_not_restore_a_removed_viewers_seat(organization, workspace):
     only = Workspace.objects.create(
         name="Support team",
         organization=organization,
@@ -78,17 +77,13 @@ def test_a_viewer_removed_from_every_workspace_comes_back_as_a_viewer(
 
     _jwt_client(user, organization, only).get("/simulate/agent-definitions/")
 
-    roles = set(
-        WorkspaceMembership.no_workspace_objects.filter(
-            user=user, is_active=True
-        ).values_list("role", flat=True)
-    )
-    assert OrganizationRoles.WORKSPACE_ADMIN not in roles
-    assert roles <= {OrganizationRoles.WORKSPACE_VIEWER}
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=user, is_active=True
+    ).exists()
 
 
-def test_the_default_workspace_grants_the_organization_level(organization):
-    user = _org_only_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+def test_an_admin_can_bootstrap_the_default_workspace(organization):
+    user = _org_only_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
 
     default = APIKeyAuthentication()._get_or_create_default_workspace(
         user, organization
@@ -97,7 +92,7 @@ def test_the_default_workspace_grants_the_organization_level(organization):
     membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=default, is_active=True
     )
-    assert membership.role == OrganizationRoles.WORKSPACE_MEMBER
+    assert membership.role == OrganizationRoles.WORKSPACE_ADMIN
 
 
 def test_no_organization_membership_gets_no_default_workspace(organization):
@@ -142,8 +137,11 @@ def test_a_scoped_viewer_with_no_workspace_cannot_write(organization):
     )
     request = _scoped_write(organization)
 
-    with pytest.raises(ViewerReadOnly):
+    # No seat: refused at the mark, before the Viewer write check.
+    with pytest.raises(PermissionDenied) as raised:
         APIKeyAuthentication()._set_workspace_context(request, user)
+
+    assert raised.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
 
 
 def test_a_scoped_member_with_no_workspace_is_told_to_get_one(organization):
@@ -153,6 +151,7 @@ def test_a_scoped_member_with_no_workspace_is_told_to_get_one(organization):
         APIKeyAuthentication()._set_workspace_context(_scoped_write(organization), user)
 
     assert not isinstance(raised.value, ViewerReadOnly)
+    assert raised.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
     assert "add you to a workspace" in str(raised.value.detail)
 
 

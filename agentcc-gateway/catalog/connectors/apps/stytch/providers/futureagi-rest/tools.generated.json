@@ -1,0 +1,658 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://stytch.com/docs/api",
+    "sha256": "80d304cd8dc1c46f8c27789b7b573574d67d807556ebaabf818fcfe943df65cb"
+  },
+  "tools": [
+    {
+      "name": "list_stytch_orgs",
+      "title": "List Stytch stytch orgs",
+      "description": "Retrieve a paginated list of stytch orgs from Stytch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_methods": {
+            "type": "string",
+            "description": "Filter by auth policy"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stytch orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stytch_org",
+      "title": "Get Stytch stytch org",
+      "description": "Fetch full details for one Stytch stytch org by stytch_org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/organizations/{stytch_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_methods": {
+            "type": "string",
+            "description": "Filter by auth policy"
+          },
+          "stytch_org_id": {
+            "type": "string",
+            "description": "Stytch stytch org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stytch_orgs",
+      "title": "Search Stytch stytch orgs",
+      "description": "Search and filter Stytch stytch orgs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/organizations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_methods": {
+            "type": "string",
+            "description": "Filter by auth policy"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for stytch orgs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stytch_org",
+      "title": "Create Stytch stytch org",
+      "description": "Create a new stytch org record in Stytch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/b2b/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_methods": {
+            "type": "string",
+            "description": "Filter by auth policy"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Tenant organization name"
+          },
+          "organization_slug": {
+            "type": "string",
+            "description": "Unique tenant slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "organization_name",
+          "organization_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stytch_org",
+      "title": "Update Stytch stytch org",
+      "description": "Update fields on an existing Stytch stytch org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/b2b/organizations/{stytch_org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "auth_methods": {
+            "type": "string",
+            "description": "Filter by auth policy"
+          },
+          "stytch_org_id": {
+            "type": "string",
+            "description": "Stytch stytch org identifier"
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Tenant organization name"
+          },
+          "organization_slug": {
+            "type": "string",
+            "description": "Unique tenant slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stytch_members",
+      "title": "List Stytch stytch members",
+      "description": "Retrieve a paginated list of stytch members from Stytch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stytch members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stytch_member",
+      "title": "Get Stytch stytch member",
+      "description": "Fetch full details for one Stytch stytch member by stytch_member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/members/{stytch_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stytch_member_id": {
+            "type": "string",
+            "description": "Stytch stytch member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stytch_member",
+      "title": "Create Stytch stytch member",
+      "description": "Create a new stytch member record in Stytch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/b2b/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email_address": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Parent org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "email_address",
+          "organization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stytch_member",
+      "title": "Delete Stytch stytch member",
+      "description": "Permanently delete a stytch member from Stytch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/b2b/members/{stytch_member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stytch_member_id": {
+            "type": "string",
+            "description": "Stytch stytch member identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stytch_sso_conns",
+      "title": "List Stytch stytch sso conns",
+      "description": "Retrieve a paginated list of stytch sso conns from Stytch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/sso"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stytch sso conns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stytch_sso_conn",
+      "title": "Get Stytch stytch sso conn",
+      "description": "Fetch full details for one Stytch stytch sso conn by stytch_sso_conn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/sso/{stytch_sso_conn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stytch_sso_conn_id": {
+            "type": "string",
+            "description": "Stytch stytch sso conn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_sso_conn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stytch_sso_conn",
+      "title": "Create Stytch stytch sso conn",
+      "description": "Create a new stytch sso conn record in Stytch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/b2b/sso"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "SAML/OIDC connection name"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "Tenant org ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "display_name",
+          "organization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stytch_sso_conn",
+      "title": "Delete Stytch stytch sso conn",
+      "description": "Permanently delete a stytch sso conn from Stytch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/b2b/sso/{stytch_sso_conn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stytch_sso_conn_id": {
+            "type": "string",
+            "description": "Stytch stytch sso conn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_sso_conn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stytch_rbac_roles",
+      "title": "List Stytch stytch rbac roles",
+      "description": "Retrieve a paginated list of stytch rbac roles from Stytch.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/rbac/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "Filter by resource scope"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stytch rbac roles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stytch_rbac_role",
+      "title": "Get Stytch stytch rbac role",
+      "description": "Fetch full details for one Stytch stytch rbac role by stytch_rbac_role_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/rbac/roles/{stytch_rbac_role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "Filter by resource scope"
+          },
+          "stytch_rbac_role_id": {
+            "type": "string",
+            "description": "Stytch stytch rbac role identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "stytch_rbac_role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_stytch_rbac_roles",
+      "title": "Search Stytch stytch rbac roles",
+      "description": "Search and filter Stytch stytch rbac roles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/b2b/rbac/roles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "description": "Filter by resource scope"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for stytch rbac roles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "authenticate_stytch_session",
+      "title": "Authenticate Stytch Session",
+      "description": "Validate a live B2B session JWT and refresh its lifetime.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/b2b/sessions/authenticate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_token": {
+            "type": "string",
+            "description": "Opaque session token"
+          },
+          "session_duration_minutes": {
+            "type": "integer",
+            "description": "Extension minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "session_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_stytch_session",
+      "title": "Revoke Stytch Session",
+      "description": "Terminate an active Stytch member session immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/b2b/sessions/revoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "member_session_id": {
+            "type": "string",
+            "description": "Member session UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.stytch.com",
+        "required": [
+          "member_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

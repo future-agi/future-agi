@@ -44,6 +44,7 @@ vi.mock("src/utils/axios", () => ({
 }));
 
 import {
+  useDashboardList,
   useCreateWidget,
   useUpdateWidget,
   useDeleteWidget,
@@ -2843,4 +2844,19 @@ describe("useDashboardQuery error boundary", () => {
       expect(failedMutation?.options.meta).toEqual({ errorHandled: true });
     },
   );
+
+  it("returns an empty array from useDashboardList when result is a non-array envelope", async () => {
+    mocks.get.mockResolvedValueOnce({
+      data: { status: true, result: { table: [], items: [], results: [] } },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderHook(() => useDashboardList(), {
+      wrapper: createQueryWrapper(queryClient),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual([]);
+  });
 });

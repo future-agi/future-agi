@@ -1,5 +1,6 @@
 import json
 import uuid
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.contrib import admin
@@ -217,14 +218,16 @@ class TestSOSLoginAdminSession:
         response = sos_admin.start_sos_session_view(request)
 
         assert response.status_code == 302
-        assert "/sos?" in response["Location"]
-        assert "app.futureagi.com" in response["Location"]
-        assert "access=" in response["Location"]
-        assert "refresh=" in response["Location"]
+        location = response["Location"]
+        assert location.startswith("https://app.futureagi.com/sos?code=")
+        # The link carries a one-time code, never a credential.
+        assert "access=" not in location
+        assert "refresh=" not in location
 
-    def test_mints_one_access_and_one_refresh_token_for_the_target(
+    def test_issuing_a_link_mints_no_token(
         self, sos_admin, sos_operator, user, settings
     ):
+        """A session is minted only when the operator redeems the link."""
         settings.APP_URL = "app.futureagi.com"
         settings.APP_BASE_URL = "https://app.futureagi.com"
         request = _request(
@@ -233,19 +236,28 @@ class TestSOSLoginAdminSession:
 
         sos_admin.start_sos_session_view(request)
 
-        assert (
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.ACCESS.value, is_active=True
-            ).count()
-            == 1
-        )
-        assert (
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-            ).count()
-            == 1
-        )
+        assert AuthToken.objects.filter(user=user).count() == 0
         assert AuthToken.objects.filter(user=sos_operator).count() == 0
+
+    def test_the_link_names_the_target_and_the_operator(
+        self, sos_admin, sos_operator, user, settings
+    ):
+        from accounts.services.sos_service import peek_sos_link
+
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        request = _request(
+            RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
+        )
+
+        response = sos_admin.start_sos_session_view(request)
+
+        code = parse_qs(urlsplit(response["Location"]).query)["code"][0]
+        assert peek_sos_link(code) == {
+            "target_user_id": str(user.id),
+            "operator_id": str(sos_operator.id),
+            "source": "django_admin",
+        }
 
     def test_does_not_revoke_the_targets_existing_session(
         self, sos_admin, sos_operator, user, settings
@@ -351,8 +363,8 @@ class TestSOSLoginAdminSession:
         response = sos_admin.start_sos_session_view(request)
 
         assert response.status_code == 302
-        assert "/sos?" in response["Location"]
-        assert AuthToken.objects.filter(user=target).count() == 2
+        assert "/sos?code=" in response["Location"]
+        assert AuthToken.objects.filter(user=target).count() == 0
 
 
 @pytest.mark.django_db
@@ -373,11 +385,11 @@ class TestSOSCopyLink:
 
         assert response.status_code == 200
         url = json.loads(response.content)["url"]
-        assert "app.futureagi.com/sos?" in url
-        assert "access=" in url
-        assert "refresh=" in url
+        assert url.startswith("https://app.futureagi.com/sos?code=")
+        assert "access=" not in url
+        assert "refresh=" not in url
 
-    def test_mints_a_token_pair_for_the_target(
+    def test_mints_no_token_for_the_target(
         self, sos_admin, sos_operator, user, settings
     ):
         settings.APP_URL = "app.futureagi.com"
@@ -391,18 +403,7 @@ class TestSOSCopyLink:
 
         sos_admin.copy_sos_link_view(request)
 
-        assert (
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.ACCESS.value, is_active=True
-            ).count()
-            == 1
-        )
-        assert (
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-            ).count()
-            == 1
-        )
+        assert AuthToken.objects.filter(user=user).count() == 0
 
     def test_rejects_get(self, sos_admin, sos_operator):
         request = _request(RequestFactory().get, COPY_LINK_URL, sos_operator)
@@ -482,10 +483,11 @@ class TestSOSCopyLink:
 
 @pytest.mark.django_db
 class TestSOSAuditLog:
-    """Every SOS mint emits `sos_login_started` with the operator's identity."""
+    """Every SOS link emits `sos_link_issued` with the operator's identity;
+    redeeming it emits `sos_login_started` (test_sos_redeem.py)."""
 
     def _started(self, logs):
-        return next(entry for entry in logs if entry["event"] == "sos_login_started")
+        return next(entry for entry in logs if entry["event"] == "sos_link_issued")
 
     def test_admin_path_records_the_operator(
         self, sos_admin, sos_operator, user, settings
@@ -504,3 +506,96 @@ class TestSOSAuditLog:
         assert entry["operator_email"] == sos_operator.email
         assert entry["target_user_id"] == str(user.id)
         assert entry["source"] == "django_admin"
+
+
+@pytest.mark.django_db
+class TestSOSRefusesStaffAndSuperuserTargets:
+    """Support sessions cannot target staff or superuser accounts."""
+
+    @pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_superuser": True}])
+    def test_build_sos_handoff_url_refuses_privileged_target(
+        self, sos_operator, organization, settings, flags
+    ):
+        from accounts.services.sos_service import build_sos_handoff_url
+
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        suffix = "staff" if flags.get("is_staff") else "super"
+        target = User.objects.create(
+            email=f"sos-target-{suffix}@example.com",
+            name="Target",
+            organization=organization,
+            is_active=True,
+            **flags,
+        )
+        tokens_before = AuthToken.objects.filter(user=target).count()
+
+        with capture_logs() as logs:
+            url, error = build_sos_handoff_url(
+                str(target.id), source="django_admin", operator=sos_operator
+            )
+
+        assert url is None
+        assert error
+        assert AuthToken.objects.filter(user=target).count() == tokens_before
+        assert not any(
+            entry.get("event") in {"sos_login_started", "sos_link_issued"}
+            for entry in logs
+        )
+
+    @pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_superuser": True}])
+    def test_start_sos_session_refuses_privileged_target(
+        self, sos_operator, organization, flags
+    ):
+        from accounts.services.sos_service import start_sos_session
+
+        suffix = "staff2" if flags.get("is_staff") else "super2"
+        target = User.objects.create(
+            email=f"sos-target-{suffix}@example.com",
+            name="Target",
+            organization=organization,
+            is_active=True,
+            **flags,
+        )
+        tokens_before = AuthToken.objects.filter(user=target).count()
+
+        with pytest.raises(ValueError):
+            start_sos_session(target, source="django_admin", operator=sos_operator)
+
+        assert AuthToken.objects.filter(user=target).count() == tokens_before
+
+    def test_sos_search_excludes_staff_and_superusers(
+        self, sos_admin, sos_operator, organization
+    ):
+        regular = User.objects.create(
+            email="sos-search-regular@example.com",
+            name="Regular",
+            organization=organization,
+            is_active=True,
+        )
+        staff_user = User.objects.create(
+            email="sos-search-staff@example.com",
+            name="Staff",
+            organization=organization,
+            is_active=True,
+            is_staff=True,
+        )
+        super_user = User.objects.create(
+            email="sos-search-super@example.com",
+            name="Super",
+            organization=organization,
+            is_active=True,
+            is_superuser=True,
+        )
+        request = _request(
+            RequestFactory().get,
+            "/admin/accounts/sosloginproxy/?q=sos-search-",
+            sos_operator,
+        )
+
+        response = sos_admin.sos_login_view(request)
+        returned_ids = {u.id for u in response.context_data["users"]}
+
+        assert regular.id in returned_ids
+        assert staff_user.id not in returned_ids
+        assert super_user.id not in returned_ids

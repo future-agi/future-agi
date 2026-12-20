@@ -2,9 +2,125 @@ import React, { useState, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
+import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import SafeMarkdown from "src/utils/safe-markdown";
+import {
+  InsideLinkContext,
+  isAllowedLinkHref,
+  safeMarkdownComponents,
+  safeUrlTransform,
+} from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
+import { useRouter } from "src/routes/hooks";
+
+const SafeLink = safeMarkdownComponents.a;
+
+// How a markdown link is handled:
+// - "internal": a /dashboard page on the app's origin; goes through the router.
+// - "external": any other http(s) link, including non-dashboard paths on the
+//   app's own origin; opens in a new tab.
+// - "other": mailto: and in-page #anchors; left to SafeLink.
+// - "blocked": anything else, shown as plain text. That includes
+//   protocol-relative //host links, which the URL parser would otherwise
+//   resolve to another site, and which markdown's own URL filter lets through
+//   as "relative".
+function classifyLink(href) {
+  if (typeof href !== "string") return { kind: "blocked" };
+  // The URL parser ignores control characters (a tab inside "/\t/host" turns
+  // it into "//host"), so look at the link the way it will.
+  // eslint-disable-next-line no-control-regex
+  const raw = href.replace(/[\u0000-\u001f]/g, "").trim();
+  if (!raw || /^[/\\]{2}/.test(raw)) return { kind: "blocked" };
+  if (!isAllowedLinkHref(raw)) return { kind: "blocked" };
+  if (raw.startsWith("#")) return { kind: "other" };
+  let url;
+  try {
+    url = new URL(raw, window.location.href);
+  } catch {
+    return { kind: "blocked" };
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return { kind: "other" };
+  }
+  // Only the dashboard's own pages are routes. Any other path on this origin
+  // (a static file, an API path, /auth/...) would hit the 404 route or reload
+  // the app, so it opens in a new tab like an external link.
+  const isDashboardPath =
+    url.pathname === "/dashboard" || url.pathname.startsWith("/dashboard/");
+  if (url.origin === window.location.origin && isDashboardPath) {
+    return { kind: "internal", to: `${url.pathname}${url.search}${url.hash}` };
+  }
+  return { kind: "external" };
+}
+
+// Replies and tool output are untrusted text. A plain <a> would reload the
+// whole app on an in-app path (closing the sidebar, dropping unsaved page
+// state) and would replace this tab with any external page.
+function FalconLink({ node, href, children, ...rest }) {
+  const router = useRouter();
+  const link = classifyLink(href);
+
+  if (link.kind === "blocked") return <span>{children}</span>;
+
+  if (link.kind === "internal") {
+    const handleClick = (event) => {
+      // Leave new-tab and new-window gestures to the browser.
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      router.push(link.to);
+    };
+    return (
+      <a {...rest} href={link.to} onClick={handleClick}>
+        {/* As SafeLink does: an image inside must not add a second <a>. */}
+        <InsideLinkContext.Provider value={true}>
+          {children}
+        </InsideLinkContext.Provider>
+      </a>
+    );
+  }
+
+  if (link.kind === "external") {
+    return (
+      <SafeLink href={href} {...rest}>
+        {children}
+        <Box
+          component="span"
+          aria-hidden="true"
+          data-external-link-cue=""
+          sx={{ display: "inline-flex", ml: 0.25, verticalAlign: "-0.1em" }}
+        >
+          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+        </Box>
+      </SafeLink>
+    );
+  }
+
+  return (
+    <SafeLink href={href} {...rest}>
+      {children}
+    </SafeLink>
+  );
+}
+
+FalconLink.propTypes = {
+  node: PropTypes.object,
+  href: PropTypes.string,
+  children: PropTypes.node,
+};
+
+// Everything SafeMarkdown does, with Falcon's own link handling in place of
+// its `a`. SafeMarkdown always puts its own components last, so the override
+// has to be applied here rather than passed in.
+const MARKDOWN_COMPONENTS = { ...safeMarkdownComponents, a: FalconLink };
 
 function CodeBlockWrapper({ children, className }) {
   const [copied, setCopied] = useState(false);
@@ -222,9 +338,11 @@ export default function TextBlock({ content }) {
         },
       }}
     >
-      <SafeMarkdown
+      <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={safeUrlTransform}
         components={{
+          ...MARKDOWN_COMPONENTS,
           code({ className, children, ..._ }) {
             // In react-markdown v9, code inside <pre> has a className
             // while inline code does not
@@ -242,7 +360,7 @@ export default function TextBlock({ content }) {
         }}
       >
         {content}
-      </SafeMarkdown>
+      </ReactMarkdown>
     </Box>
   );
 }

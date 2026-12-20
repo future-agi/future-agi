@@ -12,7 +12,10 @@ Layer B (sampled deep-equal):
     through the adapter to produce an "expected" CH row, fetch the actual
     CH row, and field-by-field compare. Every difference is surfaced —
     this is the strongest check because it pins both the adapter AND the
-    round-trip through ClickHouse.
+    round-trip through ClickHouse. A deduplicated (items_v1) CH row is
+    compared by its rebuilt content (input, output and the promoted
+    attribute, from trajectory_items), never by its stored preview; a row
+    whose content cannot be rebuilt fails as content_unavailable.
 
 Layer C (top-20 query parity):
     Run a representative set of analytical queries against both PG and the
@@ -55,6 +58,15 @@ from adapter import (  # noqa: E402
     row_to_tuple,
 )
 
+# Read-side trajectory hydration, imported by its package path (the futureagi
+# root, four levels up) so a run under ``ch25_validate`` and a test share one
+# module: one read-state pin, one set of exception classes.
+_FUTUREAGI_ROOT = str(Path(__file__).resolve().parents[4])
+if _FUTUREAGI_ROOT not in sys.path:
+    sys.path.append(_FUTUREAGI_ROOT)
+from tracer.services.clickhouse.v2 import (  # noqa: E402
+    trajectory_hydration as _trajectory,
+)
 
 # ─── Logging ──────────────────────────────────────────────────────────────────
 log = structlog.get_logger("validate")
@@ -441,6 +453,65 @@ def _ch_select_expr_for(col: str) -> str:
 
 _CH_SELECT_COLUMNS_SQL = ", ".join(_ch_select_expr_for(c) for c in CH_INSERT_COLUMNS)
 
+# An items_v1 span stores a short preview in input/output and the four
+# promoted-content sentinels in attributes_extra; its content lives in
+# trajectory_items. Layer B reads these pointer columns once 040 is readable
+# and compares the rebuilt (logical) content, never the preview.
+# ``created_at`` (the freshness column) is already in CH_INSERT_COLUMNS.
+_TRAJECTORY_POINTER_COLUMNS = _trajectory.TRAJECTORY_SPAN_COLUMNS
+_LAYER_B_READ_STATE_ENDPOINT = "ch25_validate"
+
+
+def _layer_b_read_state(ch):
+    """The trajectory read state of the CH database Layer B reads (a schema
+    probe on the same client). Raises TrajectoryHydrationUnavailable."""
+    return _trajectory.trajectory_read_state(
+        _trajectory.client_read_state_probe(ch, endpoint=_LAYER_B_READ_STATE_ENDPOINT)
+    )
+
+
+def _trajectory_items_query(ch):
+    """The items query callback for hydrate_span_dicts on a clickhouse-connect
+    client: dict rows, with the per-query row cap and timeout."""
+
+    def run(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        result = ch.query(
+            sql,
+            parameters=params,
+            settings=_trajectory.items_query_settings(params),
+        )
+        names = list(result.column_names)
+        return [dict(zip(names, row, strict=True)) for row in result.result_rows]
+
+    return run
+
+
+def _hydrate_compacted_ch_rows(ch, rows: list[dict[str, Any]], state) -> str | None:
+    """Rebuild input, output and the promoted attribute of every items_v1 row
+    in place. Inline rows are not touched, so they compare exactly as before.
+
+    Returns None, or the TrajectoryHydrationUnavailable code when the items
+    could not be read (then no compacted row may be compared). A side whose
+    content is gone is recorded on the row (content_unavailable_sides)."""
+    compacted = [
+        row
+        for row in rows
+        if row.get("payload_encoding") == _trajectory.ENCODING_ITEMS_V1
+    ]
+    if not compacted:
+        return None
+    try:
+        _trajectory.hydrate_span_dicts(
+            compacted,
+            _trajectory_items_query(ch),
+            attr_key="attributes_extra",
+            state=state,
+            surface="ch25_validate",
+        )
+    except _trajectory.TrajectoryHydrationUnavailable as exc:
+        return exc.code
+    return None
+
 
 _NULL_LEAF = object()  # sentinel to drop
 
@@ -615,6 +686,22 @@ def layer_b_deep_equal(
 
     log.info("layer_b_loaded_ids", count=len(ids))
 
+    try:
+        read_state = _layer_b_read_state(ch)
+    except _trajectory.TrajectoryHydrationUnavailable as exc:
+        # Unknown whether rows are compacted: comparing raw rows could report
+        # a preview as a diff or as a match. Fail loudly instead.
+        return {
+            "status": "fail",
+            "sampled": len(ids),
+            "reason": f"trajectory_read_state_unavailable:{exc.code}",
+        }
+    pointer_columns = (
+        _TRAJECTORY_POINTER_COLUMNS if read_state.projects_pointers else ()
+    )
+    pointer_sql = "".join(f", {c}" for c in pointer_columns)
+    ch_columns = (*CH_INSERT_COLUMNS, *pointer_columns)
+
     # Fetch PG rows for these ids (full row with all columns the adapter expects)
     with pg.cursor() as cur:
         cur.execute(
@@ -653,16 +740,24 @@ def layer_b_deep_equal(
     for i in range(0, len(ids), CHUNK):
         chunk = ids[i : i + CHUNK]
         rows = ch.query(
-            f"SELECT {_CH_SELECT_COLUMNS_SQL} FROM spans FINAL "
+            f"SELECT {_CH_SELECT_COLUMNS_SQL}{pointer_sql} FROM spans FINAL "
             f"WHERE id IN %(ids)s SETTINGS use_skip_indexes_if_final = 1",
             parameters={"ids": tuple(chunk)},
         ).result_rows
         for row_tuple in rows:
-            d = dict(zip(CH_INSERT_COLUMNS, row_tuple))
+            d = dict(zip(ch_columns, row_tuple, strict=True))
             ch_rows[d["id"]] = d
+
+    hydration_error = None
+    if pointer_columns:
+        hydration_error = _hydrate_compacted_ch_rows(
+            ch, list(ch_rows.values()), read_state
+        )
 
     diffs: list[dict[str, Any]] = []
     missing_in_ch: list[str] = []
+    content_unavailable: list[dict[str, Any]] = []
+    compacted_compared = 0
     matched = 0
     for sid in ids:
         pg_row = pg_rows.get(sid)
@@ -672,6 +767,24 @@ def layer_b_deep_equal(
         if ch_row is None:
             missing_in_ch.append(sid)
             continue
+        if ch_row.get("payload_encoding") == _trajectory.ENCODING_ITEMS_V1:
+            # Never compare a preview as content: an unreadable side is its
+            # own failure, listed by span and side.
+            sides = (
+                ["input", "output"]
+                if hydration_error
+                else _trajectory.content_unavailable_sides(ch_row)
+            )
+            if sides:
+                content_unavailable.append(
+                    {
+                        "span_id": sid,
+                        "sides": sides,
+                        "reason": hydration_error or "content_unavailable",
+                    }
+                )
+                continue
+            compacted_compared += 1
         expected_tuple = row_to_tuple(adapt(pg_row))
         expected = dict(zip(CH_INSERT_COLUMNS, expected_tuple))
         row_diffs = _diff_rows(expected, ch_row)
@@ -680,7 +793,7 @@ def layer_b_deep_equal(
         else:
             matched += 1
 
-    status = "pass" if not (diffs or missing_in_ch) else "fail"
+    status = "pass" if not (diffs or missing_in_ch or content_unavailable) else "fail"
     return {
         "status": status,
         "sampled": len(ids),
@@ -689,6 +802,10 @@ def layer_b_deep_equal(
         "missing_in_ch": len(missing_in_ch),
         "missing_examples": missing_in_ch[:max_diff_examples],
         "diff_examples": diffs[:max_diff_examples],
+        "trajectory_read_state": read_state.value,
+        "compacted_compared": compacted_compared,
+        "content_unavailable": len(content_unavailable),
+        "content_unavailable_examples": content_unavailable[:max_diff_examples],
     }
 
 
@@ -1024,7 +1141,12 @@ def main(argv: list[str] | None = None) -> int:
             **{
                 k: v
                 for k, v in rb.items()
-                if k not in ("diff_examples", "missing_examples")
+                if k
+                not in (
+                    "diff_examples",
+                    "missing_examples",
+                    "content_unavailable_examples",
+                )
             },
         )
 

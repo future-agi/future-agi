@@ -47,7 +47,23 @@ logger = structlog.get_logger(__name__)
 # 40: restore add-one smoothing for answers of four or more tokens.
 # 41: CodeBLEU scores on BLEU alone when the reference has no code keywords;
 #     GLEU pools n-gram matches across orders instead of a geometric mean.
-SYSTEM_EVALS_VERSION = 41
+# 42: mean_average_precision takes an optional k (AP@k); non_llm_context_precision
+#     takes an optional noise_score with response/reference_answer inputs.
+# 43: is_refusal matches whole refusal phrases and normalizes curly quotes.
+# 44: add secret_key_detection and prompt_injection_detection to the catalogue.
+# 46: payment_agent_policy / payment_policy_adherence (231, 232); base was
+#     already at 45, so bump past it to seed the new evals.
+# 47: refresh the stored numeric_similarity number parser (base was already at 45).
+# 48: regex_pii_detection no longer accepts "|" in an email TLD and skips SSNs
+#     with an all-zero group (000, 00, 0000) or the never-issued 666 area.
+#     (base was already at 45.)
+# 49: latency_check, audio_signal_metrics, fleiss_kappa, and code_complexity
+#     raise ValueError on unparseable inputs so the runner reports Error.
+# 50: detect_hallucination treats both context and input as grounding sources
+#     so outputs faithfully reflecting an inaccurate input premise are not flagged.
+# 51: tone gets an explicit choice_scores mapping, so installs seeded earlier
+#     re-seed it instead of keeping the empty mapping.
+SYSTEM_EVALS_VERSION = 51
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
@@ -259,6 +275,9 @@ def _yaml_to_template_fields(eval_def):
             config["eval_type_id"] = "CustomPromptEvaluator"
         else:
             config.setdefault("eval_type_id", "AgentEvaluator")
+
+    if eval_def.get("display_name"):
+        config["display_name"] = eval_def["display_name"]
 
     # Permissions
     permissions = eval_def.get("permissions", {})

@@ -1,12 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useMemo, useState } from "react";
-import {
-  Box,
-  CircularProgress,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import {
@@ -25,8 +19,13 @@ import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
-import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
+import {
+  LIVE_CALL_STATUSES,
+  callRowOutcome,
+  isCallNotStarted,
+} from "./trace/traceTable.constants";
 import {
   CALL_TRACES_COPY,
   CALL_WORKERS_COPY,
@@ -45,7 +44,7 @@ import { openingTab } from "./participants/stepLink";
 // menu items (Download still works from the payload alone).
 const HIDDEN_VOICE_ACTIONS = ["annotate", "queue", "dataset", "tags"];
 
-// A minimal centred pane for the pre-hydrate / error states. Carries its own
+// A minimal centred pane for the error state. Carries its own
 // close (the outer drawer's only other escape is a backdrop click).
 function StatePane({ children, onClose }) {
   return (
@@ -94,13 +93,21 @@ export default function VoiceCallDrawer({
   trials = null,
   onPickTrial,
   onOpenTrial,
+  openingId = null,
   wide = false,
+  runLive = false,
+  runCompletedAt,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
     !!task.id,
   );
+  // A trial opened by id shows as loading until it replaces this call.
+  const switching = Boolean(openingId) && openingId !== task.id;
 
+  const notStartedLabel = isCallNotStarted(task)
+    ? callRowOutcome(task).label
+    : null;
   const voiceData = useMemo(
     () =>
       data
@@ -113,6 +120,8 @@ export default function VoiceCallDrawer({
               data.evaluations,
             ),
             transcript: callTranscript(data),
+            // The call row says "Not started" for a usage-refused call; the stored status says failed.
+            ...(notStartedLabel && { status: notStartedLabel }),
             ended_reason:
               task.status === "error" && task.outcomeReason
                 ? task.outcomeReason
@@ -121,7 +130,7 @@ export default function VoiceCallDrawer({
             origin: "simulate",
           }
         : null,
-    [data, task.status, task.outcomeReason],
+    [data, notStartedLabel, task.status, task.outcomeReason],
   );
 
   const callTraces = useCallTraces(executionId, task.id);
@@ -203,7 +212,14 @@ export default function VoiceCallDrawer({
             traces={callTraces.traces}
             projectId={callTraces.projectId}
             testExecutionId={executionId}
+            callExecutionId={task.id}
+            isCallLive={!attempt && (isTrialLive || runLive)}
+            runCompletedAt={attempt ? undefined : runCompletedAt}
             isError={callTraces.isError}
+            isLoading={callTraces.isLoading}
+            isFetching={callTraces.isFetching}
+            onRetry={callTraces.refetch}
+            onPoll={callTraces.pollRefetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -222,6 +238,8 @@ export default function VoiceCallDrawer({
                   padded={false}
                   loading={trialLogLoading}
                   error={trialLogError}
+                  onRetry={trialLogQuery?.refetch}
+                  retrying={Boolean(trialLogQuery?.isFetching)}
                   onDownload={trialLog ? downloadTrialLog : undefined}
                   onLoadMore={loadMoreTrialLog}
                   loadingMore={trialLogLoadingMore}
@@ -301,8 +319,15 @@ export default function VoiceCallDrawer({
     trialState,
     callTraces.projectId,
     callTraces.isError,
+    callTraces.isLoading,
+    callTraces.isFetching,
+    callTraces.refetch,
+    callTraces.pollRefetch,
     callTraces.traces,
     executionId,
+    isTrialLive,
+    runLive,
+    runCompletedAt,
     onTracePanelMountedChange,
     openStep,
     showLogsTab,
@@ -330,18 +355,11 @@ export default function VoiceCallDrawer({
     );
   }
 
-  if (!voiceData) {
-    return (
-      <StatePane onClose={onClose}>
-        <CircularProgress size={22} />
-      </StatePane>
-    );
-  }
-
   return (
     <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
       {task.outcomeReason || data?.processing_skipped ? (
-        <Box sx={{ pt: 1.5 }}>
+        // The paper sizes to the drawer's own (draggable) width: the banner wraps to it, never sets it.
+        <Box sx={{ pt: 1.5, contain: "inline-size" }}>
           <OutcomeReason reason={task.outcomeReason} />
           <OutcomeReason
             reason={
@@ -352,18 +370,22 @@ export default function VoiceCallDrawer({
       ) : null}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         <VoiceDetailDrawerV2
-          data={voiceData}
+          // Before the detail lands, the drawer draws its own skeleton under this call's header.
+          data={voiceData ?? { id: task.id }}
           onClose={onClose}
           wide={wide}
           headerLeading={
-            <TrialPicker
-              trials={trials}
-              currentId={task.id}
-              onPick={onPickTrial}
-            />
+            <>
+              <TrialPicker
+                trials={trials}
+                currentId={switching ? openingId : task.id}
+                onPick={onPickTrial}
+              />
+              <CallHeadline task={task} />
+            </>
           }
           scenarioId={data?.scenario_id}
-          isLoading={isPending}
+          isLoading={isPending || switching}
           hiddenActionIds={HIDDEN_VOICE_ACTIONS}
           // Checklist and Graph have no data behind them on an environment run yet.
           hidePathTabs
@@ -395,6 +417,7 @@ VoiceCallDrawer.propTypes = {
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,
+  openingId: PropTypes.string,
   onOpenTrial: PropTypes.func,
   // A multi-agent call opens wider, with more room on the left.
   wide: PropTypes.bool,
@@ -414,4 +437,6 @@ VoiceCallDrawer.propTypes = {
   hasNext: PropTypes.bool,
   traceOpen: PropTypes.bool,
   onTracePanelMountedChange: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

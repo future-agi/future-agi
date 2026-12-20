@@ -12,6 +12,7 @@ import {
   SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse,
   SimulateApiHarnessEnvironmentsVersionsResponse,
   SimulateApiHarnessEnvironmentsVersionsVersionDiffResponse,
+  SimulateTestExecutionsOptimiserAnalysisListResponse,
   SimulateV3CallExecutionDetailResponse,
   SimulateV3TestExecutionCallsResponse,
 } from "src/generated/api-contracts/api.zod";
@@ -41,6 +42,72 @@ describe.each([
   });
 });
 
+describe("generated evaluation subject_kind contracts", () => {
+  const callEvaluation = {
+    id: "sg-worker-ro",
+    name: "read_only",
+    type: "Pass/Fail",
+    value: {},
+    score: 0,
+    passed: false,
+    reason: "",
+    status: "succeeded",
+    required: false,
+    subject: "worker:order_lookup",
+    subject_kind: "worker",
+    worker_id: "order_lookup",
+  };
+
+  it("accepts subject fields on call list, detail, scenario evaluations, and columns", () => {
+    const callListEval =
+      SimulateV3TestExecutionCallsResponse.shape.results.element.shape
+        .evaluations.element;
+    const detailEval =
+      SimulateV3CallExecutionDetailResponse.shape.evaluations.element;
+    const scenarioEval =
+      SimulateV3TestExecutionCallsResponse.shape.scenarios.unwrap().element
+        .shape.evaluations.element;
+    const evalColumn =
+      SimulateV3TestExecutionCallsResponse.shape.evaluation_columns.element;
+
+    expect(callListEval.parse(callEvaluation)).toEqual(callEvaluation);
+    expect(detailEval.parse(callEvaluation)).toEqual(callEvaluation);
+    expect(
+      callListEval.safeParse({ ...callEvaluation, subject_kind: "other" })
+        .success,
+    ).toBe(false);
+
+    const scenarioEntry = {
+      id: "sg-worker-ro",
+      name: "read_only",
+      type: "Pass/Fail",
+      required: false,
+      passed: 1,
+      failed: 1,
+      scored: 2,
+      total: 2,
+      score_mean: 0.5,
+      status: "succeeded",
+      reason: "",
+      subject: "worker:order_lookup",
+      subject_kind: "worker",
+      worker_id: "order_lookup",
+      values: {},
+    };
+    expect(scenarioEval.parse(scenarioEntry)).toEqual(scenarioEntry);
+
+    const columnEntry = {
+      id: "sg-worker-ro",
+      name: "read_only",
+      kind: "sub_goal",
+      subject: "worker:order_lookup",
+      subject_kind: "worker",
+      worker_id: "order_lookup",
+    };
+    expect(evalColumn.parse(columnEntry)).toEqual(columnEntry);
+  });
+});
+
 describe("generated launch options contract", () => {
   const { blocked } = SimulateApiAgentFixRunsLaunchOptionsResponse.shape;
 
@@ -62,6 +129,16 @@ describe("generated launch options contract", () => {
 
   it("accepts a launch nothing refuses", () => {
     expect(blocked.parse(null)).toBeNull();
+  });
+
+  it("validates excluded_without_sub_goal_count as an optional non-negative number", () => {
+    const { excluded_without_sub_goal_count: field } =
+      SimulateApiAgentFixRunsLaunchOptionsResponse.shape;
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.parse(0)).toBe(0);
+    expect(field.parse(2)).toBe(2);
+    expect(field.safeParse(null).success).toBe(false);
+    expect(field.safeParse(-1).success).toBe(false);
   });
 
   // An unnumbered, unfinished run of an unversioned environment off a lock, an
@@ -130,6 +207,13 @@ describe("generated launch options contract", () => {
 
     expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(body)).toEqual(
       body,
+    );
+    const withMax = {
+      ...body,
+      limits: { ...body.limits, variations_per_case_max: 6 },
+    };
+    expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(withMax)).toEqual(
+      withMax,
     );
   });
 });
@@ -334,4 +418,29 @@ describe("generated design review approve body", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("generated optimiser analysis response contract", () => {
+  it("parses the no-analysis response with null result.response", () => {
+    const payload = {
+      status: true,
+      result: { response: null, status: "completed" },
+    };
+    expect(
+      SimulateTestExecutionsOptimiserAnalysisListResponse.parse(payload),
+    ).toEqual(payload);
+  });
+
+  it("parses a populated analysis response", () => {
+    const payload = {
+      status: true,
+      result: {
+        response: { summary: { notes: "ok" } },
+        status: "completed",
+      },
+    };
+    expect(
+      SimulateTestExecutionsOptimiserAnalysisListResponse.parse(payload),
+    ).toEqual(payload);
+  });
 });

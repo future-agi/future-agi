@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.genetec.com/",
+    "sha256": "bf9eb81318fc1179818fc6489405c0324ae71a800e5f279fcdf764110f53f238"
+  },
+  "tools": [
+    {
+      "name": "list_clearid_identities",
+      "title": "List Genetec ClearID clearid identities",
+      "description": "Retrieve a paginated list of clearid identities from Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clearid identities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clearid_identity",
+      "title": "Get Genetec ClearID clearid identity",
+      "description": "Fetch full details for one Genetec ClearID clearid identity by identity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities/{identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Genetec ClearID clearid identity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clearid_identities",
+      "title": "Search Genetec ClearID clearid identities",
+      "description": "Search and filter Genetec ClearID clearid identities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/identities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for clearid identities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clearid_identity",
+      "title": "Create Genetec ClearID clearid identity",
+      "description": "Create a new clearid identity record in Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Employee or contractor email"
+          },
+          "employee_number": {
+            "type": "string",
+            "description": "HRIS worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "email",
+          "employee_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_clearid_identity",
+      "title": "Update Genetec ClearID clearid identity",
+      "description": "Update fields on an existing Genetec ClearID clearid identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/identities/{identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Genetec ClearID clearid identity identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Employee or contractor email"
+          },
+          "employee_number": {
+            "type": "string",
+            "description": "HRIS worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_secured_areas",
+      "title": "List Genetec ClearID secured areas",
+      "description": "Retrieve a paginated list of secured areas from Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/areas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secured areas per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secured_area",
+      "title": "Get Genetec ClearID secured area",
+      "description": "Fetch full details for one Genetec ClearID secured area by area_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/areas/{area_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "area_id": {
+            "type": "string",
+            "description": "Genetec ClearID secured area identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_secured_areas",
+      "title": "Search Genetec ClearID secured areas",
+      "description": "Search and filter Genetec ClearID secured areas by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/areas/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for secured areas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_access_requests",
+      "title": "List Genetec ClearID access requests",
+      "description": "Retrieve a paginated list of access requests from Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum access requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_access_request",
+      "title": "Get Genetec ClearID access request",
+      "description": "Fetch full details for one Genetec ClearID access request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Genetec ClearID access request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_access_request",
+      "title": "Create Genetec ClearID access request",
+      "description": "Create a new access request record in Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Requesting identity UUID"
+          },
+          "area_id": {
+            "type": "string",
+            "description": "Restricted lab or DC area UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "identity_id",
+          "area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_access_request",
+      "title": "Update Genetec ClearID access request",
+      "description": "Update fields on an existing Genetec ClearID access request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/access-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Genetec ClearID access request identifier"
+          },
+          "identity_id": {
+            "type": "string",
+            "description": "Requesting identity UUID"
+          },
+          "area_id": {
+            "type": "string",
+            "description": "Restricted lab or DC area UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_access_request",
+      "title": "Delete Genetec ClearID access request",
+      "description": "Permanently delete a access request from Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/access-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Genetec ClearID access request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clearid_visits",
+      "title": "List Genetec ClearID clearid visits",
+      "description": "Retrieve a paginated list of clearid visits from Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clearid visits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clearid_visit",
+      "title": "Get Genetec ClearID clearid visit",
+      "description": "Fetch full details for one Genetec ClearID clearid visit by visit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/visits/{visit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visit_id": {
+            "type": "string",
+            "description": "Genetec ClearID clearid visit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "visit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clearid_visit",
+      "title": "Create Genetec ClearID clearid visit",
+      "description": "Create a new clearid visit record in Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/visits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Campus site UUID"
+          },
+          "arrival_time": {
+            "type": "string",
+            "description": "ISO visit arrival"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "site_id",
+          "arrival_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_clearid_visit",
+      "title": "Delete Genetec ClearID clearid visit",
+      "description": "Permanently delete a clearid visit from Genetec ClearID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/visits/{visit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visit_id": {
+            "type": "string",
+            "description": "Genetec ClearID clearid visit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "visit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_area_access",
+      "title": "Approve ClearID physical access",
+      "description": "Grant area-owner approval to provision badge clearance onto Security Center.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-requests/{request_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Access request UUID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Approver rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "audit_area_holders",
+      "title": "Audit restricted area badge holders",
+      "description": "List every active employee and contractor with clearance to a secure area.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/areas/{area_id}/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "area_id": {
+            "type": "string",
+            "description": "Restricted area UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clearid.io",
+        "required": [
+          "area_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

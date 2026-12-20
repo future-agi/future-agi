@@ -4,7 +4,7 @@ import { getStorage, setStorage } from "src/hooks/use-local-storage";
 const WIDTHS_KEY = "simulate:scenario-table:column-widths:v4";
 
 export const DEFAULT_WIDTHS = {
-  Scenario: 210,
+  Scenario: 260,
   Actor: 130,
   Suites: 78,
   "Sub-goals": 86,

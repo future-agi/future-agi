@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.sysdig.com/en/docs/developer-tools/sysdig-rest-api/",
+    "sha256": "d3b4b537f187ab36753cb5e5864b781760f2299292c1188ecd48bd1e92961556"
+  },
+  "tools": [
+    {
+      "name": "list_sysdig_falco_rules",
+      "title": "List Sysdig Secure sysdig falco rules",
+      "description": "Retrieve a paginated list of sysdig falco rules from Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/falco-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "syscall or k8s_audit"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sysdig falco rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sysdig_falco_rule",
+      "title": "Get Sysdig Secure sysdig falco rule",
+      "description": "Fetch full details for one Sysdig Secure sysdig falco rule by sysdig_falco_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/falco-rules/{sysdig_falco_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "syscall or k8s_audit"
+          },
+          "sysdig_falco_rule_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig falco rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_falco_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sysdig_falco_rule",
+      "title": "Create Sysdig Secure sysdig falco rule",
+      "description": "Create a new sysdig falco rule record in Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/secure/v1/falco-rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "syscall or k8s_audit"
+          },
+          "name": {
+            "type": "string",
+            "description": "Falco rule name"
+          },
+          "condition": {
+            "type": "string",
+            "description": "Falco syscall expression"
+          },
+          "priority": {
+            "type": "string",
+            "description": "CRITICAL/WARNING/NOTICE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "name",
+          "condition",
+          "priority"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sysdig_falco_rule",
+      "title": "Delete Sysdig Secure sysdig falco rule",
+      "description": "Permanently delete a sysdig falco rule from Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/secure/v1/falco-rules/{sysdig_falco_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "syscall or k8s_audit"
+          },
+          "sysdig_falco_rule_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig falco rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_falco_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sysdig_sec_events",
+      "title": "List Sysdig Secure sysdig sec events",
+      "description": "Retrieve a paginated list of sysdig sec events from Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "integer",
+            "description": "Severity threshold"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sysdig sec events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sysdig_sec_event",
+      "title": "Get Sysdig Secure sysdig sec event",
+      "description": "Fetch full details for one Sysdig Secure sysdig sec event by sysdig_sec_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/events/{sysdig_sec_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "integer",
+            "description": "Severity threshold"
+          },
+          "sysdig_sec_event_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig sec event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_sec_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sysdig_sec_events",
+      "title": "Search Sysdig Secure sysdig sec events",
+      "description": "Search and filter Sysdig Secure sysdig sec events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "integer",
+            "description": "Severity threshold"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sysdig sec events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sysdig_vuln_policies",
+      "title": "List Sysdig Secure sysdig vuln policies",
+      "description": "Retrieve a paginated list of sysdig vuln policies from Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/vulnerability/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "pipeline or runtime"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sysdig vuln policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sysdig_vuln_policy",
+      "title": "Get Sysdig Secure sysdig vuln policy",
+      "description": "Fetch full details for one Sysdig Secure sysdig vuln policy by sysdig_vuln_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/vulnerability/policies/{sysdig_vuln_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "pipeline or runtime"
+          },
+          "sysdig_vuln_policy_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig vuln policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_vuln_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sysdig_vuln_policy",
+      "title": "Create Sysdig Secure sysdig vuln policy",
+      "description": "Create a new sysdig vuln policy record in Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/secure/v1/vulnerability/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "pipeline or runtime"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vulnerability gate name"
+          },
+          "bundles": {
+            "type": "array",
+            "description": "Rule bundle IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "name",
+          "bundles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sysdig_vuln_policy",
+      "title": "Delete Sysdig Secure sysdig vuln policy",
+      "description": "Permanently delete a sysdig vuln policy from Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/secure/v1/vulnerability/policies/{sysdig_vuln_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "description": "pipeline or runtime"
+          },
+          "sysdig_vuln_policy_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig vuln policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_vuln_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sysdig_posture_zones",
+      "title": "List Sysdig Secure sysdig posture zones",
+      "description": "Retrieve a paginated list of sysdig posture zones from Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/posture/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by author"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sysdig posture zones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sysdig_posture_zone",
+      "title": "Get Sysdig Secure sysdig posture zone",
+      "description": "Fetch full details for one Sysdig Secure sysdig posture zone by sysdig_posture_zone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/posture/zones/{sysdig_posture_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by author"
+          },
+          "sysdig_posture_zone_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig posture zone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_posture_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sysdig_posture_zone",
+      "title": "Create Sysdig Secure sysdig posture zone",
+      "description": "Create a new sysdig posture zone record in Sysdig Secure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/secure/v1/posture/zones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by author"
+          },
+          "name": {
+            "type": "string",
+            "description": "Posture zone name"
+          },
+          "scopes": {
+            "type": "array",
+            "description": "Cluster or cloud scopes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "name",
+          "scopes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sysdig_posture_zone",
+      "title": "Update Sysdig Secure sysdig posture zone",
+      "description": "Update fields on an existing Sysdig Secure sysdig posture zone.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/secure/v1/posture/zones/{sysdig_posture_zone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Filter by author"
+          },
+          "sysdig_posture_zone_id": {
+            "type": "string",
+            "description": "Sysdig Secure sysdig posture zone identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Posture zone name"
+          },
+          "scopes": {
+            "type": "array",
+            "description": "Cluster or cloud scopes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "sysdig_posture_zone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sysdig_capture",
+      "title": "Start Sysdig Syscall Capture",
+      "description": "Capture forensic eBPF syscall trace on a running container.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/secure/v1/captures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_mac": {
+            "type": "string",
+            "description": "Host MAC address"
+          },
+          "duration_sec": {
+            "type": "integer",
+            "description": "Capture duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "host_mac",
+          "duration_sec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "eval_sysdig_runtime_scan",
+      "title": "Fetch Sysdig Runtime Scan Result",
+      "description": "Retrieve in-use package vulnerability findings for a workload.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/secure/v1/vulnerability/runtime/results/{result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "description": "Scan result UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.sysdig.com",
+        "required": [
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -41,6 +41,22 @@
     </raft_configuration>
   </keeper_server>
 
+  <!-- A single-shard, single-replica cluster over this server, added to the
+       image's own clusters. The trajectory audit tests pin it
+       (FI_TRAJECTORY_CH_CLUSTER) so the audit's replicated path, which reads
+       with clusterAllReplicas, always runs instead of refusing for want of a
+       cluster. -->
+  <remote_servers>
+    <traj_ci_single_replica>
+      <shard>
+        <replica>
+          <host>localhost</host>
+          <port>9000</port>
+        </replica>
+      </shard>
+    </traj_ci_single_replica>
+  </remote_servers>
+
   <!-- Point ReplicatedMergeTree at the embedded keeper. -->
   <zookeeper>
     <node>
@@ -48,6 +64,10 @@
       <port>9181</port>
     </node>
   </zookeeper>
+
+  <!-- Keep ClickHouse bounded on 16 GiB CI runners so large test inserts
+       cannot trigger host OOM kills of the runner worker process. -->
+  <max_server_memory_usage>3221225472</max_server_memory_usage>
 
   <!-- Test-only: speed up replication settle so tables become writable fast. -->
   <profiles>

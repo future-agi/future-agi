@@ -1,4 +1,7 @@
 export const SS_KEY_USER_ID = "currentUserId";
+// Set when the backend advertises support for the 3rd WebSocket subprotocol
+// entry (uid.<id>) on GET /accounts/user-info/.
+export const SS_KEY_WS_UID_SUPPORTED = "wsAuthUidSupported";
 
 export const SS_KEY_ORG_ID = "organizationId";
 export const SS_KEY_ORG_NAME = "organizationName";
@@ -15,5 +18,6 @@ export const SS_KEY_WS_LEVEL = "wsLevel";
 // is never reused after a switch.
 export const SS_KEY_WORKSPACE_ORG_ID = "workspaceOrgId";
 
-// Where to navigate back to after a cross-workspace hard reload.
-export const SS_KEY_POST_SWITCH_REDIRECT = "postSwitchRedirectUrl";
+// Pending second-factor challenge ({ challengeToken, methods }); see
+// src/utils/twoFactorChallenge.js.
+export const SS_KEY_TWO_FA_CHALLENGE = "2fa_challenge";

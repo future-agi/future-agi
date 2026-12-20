@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "thrivecart"
+version: "1.0.0"
+name: "ThriveCart"
+description: "High-converting shopping cart platform with bump offers, funnel upsells, and affiliate tracking."
+vendor:
+  name: "ThriveCart"
+  domains:
+    - "thrivecart.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "checkout-platform"
+  - "shopping-cart"
+  - "ecommerce"
+tags:
+  - "carts"
+  - "upsells"
+  - "affiliates"
+  - "checkout"
+docsUrl: "https://support.thrivecart.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.thrivecart.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

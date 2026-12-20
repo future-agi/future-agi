@@ -29,6 +29,7 @@ vi.mock("src/hooks/useDashboards", () => ({
 import { useCrossWorkspaceRecovery } from "src/hooks/use_cross_workspace_recovery";
 
 const FOUR_OH_FOUR = { statusCode: 404 };
+const DASHBOARD_PATH = "/dashboard/dashboards/dash-1?range=7d#widget-2";
 
 function renderRecovery(error = FOUR_OH_FOUR) {
   return renderHook(() =>
@@ -50,6 +51,7 @@ describe("useCrossWorkspaceRecovery", () => {
     mocks.currentWorkspaceId = "ws-current";
     mocks.switchWorkspace.mockResolvedValue(undefined);
     mocks.refetch.mockResolvedValue(undefined);
+    window.history.replaceState(null, "", DASHBOARD_PATH);
   });
 
   it("does not resolve when the dashboard failed for a non-404 reason", () => {
@@ -59,7 +61,7 @@ describe("useCrossWorkspaceRecovery", () => {
     expect(mocks.switchWorkspace).not.toHaveBeenCalled();
   });
 
-  it("resolves once on a 404 and switches to the workspace it finds", async () => {
+  it("resolves once on a 404 and switches to the workspace it finds, landing back on this page", async () => {
     const { rerender } = renderRecovery();
 
     expect(mocks.refetch).toHaveBeenCalledTimes(1);
@@ -71,7 +73,7 @@ describe("useCrossWorkspaceRecovery", () => {
     expect(mocks.switchWorkspace).toHaveBeenCalledWith(
       "ws-other",
       "ws-current",
-      expect.any(String),
+      DASHBOARD_PATH,
     );
   });
 
@@ -105,7 +107,7 @@ describe("useCrossWorkspaceRecovery", () => {
     expect(mocks.switchWorkspace).toHaveBeenCalledWith(
       "ws-other",
       "ws-current",
-      expect.any(String),
+      DASHBOARD_PATH,
     );
   });
 

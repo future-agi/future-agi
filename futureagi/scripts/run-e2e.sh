@@ -10,7 +10,7 @@
 #
 # Prerequisites:
 #   - Docker (with compose v2)
-#   - Go 1.24+
+#   - Go 1.26.12+ (fi-collector/go.mod)
 #   - Python venv at .venv/ with Django deps installed
 # =============================================================================
 

@@ -66,6 +66,42 @@ describe('AgentPanel', () => {
     expect(screen.getByText("You can't open this project.")).toBeInTheDocument();
   });
 
+  it('takes its name from the opener while the first read runs', () => {
+    hooks.agent.mockReturnValue(pending());
+    show();
+    const drawer = within(screen.getByRole('dialog', { name: 'refund-agent' }));
+    expect(drawer.getByText('acme-support-production')).toBeInTheDocument();
+    expect(drawer.getByRole('progressbar', { name: "Loading this agent's skills" })).toBeInTheDocument();
+  });
+
+  it('shows nothing about the agent after a failed read, even with an earlier page retained', () => {
+    const page = { agent: { name: 'project-agent' }, rows, nextCursor: 'agent-two' };
+    hooks.agent.mockReturnValue(success(page));
+    const rendered = show();
+    const readReturns = (state) => {
+      hooks.agent.mockReturnValue(state);
+      rendered.update(<AgentPanel open onClose={vi.fn()} agent={refund} window="24h" />);
+    };
+    const drawerNamed = (name) => screen.getByRole('dialog', { name });
+    expect(within(drawerNamed('project-agent')).getByRole('link', { name: 'refund-policy v4' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Next page' })).not.toBeDisabled();
+
+    // React Query hands back the last good page alongside a later failure.
+    [failure('project_not_readable', 403), failure('runtime_read_unavailable')].forEach((failed) => {
+      readReturns({ ...failed, data: page });
+      const drawer = drawerNamed('Agent');
+      ['project-agent', 'refund-agent', 'acme-support-production', 'support-agent', 'refund-policy', 'Connected app'].forEach((text) => {
+        expect(drawer).not.toHaveTextContent(text);
+      });
+      expect(within(drawer).queryAllByRole('link')).toHaveLength(0);
+      expect(within(drawer).queryByRole('table')).not.toBeInTheDocument();
+      expect(within(drawer).queryByRole('button', { name: 'Next page' })).not.toBeInTheDocument();
+    });
+
+    readReturns(success(page));
+    expect(within(drawerNamed('project-agent')).getByRole('link', { name: 'refund-policy v4' })).toBeVisible();
+  });
+
   it('reads nothing while closed', () => {
     show({ open: false });
     expect(hooks.agent.mock.calls.at(-1)[0].enabled).toBe(false);
@@ -79,4 +115,21 @@ it('pages skills without losing the agent scope', () => {
   expect(hooks.agent.mock.calls.at(-1)[0]).toMatchObject({ projectId: 'p1', agent: 'refund-agent', cursor: 'agent-two' });
   fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
   expect(hooks.agent.mock.calls.at(-1)[0].cursor).toBeUndefined();
+});
+
+it('keeps Previous page usable while a later page loads and after it fails', () => {
+  const firstPage = success({ rows, nextCursor: 'agent-two' });
+  let laterPage = pending();
+  hooks.agent.mockImplementation((options) => (options.cursor ? laterPage : firstPage));
+  const rendered = show();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.getByText('Page 2')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+
+  laterPage = failure('runtime_read_unavailable');
+  rendered.update(<AgentPanel open onClose={vi.fn()} agent={refund} window="24h" />);
+  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+  expect(hooks.agent.mock.calls.at(-1)[0].cursor).toBeUndefined();
+  expect(screen.getAllByRole('link', { name: 'refund-policy v4' })).toHaveLength(1);
 });

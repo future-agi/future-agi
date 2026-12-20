@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.1password.com/docs/connect/connect-api-reference/",
+    "sha256": "e33441c5f79101446df2f77dcd890ccf90abe802282f25b17105e8f5ce7334c7"
+  },
+  "tools": [
+    {
+      "name": "list_op_vaults",
+      "title": "List 1Password Enterprise op vaults",
+      "description": "Retrieve a paginated list of op vaults from 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vaults"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_type": {
+            "type": "string",
+            "description": "Filter by vault type"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op vaults per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_vault",
+      "title": "Get 1Password Enterprise op vault",
+      "description": "Fetch full details for one 1Password Enterprise op vault by op_vault_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vaults/{op_vault_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_type": {
+            "type": "string",
+            "description": "Filter by vault type"
+          },
+          "op_vault_id": {
+            "type": "string",
+            "description": "1Password Enterprise op vault identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_vault_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_op_vault",
+      "title": "Create 1Password Enterprise op vault",
+      "description": "Create a new op vault record in 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vaults"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_type": {
+            "type": "string",
+            "description": "Filter by vault type"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vault display name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Vault purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_op_vault",
+      "title": "Update 1Password Enterprise op vault",
+      "description": "Update fields on an existing 1Password Enterprise op vault.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vaults/{op_vault_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vault_type": {
+            "type": "string",
+            "description": "Filter by vault type"
+          },
+          "op_vault_id": {
+            "type": "string",
+            "description": "1Password Enterprise op vault identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Vault display name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Vault purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_vault_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_op_vault_items",
+      "title": "List 1Password Enterprise op vault items",
+      "description": "Retrieve a paginated list of op vault items from 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vault-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op vault items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_vault_item",
+      "title": "Get 1Password Enterprise op vault item",
+      "description": "Fetch full details for one 1Password Enterprise op vault item by op_vault_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vault-items/{op_vault_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "op_vault_item_id": {
+            "type": "string",
+            "description": "1Password Enterprise op vault item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_vault_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_op_vault_items",
+      "title": "Search 1Password Enterprise op vault items",
+      "description": "Search and filter 1Password Enterprise op vault items by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/vault-items/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for op vault items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_op_vault_item",
+      "title": "Create 1Password Enterprise op vault item",
+      "description": "Create a new op vault item record in 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vault-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "vault_id": {
+            "type": "string",
+            "description": "Parent vault ID"
+          },
+          "category": {
+            "type": "string",
+            "description": "Login or API credential"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "title",
+          "vault_id",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_op_vault_item",
+      "title": "Update 1Password Enterprise op vault item",
+      "description": "Update fields on an existing 1Password Enterprise op vault item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/vault-items/{op_vault_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "op_vault_item_id": {
+            "type": "string",
+            "description": "1Password Enterprise op vault item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Item title"
+          },
+          "vault_id": {
+            "type": "string",
+            "description": "Parent vault ID"
+          },
+          "category": {
+            "type": "string",
+            "description": "Login or API credential"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_vault_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_op_signin_attempts",
+      "title": "List 1Password Enterprise op signin attempts",
+      "description": "Retrieve a paginated list of op signin attempts from 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/signinattempts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "type": "string",
+            "description": "ISO-8601 start time"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op signin attempts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_signin_attempt",
+      "title": "Get 1Password Enterprise op signin attempt",
+      "description": "Fetch full details for one 1Password Enterprise op signin attempt by op_signin_attempt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/signinattempts/{op_signin_attempt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "type": "string",
+            "description": "ISO-8601 start time"
+          },
+          "op_signin_attempt_id": {
+            "type": "string",
+            "description": "1Password Enterprise op signin attempt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_signin_attempt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_op_signin_attempts",
+      "title": "Search 1Password Enterprise op signin attempts",
+      "description": "Search and filter 1Password Enterprise op signin attempts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/signinattempts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "type": "string",
+            "description": "ISO-8601 start time"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for op signin attempts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_op_service_accounts",
+      "title": "List 1Password Enterprise op service accounts",
+      "description": "Retrieve a paginated list of op service accounts from 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/service-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by active state"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum op service accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_op_service_account",
+      "title": "Get 1Password Enterprise op service account",
+      "description": "Fetch full details for one 1Password Enterprise op service account by op_service_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/service-accounts/{op_service_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by active state"
+          },
+          "op_service_account_id": {
+            "type": "string",
+            "description": "1Password Enterprise op service account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_service_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_op_service_account",
+      "title": "Create 1Password Enterprise op service account",
+      "description": "Create a new op service account record in 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/service-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by active state"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service account name"
+          },
+          "vault_ids": {
+            "type": "array",
+            "description": "Permitted vault IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "name",
+          "vault_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_op_service_account",
+      "title": "Delete 1Password Enterprise op service account",
+      "description": "Permanently delete a op service account from 1Password Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/service-accounts/{op_service_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by active state"
+          },
+          "op_service_account_id": {
+            "type": "string",
+            "description": "1Password Enterprise op service account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "op_service_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "poll_op_audit_events",
+      "title": "Poll 1Password Audit Events",
+      "description": "Fetch incremental enterprise audit events using a cursor token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/auditevents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "Pagination cursor"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max events to return",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_op_item_share",
+      "title": "Revoke 1Password Item Share",
+      "description": "Expire an active external share link for a vault item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/vault-items/{item_id}/revoke-share"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Vault item UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://events.1password.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

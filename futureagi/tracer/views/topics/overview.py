@@ -1,0 +1,286 @@
+"""
+The Topics overview.
+
+GET /tracer/topics/overview/   a lens's topics with the measure (E07)
+GET /tracer/topics/measures/   the measures a lens can show (E08)
+GET /tracer/topics/changes/    the "Worth your attention" cards (E09)
+
+Each read needs the topics entitlement (TopicsLicenseRequired), answers 404
+while Topics is off for the caller's organization, and reads only projects
+in the caller's organization and workspace. Viewers may read all three, and
+an API key pair (X-Api-Key, X-Secret-Key, optional X-Workspace-Id) works as a
+signed-in session does: there is no authentication override here.
+
+E07 and E09 need Topics live (409 ``topics_off``); E07 also answers from a
+finished report run (``source=insights_report&run_id=…``), the Phase 1
+bridge. E08 works while Topics is off. Hub filters narrow every number to
+the units they keep, resolved once by ``tracer.services.topics.scope``.
+"""
+
+from datetime import UTC, datetime
+
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.general_methods import GeneralMethods
+from tracer.models.insights import InsightRun
+from tracer.models.topics import TopicConfig
+from tracer.serializers.topics_overview import (
+    TopicChangesQuerySerializer,
+    TopicChangesResponseSerializer,
+    TopicMeasuresQuerySerializer,
+    TopicMeasuresResponseSerializer,
+    TopicOverviewQuerySerializer,
+    TopicOverviewResponseSerializer,
+)
+from tracer.services.topics import analytics, changes, faults, measures
+from tracer.services.topics.explore import hurt_snapshot
+from tracer.services.topics.gate import topics_gated
+from tracer.views._license import TopicsLicenseRequired
+from tracer.views.topics._common import (
+    ERROR_RESPONSES,
+    lens_ids,
+    scoped_project,
+    topics_off,
+)
+
+UNKNOWN_LENS = "Unknown grouping"
+FILTERS_UNAVAILABLE = "Filters are not available yet"
+DATA_UNAVAILABLE = "topics_data_unavailable"
+MAP_ONLY_LENS = "did"
+RESPONSES = {
+    409: ApiErrorResponseSerializer,
+    503: ApiErrorResponseSerializer,
+    **ERROR_RESPONSES,
+}
+
+
+def _instant(value) -> datetime | None:
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _run_window(run):
+    """The window a report run read, or None when it kept none."""
+    window = (run.scope or {}).get("window") or []
+    if len(window) != 2:
+        return None
+    start, end = (_instant(value) for value in window)
+    if start is None or end is None or start >= end:
+        return None
+    return start, end
+
+
+def _lens_refused(gm, config, lens: str):
+    if lens == MAP_ONLY_LENS or lens not in lens_ids(config):
+        return gm.bad_request(UNKNOWN_LENS)
+    return None
+
+
+def _unit_ids(gm, request, project, unit: str, filters: list, window):
+    """(unit ids the hub filters keep, None) or (None, the refusal). No
+    filters: (None, None), nothing narrows."""
+    if not filters:
+        return None, None
+    try:
+        from tracer.services.topics import scope
+    except ImportError:
+        return None, gm.bad_request(FILTERS_UNAVAILABLE)
+    refused: type[BaseException] | None = getattr(scope, "ScopeUnavailable", None)
+    errors = (refused,) if isinstance(refused, type) else ()
+    try:
+        bind = getattr(scope, "bound_filters", None)
+        bound = bind(request, filters) if bind else filters
+        found = scope.matching_unit_ids(str(project.id), unit, bound, window)
+    except errors as exc:
+        respond = getattr(scope, "unavailable_response", None)
+        return None, (respond(gm, exc) if respond else gm.bad_request(str(exc)))
+    except TimeoutError:
+        return None, gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "These filters took too long to read. Narrow them and try again.",
+            code="filters_unavailable",
+        )
+    return (None if found is None else set(found)), None
+
+
+def _data_unavailable(gm):
+    return gm.custom_error_response(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Topics can't read its sorted sessions right now. Try again.",
+        code=DATA_UNAVAILABLE,
+    )
+
+
+def _compare_refused(gm, exc):
+    return gm.custom_error_response(
+        status.HTTP_400_BAD_REQUEST, str(exc), code=getattr(exc, "code", "bad_compare")
+    )
+
+
+class TopicOverviewView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicOverviewQuerySerializer,
+        responses={200: TopicOverviewResponseSerializer, **RESPONSES},
+    )
+    def get(self, request):
+        """A lens's topics over the window: each topic's units, outcomes and
+        measure with its change against the compare, plus Other, totals and
+        the filters in words. ``source=insights_report`` reads a finished
+        report run's kept units instead (no compare)."""
+        data = request.validated_query_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
+        lens = data["lens"]
+        refused = _lens_refused(self._gm, config, lens)
+        if refused is not None:
+            return refused
+        window = (data["start"], data["end"])
+        filters = data["filters"]
+
+        if data["source"] == "insights_report":
+            run = InsightRun.objects.filter(
+                id=data["run_id"], project=project, deleted=False, status="completed"
+            ).first()
+            if run is None:
+                return self._gm.not_found("Report not found")
+            window = _run_window(run) or window
+            unit_ids, refused = _unit_ids(
+                self._gm, request, project, "sessions", filters, window
+            )
+            if refused is not None:
+                return refused
+            try:
+                result = analytics.bridge_overview(
+                    project,
+                    run,
+                    lens,
+                    window,
+                    data["measure"],
+                    unit_ids,
+                    data.get("sort"),
+                )
+            except ImportError:
+                return _data_unavailable(self._gm)
+            return self._gm.success_response(result)
+
+        off = topics_off(self._gm, config, read_only=True)
+        if off is not None:
+            return off
+        unit = getattr(config, "unit", None) or "sessions"
+        unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
+        if refused is not None:
+            return refused
+        # The E2E fault switch (locked everywhere else) fails this read on
+        # purpose, so its error and stale states can be recorded.
+        if faults.armed("overview", project.id):
+            return _data_unavailable(self._gm)
+        try:
+            result = analytics.overview(
+                project,
+                lens,
+                window=window,
+                compare=data["compare"],
+                measure_id=data["measure"],
+                unit_ids=unit_ids,
+                sort=data.get("sort"),
+                with_why=bool(data.get("with_why")),
+                filters=filters,
+            )
+        except analytics.CompareError as exc:
+            return _compare_refused(self._gm, exc)
+        except ImportError:
+            return _data_unavailable(self._gm)
+        # The landing was read: the topic sweep keeps its Who is hit hardest
+        # worked out ahead for the next 7 days.
+        hurt_snapshot.mark_viewed(project.id)
+        return self._gm.success_response(result)
+
+
+class TopicMeasuresView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicMeasuresQuerySerializer,
+        responses={200: TopicMeasuresResponseSerializer, **ERROR_RESPONSES},
+    )
+    def get(self, request):
+        """The measures a lens can show, grouped (This grouping, Detected
+        from behaviour, How users feel, Evals, Attributes), with the lens's
+        default. Works while Topics is off."""
+        data = request.validated_query_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
+        lens = data["lens"]
+        refused = _lens_refused(self._gm, config, lens)
+        if refused is not None:
+            return refused
+        return self._gm.success_response(measures.catalog(project, lens))
+
+
+class TopicChangesView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicChangesQuerySerializer,
+        responses={200: TopicChangesResponseSerializer, **RESPONSES},
+    )
+    def get(self, request):
+        """At most three cards about what changed in the lens's topics, the
+        first one worth fixing marked as the hero. Live Topics only."""
+        data = request.validated_query_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
+        lens = data["lens"]
+        refused = _lens_refused(self._gm, config, lens)
+        if refused is not None:
+            return refused
+        off = topics_off(self._gm, config, read_only=True)
+        if off is not None:
+            return off
+        window = (data["start"], data["end"])
+        filters = data["filters"]
+        unit = getattr(config, "unit", None) or "sessions"
+        unit_ids, refused = _unit_ids(self._gm, request, project, unit, filters, window)
+        if refused is not None:
+            return refused
+        if faults.armed("changes", project.id):
+            return _data_unavailable(self._gm)
+        try:
+            result = changes.cards(
+                project,
+                lens,
+                window=window,
+                compare=data["compare"],
+                measure_id=data["measure"],
+                unit_ids=unit_ids,
+                filters=filters,
+            )
+        except analytics.CompareError as exc:
+            return _compare_refused(self._gm, exc)
+        except ImportError:
+            return _data_unavailable(self._gm)
+        return self._gm.success_response(result)

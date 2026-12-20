@@ -8,8 +8,8 @@ logger = structlog.get_logger(__name__)
 
 def validate_on_startup() -> None:
     from ee.licensing.keyring import load_keyring_from_settings
-    from ee.licensing.validator import validate
     from ee.licensing.state import set_snapshot
+    from ee.licensing.validator import validate
 
     load_keyring_from_settings()
 
