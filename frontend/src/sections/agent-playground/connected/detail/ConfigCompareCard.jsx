@@ -303,7 +303,7 @@ export default function ConfigCompareCard({
                     maxHeight: 320,
                     overflow: "auto",
                     fontFamily: MONO,
-                    fontSize: 12,
+                    typography: "s3",
                   }}
                 >
                   {promptChunks.map((chunk, idx) => {
@@ -317,9 +317,9 @@ export default function ConfigCompareCard({
                           py: 0.25,
                           whiteSpace: "pre-wrap",
                           bgcolor: isAdded
-                            ? "status.success.soft"
+                            ? "status.success.bg"
                             : isRemoved
-                              ? "status.danger.soft"
+                              ? "status.danger.bg"
                               : "transparent",
                           color: isAdded
                             ? "status.success.fg"
