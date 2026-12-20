@@ -12,6 +12,7 @@ from django.db import transaction
 
 from simulate.authentication import CodingAgentNeedsSuiteVersion
 from simulate.models import HarnessSuiteMember, HostedHarnessJob
+from simulate.models.harness_versioning import HarnessTaskSplit, TaskSplit
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_SHARE
 from simulate.selectors.held_back import (
     HELD_BACK_METADATA_KEY,
@@ -61,7 +62,12 @@ def ensure_held_back(environment: HostedHarnessJob) -> HeldBack | None:
     pair's lock changes. ``None`` for an environment without a suite version, which
     has nothing to choose from."""
     chosen = held_back(environment)
-    if not _behind(chosen, environment.suite_version_id, _pair_lock(environment)):
+    if not _behind(
+        chosen,
+        environment.suite_version_id,
+        _pair_lock(environment),
+        _permanent_test_keys(environment),
+    ):
         return chosen
     return _stored(environment, frozenset(), read=False)
 
@@ -111,9 +117,12 @@ def _next(
     default suite or its pair's ``lock`` when behind, with ``shown`` among its seen
     cases, and on a coding agent's call (``read``) every seen case marked read. Reads
     the database only; stores nothing."""
-    if _behind(chosen, environment.suite_version_id, lock):
+    permanent_test_keys = (
+        _permanent_test_keys(environment) if lock is None else frozenset()
+    )
+    if _behind(chosen, environment.suite_version_id, lock, permanent_test_keys):
         chosen = (
-            _carried(environment, chosen, shown)
+            _carried(environment, chosen, shown, permanent_test_keys)
             if lock is None
             else _test_split(chosen, lock, shown)
         )
@@ -137,17 +146,29 @@ def _pair_lock(environment: HostedHarnessJob) -> LockedVersionSplits | None:
     )
 
 
+def _permanent_test_keys(environment: HostedHarnessJob) -> frozenset[str]:
+    """Scenarios any lock for this environment ever assigned to TEST."""
+    return frozenset(
+        HarnessTaskSplit.no_workspace_objects.filter(
+            scenario__job_id=environment.id,
+            split=TaskSplit.TEST,
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+
+
 def _behind(
     chosen: HeldBack | None,
     suite_version_id: UUID | None,
     lock: LockedVersionSplits | None,
+    permanent_test_keys: frozenset[str] = frozenset(),
 ) -> bool:
     """Whether the set is still to be chosen from, or carried to, the default suite,
-    or the default pair's lock changed since it was chosen."""
+    or the default pair's lock or permanent TEST splits changed since it was chosen."""
     return suite_version_id is not None and (
         chosen is None
         or chosen.suite_version_id != suite_version_id
         or chosen.locked_version_id != (lock.id if lock is not None else None)
+        or bool(permanent_test_keys - set(chosen.scenario_keys) - set(chosen.read_keys))
     )
 
 
@@ -163,13 +184,21 @@ def _carried(
     environment: HostedHarnessJob,
     chosen: HeldBack | None,
     shown: frozenset[str] = frozenset(),
+    permanent_test_keys: frozenset[str] = frozenset(),
 ) -> HeldBack:
     """The held-back cases for the environment's default suite. A case held back stays
-    held back, even once a suite drops it. A case of any suite the set was carried to,
-    or one ``shown`` to a coding agent, stays shown, even when a revert brings it back.
-    Only new cases can fill the remaining share of all cases encountered so far."""
-    held = set(chosen.scenario_keys) if chosen is not None else set()
-    seen = (set(chosen.seen_keys) if chosen is not None else set()).union(shown - held)
+    held back, even once a suite drops it. Any scenario permanently assigned to TEST by
+    a prior lock is also held back (unless already read by a coding agent). A case of
+    any suite the set was carried to, or one ``shown`` to a coding agent, stays shown,
+    even when a revert brings it back. Only new cases can fill the remaining share of
+    all cases encountered so far."""
+    read = set(chosen.read_keys) if chosen is not None else set()
+    held = (set(chosen.scenario_keys) if chosen is not None else set()) | (
+        permanent_test_keys - read
+    )
+    seen = ((set(chosen.seen_keys) if chosen is not None else set()) - held).union(
+        shown - held
+    )
     keys = _suite_keys(environment.suite_version_id)
     new = [key for key in keys if key not in held and key not in seen]
     target = round(len(held.union(seen, new)) / HELD_BACK_SHARE)

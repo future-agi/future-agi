@@ -2379,3 +2379,35 @@ class TestPerCaseReadsOfAVerifyRun:
 
         env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
         assert env_job_read.status_code == 404, env_job_read.content
+
+
+def test_held_back_includes_permanent_test_splits_after_lock_unlocked():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from simulate.selectors.held_back import HeldBack
+    from simulate.services.harness_verify import _behind, _carried
+
+    suite_v1 = uuid4()
+    env = SimpleNamespace(id=uuid4(), suite_version_id=suite_v1)
+    prior = HeldBack(
+        suite_version_id=suite_v1,
+        scenario_keys=("case-1",),
+        seen_keys=("case-2", "case-3"),
+        read_keys=(),
+        locked_version_id=None,
+    )
+    permanent_test = frozenset({"case-2"})
+
+    assert _behind(prior, suite_v1, None, permanent_test) is True
+
+    with patch(
+        "simulate.services.harness_verify._suite_keys",
+        return_value=["case-1", "case-2", "case-3"],
+    ):
+        updated = _carried(env, prior, frozenset(), permanent_test)
+
+    assert "case-2" in updated.scenario_keys
+    assert "case-2" not in updated.seen_keys
+    assert _behind(updated, suite_v1, None, permanent_test) is False
