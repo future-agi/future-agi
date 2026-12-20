@@ -209,7 +209,7 @@ def test_compare_scenario_result_counts_non_hosted_errors_as_failed():
     assert env_err["trials_scored"] == 0
 
 
-def test_build_reliability_counts_non_hosted_errors_across_verdict_and_rates():
+def test_build_reliability_counts_non_hosted_errors_as_failed_verdict():
     queryset = MagicMock()
     rows = queryset.order_by.return_value.annotate.return_value.values_list
     rows.return_value.iterator.return_value = iter(
@@ -235,17 +235,19 @@ def test_build_reliability_counts_non_hosted_errors_across_verdict_and_rates():
     assert reliability["scenarios_failed"] == 1
     assert reliability["not_scored"] == 1
     assert reliability["scenario_pass_rate"] == 50.0
-    assert reliability["pass_hat_1"] == 50.0
+    assert reliability["pass_hat_1"] == 100.0
     assert reliability["trials_passed"] == 1
-    assert reliability["trials_evaluated"] == 2
-    assert reliability["inconclusive"] == 1
+    assert reliability["trials_evaluated"] == 1
+    assert reliability["inconclusive"] == 2
 
     by_key = {row["scenario_key"]: row for row in reliability["rows"]}
     assert by_key["sc-err"]["verdict"] == "failed"
-    assert by_key["sc-err"]["evaluated"] == 1
-    assert by_key["sc-err"]["pass_rate"] == 0.0
+    assert by_key["sc-err"]["error"] == 1
+    assert by_key["sc-err"]["evaluated"] == 0
+    assert by_key["sc-err"]["pass_rate"] is None
     assert by_key["sc-err"]["trials"][0]["outcome"] == "error"
     assert by_key["sc-env"]["verdict"] == "not_scored"
+    assert by_key["sc-env"]["error"] == 1
     assert by_key["sc-env"]["evaluated"] == 0
     assert by_key["sc-env"]["pass_rate"] is None
 
@@ -369,12 +371,17 @@ def test_db_surfaces_agree_on_non_hosted_errored_calls(organization, workspace):
     assert reliability["scenarios_failed"] == 1
     assert reliability["not_scored"] == 1
     assert reliability["scenario_pass_rate"] == 50.0
-    assert reliability["pass_hat_1"] == 50.0
+    assert reliability["pass_hat_1"] == 100.0
+    assert reliability["trials_passed"] == scanned["trial_pass"]["trials_passed"]
+    assert reliability["trials_evaluated"] == scanned["trial_pass"]["trials_evaluated"]
+    assert reliability["inconclusive"] == scanned["trial_pass"]["trials_inconclusive"]
     rel_rows = {row["scenario_key"]: row for row in reliability["rows"]}
     assert rel_rows["sc-err"]["verdict"] == "failed"
-    assert rel_rows["sc-err"]["evaluated"] == 1
-    assert rel_rows["sc-err"]["pass_rate"] == 0.0
+    assert rel_rows["sc-err"]["error"] == 1
+    assert rel_rows["sc-err"]["evaluated"] == 0
+    assert rel_rows["sc-err"]["pass_rate"] is None
     assert rel_rows["sc-env-err"]["verdict"] == "not_scored"
+    assert rel_rows["sc-env-err"]["error"] == 1
     assert rel_rows["sc-env-err"]["evaluated"] == 0
     assert rel_rows["sc-env-err"]["pass_rate"] is None
 

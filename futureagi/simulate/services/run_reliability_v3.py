@@ -605,11 +605,12 @@ def build_reliability(
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
-        effective = rollup_trial_outcome(outcome, environment_error=bool(env_error))
-        rollup_outcomes_by_key[key].append(effective)
+        rollup_outcomes_by_key[key].append(
+            rollup_trial_outcome(outcome, environment_error=bool(env_error))
+        )
         failure_codes.add(code)
         if comparable:
-            counts[key][effective] += 1
+            counts[key][outcome] += 1
         else:
             excluded_not_comparable += 1
 
