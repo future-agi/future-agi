@@ -563,23 +563,25 @@ def _fact_rows(c: _Crossing, measure_id: str) -> dict[str, list[dict]]:
 
 
 def _measure_body(c: _Crossing, measure_id: str, hib: bool, rate: bool):
-    rows = _fact_rows(c, measure_id) if c.ids else {}
+    # Its own name: the closure below must not see the crossing's rows,
+    # which are unpacked under ``rows`` further down.
+    by_unit = _fact_rows(c, measure_id) if c.ids else {}
 
     def value_of(unit_ids):
-        if not rows or not unit_ids:
+        if not by_unit or not unit_ids:
             return None
         members = [
             row
             for uid in unit_ids
-            for row in rows.get(store.canonical_unit_id(uid), ())
+            for row in by_unit.get(store.canonical_unit_id(uid), ())
         ]
         if not members:
             return None
         return _r4(measures.reduce_python(measure_id, members))
 
     topic_value = None
-    if rows:
-        everything = [row for found in rows.values() for row in found]
+    if by_unit:
+        everything = [row for found in by_unit.values() for row in found]
         topic_value = _r4(measures.reduce_python(measure_id, everything))
     xb, yb, groups, rows, cols, ids = c.xb, c.yb, c.groups, c.rows, c.cols, c.ids
     cells = []
