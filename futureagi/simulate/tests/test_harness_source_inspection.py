@@ -950,3 +950,60 @@ def test_subfolder_go_mod_not_masked_by_root_or_sibling_package_json():
     assert lang.status == "block"
     assert lang.reason_code == "language_unsupported"
     assert lang.fields["language"] == "Go"
+
+
+def test_subfolder_go_sources_with_ancestor_go_mod_and_package_json_blocks_as_go():
+    archive = _tarball(
+        {
+            "go.mod": "module example.com/mono\n",
+            "package.json": '{"name": "tooling"}',
+            "cmd/api/main.go": "package main\nfunc main() {}\n",
+        }
+    )
+
+    result = inspect_source(archive, subfolder="cmd/api")
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.fields["language"] == "Go"
+
+
+def test_package_json_with_uncommitted_dist_and_src_ts_passes_beside_rust():
+    ts_agent = _tarball(
+        {
+            "Cargo.toml": '[package]\nname = "helper"\n',
+            "package.json": '{"name": "agent", "main": "dist/index.js"}',
+            "src/index.ts": "export const run = () => 'ok';\n",
+        }
+    )
+
+    result = inspect_source(ts_agent)
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "node" in lang.fields["languages"]
+
+
+def test_dockerfile_herestring_and_bitshift_do_not_hide_later_from():
+    archive = _tarball(
+        {
+            "Dockerfile": (
+                "FROM python:3.12-slim AS builder\n"
+                "RUN bash -c 'cat <<<EOF'\n"
+                "RUN echo $((1<<BITS))\n"
+                "FROM golang:1.22\n"
+            ),
+            "main.go": "package main\nfunc main() {}\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.fields["language"] == "Go"

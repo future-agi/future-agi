@@ -290,7 +290,9 @@ _UNSUPPORTED_COMPOSE_LAUNCHERS: dict[str, tuple[str, str]] = {
     "zig": ("zig", "Zig"),
 }
 _DOCKER_FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?([^\s]+)", re.I)
-_DOCKER_HEREDOC_START = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+_DOCKER_HEREDOC_START = re.compile(
+    r"(?<![<\w])<<-?(?!<)\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?(?=\s|$)"
+)
 _UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
     ".go": ("go", "Go"),
     ".rs": ("rust", "Rust"),
@@ -774,14 +776,29 @@ ENTRY_CHECK_ID = "source.entrypoints"
 _ENTRY_CODE_SUFFIXES = (".py", ".sh", *_SCRIPT_SUFFIXES)
 
 
-def _archive_paths(archive: bytes) -> tuple[set[str], set[str]] | None:
+def _archive_paths(
+    archive: bytes,
+    *,
+    max_members: int | None = None,
+    deadline: float | None = None,
+) -> tuple[set[str], set[str]] | None:
     """Every file and folder in the archive, relative to its root, or None when it
     can't be read."""
     files: set[str] = set()
     folders: set[str] = set()
+    seen = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as tar:
             for member in tar:
+                seen += 1
+                if max_members is not None and seen > max_members:
+                    break
+                if (
+                    deadline is not None
+                    and seen % 256 == 0
+                    and time.monotonic() > deadline
+                ):
+                    break
                 rel_path = _relative_source_path(member.name)
                 if not rel_path:
                     continue
@@ -1070,7 +1087,11 @@ def inspect_source(
             detected_languages.add("node")
             if at_scope_root and basename_lower in _NODE_MANIFESTS:
                 root_supported_manifests.add("node")
-            if at_scope_root and basename_lower.endswith(_SCRIPT_SUFFIXES):
+            if (at_scope_root and basename_lower == "tsconfig.json") or (
+                basename_lower.endswith(_SCRIPT_SUFFIXES)
+                and scoped_path.count("/") <= 1
+                and not _is_test_or_doc_path(rel_path)
+            ):
                 has_root_node_source = True
         else:
             unsupported = _UNSUPPORTED_MANIFESTS.get(basename_lower)
@@ -1251,7 +1272,11 @@ def inspect_source(
     if package_json_entrypoints and len(existing_pkg_entries) < len(
         package_json_entrypoints
     ):
-        archive_index = _archive_paths(archive)
+        archive_index = _archive_paths(
+            archive,
+            max_members=10_000,
+            deadline=started + DEFAULT_TIME_BUDGET_SECONDS,
+        )
         if archive_index is not None:
             raw_files, _raw_folders = archive_index
             existing_pkg_entries.update(
@@ -1302,9 +1327,10 @@ def inspect_source(
         and dockerfile_unsupported is None
         and not root_unsupported_manifests
     ):
-        explicit_supported.update(
-            ancestor_supported_languages & ALK_SUPPORTED_LANGUAGES
-        )
+        ancestor_allowed = ancestor_supported_languages & ALK_SUPPORTED_LANGUAGES
+        if unsupported_labels:
+            ancestor_allowed &= detected_languages
+        explicit_supported.update(ancestor_allowed)
 
     primary_unsupported_labels: dict[str, str] = {}
     primary_unsupported_evidence: list[tuple[str, int]] = []
@@ -1502,8 +1528,16 @@ def inspect_source(
         )
 
     # Check 5: source.entrypoints (warn when >1 candidate)
+    pkg_entrypoint_candidates = {
+        ep
+        for ep in existing_pkg_entries
+        if not any(
+            part.lower() in _SUBFOLDER_CANDIDATE_SKIP_DIRS
+            for part in ep.split("/")[:-1]
+        )
+    }
     all_candidates = sorted(
-        file_entrypoints | existing_pkg_entries | set(script_entrypoints)
+        file_entrypoints | pkg_entrypoint_candidates | set(script_entrypoints)
     )[:MAX_CANDIDATES]
     picked = entry_finding(archive, entry, subfolder)
     if picked is not None:
