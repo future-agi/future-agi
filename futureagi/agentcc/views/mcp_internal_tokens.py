@@ -22,6 +22,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from agentcc import mcp_features
+from agentcc.services import connector_trigger_deliveries as trigger_deliveries
 from agentcc.services import mcp_poll_targets
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services import mcp_upstream_tokens as tokens
@@ -87,3 +88,37 @@ def poll_targets(request):
     targets = mcp_poll_targets.list_poll_targets()
     logger.info("mcp_connector_trigger_poll_targets_served", count=len(targets))
     return _json({"targets": targets})
+
+
+@csrf_exempt
+@require_POST
+def connector_trigger_delivery(request, org_id: str, agent_id: str):
+    """Gateway-only internal connector-trigger delivery receiver:
+    ``POST /agentcc/internal/connector-triggers/deliveries/<org_id>/<agent_id>``.
+    """
+    outcome = trigger_deliveries.verify_and_accept_delivery(
+        org_id=org_id,
+        agent_id=agent_id,
+        headers=request.headers,
+        raw_body=request.body,
+    )
+    if outcome.status == 202 and outcome.delivery is not None:
+        logger.info(
+            "connector_trigger_delivery_accepted",
+            org_id=org_id,
+            agent_id=agent_id,
+            connector_id=outcome.delivery.connector_id,
+            trigger_event=outcome.delivery.event,
+            delivery_id=outcome.delivery.delivery_id,
+            run_id=outcome.body.get("runId"),
+            duplicate=outcome.duplicate,
+        )
+    else:
+        logger.warning(
+            "connector_trigger_delivery_rejected",
+            org_id=org_id,
+            agent_id=agent_id,
+            status=outcome.status,
+            error=outcome.body.get("error"),
+        )
+    return _json(outcome.body, status=outcome.status)
