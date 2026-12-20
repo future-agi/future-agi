@@ -269466,7 +269466,31 @@
                     "$ref": "#/definitions/SkillsHubV11ModelConfig"
                 },
                 "judge": {
-                    "$ref": "#/definitions/SkillsHubV11ModelConfig"
+                    "required": [
+                        "model_id",
+                        "temperature",
+                        "max_output_tokens"
+                    ],
+                    "type": "object",
+                    "properties": {
+                        "model_id": {
+                            "title": "Model id",
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "temperature": {
+                            "title": "Temperature",
+                            "type": "number"
+                        },
+                        "max_output_tokens": {
+                            "title": "Max output tokens",
+                            "type": "integer",
+                            "maximum": 8192,
+                            "minimum": 1
+                        }
+                    },
+                    "x-nullable": true
                 },
                 "harness_version": {
                     "title": "Harness version",
@@ -273712,7 +273736,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/SkillsContextEvidenceRef"
-                    }
+                    },
+                    "maxItems": 20
                 },
                 "external_pipeline": {
                     "$ref": "#/definitions/SkillsContextExternalPipelineReference"
@@ -273864,7 +273889,8 @@
                     "items": {
                         "$ref": "#/definitions/SkillsContextEvidenceSelection"
                     },
-                    "default": []
+                    "default": [],
+                    "maxItems": 20
                 },
                 "external_pipeline": {
                     "$ref": "#/definitions/SkillsContextExternalPipelineReference"
@@ -274495,7 +274521,8 @@
                     "items": {
                         "$ref": "#/definitions/SkillsContextEvidenceSelection"
                     },
-                    "default": []
+                    "default": [],
+                    "maxItems": 20
                 },
                 "external_pipeline": {
                     "$ref": "#/definitions/SkillsContextExternalPipelineReference"
