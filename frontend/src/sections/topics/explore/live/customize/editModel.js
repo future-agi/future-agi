@@ -266,21 +266,22 @@ export function historyVersions(history, userId = null) {
   const first = history?.first ?? null;
   const since = timeOf(first?.at);
   const top = Number.isFinite(history?.version) ? history.version : Infinity;
-  const kept = (edit) =>
-    !(timeOf(edit.at) < since) && !(edit.taxonomy_version > top);
   // Newest first, the numbers only fall. One that rises again was used on
   // a list Topics has since made again (the count started over), so it and
   // everything older belong to that list and are left out: no version is
-  // listed twice.
+  // listed twice. So is a change numbered past the current version.
   const edits = [];
   let floor = Infinity;
-  for (const edit of (history?.edits ?? []).filter(kept)) {
+  const dated = (history?.edits ?? []).filter(
+    (edit) => !(timeOf(edit.at) < since),
+  );
+  for (const edit of dated) {
     const v = edit.taxonomy_version;
     if (Number.isFinite(v)) {
       if (v > floor) break;
-      floor = Math.min(floor, v);
+      floor = v;
     }
-    edits.push(edit);
+    if (!(v > top)) edits.push(edit);
   }
   const byId = new Map(edits.map((edit) => [String(edit.id), edit]));
   const versions = [];
