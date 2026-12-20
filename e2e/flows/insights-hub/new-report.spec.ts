@@ -65,6 +65,10 @@ const SETUP_CODE = 'license';
 const SETUP_REFUSAL = 'Insights couldn\'t use Future AGI\'s managed models: they need an Enterprise '
   + 'license. Add one in Settings → License, or set INSIGHTS_FAST_MODEL and INSIGHTS_THINKING_MODEL '
   + 'to models your own gateway serves.';
+// NewReport.jsx blockedEstimate: what the run would take stays in the footer beside the reason
+// (its own line, data-testid report-blocked-estimate), as the design's footer keeps its time line.
+// Two traces take insightsFormat.js estimateMinutes' least, 2 minutes; this stack bills nothing.
+const BLOCKED_ESTIMATE = 'about 2 minutes · it keeps running if you leave';
 // The question the form starts with on the Usage lens (insightsLenses.js), the
 // run body's config as insightsScope.js buildRunPayload writes it for this form.
 const QUESTION = 'What are people asking for?';
@@ -105,7 +109,7 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
     browserChecks: [
       'the hub\'s Reports tab opens the report pages, not the upgrade page',
       'New report opens /dashboard/insights/:id/reports?new=1 with the New report form',
-      'once the count at the picked size is in, Run report is disabled and the footer reads the license refusal',
+      'once the count at the picked size is in, Run report is disabled and the footer reads the license refusal, with the run\'s time on the line under it',
       'the sidebar\'s Insights links to /dashboard/insights and, with no remembered project, opens the hub\'s "Pick a project" page',
       'picking the project opens the hub at /dashboard/insights/:id/, and after Reports in the tab row the page is /dashboard/insights/:id/reports',
     ],
@@ -226,8 +230,11 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
   });
 
   await test.step('UI: Run report is off, and the footer says why', async () => {
-    // NewReport.jsx: the setup refusal is the first blocker, shown whole as the footer's reason.
-    await ui(page.getByText(SETUP_REFUSAL, { exact: true })).toBeVisible();
+    // NewReport.jsx: the setup refusal is the first blocker, shown whole as the footer's reason,
+    // with the run's time on the line under it.
+    const footer = page.getByRole('paragraph').filter({ hasText: SETUP_REFUSAL });
+    await ui(footer).toHaveText(`${SETUP_REFUSAL}${BLOCKED_ESTIMATE}`);
+    await ui(footer.getByTestId('report-blocked-estimate')).toHaveText(BLOCKED_ESTIMATE);
     await ui(run).toBeDisabled();
     await testInfo.attach('form-refused', { contentType: 'image/png', body: await page.screenshot() });
   });
