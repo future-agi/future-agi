@@ -1,7 +1,96 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "src/utils/test-utils";
 
-import SelectAllBanner from "../SelectAllBanner";
+import SelectAllBanner, {
+  getCurrentPageInfo,
+  pageSelectedCount,
+} from "../SelectAllBanner";
+
+describe("pageSelectedCount", () => {
+  it("ignores deselected IDs from other pages in inverted selectAll mode", () => {
+    const count = pageSelectedCount({
+      pageRows: ["t1", "t2", "t3", "t4"],
+      toggled: ["t2", "other-page-1", "other-page-2"],
+      selectAll: true,
+    });
+
+    expect(count).toBe(3);
+  });
+
+  it("supports row node objects and counts all page rows when toggled is empty", () => {
+    const count = pageSelectedCount({
+      pageRows: [{ id: "s1" }, { id: "s2" }, { id: "s3" }],
+      toggled: [],
+      selectAll: true,
+    });
+
+    expect(count).toBe(3);
+  });
+
+  it("counts only toggled IDs present on the current page when selectAll is false", () => {
+    const count = pageSelectedCount({
+      pageRows: ["t1", "t2", "t3"],
+      toggled: ["t1", "t3", "other-page-9"],
+      selectAll: false,
+    });
+
+    expect(count).toBe(2);
+  });
+});
+
+describe("getCurrentPageInfo", () => {
+  const makeGridApi = ({ totalDisplayed, currentPage, pageSize, totalPages }) => ({
+    getDisplayedRowCount: () => totalDisplayed,
+    paginationGetCurrentPage: () => currentPage,
+    paginationGetPageSize: () => pageSize,
+    paginationGetTotalPages: () => totalPages,
+    getDisplayedRowAtIndex: (idx) => ({ id: `row-${idx}` }),
+  });
+
+  it("reports single-page state with hasMore=false", () => {
+    const info = getCurrentPageInfo(
+      makeGridApi({
+        totalDisplayed: 14,
+        currentPage: 0,
+        pageSize: 25,
+        totalPages: 1,
+      }),
+    );
+
+    expect(info.pageRowCount).toBe(14);
+    expect(info.pageRows).toHaveLength(14);
+    expect(info.isLastPage).toBe(true);
+    expect(info.hasMore).toBe(false);
+  });
+
+  it("reads only current page rows on multi-page grids instead of model-wide count", () => {
+    const page1 = getCurrentPageInfo(
+      makeGridApi({
+        totalDisplayed: 50,
+        currentPage: 0,
+        pageSize: 25,
+        totalPages: 2,
+      }),
+    );
+    expect(page1.pageRowCount).toBe(25);
+    expect(page1.pageRows[0]).toBe("row-0");
+    expect(page1.isLastPage).toBe(false);
+    expect(page1.hasMore).toBe(true);
+
+    const page2 = getCurrentPageInfo(
+      makeGridApi({
+        totalDisplayed: 50,
+        currentPage: 1,
+        pageSize: 25,
+        totalPages: 2,
+      }),
+    );
+    expect(page2.pageRowCount).toBe(25);
+    expect(page2.pageRows[0]).toBe("row-25");
+    expect(page2.isLastPage).toBe(true);
+    expect(page2.hasMore).toBe(true);
+  });
+});
 
 describe("SelectAllBanner", () => {
   const defaultProps = {
@@ -46,7 +135,9 @@ describe("SelectAllBanner", () => {
     render(
       <SelectAllBanner
         {...defaultProps}
-        visibleCount={14}
+        visibleCount={13}
+        pageRowCount={14}
+        hasMore={false}
         totalMatching={14}
       />,
     );
@@ -54,11 +145,30 @@ describe("SelectAllBanner", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  it("keeps the banner visible for a lower-bound total even when equal to visibleCount", () => {
+  it("keeps the banner visible when hasMore is true even if pageRowCount matches totalMatching", () => {
+    render(
+      <SelectAllBanner
+        {...defaultProps}
+        visibleCount={25}
+        pageRowCount={25}
+        hasMore
+        totalMatching={25}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: "Select all 25 traces matching your filter",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the banner visible for a lower-bound total even when equal to pageRowCount", () => {
     render(
       <SelectAllBanner
         {...defaultProps}
         visibleCount={14}
+        pageRowCount={14}
         totalMatching={14}
         totalMatchingIsLowerBound
       />,
