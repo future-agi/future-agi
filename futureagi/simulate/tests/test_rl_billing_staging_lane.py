@@ -121,6 +121,8 @@ def _make_live_stub_opener(
     call_responses: list[_StubRawResponse] | None = None,
     low_create_status: int = 402,
     low_create_payload: dict[str, object] | None = None,
+    funded_billing_path: str | None = "ledger",
+    funded_cutover_at: str | None = "2026-01-01T00:00:00Z",
 ):
     """Build a deterministic HTTP opener simulating staging ledger + RL APIs."""
     funded_iter = iter(funded_balances_micros)
@@ -180,9 +182,14 @@ def _make_live_stub_opener(
 
         if url.endswith("/usage/ledger/v1/balance/"):
             if api_key in ("funded-key", "funded-ledger-key"):
-                return _json_response(
-                    200, {"balance_micros": next(funded_iter), "debt_micros": 0}
-                )
+                payload: dict[str, object] = {
+                    "balance_micros": next(funded_iter),
+                    "debt_micros": 0,
+                }
+                if funded_billing_path is not None:
+                    payload["billing_path"] = funded_billing_path
+                payload["cutover_at"] = funded_cutover_at
+                return _json_response(200, payload)
             if api_key in ("low-key", "low-ledger-key"):
                 return _json_response(
                     200, {"balance_micros": next(low_iter), "debt_micros": 0}
@@ -1202,3 +1209,62 @@ def test_run_live_staging_lane_refuses_non_dev_cloud_deployment(deployment, caps
     err = json.loads(capsys.readouterr().err)
     assert err["passed"] is False
     assert "CLOUD_DEPLOYMENT=DEV" in err["error"]
+
+
+@pytest.mark.parametrize(
+    ("billing_path", "cutover_at", "expected_match"),
+    [
+        ("legacy", None, r"billing_path=.legacy..*never double-billed"),
+        (None, None, r"billing_path=.<unset>..*never double-billed"),
+        ("ledger", None, r"cutover_at=null.*pre-cutover"),
+        (
+            "ledger",
+            "2027-01-01T00:00:00Z",
+            r"cutover_at=2027-01-01T00:00:00Z.*pre-cutover",
+        ),
+    ],
+)
+def test_run_live_staging_lane_require_ledger_entries_fails_fast_on_legacy_or_pre_cutover_org(
+    billing_path, cutover_at, expected_match
+):
+    opener, seen_calls = _make_live_stub_opener(
+        funded_balances_micros=[25_000_000],
+        low_balances_micros=[],
+        funded_billing_path=billing_path,
+        funded_cutover_at=cutover_at,
+    )
+    cfg = _valid_config(harness_public_base_url="https://staging-rl.example.test")
+
+    with pytest.raises(lane.StagingLaneError, match=expected_match):
+        lane.run_live_staging_lane(
+            cfg,
+            funded_api_key="funded-key",
+            funded_secret_key="funded-secret",
+            low_balance_api_key="low-key",
+            low_balance_secret_key="low-secret",
+            require_ledger_entries=True,
+            opener=opener,
+            monotonic=lambda: 10.0,
+            sleep=lambda _: None,
+            utc_now=lambda: datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC),
+        )
+
+    # Must fail fast on the initial balance read before creating any RL session.
+    assert len(seen_calls) == 1
+    assert str(seen_calls[0]["url"]).endswith("/usage/ledger/v1/balance/")
+
+
+def test_dry_run_and_fixture_doc_configure_ledger_path_org_with_past_cutover():
+    cfg = _valid_config()
+    report = lane.run_dry_run_lane(cfg)
+    assert report.passed is True
+    assert report.funded_check.billing_path == "ledger"
+    assert report.funded_check.cutover_at is not None
+
+    doc_path = (
+        Path(__file__).resolve().parents[3] / "docs" / "rl-billing-staging-fixture.md"
+    )
+    doc_text = doc_path.read_text(encoding="utf-8")
+    assert 'funded_account.billing_path = "ledger"' in doc_text
+    assert "funded_account.cutover_at = cutover_at" in doc_text
+    assert "--require-ledger-entries" in doc_text

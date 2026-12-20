@@ -828,3 +828,27 @@ def finalize_run(
             raise RunWriteError(f"cannot finalize run from {run.status}")
         run.status, run.completed_at = target, now or timezone.now()
         return _save_run(run, ["status", "completed_at"])
+
+
+def dataset_version_comparison_key(run: ExperimentRun) -> str:
+    """Canonical dataset snapshot identity for comparing runs across uploads.
+
+    Successive explicit-items SDK uploads of identical rows create distinct
+    DatasetVersion rows with identical example_ids and identical non-empty
+    content_hash. Those versions share one comparison key so runs across them
+    compare cleanly, while distinct content hashes or legacy empty-hash
+    versions stay keyed by dataset_version_id.
+    """
+    version = getattr(run, "dataset_version", None)
+    content_hash = (getattr(version, "content_hash", None) or "").strip()
+    dataset_id = getattr(version, "dataset_id", None)
+    if content_hash and dataset_id is not None:
+        return f"content:{dataset_id}:{content_hash}"
+    return f"version:{run.dataset_version_id}"
+
+
+def same_dataset_snapshot(left: ExperimentRun, right: ExperimentRun) -> bool:
+    """Return True when two runs target the same immutable dataset snapshot."""
+    if left.dataset_version_id == right.dataset_version_id:
+        return True
+    return dataset_version_comparison_key(left) == dataset_version_comparison_key(right)
