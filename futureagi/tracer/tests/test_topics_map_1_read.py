@@ -989,6 +989,16 @@ def test_a_suggestions_per_day_counts_stay_on_their_own_dates():
     assert daily[days.index("2026-12-14")] == 0
     assert daily[days.index("2026-12-19")] == 310
     assert daily[-1] == 0
+    # Reopened two days on (a save that moves updated_at): still its dates.
+    reopened = types.SimpleNamespace(
+        daily=counts,
+        first_seen=datetime(2026, 12, 15, tzinfo=UTC),
+        created_at=datetime(2026, 12, 19, 16, 36, tzinfo=UTC),
+        updated_at=datetime(2026, 12, 21, 9, tzinfo=UTC),
+    )
+    daily = map_read._padded_daily(reopened, days)
+    assert daily[days.index("2026-12-15")] == 150
+    assert daily[days.index("2026-12-19")] == 310
     # The nightly run's end the day before it ran (emerging.daily_counts).
     nightly = types.SimpleNamespace(
         daily=counts,

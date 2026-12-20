@@ -695,15 +695,21 @@ function ScopedTopic({
   const data = query.data;
   // A rename shows at once in the title and the crumb ({id, name}), not
   // once the page's re-read returns; Undo or a failed rename takes it back.
-  // It holds for RENAME_HOLD_MS, not only until a read agrees: a read that
-  // left before an Undo can land after a fresher one and put the undone
-  // name back for a few seconds. The reads carry the name after.
+  // It holds for RENAME_HOLD_MS whatever the reads say (a read that left
+  // before an Undo can land after a fresher one and put the undone name
+  // back for a few seconds), then until a read agrees.
   const [renamed, setRenamed] = useState(null);
+  const readName = data?.topic?.name;
   useEffect(() => {
-    if (!renamed) return undefined;
-    const timer = setTimeout(() => setRenamed(null), RENAME_HOLD_MS);
+    if (!renamed?.held) return undefined;
+    const release = () =>
+      setRenamed((now) => (now === renamed ? { ...now, held: false } : now));
+    const timer = setTimeout(release, RENAME_HOLD_MS);
     return () => clearTimeout(timer);
   }, [renamed]);
+  useEffect(() => {
+    if (renamed && !renamed.held && readName === renamed.name) setRenamed(null);
+  }, [readName, renamed]);
   const topic =
     data?.topic && renamed?.id === data.topic.id
       ? { ...data.topic, name: renamed.name }
@@ -1210,9 +1216,11 @@ function ScopedTopic({
         return edit(body, {
           message: `Renamed to "${body.name}" everywhere.`,
           optimistic: {
-            apply: () => setRenamed({ id: topic.id, name: body.name }),
+            apply: () =>
+              setRenamed({ id: topic.id, name: body.name, held: true }),
             // Back to the old name at once too (Undo), until the re-read.
-            revert: () => setRenamed({ id: topic.id, name: topic.name }),
+            revert: () =>
+              setRenamed({ id: topic.id, name: topic.name, held: true }),
           },
         });
       case "merge":
