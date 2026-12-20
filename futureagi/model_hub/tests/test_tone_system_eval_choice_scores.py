@@ -30,7 +30,7 @@ def test_tone_system_eval_yaml_defines_valid_choice_scores():
     assert tone["output_type_normalized"] == "deterministic"
     assert tone["choice_scores"] == EXPECTED_TONE_CHOICE_SCORES
     assert set(tone["choice_scores"]) == set(tone["choices"])
-    assert validate_choice_scores(tone["choice_scores"], tone["choices"]) == []
+    assert validate_choice_scores(tone["choice_scores"]) == []
 
 
 @pytest.mark.django_db
