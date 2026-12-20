@@ -18,6 +18,7 @@ from model_hub.models.skills_hub_v11 import HubSkillJob, HubSkillTestRun
 from model_hub.selectors.skills_hub import scoped_skill
 from model_hub.services.skills_hub.consequences import enrol_move_locked
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.events.outbox import enqueue_label_event
 from model_hub.services.skills_hub.limits import LABEL_RE, MAX_LABELS, RESERVED_LABELS
 from model_hub.services.skills_hub.types import MISSING, Actor
 from model_hub.services.skills_hub.v11.evidence import (
@@ -191,6 +192,7 @@ def _set_label_locked(
     )
     # Decided here, under the skill lock, from the policy in force for this move.
     enrol_move_locked(skill=skill, event=event)
+    enqueue_label_event(skill=skill, event=event)
     if evidence_run_id is not None:
         attach_test_evidence_locked(
             principal=principal,
@@ -238,7 +240,7 @@ def remove_label(
         raise SkillsHubError("label_not_found", "Label not found.", status=404)
     previous = current.version.number
     current.delete()
-    HubSkillLabelEvent.objects.create(
+    event = HubSkillLabelEvent.objects.create(
         skill=skill,
         label=name,
         from_version=previous,
@@ -248,6 +250,7 @@ def remove_label(
         actor_api_key=actor.api_key,
         note=note,
     )
+    enqueue_label_event(skill=skill, event=event)
     skill.updated_by = actor.user
     skill.save(update_fields=["updated_by", "updated_at"])
 

@@ -11,6 +11,7 @@ export const AUTH_CREDENTIAL_PARAMS = Object.freeze([
   "onboarding_gcp_token",
   "access",
   "refresh",
+  "challenge_token",
 ]);
 export const REDACTED_AUTH_SECRET = "auth-secret-redacted";
 

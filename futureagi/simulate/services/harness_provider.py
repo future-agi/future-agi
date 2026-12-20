@@ -80,6 +80,7 @@ if TYPE_CHECKING:
     )
     from simulate.services.harness_actor_rules import ActorRecord
     from simulate.services.harness_credential_probes import ProbeResult
+    from simulate.services.harness_sandbox import HarnessSandboxClient
     from simulate.services.harness_scenario_lifecycle import (
         LifecycleView,
         NegativeControl,
@@ -128,10 +129,11 @@ _SOURCE_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".rar", ".7z")
 _SOURCE_ARCHIVE_DETAIL = (
     "upload the expanded project folder; archives are not supported"
 )
+_MIB = 1024 * 1024
 _SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
 _SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 # Multipart framing and one `paths` field per file, on top of the files themselves.
-_SOURCE_UPLOAD_FRAMING_BYTES = 8 * 1024 * 1024
+_SOURCE_UPLOAD_FRAMING_BYTES = 8 * _MIB
 
 
 def _receive_source_zip(request, store) -> Response:
@@ -184,13 +186,19 @@ def declared_length_over(request, max_bytes: int) -> bool:
     return declared > max_bytes
 
 
+def _format_upload_limit(max_bytes: int) -> str:
+    if max_bytes % _MIB == 0:
+        return f"{max_bytes // _MIB} MiB"
+    return f"{max_bytes:,} bytes"
+
+
 def _oversized_upload(request) -> Response | None:
     """Refuse on the declared length, before Django reads the body."""
-    if declared_length_over(
-        request, _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
-    ):
+    max_bytes = _SOURCE_UPLOAD_MAX_BYTES + _SOURCE_UPLOAD_FRAMING_BYTES
+    if declared_length_over(request, max_bytes):
+        limit = _format_upload_limit(max_bytes)
         return Response(
-            {"detail": "source may not exceed 256 MiB"},
+            {"detail": f"source upload request may not exceed {limit}"},
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
@@ -216,9 +224,10 @@ def _unparsable_upload(request) -> Response | None:
             status=status.HTTP_400_BAD_REQUEST,
         )
     except RequestDataTooBig:
+        limit = _format_upload_limit(settings.DATA_UPLOAD_MAX_MEMORY_SIZE)
         return Response(
             build_error_envelope(
-                "source may not exceed 256 MiB",
+                f"source upload fields may not exceed {limit}",
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -915,7 +924,8 @@ def _usage_limit_response(exc: Exception) -> Response | None:
         return None
     from tfc.utils.general_methods import GeneralMethods
 
-    return GeneralMethods().usage_limit_response(exc.check_result)
+    response: Response = GeneralMethods().usage_limit_response(exc.check_result)
+    return response
 
 
 def call_usage_response(
@@ -1526,24 +1536,82 @@ _SAFE_RECEIPT_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 def _sanitize_customer_receipt(body: Any) -> Any:
     from simulate.services.harness_failure_attribution import (
         public_sentence_for_receipt_failure,
+        sanitize_payload_strings,
+        sanitize_public_text,
     )
 
     if not isinstance(body, dict):
         return body
-    failure = body.get("failure")
-    if not isinstance(failure, dict):
-        return body
-    # Strict allowlist on both keys and value shapes so neither newly added internal
-    # keys nor guest-authored prose/secrets in code/stage/domain can leak to customers.
-    clean_failure: dict[str, Any] = {}
-    for k in ("domain", "stage", "code"):
-        v = failure.get(k)
-        if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
-            clean_failure[k] = v
-    if isinstance(failure.get("retryable"), bool):
-        clean_failure["retryable"] = failure["retryable"]
-    clean_failure["message"] = public_sentence_for_receipt_failure(failure)
-    return {**body, "failure": clean_failure}
+
+    cleaned: dict[str, Any] = dict(body)
+    if "failure" in cleaned and cleaned["failure"] is not None:
+        failure = cleaned["failure"]
+        if isinstance(failure, dict):
+            clean_failure: dict[str, Any] = {}
+            for k in ("domain", "stage", "code"):
+                v = failure.get(k)
+                if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
+                    clean_failure[k] = v
+            if isinstance(failure.get("retryable"), bool):
+                clean_failure["retryable"] = failure["retryable"]
+            clean_failure["message"] = public_sentence_for_receipt_failure(failure)
+            cleaned["failure"] = clean_failure
+        else:
+            cleaned["failure"] = {
+                "message": public_sentence_for_receipt_failure(None),
+            }
+
+    def _scrub_receipt_text(value: Any) -> Any:
+        if isinstance(value, str):
+            if not _SAFE_RECEIPT_TOKEN_RE.match(value):
+                return sanitize_public_text(value)
+            return value
+        return sanitize_payload_strings(value)
+
+    for top_field in ("stop_reason", "reason"):
+        if cleaned.get(top_field) is not None:
+            cleaned[top_field] = _scrub_receipt_text(cleaned[top_field])
+
+    benchmark_verdict = cleaned.get("benchmark_verdict")
+    if (
+        isinstance(benchmark_verdict, dict)
+        and benchmark_verdict.get("reason") is not None
+    ):
+        cleaned["benchmark_verdict"] = {
+            **benchmark_verdict,
+            "reason": _scrub_receipt_text(benchmark_verdict["reason"]),
+        }
+
+    call = cleaned.get("call")
+    if isinstance(call, dict):
+        next_call: dict[str, Any] | None = None
+        if call.get("stop_reason") is not None:
+            next_call = {
+                **call,
+                "stop_reason": _scrub_receipt_text(call["stop_reason"]),
+            }
+        target_metrics = call.get("target_metrics")
+        if (
+            isinstance(target_metrics, dict)
+            and target_metrics.get("provider_end_reason") is not None
+        ):
+            base_call = next_call if next_call is not None else dict(call)
+            base_call["target_metrics"] = {
+                **target_metrics,
+                "provider_end_reason": _scrub_receipt_text(
+                    target_metrics["provider_end_reason"]
+                ),
+            }
+            next_call = base_call
+        if next_call is not None:
+            cleaned["call"] = next_call
+
+    for field in ("evaluations", "sub_goals"):
+        value = cleaned.get(field)
+        if value is not None:
+            cleaned[field] = sanitize_payload_strings(value)
+
+    return cleaned
 
 
 def _scenario_doc_is_registered(
@@ -1743,9 +1811,10 @@ def serialize_job(
         "created_at"
     )[: job.scenario_count]
     receipt_rows = list(receipt_qs)
+    sanitize_receipts = audience != "staff"
     receipts = (
         [_sanitize_customer_receipt(r.body) for r in receipt_rows]
-        if customer_view
+        if sanitize_receipts
         else [r.body for r in receipt_rows]
     )
     # A receipt and a started event name a trial by its execution key where the job runs executions.
@@ -2943,7 +3012,7 @@ def credential_probe_results(
             if target_kind == "provider_target":
                 target = probe_provider_target(
                     connector,
-                    config.get(target_field),
+                    str(config.get(target_field) or ""),
                     normalized_secrets,
                 )
             else:
@@ -4315,6 +4384,8 @@ def _rerun_credentials_agent(
         if default is None or not own_credential_set(default):
             return None
         parent_id = environment.agent_version_id
+    if parent_id is None:
+        return None
     parent = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
         .filter(
@@ -4667,6 +4738,41 @@ def _rerun_keys(
     return keys
 
 
+def _should_dispatch_run_replay(
+    created: bool,
+    requeued: Any,
+    child: Any,
+    *,
+    is_workflow_running: Callable[[str], bool] | None = None,
+) -> bool:
+    """Return True when a run POST should start or join the gateway workflow.
+
+    A same-key replay of a ``QUEUED`` run re-dispatches only when Temporal
+    confirms the workflow is not running (e.g. a web worker exited after
+    committing the row and before starting Temporal). If the workflow is still
+    alive or Temporal cannot be queried, return False so we never blindly
+    re-dispatch an active run.
+    """
+    if created or requeued is not None:
+        return True
+    if getattr(child, "state", None) != HostedHarnessJob.State.QUEUED:
+        return False
+    check_running = is_workflow_running
+    if check_running is None:
+        from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+        check_running = hosted_harness_gateway_workflow_running
+    try:
+        return not bool(check_running(str(child.id)))
+    except Exception:  # noqa: BLE001 - fail safe: avoid blind re-dispatch when Temporal is unreachable
+        logger.warning(
+            "hosted harness replay workflow liveness check failed job=%s",
+            getattr(child, "id", None),
+            exc_info=True,
+        )
+        return False
+
+
 class HostedHarnessProvider:
     """Persist jobs and drive the configured managed sandbox through Temporal."""
 
@@ -4774,7 +4880,7 @@ class HostedHarnessProvider:
                 suite = connect_target(target, data.get("suite_id"))
                 refuse_pending_connect(target)
             else:
-                suite = visible_suite(organization, data["suite_id"])
+                suite = visible_suite(organization, data["suite_id"], workspace)
             if is_public_benchmark_suite(suite):
                 composition = create_public_benchmark_adaptation(
                     organization,
@@ -4901,7 +5007,7 @@ class HostedHarnessProvider:
                 require_source_scope(request, write=True)
             payload = customization_payload(
                 organization,
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(organization, data["suite_id"], workspace),
                 name=data["name"],
                 change=data["change"],
                 idempotency_key=idempotency_key,
@@ -5074,7 +5180,11 @@ class HostedHarnessProvider:
                 personal_data_mode=data.get("personal_data_mode"),
                 modality=data.get("modality"),
                 template_suite=(
-                    visible_suite(organization, data["template_suite_id"])
+                    visible_suite(
+                        organization,
+                        data["template_suite_id"],
+                        request_workspace(request),
+                    )
                     if data.get("template_suite_id")
                     else None
                 ),
@@ -6654,13 +6764,13 @@ class HostedHarnessProvider:
                 apply_policy=True,
                 persona_id=request.validated_data.get("persona_id"),
             )
-            retry_dispatch = False
+            requeued = None
             if not created:
                 requeued = requeue_unscheduled_run(child)
                 if requeued is not None:
-                    child, retry_dispatch = requeued, True
+                    child = requeued
 
-            if created or retry_dispatch:
+            if _should_dispatch_run_replay(created, requeued, child):
                 retry_cfg = child.payload["retry"]
                 start_hosted_harness_gateway_workflow(
                     str(child.id),
@@ -6744,10 +6854,14 @@ class HostedHarnessProvider:
         audience = viewer_audience(request)
         was_waiting = job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
         canceled_job = request_cancellation(job, reason)
-        if canceled_job.state == HostedHarnessJob.State.CANCELED:
+        if canceled_job.state in {
+            HostedHarnessJob.State.CANCELED,
+            HostedHarnessJob.State.COMPLETED,
+            HostedHarnessJob.State.FAILED,
+        }:
             # Parked copies and held builds end at once with no sandbox; waiting jobs
             # still need a best-effort workflow signal so their timer loop exits.
-            if (
+            if canceled_job.state == HostedHarnessJob.State.CANCELED and (
                 was_waiting
                 or canceled_job.cancel_confirmed_by
                 == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
@@ -7199,13 +7313,14 @@ class HostedHarnessProvider:
                     "message": "Hosted rerun could not be scheduled",
                 },
             )
-            TestExecution.no_workspace_objects.filter(
-                id=child.test_execution_id
-            ).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=timezone.now(),
-                error_reason="Hosted rerun could not be scheduled",
-            )
+            if child.test_execution_id is not None:
+                TestExecution.no_workspace_objects.filter(
+                    id=child.test_execution_id
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    completed_at=timezone.now(),
+                    error_reason="Hosted rerun could not be scheduled",
+                )
             raise
         child.refresh_from_db()
         return serialize_job(child, audience="customer")
@@ -7603,6 +7718,11 @@ class HostedHarnessProvider:
                 if is_environment and group_by == "batch"
                 else None
             ),
+            suites=(
+                _suite_names_by_key(job, all_filtered_keys)
+                if is_environment and group_by == "suite"
+                else None
+            ),
         )
         if is_environment:
             if lifecycle is not None:
@@ -7853,7 +7973,7 @@ class HostedHarnessProvider:
             # Fields set earlier in this batch: an equal value repeats that edit.
             fields_set: set[tuple[str, str]] = set()
             # One change may name many scenarios; each gets its own receipt.
-            spread = []
+            spread: list[dict[str, Any]] = []
             for change in changes:
                 said = change.get("scenarios") or change.get("scenario")
                 # Resolve numbers against stored numbering, not list position.
@@ -7976,10 +8096,10 @@ class HostedHarnessProvider:
                             source_problems,
                         )
 
-                        problems = source_problems(
-                            change.get("value"), require_one=True
-                        )
-                        if problems:
+                        sources = change.get("value")
+                        problems = source_problems(sources, require_one=True)
+                        # No problems means a non-empty list; the check narrows it.
+                        if problems or not isinstance(sources, list):
                             receipts.append(
                                 {
                                     "scenario": name,
@@ -8610,8 +8730,9 @@ class HostedHarnessProvider:
         paths = [pair[1] for pair in filtered_pairs]
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
+            limit = _format_upload_limit(_SOURCE_UPLOAD_MAX_BYTES)
             return Response(
-                {"detail": "source may not exceed 256 MiB"},
+                {"detail": f"source may not exceed {limit}"},
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
@@ -8661,7 +8782,7 @@ class SandboxHarnessProvider:
 
     name = "sandbox"
 
-    def _client(self):
+    def _client(self) -> HarnessSandboxClient:
         from simulate.services.harness_sandbox import HarnessSandboxClient
 
         return HarnessSandboxClient()
@@ -9245,6 +9366,18 @@ def _effective_draft_must_pass(
     if view is not None:
         return bool(view.get("must_pass"))
     return bool(getattr(row, "draft_must_pass", False))
+
+
+def _suite_names_by_key(job, scenario_keys) -> dict[str, list[str]]:
+    """Named-suite names for each scenario key, for the suite grouping's totals."""
+    from simulate.selectors.harness_named_suites import page_named_suite_members
+
+    names: dict[str, list[str]] = {}
+    for member in page_named_suite_members(
+        environment=job, scenario_keys=scenario_keys
+    ):
+        names.setdefault(member.scenario_key, []).append(member.named_suite.name)
+    return names
 
 
 def _effective_lifecycle_views(

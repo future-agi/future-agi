@@ -94,6 +94,93 @@ _CHILD_SLOT_HEARTBEAT_SECONDS = float(
     os.getenv("ALK_RUNNER_SLOT_HEARTBEAT_SECONDS", "20")
 )
 
+# Offload serialized StartRunnerJob payloads above this byte threshold to
+# private object storage so Temporal history stays well under its 2 MB
+# payload limit on large or text-heavy dataset runs.
+_DEFAULT_INLINE_JOB_JSON_MAX_BYTES = 256 * 1024
+_HOSTED_RUNNER_JOB_STORAGE_PREFIX = "harness-bundles/hosted-runner-jobs/"
+
+
+def _inline_job_json_max_bytes() -> int:
+    raw = os.getenv("ALK_RUNNER_INLINE_JOB_JSON_MAX_BYTES")
+    if raw is not None:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return _DEFAULT_INLINE_JOB_JSON_MAX_BYTES
+
+
+def _runner_job_storage_key(
+    test_execution_id: str, job_id: str, payload_bytes: bytes
+) -> str:
+    digest = hashlib.sha256(payload_bytes).hexdigest()[:16]
+    safe_exec = "".join(
+        ch if ch.isalnum() or ch in ("-", "_") else "_"
+        for ch in str(test_execution_id or "unknown")
+    )
+    safe_job = "".join(
+        ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(job_id or "job")
+    )
+    return f"{_HOSTED_RUNNER_JOB_STORAGE_PREFIX}{safe_exec}/{safe_job}-{digest}.json"
+
+
+async def _encode_runner_job_payload(
+    *,
+    test_execution_id: str,
+    job_id: str,
+    job: dict[str, Any],
+) -> tuple[str, str | None]:
+    """Return ``(job_json, job_storage_key)``, offloading large payloads."""
+    serialized = json.dumps(job)
+    payload_bytes = serialized.encode("utf-8")
+    if len(payload_bytes) <= _inline_job_json_max_bytes():
+        return serialized, None
+
+    from simulate.services.harness_storage import put_private
+
+    storage_key = _runner_job_storage_key(test_execution_id, job_id, payload_bytes)
+    await asyncio.to_thread(
+        put_private,
+        storage_key,
+        payload_bytes,
+        "application/json",
+    )
+    logger.info(
+        "hosted_runner_job_payload_offloaded",
+        job_id=job_id,
+        test_execution_id=test_execution_id,
+        payload_bytes=len(payload_bytes),
+        storage_key=storage_key,
+    )
+    return "", storage_key
+
+
+async def _load_runner_job_payload(input: RunHostedJobInput) -> dict[str, Any]:
+    """Load the StartRunnerJob document from private storage or inline JSON."""
+    if input.job_storage_key:
+        if not input.job_storage_key.startswith(
+            _HOSTED_RUNNER_JOB_STORAGE_PREFIX
+        ) or ".." in input.job_storage_key.split("/"):
+            raise ApplicationError(
+                f"invalid hosted runner job storage key: {input.job_storage_key}",
+                type="hosted_run_invalid_job_storage_key",
+                non_retryable=True,
+            )
+        from simulate.services.harness_storage import read_private
+
+        raw_bytes = await asyncio.to_thread(read_private, input.job_storage_key)
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    else:
+        parsed = json.loads(input.job_json)
+    if not isinstance(parsed, dict):
+        raise ApplicationError(
+            "hosted runner job payload must be a JSON object",
+            type="hosted_run_invalid_job_payload",
+            non_retryable=True,
+        )
+    return parsed
+
 
 _T = TypeVar("_T")
 
@@ -146,12 +233,18 @@ async def build_runner_job(input: BuildRunnerJobInput) -> BuildRunnerJobOutput:
         if job["mode"] == HOSTED_RUNNER_CHAT_MODE
         else child_run_seconds(voice_params)
     )
+    job_json, job_storage_key = await _encode_runner_job_payload(
+        test_execution_id=input.test_execution_id,
+        job_id=job["job_id"],
+        job=job,
+    )
     return BuildRunnerJobOutput(
         job_id=job["job_id"],
         run_id=job["metadata"]["run_id"],
         mode=job["mode"],
-        job_json=json.dumps(job),
+        job_json=job_json,
         run_seconds=run_seconds,
+        job_storage_key=job_storage_key,
     )
 
 
@@ -172,7 +265,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             type="hosted_run_budget_missing",
             non_retryable=True,
         )
-    job = json.loads(input.job_json)
+    job = await _load_runner_job_payload(input)
     # Refuse a secret_env ref that names a denied value before any child slot,
     # scratch dir or DID lease is taken. _child_environment and
     # _resolve_voice_secret_env repeat the check for their own callers.
@@ -201,6 +294,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     proc: asyncio.subprocess.Process | None = None
     return_code: int | None = None
     last_slot_renew = time.monotonic()
+    cleanup_offloaded = False
     _active_job_ids.add(input.job_id)
     try:
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
@@ -337,6 +431,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                     f"hosted job {input.job_id} exited {return_code}; "
                     f"artifacts preserved at {run_root}"
                 )
+        cleanup_offloaded = True
     finally:
         # A typed raise above (the DID guard, or credential resolution) exits
         # before the child is ever spawned, so the inner try/finally's rmtree
@@ -361,6 +456,11 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
 
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
+        if cleanup_offloaded and input.job_storage_key:
+            from simulate.services.harness_storage import remove_private
+
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(remove_private, input.job_storage_key)
         _child_semaphore.release()
 
     return RunHostedJobOutput(

@@ -12,6 +12,7 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
+from accounts.middleware.refresh_cookie import clear_refresh_cookie
 from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.totp_device import UserTOTPDevice
@@ -47,6 +48,7 @@ from accounts.serializers.two_factor import (
     TwoFactorStatusSerializer,
     TwoFactorVerifySerializer,
 )
+from accounts.services.handoff_exchange import binder_cookie_name
 from accounts.services.recovery_service import (
     generate_recovery_codes,
     get_remaining_count,
@@ -54,7 +56,6 @@ from accounts.services.recovery_service import (
 )
 from accounts.services.token_service import (
     CredentialStateChanged,
-    issue_tokens,
     lock_current_user,
 )
 from accounts.services.totp_service import (
@@ -70,12 +71,18 @@ from accounts.services.two_factor_challenge import (
     log_challenge_outcome,
     validate_challenge,
 )
+from accounts.services.two_factor_login import (
+    TwoFactorLogin,
+    TwoFactorLoginRefused,
+    complete_two_factor_login,
+    refuse_two_factor_login,
+)
 from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from accounts.views.handoff_exchange import delete_binder_cookie, presented_binders
 from model_hub.models.api_key import mask_key
-from tfc.constants.roles import OrganizationRoles
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
@@ -94,24 +101,34 @@ _TOTP_SETUP_ERRORS = frozenset(
 )
 
 
-def _compute_new_org_flag(user: User) -> bool:
-    """Match POST /accounts/token/: True only when login org is_new and user is Owner."""
-    membership = (
-        OrganizationMembership.no_workspace_objects.filter(
-            user=user,
-            is_active=True,
-            deleted=False,
-        )
-        .select_related("organization")
-        .order_by("created_at")
-        .first()
-    )
-    if membership is None or membership.organization is None:
-        return False
-    return bool(
-        membership.organization.is_new
-        and membership.role == OrganizationRoles.OWNER.value
-    )
+def _challenge_binders(request, challenge_id: str) -> tuple[str, ...]:
+    """The binder cookies the browser sent for an SSO challenge, if any."""
+    return presented_binders(request, binder_cookie_name(challenge_id))
+
+
+def _drop_challenge_binder(
+    response: Response, challenge_id: str, binders: tuple[str, ...]
+) -> Response:
+    """Delete the challenge's binder cookie once the challenge is spent."""
+    if binders:
+        delete_binder_cookie(response, challenge_id)
+    return response
+
+
+def _two_factor_login_response(
+    request,
+    challenge_id: str,
+    binders: tuple[str, ...],
+    login: TwoFactorLogin,
+    extra: dict[str, object] | None = None,
+) -> Response:
+    """The success response of a verify view. A SAML session has no refresh
+    token, so a stale ``fi_refresh`` must not renew it into a regular one."""
+    response = Response({**login["tokens"], **(extra or {})})
+    _drop_challenge_binder(response, challenge_id, binders)
+    if login["is_saml"]:
+        clear_refresh_cookie(request, response)
+    return response
 
 
 class TOTPRateThrottle(UserRateThrottle):
@@ -328,8 +345,8 @@ class TwoFactorVerifyTOTPView(APIView):
         challenge_id = str(request.validated_data["challenge_token"])
         code = request.validated_data["code"]
 
-        # Validate challenge
-        challenge_data = validate_challenge(challenge_id)
+        binders = _challenge_binders(request, challenge_id)
+        challenge_data = validate_challenge(challenge_id, binders=binders)
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -347,12 +364,24 @@ class TwoFactorVerifyTOTPView(APIView):
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user, interactive=True)
+            login = complete_two_factor_login(user, challenge_data)
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="totp")
-            return self._gm.bad_request("Credentials changed; sign in again.")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+        except TwoFactorLoginRefused as exc:
+            refuse_two_factor_login(challenge_id, exc)
+            log_challenge_outcome("failed", user.id, method="totp")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Invalid or expired verification session."),
+                challenge_id,
+                binders,
+            )
         log_challenge_outcome("passed", user.id, method="totp")
-        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
+        return _two_factor_login_response(request, challenge_id, binders, login)
 
 
 class TwoFactorVerifyRecoveryView(APIView):
@@ -374,7 +403,8 @@ class TwoFactorVerifyRecoveryView(APIView):
         challenge_id = str(request.validated_data["challenge_token"])
         code = request.validated_data["code"]
 
-        challenge_data = validate_challenge(challenge_id)
+        binders = _challenge_binders(request, challenge_id)
+        challenge_data = validate_challenge(challenge_id, binders=binders)
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -392,22 +422,36 @@ class TwoFactorVerifyRecoveryView(APIView):
                         "Invalid or already used recovery code."
                     )
                 consume_challenge(challenge_id)
-                tokens = issue_tokens(user, interactive=True)
+                login = complete_two_factor_login(user, challenge_data)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
             log_challenge_outcome("failed", user.id, method="recovery")
-            return self._gm.bad_request("Credentials changed; sign in again.")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+        except TwoFactorLoginRefused as exc:
+            # The rollback un-burned the recovery code; the refusal is
+            # recorded after it, so it is kept.
+            refuse_two_factor_login(challenge_id, exc)
+            log_challenge_outcome("failed", user.id, method="recovery")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Invalid or expired verification session."),
+                challenge_id,
+                binders,
+            )
         log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
-        response_data = {**tokens, "new_org": _compute_new_org_flag(user)}
+        extra: dict[str, object] = {}
         if remaining <= 2:
-            response_data["recovery_codes_warning"] = (
+            extra["recovery_codes_warning"] = (
                 f"You have {remaining} recovery codes remaining."
             )
 
-        return Response(response_data)
+        return _two_factor_login_response(request, challenge_id, binders, login, extra)
 
 
 class TwoFactorVerifyPasskeyOptionsView(APIView):
@@ -425,7 +469,11 @@ class TwoFactorVerifyPasskeyOptionsView(APIView):
     def post(self, request):
         challenge_id = str(request.validated_data["challenge_token"])
 
-        challenge_data = validate_challenge(challenge_id, count_attempt=False)
+        # Mints nothing, and its call carries no cookies: the binding is
+        # checked by the passkey verify that follows.
+        challenge_data = validate_challenge(
+            challenge_id, count_attempt=False, check_binding=False
+        )
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -458,7 +506,8 @@ class TwoFactorVerifyPasskeyView(APIView):
         challenge_id = str(request.validated_data["challenge_token"])
         credential_response = request.validated_data["credential"]
 
-        challenge_data = validate_challenge(challenge_id)
+        binders = _challenge_binders(request, challenge_id)
+        challenge_data = validate_challenge(challenge_id, binders=binders)
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -509,12 +558,24 @@ class TwoFactorVerifyPasskeyView(APIView):
 
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user, interactive=True)
+            login = complete_two_factor_login(user, challenge_data)
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="passkey")
-            return self._gm.bad_request("Credentials changed; sign in again.")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+        except TwoFactorLoginRefused as exc:
+            refuse_two_factor_login(challenge_id, exc)
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Invalid or expired verification session."),
+                challenge_id,
+                binders,
+            )
         log_challenge_outcome("passed", user.id, method="passkey")
-        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
+        return _two_factor_login_response(request, challenge_id, binders, login)
 
 
 class RecoveryCodesView(APIView):

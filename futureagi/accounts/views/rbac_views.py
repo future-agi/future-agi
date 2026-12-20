@@ -1037,6 +1037,9 @@ class InviteResendAPIView(APIView):
 
         # R2: WS Admins can only resend invites for workspaces they manage
         actor_membership = get_org_membership(request.user)
+        below_admin = (
+            actor_membership is None or actor_membership.level_or_legacy < Level.ADMIN
+        )
         if actor_membership and actor_membership.level_or_legacy < Level.ADMIN:
             if not _actor_manages_invite_workspaces(request.user, invite):
                 return gm.forbidden_response(
@@ -1107,6 +1110,10 @@ class InviteResendAPIView(APIView):
                     and invite.is_for_removed_membership(recipient, org_membership)
                 ):
                     OrganizationInvite.cancel_pending_for(recipient, organization)
+                    if below_admin:
+                        return gm.success_response(
+                            {"message": "Invite resent successfully."}
+                        )
                     return gm.forbidden_response(
                         get_error_message("INVITE_MEMBERSHIP_REMOVED")
                     )
@@ -1963,6 +1970,9 @@ class MemberRemoveAPIView(APIView):
                     revoke_member_mcp_oauth_grants(
                         target_account.id, organization_id=organization.id
                     )
+                    from accounts.services.service_grants import revoke_person_grants
+
+                    revoke_person_grants(target_account.id, organization.id)
                     audit_role = target_account.organization_role or "Member"
                     audit_level: int | None = legacy_target_level
                 else:
@@ -2086,6 +2096,9 @@ class MemberRemoveAPIView(APIView):
                     revoke_member_mcp_oauth_grants(
                         target_membership.user_id, organization_id=organization.id
                     )
+                    from accounts.services.service_grants import revoke_person_grants
+
+                    revoke_person_grants(target_membership.user_id, organization.id)
 
                     audit_role = target_membership.role
                     audit_level = target_membership.level

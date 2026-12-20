@@ -416,9 +416,12 @@ class EnrolledFacts:
         images = {s: [] for s in wanted}
         for container in installation.containers():
             service = container['service']
+            # One-shot jobs finish with exit 0: the initialization jobs and
+            # Distributed's post-rollout-reconcile.
             require(service in wanted and (container['status'] == 'running' or
                     container['status'] == 'exited' and container.get('exit_code') == 0
-                    and service.endswith(('-init', '-bootstrap'))), ReasonCode.RUNNING_VERSIONS_UNKNOWN)
+                    and (service.endswith(('-init', '-bootstrap')) or service == 'post-rollout-reconcile')),
+                    ReasonCode.RUNNING_VERSIONS_UNKNOWN)
             info = installation.image(container['image_id'])
             require(info is not None and info['id'] == container['image_id'], ReasonCode.IMAGE_DIGEST_MISMATCH)
             ref = parse_image_ref(container['image'])

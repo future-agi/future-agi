@@ -115,7 +115,9 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         organization = request_organization(request)
         if organization is None:
             return _no_organization()
-        return Response({"results": list_releases(organization)})
+        return Response(
+            {"results": list_releases(organization, request_workspace(request))}
+        )
 
     @validated_request(
         query_serializer=HarnessCatalogueQuerySerializer,
@@ -229,7 +231,9 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
                 ensure_ready_agent_contract,
             )
 
-            suite = visible_suite(organization, data["suite_id"])
+            suite = visible_suite(
+                organization, data["suite_id"], request_workspace(request)
+            )
             version = organization_agent_version(
                 organization,
                 request_workspace(request),
@@ -382,7 +386,9 @@ class HarnessHostedAgentViewSet(viewsets.ViewSet):
             job = create_hosted_agent_composition(
                 organization,
                 request_workspace(request),
-                suite=visible_suite(organization, data["suite_id"]),
+                suite=visible_suite(
+                    organization, data["suite_id"], request_workspace(request)
+                ),
                 name=data["name"],
                 instructions=data["instructions"],
                 model=data["model"],

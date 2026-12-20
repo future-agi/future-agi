@@ -300,6 +300,21 @@ export function isDatasetRunsCatalogFallback(detail) {
   return Boolean(detail?.runs_catalog_fallback);
 }
 
+export function isEmptyInlineRunCatalog(detail) {
+  return (
+    Array.isArray(detail?.runs) &&
+    detail.runs.length === 0 &&
+    detail.runs_total === 0 &&
+    detail.runs_has_more !== true
+  );
+}
+
+export function shouldUseClassicSummaryFallback(detail) {
+  return (
+    isEmptyInlineRunCatalog(detail) && Boolean(detail?.snapshot_dataset_id)
+  );
+}
+
 /**
  * GET experiments/v2/{id}/ with every run of the experiment (`runs[]`,
  * canonical Run objects; more than one page is read through the dataset's

@@ -101,7 +101,7 @@ export default function DrawerEnvValues({
             <Typography sx={{ ...T12, fontWeight: 600, flex: 1 }}>
               Environment values
             </Typography>
-            <Button
+            <Button variant="outlined"
               size="small"
               onClick={() => envFileRef.current?.click()}
               startIcon={<Iconify icon="solar:upload-linear" width={12} />}

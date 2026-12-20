@@ -20,6 +20,7 @@ import EvaluationDrawer from "src/sections/common/EvaluationDrawer/EvaluationDra
 import {
   isCanonicalRunCatalogUnavailableError,
   isDatasetRunsCatalogFallback,
+  isEmptyInlineRunCatalog,
   useDatasetRuns,
   useExperimentDetail,
 } from "src/api/develop/runs";
@@ -165,7 +166,8 @@ function ExperimentDataView() {
   const useClassicResultsFallback =
     isCanonicalRunCatalogUnavailableError(error) ||
     isCanonicalRunCatalogUnavailableError(failureReason) ||
-    isDatasetRunsCatalogFallback(experiment);
+    isDatasetRunsCatalogFallback(experiment) ||
+    isEmptyInlineRunCatalog(experiment);
 
   const allRuns = useMemo(() => experiment?.runs ?? [], [experiment]);
   // The runs a link names, kept inside the experiment's readable catalog,

@@ -136,6 +136,9 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
+if TYPE_CHECKING:
+    from accounts.services.two_factor_challenge import SamlChallengeAttempt
+
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
 
@@ -228,13 +231,43 @@ def _available_2fa_methods(user) -> list[str]:
     return methods
 
 
-def _sso_two_factor_redirect(user, *, next_path=None, auth=None):
+def _url_with_fragment_params(target_url: str, params: dict[str, str]) -> str:
+    """Return target_url with params merged into its fragment, so they never
+    reach server logs or the Referer header."""
+    parts = urlsplit(target_url)
+    fragment_params = dict(parse_qsl(parts.fragment, keep_blank_values=True))
+    fragment_params.update(params)
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            parts.query,
+            urlencode(fragment_params),
+        )
+    )
+
+
+def _sso_two_factor_redirect(
+    user,
+    *,
+    next_path=None,
+    auth=None,
+    saml_attempt: "SamlChallengeAttempt | None" = None,
+) -> HttpResponseRedirect:
     """Issue only a short-lived 2FA challenge (never an AuthToken) when an
-    SSO or social sign-in account has a second factor enrolled."""
-    from accounts.services.two_factor_challenge import create_challenge
+    SSO or social sign-in account has a second factor enrolled.
+
+    The challenge is bound to this browser with a binder cookie; a SAML
+    challenge also carries its login attempt, so verify mints the SAML-scoped
+    credential."""
+    from accounts.services.two_factor_challenge import CHALLENGE_TTL, create_challenge
 
     methods = _available_2fa_methods(user)
-    challenge_token = create_challenge(user, methods)
+    binder = new_binder()
+    challenge_token = create_challenge(
+        user, methods, saml_attempt=saml_attempt, binder=binder
+    )
     params = {
         "requires_two_factor": "true",
         "challenge_token": challenge_token,
@@ -244,7 +277,9 @@ def _sso_two_factor_redirect(user, *, next_path=None, auth=None):
         params["next"] = next_path
     if auth:
         params["auth"] = auth
-    return HttpResponseRedirect(f"{default_next_url}?{urlencode(params)}")
+    response = HttpResponseRedirect(_url_with_fragment_params(default_next_url, params))
+    set_binder_cookie(response, challenge_token, binder, max_age=CHALLENGE_TTL)
+    return response
 
 
 def _issue_sso_handoff_redirect(
@@ -262,19 +297,9 @@ def _issue_sso_handoff_redirect(
         {"access": str(access_token), "refresh": None},
         binder=binder,
     )
-    parts = urlsplit(target_url)
-    fragment_params = dict(parse_qsl(parts.fragment, keep_blank_values=True))
-    fragment_params.update({"sso_code": code, **params})
-    redirect_url = urlunsplit(
-        (
-            parts.scheme,
-            parts.netloc,
-            parts.path,
-            parts.query,
-            urlencode(fragment_params),
-        )
+    response = HttpResponseRedirect(
+        _url_with_fragment_params(target_url, {"sso_code": code, **params})
     )
-    response = HttpResponseRedirect(redirect_url)
     if new_org is not None:
         response["new_org"] = new_org
     set_binder_cookie(response, code, binder)
@@ -716,21 +741,21 @@ class CompleteView(APIView):
                     org_id=str(idp.organization_id),
                     user_id=str(user.id),
                 )
+                # The attempt stays CLAIMED until the second factor passes.
                 response = _sso_two_factor_redirect(
                     user,
                     next_path=attempt.next_path,
                     auth="saml",
+                    saml_attempt={
+                        "attempt_id": str(attempt.id),
+                        "not_on_or_after": facts.not_on_or_after,
+                    },
                 )
             else:
                 token = issue_token(
                     attempt_id=attempt.id,
                     user=user,
                     not_on_or_after=facts.not_on_or_after,
-                )
-                security_logger.info(
-                    "saml_login_succeeded",
-                    org_id=str(idp.organization_id),
-                    user_id=str(user.id),
                 )
                 response = _issue_sso_handoff_redirect(
                     kind=KIND_SAML,

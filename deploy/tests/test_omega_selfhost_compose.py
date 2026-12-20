@@ -1026,3 +1026,58 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                     },
                 )
             self._docker("rmi", "-f", img_v1, img_v2, check=False)
+
+    def test_auth_revocation_redis_url_defaults_and_explicit_override(self) -> None:
+        dist_files = [
+            "docker-compose.distributed.yml",
+            "deploy/docker-compose.omega.distributed.yml",
+        ]
+        dist_default = _compose_config(
+            dist_files, "--profile", "omega", env=OVERLAY_ENV
+        )
+        self.assertEqual(
+            dist_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            "redis://redis:6379/0",
+        )
+
+        custom_url = "rediss://django-redis.example.test:6380/0"
+        dist_override = _compose_config(
+            dist_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL": custom_url},
+        )
+        self.assertEqual(
+            dist_override["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            custom_url,
+        )
+
+        standalone_files = [
+            "docker-compose.yml",
+            "deploy/docker-compose.omega.standalone.yml",
+        ]
+        standalone_default = _compose_config(
+            standalone_files, "--profile", "omega", env=OVERLAY_ENV
+        )
+        self.assertEqual(
+            standalone_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            "",
+        )
+        standalone_override = _compose_config(
+            standalone_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL": custom_url},
+        )
+        self.assertEqual(
+            standalone_override["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            custom_url,
+        )

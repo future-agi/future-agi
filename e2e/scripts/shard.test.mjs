@@ -2771,3 +2771,25 @@ test("receipts read the jobs listing thirty to a page", () => {
   assert.match(source, /jobs\?filter=all&per_page=\$\{JOBS_PAGE_SIZE\}/);
   assert.doesNotMatch(source, /jobs\?[^`"]*per_page=100/);
 });
+
+test("E2E stack pins every node:22-alpine image reference to one digest", () => {
+  const files = [
+    "../stack/docker-compose.e2e.yml",
+    "../stack/docker-compose.standalone-e2e.yml",
+    "../stack/frontend/Dockerfile",
+  ];
+  const digests = new Set();
+  for (const rel of files) {
+    const text = readFileSync(new URL(rel, import.meta.url), "utf8");
+    const refs = [...text.matchAll(/\S*node:22-alpine\S*/g)].map((m) => m[0]);
+    assert.ok(refs.length > 0, `expected node:22-alpine in ${rel}`);
+    for (const ref of refs) {
+      const m = ref.match(
+        /^mirror\.gcr\.io\/library\/node:22-alpine@(sha256:[0-9a-f]{64})$/,
+      );
+      assert.ok(m, `unpinned node:22-alpine reference in ${rel}: ${ref}`);
+      digests.add(m[1]);
+    }
+  }
+  assert.equal(digests.size, 1, `expected one shared digest, got ${[...digests]}`);
+});

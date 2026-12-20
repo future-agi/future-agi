@@ -20,7 +20,13 @@ vi.mock("src/sections/omega/shell/useOmegaPart", () => ({
 }));
 
 import SandboxesListPage from "../SandboxesListPage";
-import { CAPS_V2, PROVIDER, fakeApi, renderSandboxes, sandboxView } from "./helpers";
+import {
+  CAPS_V2,
+  PROVIDER,
+  fakeApi,
+  renderSandboxes,
+  sandboxView,
+} from "./helpers";
 
 const readyApi = () =>
   fakeApi({
@@ -68,8 +74,16 @@ describe("SandboxesListPage quickstart CLI tab release gating", () => {
     expect(modal.textContent).toContain(
       `os.environ["FI_BASE_URL"] = "${expectedBase}"`,
     );
+    expect(modal.textContent).toContain('os.environ.setdefault("FI_API_KEY"');
+    expect(modal.textContent).toContain(
+      'os.environ.setdefault("FI_SECRET_KEY"',
+    );
 
     fireEvent.click(screen.getByTestId("sdk-tab-cli"));
     expect(modal.textContent).toContain(`export FI_BASE_URL='${expectedBase}'`);
+    expect(modal.textContent).toContain('export FI_API_KEY="${FI_API_KEY:-');
+    expect(modal.textContent).toContain(
+      'export FI_SECRET_KEY="${FI_SECRET_KEY:-',
+    );
   });
 });

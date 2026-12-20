@@ -252,6 +252,15 @@ def check_bundled_gateway_bootstrap_readiness(name: str, docs: list[dict]) -> li
             f"{name}: Deployment {backend['metadata']['name']} must set "
             "STARTUP_SCHEMA_GUARD_ENABLED=true when bootstrap is a post-install hook"
         )
+    backend_probe_path = (
+        (backend_c.get("readinessProbe") or {}).get("httpGet", {}).get("path")
+    )
+    if backend_probe_path != "/health/":
+        failed.append(
+            f"{name}: Deployment {backend['metadata']['name']} readinessProbe "
+            f"must probe /health/ (got {backend_probe_path!r}) so post-install "
+            "bootstrap is not deadlocked before migrations run"
+        )
 
     gateway_c = containers(gateway)[0]
     gateway_env = env_values(gateway_c)

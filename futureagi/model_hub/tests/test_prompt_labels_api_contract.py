@@ -402,6 +402,10 @@ def test_assign_multiple_labels_rejects_version_from_other_workspace(
     )
 
     assert own_response.status_code == http_status.HTTP_200_OK
+    assert _result(own_response) == {
+        "message": "Labels assigned successfully",
+        "moved_from_versions": {"Production": ["v1"]},
+    }
     assert _version_label_ids(own_v1) == set()
     assert _version_label_ids(own_v2) == {production_label.id}
     assert _version_label_ids(other_v1) == {production_label.id}

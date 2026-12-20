@@ -40,6 +40,9 @@ class AgentccEmailAlert(BaseModel):
     encrypted_config = models.BinaryField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     cooldown_minutes = models.IntegerField(default=5)
+    # Which requests' events the alert emails about: api_keys, metadata and
+    # status_classes (agentcc.services.notification_filters). Empty: all.
+    filters = models.JSONField(default=dict, db_default={}, blank=True)
     # The last real send (agentcc.services.alert_dispatcher); Send test never sets it.
     last_triggered_at = models.DateTimeField(null=True, blank=True)
     # Dispatcher state, never shown: the events waiting for the next send

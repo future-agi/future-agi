@@ -5,64 +5,160 @@ import {
   DialogContent,
   DialogActions,
   Button,
+  IconButton,
   TextField,
   Stack,
   Alert,
   MenuItem,
+  Tooltip,
+  Typography,
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
-import { useUpdateConfig } from "../providers/hooks/useGatewayConfig";
-import { reportAlertingSaved } from "./alertingModel";
+import {
+  useUpdateAlertChannel,
+  useUpdateConfig,
+} from "../providers/hooks/useGatewayConfig";
+import { GatewayIcon } from "../shell/gateway-icons";
+import {
+  holdsStoredSecret,
+  maskUrl,
+  reportAlertingSaved,
+  requestErrorMessage,
+} from "./alertingModel";
 import { ALERT_CHANNEL_TYPE_OPTIONS } from "../constants/alerting";
 
+// Header rows as the form edits them. A stored value reads back masked: its
+// row starts blank and keeps the stored value unless the user types one.
+function headerRows(headers) {
+  if (!headers || typeof headers !== "object") return [];
+  return Object.entries(headers).map(([key, value]) =>
+    holdsStoredSecret(value)
+      ? { key, value: "", saved: value, originalKey: key }
+      : { key, value: String(value ?? ""), saved: null, originalKey: key },
+  );
+}
+
+/**
+ * Add a notification channel, or, given `channel`, edit it in place: the same
+ * fields as create (name, type, URL and, for a webhook, headers). A URL or
+ * header value stored as a credential reads back masked; left blank, the saved
+ * value is kept. Renaming a channel renames it in the rules that notify it.
+ */
 const CreateChannelDialog = ({
   open,
   onClose,
   gatewayId,
   existingChannels = [],
+  channel = null,
+  usedBy = 0,
 }) => {
-  const [name, setName] = useState("");
-  const [type, setType] = useState("webhook");
-  const [url, setUrl] = useState("");
-
-  const updateConfig = useUpdateConfig();
-  const duplicateName = existingChannels.some(
-    (channel) => channel?.name === name.trim(),
+  const editing = Boolean(channel);
+  const savedUrl =
+    editing && holdsStoredSecret(channel.url) ? channel.url : null;
+  const [name, setName] = useState(editing ? channel.name || "" : "");
+  const [type, setType] = useState(
+    editing ? channel.type || "webhook" : "webhook",
   );
-  const canCreate =
-    Boolean(name.trim()) &&
+  const [url, setUrl] = useState(editing && !savedUrl ? channel.url || "" : "");
+  const [headers, setHeaders] = useState(
+    editing ? headerRows(channel.headers) : [],
+  );
+
+  const createConfig = useUpdateConfig();
+  const updateChannel = useUpdateAlertChannel();
+  const pending = editing ? updateChannel.isPending : createConfig.isPending;
+
+  const trimmedName = name.trim();
+  const duplicateName = existingChannels.some(
+    (c) => c?.name === trimmedName && (!editing || c?.name !== channel.name),
+  );
+  const urlKept = Boolean(savedUrl) && !url.trim();
+  const hasUrl = Boolean(url.trim()) || urlKept;
+  const urlChanged =
+    editing &&
+    (savedUrl ? !urlKept : url.trim() !== (channel.url || "").trim());
+  // A saved header value is sent only to the URL it was saved for.
+  const headersNeedReentry =
+    type === "webhook" &&
+    urlChanged &&
+    headers.some((h) => h.saved && !h.value && h.key.trim());
+  // A saved header value is kept only under the name it was saved with: the
+  // backend refuses it under a new name (OrgConfigSecretMissing), so a
+  // renamed row needs its value typed again rather than being dropped.
+  const renamedHeaderNeedsValue = (h) =>
+    Boolean(h.saved) &&
+    !h.value &&
+    Boolean(h.key.trim()) &&
+    h.key.trim() !== h.originalKey;
+  const headersRenamedWithoutValue =
+    type === "webhook" && headers.some(renamedHeaderNeedsValue);
+  const blankNewHeader =
+    type === "webhook" &&
+    headers.some((h) => h.key.trim() && !h.saved && !h.value);
+  const typeChangedWithSavedUrl =
+    editing && urlKept && type !== (channel.type || "webhook");
+  const canSave =
+    Boolean(trimmedName) &&
     !duplicateName &&
-    (type === "log" || Boolean(url.trim())) &&
-    !updateConfig.isPending;
+    (type === "log" || hasUrl) &&
+    !headersNeedReentry &&
+    !headersRenamedWithoutValue &&
+    !blankNewHeader &&
+    !typeChangedWithSavedUrl &&
+    !pending;
 
   const resetForm = () => {
     setName("");
     setType("webhook");
     setUrl("");
+    setHeaders([]);
   };
 
   const handleClose = () => {
-    resetForm();
+    if (!editing) resetForm();
     onClose();
   };
 
+  const headerMap = () => {
+    const out = {};
+    headers.forEach((h) => {
+      const key = h.key.trim();
+      if (!key) return;
+      // A blank saved row keeps its stored value, under its stored name only.
+      if (h.saved && !h.value && key === h.originalKey) out[key] = h.saved;
+      else if (h.value) out[key] = h.value;
+    });
+    return out;
+  };
+
+  const buildChannel = () => {
+    const next = { name: trimmedName, type };
+    if (type !== "log") next.url = urlKept ? savedUrl : url.trim();
+    if (type === "webhook") {
+      const map = headerMap();
+      if (Object.keys(map).length || editing) next.headers = map;
+    }
+    return next;
+  };
+
   const handleCreate = () => {
-    if (!canCreate) return;
-    const channelName = name.trim();
-    const channel = { name: channelName, type };
-    if (url.trim()) channel.url = url.trim();
+    if (!canSave) return;
+    const created = buildChannel();
+    if (created.headers && !Object.keys(created.headers).length) {
+      delete created.headers;
+    }
 
     // Send the whole array, for the same reason the rule dialog does: a
     // name-keyed object would replace a channels array saved from
     // Settings → Alerting.
-    const channels = [...existingChannels, channel];
+    const channels = [...existingChannels, created];
 
-    updateConfig.mutate(
+    createConfig.mutate(
       { gatewayId, config: { alerting: { channels } } },
       {
         onSuccess: (result) => {
-          reportAlertingSaved(result, `Channel "${channelName}" created`);
+          reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
         },
         onError: () => {
@@ -74,6 +170,44 @@ const CreateChannelDialog = ({
     );
   };
 
+  const handleEdit = () => {
+    if (!canSave) return;
+    updateChannel.mutate(
+      { gatewayId, name: channel.name, channel: buildChannel() },
+      {
+        onSuccess: () => {
+          enqueueSnackbar(`Channel "${trimmedName}" updated`, {
+            variant: "success",
+          });
+          handleClose();
+        },
+      },
+    );
+  };
+
+  const setHeader = (index, patch) =>
+    setHeaders((rows) =>
+      rows.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+    );
+
+  const mutation = editing ? updateChannel : createConfig;
+  const errorMessage = mutation.isError
+    ? requestErrorMessage(
+        mutation.error,
+        editing
+          ? "The channel could not be saved"
+          : "The channel could not be created",
+      )
+    : null;
+
+  const submitLabel = editing
+    ? pending
+      ? "Saving..."
+      : "Save changes"
+    : pending
+      ? "Creating..."
+      : "Add channel";
+
   return (
     <ClosableDialog
       open={open}
@@ -82,9 +216,19 @@ const CreateChannelDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>Add notification channel</DialogTitle>
+      <DialogTitle>
+        {editing ? `Edit channel ${channel.name}` : "Add notification channel"}
+      </DialogTitle>
       <DialogContent>
         <Stack spacing={2} mt={1}>
+          {editing && usedBy > 0 && (
+            <Typography typography="s2" color="text.secondary">
+              {usedBy === 1
+                ? "1 rule notifies this channel."
+                : `${usedBy} rules notify this channel.`}{" "}
+              Renaming it renames it in those rules, so they keep sending to it.
+            </Typography>
+          )}
           <TextField
             label="Channel name"
             fullWidth
@@ -105,6 +249,12 @@ const CreateChannelDialog = ({
             fullWidth
             value={type}
             onChange={(e) => setType(e.target.value)}
+            error={typeChangedWithSavedUrl}
+            helperText={
+              typeChangedWithSavedUrl
+                ? "Enter the URL again to change the type: the saved URL is kept only for the same type."
+                : undefined
+            }
           >
             {ALERT_CHANNEL_TYPE_OPTIONS.map((t) => (
               <MenuItem key={t.value} value={t.value}>
@@ -112,22 +262,102 @@ const CreateChannelDialog = ({
               </MenuItem>
             ))}
           </TextField>
-          <TextField
-            label="URL / Endpoint"
-            fullWidth
-            required={type !== "log"}
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder={
-              type === "slack" ? "https://hooks.slack.com/..." : "Endpoint URL"
-            }
-          />
-          {updateConfig.isError && (
-            <Alert severity="error">
-              {updateConfig.error?.message ||
-                "The channel could not be created"}
-            </Alert>
+          {type !== "log" && (
+            <TextField
+              label="URL / Endpoint"
+              fullWidth
+              required={!savedUrl}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={
+                savedUrl
+                  ? "Saved URL kept"
+                  : type === "slack"
+                    ? "https://hooks.slack.com/..."
+                    : "Endpoint URL"
+              }
+              helperText={
+                savedUrl
+                  ? `Saved URL (${maskUrl(savedUrl)}) is kept. Enter a new URL to replace it.`
+                  : undefined
+              }
+            />
           )}
+          {type === "webhook" && (
+            <Stack spacing={1}>
+              <Typography typography="s2" fontWeight={600}>
+                Headers
+              </Typography>
+              {headers.map((header, index) => (
+                <Stack
+                  key={index}
+                  direction="row"
+                  spacing={1}
+                  alignItems="flex-start"
+                >
+                  <TextField
+                    label="Header name"
+                    size="small"
+                    value={header.key}
+                    onChange={(e) => setHeader(index, { key: e.target.value })}
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    label="Value"
+                    size="small"
+                    value={header.value}
+                    onChange={(e) =>
+                      setHeader(index, { value: e.target.value })
+                    }
+                    placeholder={header.saved ? "Saved value kept" : ""}
+                    error={
+                      (Boolean(header.saved) && urlChanged && !header.value) ||
+                      renamedHeaderNeedsValue(header)
+                    }
+                    sx={{ flex: 1.4 }}
+                  />
+                  <Tooltip title="Remove header">
+                    <IconButton
+                      size="small"
+                      aria-label={`Remove header ${header.key || index + 1}`}
+                      onClick={() =>
+                        setHeaders((rows) => rows.filter((_, i) => i !== index))
+                      }
+                      sx={{ mt: 0.5 }}
+                    >
+                      <GatewayIcon name="trash" size={16} />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
+              ))}
+              {headersNeedReentry && (
+                <Typography typography="s3" color="error.main">
+                  A new URL needs its header values entered again: saved values
+                  are sent only to the URL they were saved for.
+                </Typography>
+              )}
+              {headersRenamedWithoutValue && !headersNeedReentry && (
+                <Typography typography="s3" color="error.main">
+                  A renamed header needs its value entered again: a saved value
+                  is kept only under the name it was saved with.
+                </Typography>
+              )}
+              <Button
+                size="small"
+                sx={{ alignSelf: "flex-start" }}
+                startIcon={<GatewayIcon name="plus" size={14} />}
+                onClick={() =>
+                  setHeaders((rows) => [
+                    ...rows,
+                    { key: "", value: "", saved: null, originalKey: null },
+                  ])
+                }
+              >
+                Add header
+              </Button>
+            </Stack>
+          )}
+          {errorMessage && <Alert severity="error">{errorMessage}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions>
@@ -135,10 +365,10 @@ const CreateChannelDialog = ({
         <Button
           variant="contained"
           color="primary"
-          onClick={handleCreate}
-          disabled={!canCreate}
+          onClick={editing ? handleEdit : handleCreate}
+          disabled={!canSave}
         >
-          {updateConfig.isPending ? "Creating..." : "Add channel"}
+          {submitLabel}
         </Button>
       </DialogActions>
     </ClosableDialog>
@@ -150,6 +380,8 @@ CreateChannelDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
   existingChannels: PropTypes.arrayOf(PropTypes.object),
+  channel: PropTypes.object,
+  usedBy: PropTypes.number,
 };
 
 export default CreateChannelDialog;

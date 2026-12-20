@@ -388,6 +388,7 @@ def test_helm_rolling_upgrade_contract_and_post_upgrade_health():
     assert '"SERVICE_TYPE" "bootstrap"' in post_yaml
     assert "reconcile_oss_upgrade_data" in post_yaml
     assert "post-rollout" in post_yaml
+    assert "seal_org_api_keys --status --check" in post_yaml
 
     run_bootstrap = STANDALONE_RUN_BOOTSTRAP.read_text()
     assert "FI_UPGRADE_RECONCILE_PHASE" in run_bootstrap
@@ -647,3 +648,95 @@ def test_failed_oss_upgrade_data_reconcile_retries_and_preserves_guardrail_secre
 
     policy.refresh_from_db()
     assert bytes(policy.encrypted_check_configs) == blob
+
+
+@pytest.mark.django_db
+def test_post_rollout_reconcile_invokes_seal_org_api_keys_check_and_fails_closed(
+    monkeypatch,
+):
+    """reconcile_oss_upgrade_data --phase post-rollout runs seal_org_api_keys --status --check and fails closed."""
+    from io import StringIO
+
+    from django.core.management.base import CommandError
+
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    seen_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def _fake_call_command(*args, **kwargs):
+        seen_calls.append((args, kwargs))
+        if args and args[0] == "seal_org_api_keys":
+            stdout = kwargs.get("stdout")
+            if stdout is not None:
+                stdout.write(
+                    json.dumps({"total": 1, "sealed": 1, "legacy_plaintext": 0})
+                )
+            return None
+        raise AssertionError(f"Unexpected call_command: {args}")
+
+    monkeypatch.setattr(
+        reconcile_mod, "_seal_command_supports_check", lambda _mod: True
+    )
+    monkeypatch.setattr(reconcile_mod, "call_command", _fake_call_command)
+
+    out = StringIO()
+    call_command("reconcile_oss_upgrade_data", phase="post-rollout", stdout=out)
+    parsed = json.loads(out.getvalue())
+    assert parsed["phase"] == "post-rollout"
+    assert parsed["org_api_keys_check"]["sealed"] == 1
+    assert any(
+        args[:4] == ("seal_org_api_keys", "--status", "--check", "--database")
+        for args, _ in seen_calls
+    )
+
+    def _failing_check(*args, **kwargs):
+        raise CommandError("OrgApiKey seal/hash check failed (legacy_plaintext=1).")
+
+    monkeypatch.setattr(reconcile_mod, "call_command", _failing_check)
+    with pytest.raises(CommandError, match="OrgApiKey seal/hash check failed"):
+        call_command(
+            "reconcile_oss_upgrade_data", phase="post-rollout", stdout=StringIO()
+        )
+
+
+@pytest.mark.django_db
+def test_post_rollout_reconcile_fails_closed_when_plaintext_org_api_key_remains(
+    monkeypatch,
+):
+    """Even without an explicit mock, post-rollout fails closed if an unsealed OrgApiKey remains under active pepper."""
+    from io import StringIO
+
+    from django.core.management.base import CommandError
+    from django.test import override_settings
+
+    from accounts.management.commands import seal_org_api_keys as seal_mod
+    from tfc.management.commands import reconcile_oss_upgrade_data as reconcile_mod
+
+    monkeypatch.setattr(
+        reconcile_mod,
+        "reconcile_org_api_keys",
+        lambda **_kw: {"status": "skipped_invalid_key"},
+    )
+    monkeypatch.setattr(
+        seal_mod,
+        "inspect_status",
+        lambda **_kw: {
+            "total": 2,
+            "sealed": 1,
+            "legacy_plaintext": 1,
+            "undecryptable": 0,
+            "missing_hash": 1,
+            "rehash_needed": 0,
+            "missing_hint": 1,
+            "needs_hash_or_hint": 1,
+        },
+    )
+
+    with override_settings(
+        API_SECRET_PEPPER="a" * 64,
+        API_SECRET_PEPPERS_RETIRED="",
+    ):
+        with pytest.raises(CommandError, match="legacy_plaintext=1"):
+            call_command(
+                "reconcile_oss_upgrade_data", phase="post-rollout", stdout=StringIO()
+            )
