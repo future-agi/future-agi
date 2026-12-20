@@ -354,7 +354,7 @@ def attribute(project, metric: dict, asked: dict, window) -> dict:
     if not topic_compare.supported(metric):
         return {**empty, "reason": explanations.METRIC_NOT_SUPPORTED}
     unit = topic_series.unit_of(metric)
-    read_lanes = []
+    read_lanes: list[dict[str, Any]] = []
     for key, lane, word in LANE_KEYS:
         cells = lane_cells(project, metric, asked, window, key)
         if cells is None:
