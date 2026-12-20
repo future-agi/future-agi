@@ -259,8 +259,9 @@ def test_orm_created_versions_snapshot_websocket_url_and_keep_voice_api_key_isol
         version_name="v1",
         commit_message="v1",
         configuration_snapshot={},
-        is_active=True,
     )
+    agent.active_version = v1
+    agent.save(update_fields=["active_version"])
     v1_cred = ProviderCredentials.objects.create(
         agent_version=v1,
         provider_type="vapi",
@@ -278,7 +279,6 @@ def test_orm_created_versions_snapshot_websocket_url_and_keep_voice_api_key_isol
         version_name="v2",
         commit_message="v2",
         configuration_snapshot={},
-        is_active=False,
     )
     ProviderCredentials.objects.create(
         agent_version=v2,
