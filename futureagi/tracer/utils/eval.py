@@ -35,6 +35,7 @@ from model_hub.utils.eval_input_validation import is_empty_value
 from model_hub.utils.eval_mapping import require_mapping_paths
 from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
+    _ROUTED_TURING_LARGE_MODELS,
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
@@ -2429,15 +2430,20 @@ def _emit_eval_billing(
         evaluator = getattr(result, "evaluator", None)
         raw_model_used = getattr(result, "model_used", None)
         raw_effective = getattr(evaluator, "_effective_model", None)
-        routed_model = (
-            raw_model_used
-            if isinstance(raw_model_used, str) and raw_model_used
-            else (
-                raw_effective
-                if isinstance(raw_effective, str) and raw_effective
-                else model
-            )
-        )
+        routed_model = model
+        if model in _ROUTABLE_TURING_MODELS:
+            if (
+                isinstance(raw_model_used, str)
+                and raw_model_used in _ROUTED_TURING_LARGE_MODELS
+            ):
+                routed_model = raw_model_used
+            elif (
+                isinstance(raw_effective, str)
+                and raw_effective in _ROUTED_TURING_LARGE_MODELS
+            ):
+                routed_model = raw_effective
+            elif api_call_type == APICallTypeChoices.TURING_LARGE_EVALUATOR.value:
+                routed_model = "turing_large"
         _props = {
             "source": "tracer" if not feedback_id else "feedback",
             "source_id": source_id,

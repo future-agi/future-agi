@@ -327,3 +327,47 @@ def test_tracer_emit_eval_billing_bills_routed_large_model(model_used, effective
     assert len(emitted) == 1
     assert emitted[0].event_type == "turing_large_evaluator"
     assert emitted[0].properties["model"] == (model_used or effective_model)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    ("model", "api_call_type"),
+    [
+        ("turing_flash", "turing_flash_evaluator"),
+        ("turing_small", "turing_small_evaluator"),
+    ],
+)
+def test_tracer_emit_eval_billing_preserves_configured_model_when_not_routed(
+    model, api_call_type
+):
+    pytest.importorskip("ee.usage.services.emitter")
+    from tracer.utils.eval import _emit_eval_billing
+
+    config = Mock()
+    config.get_eval_per_run_fee.return_value = 0.0005
+    config.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+
+    emitted = []
+    with (
+        patch("ee.usage.services.config.BillingConfig.get", return_value=config),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+    ):
+        _emit_eval_billing(
+            org_id="org-1",
+            api_call_type=api_call_type,
+            source_id="eval-1",
+            target_type="span",
+            result=SimpleNamespace(
+                model_used="stub-model",
+                cost={"total_cost": 0.0},
+                token_usage={},
+            ),
+            custom_eval_config=SimpleNamespace(model=model),
+            ws_id=None,
+            api_call_log_row=None,
+            model=model,
+        )
+
+    assert len(emitted) == 1
+    assert emitted[0].event_type == api_call_type
+    assert emitted[0].properties["model"] == model

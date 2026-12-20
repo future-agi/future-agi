@@ -20,10 +20,12 @@ model_to_api_call_type = {
 _ROUTABLE_TURING_MODELS: frozenset[str] = frozenset(
     {ModelChoices.TURING_FLASH.value, ModelChoices.TURING_SMALL.value}
 )
+_ROUTED_TURING_LARGE_MODELS: frozenset[str] = frozenset(
+    {ModelChoices.TURING_LARGE.value, "turing_large_xl"}
+)
 _ROUTED_TURING_LARGE_MARKERS: frozenset[str] = frozenset(
     {
-        ModelChoices.TURING_LARGE.value,
-        "turing_large_xl",
+        *_ROUTED_TURING_LARGE_MODELS,
         APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
     }
 )
