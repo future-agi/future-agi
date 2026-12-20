@@ -5901,40 +5901,44 @@ export const AgentccApiKeysListQueryParams = zod.object({
     .describe("Number of results to return per page."),
 });
 
-export const agentccApiKeysListResponseResultsItemNameMax = 255;
+export const agentccApiKeysListResponseResultItemGatewayKeyIdMax = 255;
 
-export const agentccApiKeysListResponseResultsItemOwnerMax = 255;
+export const agentccApiKeysListResponseResultItemKeyPrefixMax = 20;
+
+export const agentccApiKeysListResponseResultItemNameMax = 255;
+
+export const agentccApiKeysListResponseResultItemOwnerMax = 255;
 
 export const AgentccApiKeysListResponse = zod.object({
-  count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
-      id: zod.guid().optional(),
-      project: zod.guid().optional(),
-      user: zod.guid().optional(),
-      gateway_key_id: zod.string().min(1).optional(),
-      key_prefix: zod.string().min(1).optional(),
+      id: zod.guid(),
+      project: zod.union([zod.guid(), zod.null()]),
+      user: zod.union([zod.guid(), zod.null()]),
+      gateway_key_id: zod
+        .string()
+        .min(1)
+        .max(agentccApiKeysListResponseResultItemGatewayKeyIdMax),
+      key_prefix: zod
+        .string()
+        .max(agentccApiKeysListResponseResultItemKeyPrefixMax),
       name: zod
         .string()
         .min(1)
-        .max(agentccApiKeysListResponseResultsItemNameMax),
-      owner: zod
-        .string()
-        .max(agentccApiKeysListResponseResultsItemOwnerMax)
-        .optional(),
-      status: zod.enum(["active", "revoked", "expired"]).optional(),
-      allowed_models: zod.looseObject({}).optional(),
-      allowed_providers: zod.looseObject({}).optional(),
-      metadata: zod.looseObject({}).optional(),
-      metadata_enforcement: zod.enum(["off", "log_only", "reject"]).optional(),
-      last_used_at: zod.iso.datetime({ offset: true }).optional(),
-      expires_at: zod.iso.datetime({ offset: true }).optional(),
-      organization: zod.guid().optional(),
-      workspace: zod.guid().optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      updated_at: zod.iso.datetime({ offset: true }).optional(),
+        .max(agentccApiKeysListResponseResultItemNameMax),
+      owner: zod.string().max(agentccApiKeysListResponseResultItemOwnerMax),
+      status: zod.enum(["active", "revoked", "expired"]),
+      allowed_models: zod.array(zod.string().min(1)),
+      allowed_providers: zod.array(zod.string().min(1)),
+      metadata: zod.looseObject({}),
+      metadata_enforcement: zod.enum(["off", "log_only", "reject"]),
+      last_used_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      expires_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      organization: zod.guid(),
+      workspace: zod.union([zod.guid(), zod.null()]),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
     }),
   ),
 });
