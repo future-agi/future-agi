@@ -50,13 +50,11 @@ def _add_case(
 def test_maybe_start_reproduce_runs_for_stopped_import_with_pending_cases(
     lock, monkeypatch
 ):
-    launched: list[tuple[str, list[str]]] = []
+    launched: list[str] = []
     monkeypatch.setattr(
         evidence_reproduce,
-        "_launch_reproduce_chunks",
-        lambda imp, cases, _now: launched.append(
-            (str(imp.id), [str(c.id) for c in cases])
-        ),
+        "_start_workflow_safe",
+        lambda import_id: launched.append(import_id),
     )
     monkeypatch.setattr(
         evidence_reproduce.transaction,
@@ -73,7 +71,7 @@ def test_maybe_start_reproduce_runs_for_stopped_import_with_pending_cases(
         scenario_key="sc-1",
         proposal_object_key="proposals/sc-1.json",
     )
-    _add_case(
+    pending = _add_case(
         imp,
         source_id="case-pending",
         position=1,
@@ -81,15 +79,26 @@ def test_maybe_start_reproduce_runs_for_stopped_import_with_pending_cases(
     )
 
     assert evidence_reproduce.maybe_start_reproduce(str(imp.id)) is True
-    assert launched == [(str(imp.id), [str(drafted.id)])]
+    assert launched == [str(imp.id)]
+    drafted.refresh_from_db()
+    pending.refresh_from_db()
+    assert drafted.reproduction is not None
+    assert drafted.reproduction["status"] == "pending"
+    assert drafted.reproduction["trials"] == 1
+    assert pending.reproduction is None
 
 
 def test_maybe_start_reproduce_waits_while_cases_are_queued(lock, monkeypatch):
     launched: list[str] = []
     monkeypatch.setattr(
         evidence_reproduce,
-        "_launch_reproduce_chunks",
-        lambda imp, _cases, _now: launched.append(str(imp.id)),
+        "_start_workflow_safe",
+        lambda import_id: launched.append(import_id),
+    )
+    monkeypatch.setattr(
+        evidence_reproduce.transaction,
+        "on_commit",
+        lambda fn: fn(),
     )
 
     imp = _make_import(lock, stopped=False)
