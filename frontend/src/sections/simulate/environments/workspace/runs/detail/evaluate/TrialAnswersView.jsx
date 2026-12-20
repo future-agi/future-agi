@@ -40,6 +40,7 @@ import {
   labelOfMark,
   labelsOfQuestion,
   leftUnreadRow,
+  NOT_READ,
   markOfRow,
   outcomeOfCall,
   readsLabelOfKinds,
@@ -404,7 +405,11 @@ export default function TrialAnswersView({
                     <Box
                       component="button"
                       type="button"
-                      onClick={() => onOpenCall?.(one.id)}
+                      disabled={one.mark === NOT_READ || leftUnreadRow(one.row)}
+                      onClick={() => {
+                        if (one.mark === NOT_READ || leftUnreadRow(one.row)) return;
+                        onOpenCall?.(one.id);
+                      }}
                       aria-label={`${g.name}, ${label || "waiting"}`}
                       data-failed={one.failed ? "true" : undefined}
                       sx={{
@@ -416,7 +421,10 @@ export default function TrialAnswersView({
                         borderBottom: one.failed ? "3px solid" : 0,
                         borderColor: "status.danger.solid",
                         borderRadius: "2px",
-                        cursor: "pointer",
+                        cursor:
+                          one.mark === NOT_READ || leftUnreadRow(one.row)
+                            ? "default"
+                            : "pointer",
                         bgcolor: one.mark ? colorOf(one.mark) : "action.hover",
                         opacity: dim ? 0.2 : 1,
                         transition: "opacity 120ms",
@@ -607,13 +615,24 @@ export default function TrialAnswersView({
               <TableBody>
                 {rows.slice(0, rowsShown).map((one) => {
                   const label = one.mark ? labelOfMark(one.mark) : null;
-                  const why = one.row.reason || "";
+                  const isNotRead =
+                    one.mark === NOT_READ || leftUnreadRow(one.row);
+                  const why =
+                    one.row.reason ||
+                    (isNotRead
+                      ? "Transcript missing — this trial could not be read."
+                      : "");
                   return (
                     <TableRow
                       key={one.id}
-                      hover
-                      onClick={() => onOpenCall?.(one.id)}
-                      sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
+                      hover={!isNotRead}
+                      onClick={
+                        isNotRead ? undefined : () => onOpenCall?.(one.id)
+                      }
+                      sx={{
+                        height: ROW_HEIGHT.default,
+                        cursor: isNotRead ? "default" : "pointer",
+                      }}
                     >
                       <TableCell sx={cellSx}>
                         <Typography noWrap sx={{ typography: "s1" }}>

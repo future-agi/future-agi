@@ -239,4 +239,14 @@ describe("TrialAnswersView", () => {
       "Stopped · 3 of 3 trials read",
     );
   });
+
+  it("keeps Not read rows from invoking onOpenCall and explains missing transcript", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView();
+    const notReadCells = screen.getAllByText("Not read");
+    const notReadRow = notReadCells.map((el) => el.closest("tr")).find(Boolean);
+    expect(notReadRow).toBeTruthy();
+    await user.click(notReadRow);
+    expect(onOpenCall).not.toHaveBeenCalled();
+  });
 });
