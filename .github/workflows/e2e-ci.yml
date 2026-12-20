@@ -228,8 +228,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
-            .github/actions/release-pointer
             .github/scripts
+            .github/actions/release-pointer
       - name: One latest migration per app
         # Django refuses to migrate an app that has two latest migrations, so
         # every leg would build its images, boot and fail (the verdict came
