@@ -1435,20 +1435,28 @@ describe("live topic changes", () => {
       target: { value: "Refund state" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
-    // Still waiting on the server: the page already reads the new name.
+    // Still waiting on the server (the dialog is still open, so the page
+    // behind it is hidden from the accessibility tree): the page already
+    // reads the new name.
     expect(
-      await screen.findByRole("heading", { name: "Refund state" }),
+      await screen.findByRole("heading", {
+        name: "Refund state",
+        hidden: true,
+      }),
     ).toBeInTheDocument();
     expect(
-      within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText(
-        "Refund state",
-      ),
+      within(
+        screen.getByRole("navigation", { name: "Breadcrumb", hidden: true }),
+      ).getByText("Refund state"),
     ).toBeInTheDocument();
     await act(async () => {
       settle.reject({ response: { status: 409 } });
     });
     expect(
-      await screen.findByRole("heading", { name: "Refund status" }),
+      await screen.findByRole("heading", {
+        name: "Refund status",
+        hidden: true,
+      }),
     ).toBeInTheDocument();
   });
 
