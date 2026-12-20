@@ -18,8 +18,8 @@ export const useAgentDefinitionVersions = ({
   selectedAgentId,
   refetchInterval,
   refetchIntervalInBackground = false,
-  refetchOnWindowFocus,
-  staleTime,
+  refetchOnWindowFocus = undefined,
+  staleTime = undefined,
 }) => {
   return useInfiniteQuery({
     queryKey: ["agent-definition-versions", selectedAgentId],
