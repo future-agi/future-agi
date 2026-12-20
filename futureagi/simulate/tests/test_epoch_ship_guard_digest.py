@@ -385,3 +385,118 @@ class TestEpochShipGuardContentDigest:
             )
         assert refused_digest.value.status_code == 409
         assert refused_digest.value.code == "fix_candidate_not_shippable"
+
+    def test_upload_path_scopes_digest_to_target_agent_and_environment(
+        self, organization, workspace
+    ):
+        digest = "1" * 64
+        # Agent B has a refused candidate with this tree digest.
+        _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        # Agent A is a distinct agent and environment uploading the same tree.
+        def_a, fix_run_a, _ = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint="2" * 64,
+        )
+        new_upload_id = str(uuid4())
+        with patch(
+            "simulate.services.hosted_harness_gateway.stored_upload_fingerprint",
+            return_value=digest,
+        ):
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                archive_artifact_id=new_upload_id,
+                agent_definition_id=def_a.id,
+                environment_id=fix_run_a.environment_id,
+            )
+
+    def test_upload_path_allows_same_environment_winner_despite_other_agent_refusal(
+        self, organization, workspace
+    ):
+        digest = "3" * 64
+        # Agent B has a refused candidate with this digest in another environment.
+        _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        # Agent A has a refused attempt and a WINNER with this digest in its own env.
+        def_a, fix_run_a, _ = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        winner_version = _make_version(
+            def_a,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+            trigger=HarnessAgentVersionRuntime.Trigger.FIX,
+        )
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=fix_run_a,
+            attempt=2,
+            agent_version=winner_version,
+            patch_object_key=f"agent-fix/{fix_run_a.id}/candidate-2.patch",
+            outcome=AgentFixCandidate.Outcome.WINNER,
+        )
+        new_upload_id = str(uuid4())
+        with patch(
+            "simulate.services.hosted_harness_gateway.stored_upload_fingerprint",
+            return_value=digest,
+        ):
+            refuse_outside_the_epoch(
+                organization_id=organization.id,
+                archive_artifact_id=new_upload_id,
+                agent_definition_id=def_a.id,
+                environment_id=fix_run_a.environment_id,
+            )
+
+    def test_later_winner_still_exempts_same_tree_version_from_earlier_refusal(
+        self, organization, workspace
+    ):
+        digest = "4" * 64
+        definition, fix_run, refused = _make_refused_candidate(
+            organization,
+            workspace,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        reupload_version = _make_version(
+            definition,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+        )
+        AgentVersion.no_workspace_objects.filter(id=reupload_version.id).update(
+            created_at=refused.created_at + timedelta(minutes=1)
+        )
+        winner_version = _make_version(
+            definition,
+            archive_id=str(uuid4()),
+            source_fingerprint=digest,
+            trigger=HarnessAgentVersionRuntime.Trigger.FIX,
+        )
+        winner = AgentFixCandidate.no_workspace_objects.create(
+            fix_run=fix_run,
+            attempt=2,
+            agent_version=winner_version,
+            patch_object_key=f"agent-fix/{fix_run.id}/candidate-2.patch",
+            outcome=AgentFixCandidate.Outcome.WINNER,
+        )
+        AgentFixCandidate.no_workspace_objects.filter(id=winner.id).update(
+            created_at=refused.created_at + timedelta(minutes=5)
+        )
+
+        # Even though the winner was created after reupload_version, the same-env
+        # winner still exempts the tree.
+        refuse_outside_the_epoch(
+            organization_id=organization.id,
+            agent_version_id=reupload_version.id,
+        )

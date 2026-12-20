@@ -1268,6 +1268,8 @@ def change_agent_source(
             refuse_outside_the_epoch(
                 organization_id=environment.organization_id,
                 archive_artifact_id=archive_artifact_id,
+                agent_definition_id=parent.agent_definition_id,
+                environment_id=environment.id,
             )
         previous_id = (facts.source or {}).get("archive_artifact_id")
         previous_key = _source_object_key(environment.organization_id, str(previous_id))

@@ -1588,6 +1588,15 @@ def _archive_tree_digest(organization_id: Any, archive_artifact_id: Any) -> str 
         return None
 
 
+def _candidate_archive_id(candidate: AgentFixCandidate) -> str | None:
+    try:
+        runtime = candidate.agent_version.harness_runtime
+    except HarnessAgentVersionRuntime.DoesNotExist:
+        return None
+    raw = (runtime.source or {}).get("archive_artifact_id")
+    return str(raw) if raw else None
+
+
 def refuse_outside_the_epoch(
     *,
     organization_id: Any,
@@ -1595,6 +1604,7 @@ def refuse_outside_the_epoch(
     archive_artifact_id: Any = None,
     source_fingerprint: str | None = None,
     agent_definition_id: Any = None,
+    environment_id: Any = None,
 ) -> None:
     """Refuse to make the default, anywhere but its Epoch's ship route, a version that is
     an Epoch candidate the Epoch would not ship without a reason, or an upload of the
@@ -1603,9 +1613,9 @@ def refuse_outside_the_epoch(
 
     Only the organization's own Epochs are matched: uploads are stored per organization,
     so the same archive id or tree elsewhere is another upload, and its Epoch is never
-    named. Digest matching applies only to versions created at or after a refused
-    candidate (never blocking rollbacks to earlier versions or an Epoch's own base
-    version) and scopes winner exemptions to the same environment."""
+    named. Digest matching scopes to the target agent/environment when provided, exempts
+    rollbacks to earlier versions or an Epoch's base version, and scopes winner
+    exemptions to the same environment."""
     match = Q(pk__in=[])
     fingerprint = (source_fingerprint or "").strip() or None
     target_agent_definition_id = agent_definition_id
@@ -1650,17 +1660,15 @@ def refuse_outside_the_epoch(
         fp_match = Q(agent_version__harness_runtime__source_fingerprint=fingerprint)
         if target_agent_definition_id is not None:
             fp_match &= Q(agent_version__agent_definition_id=target_agent_definition_id)
-        if agent_version_id is not None:
-            fp_match &= ~Q(fix_run__base_agent_version_id=agent_version_id)
-            if version_created_at is not None:
-                fp_match &= Q(created_at__lte=version_created_at)
+        if environment_id is not None:
+            fp_match &= Q(fix_run__environment_id=environment_id)
         match |= fp_match
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(
             match, fix_run__organization_id=organization_id
         )
         .exclude(fix_run__request__verify_change__number__isnull=False)
-        .select_related("fix_run")
+        .select_related("fix_run", "agent_version__harness_runtime")
         .order_by("-created_at", "-id")
     )
     if not candidates:
@@ -1671,12 +1679,25 @@ def refuse_outside_the_epoch(
         for one in candidates
         if one.outcome == AgentFixCandidate.Outcome.WINNER
     }
-    blocking = [
-        one
-        for one in candidates
-        if one.outcome != AgentFixCandidate.Outcome.WINNER
-        and one.fix_run.environment_id not in winner_envs
-    ]
+    archive_id_str = str(archive_artifact_id) if archive_artifact_id else None
+    blocking: list[AgentFixCandidate] = []
+    for one in candidates:
+        if (
+            one.outcome == AgentFixCandidate.Outcome.WINNER
+            or one.fix_run.environment_id in winner_envs
+        ):
+            continue
+        direct_match = (
+            agent_version_id is not None and one.agent_version_id == agent_version_id
+        ) or (
+            archive_id_str is not None and _candidate_archive_id(one) == archive_id_str
+        )
+        if not direct_match and agent_version_id is not None:
+            if one.fix_run.base_agent_version_id == agent_version_id:
+                continue
+            if version_created_at is not None and one.created_at > version_created_at:
+                continue
+        blocking.append(one)
     if not blocking:
         return
     candidate = next(
