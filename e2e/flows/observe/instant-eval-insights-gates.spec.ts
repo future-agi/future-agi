@@ -27,7 +27,7 @@ const INSIGHTS_API = '/tracer/insights/';
 const DENIED = 'LICENSE_MISSING';
 // InstantEval/EvaluateMenu.jsx action titles, in menu order on the Traces view.
 // An item's text runs on into its mark and description, so match the title.
-const ACTIONS = [/Ask a question/, /Find patterns/, /Add evaluators/];
+const ACTIONS = [/Ask a question/, /Find patterns/, /Add evaluators/, /Score analytics/];
 const LOCKED_ACTIONS = [/Ask a question/, /Find patterns/];
 // capability-gate/EnterpriseMark.jsx: the lock and this word mark a denied action.
 const ENTERPRISE = 'Enterprise';
