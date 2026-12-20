@@ -90,7 +90,10 @@ ORG_READ_CAP_MS = 8000
 # traces, so a span's repeated versions count once, and the fold (a GROUP BY
 # over every span of every project in the week) took ~8 s on 180,000
 # sessions a week, past ORG_READ_CAP_MS, where this takes ~2 s with the same
-# rows.
+# rows. The cost: until ClickHouse merges them, a span whose value changed
+# between versions lists both values, and a deleted span's earlier row
+# still lists its values (the demo week has neither: 1,786,855 rows, as
+# many spans). The panel lists values to pick; the counts are a guide.
 _ORG_VALUES_SQL = """
 SELECT
     toString(project_id) AS project_id,
@@ -271,7 +274,11 @@ def _session_ids_sql(builder) -> tuple[str, dict] | None:
 def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]):
     """Every unit ``pinned`` keeps, as (row id, 0), up to MAX_MATCHED + 1.
     Sessions are read with the grid's count statement (``_session_ids_sql``)
-    where it applies; anything else through ``pick_rows``."""
+    where it applies; anything else through ``pick_rows``, as is a filter
+    the count statement can't read (a Prompt version filter names a column
+    its roots don't carry: ClickHouse refuses it)."""
+    from tracer.services.clickhouse.read_budget import is_read_budget_error
+
     row_type = rows_service.ROW_TYPE[unit]
     if row_type == "sessions":
         builder, _ = rows_service._builder(str(project_id), row_type, pinned)
@@ -279,11 +286,19 @@ def _every_match(rows_service, project_id: str, unit: str, pinned: list[dict]):
         if lean is not None:
             sql, params = lean
             params["scope_cap"] = MAX_MATCHED + 1
-            # Wrapped, as the count ends in its SETTINGS clause.
-            rows = rows_service._ch(
-                f"SELECT rid FROM ({sql}) LIMIT %(scope_cap)s", params
-            )
-            return [(str(row["rid"]), 0) for row in rows if row.get("rid")]
+            try:
+                # Wrapped, as the count ends in its SETTINGS clause.
+                rows = rows_service._ch(
+                    f"SELECT rid FROM ({sql}) LIMIT %(scope_cap)s", params
+                )
+            except TimeoutError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - pick_rows reads it then
+                if is_read_budget_error(exc):
+                    raise
+                logger.warning("topics_scope_lean_read_refused", exc_info=True)
+            else:
+                return [(str(row["rid"]), 0) for row in rows if row.get("rid")]
     return rows_service.pick_rows(
         str(project_id), unit, pinned, n=MAX_MATCHED + 1, after=None
     )

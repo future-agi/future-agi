@@ -195,6 +195,10 @@ def test_a_long_unit_list_narrows_as_one_array(observe_project, monkeypatch):
     assert store.assignments(observe_project, "want", unit_ids=wanted).count() == 0
     # A short list binds each id.
     assert "= ANY(" not in str(store.facts(observe_project, unit_ids={ids[0]}).query)
+    # An id holding a newline (the joined text's separator) still narrows.
+    fact(observe_project, "odd\nid")
+    odd = store.facts(observe_project, unit_ids={"odd\nid", ids[0], ids[3]})
+    assert {f.unit_id for f in odd} == {"odd\nid", ids[0]}
 
 
 def test_every_unit_of_a_window_reads_that_window_without_narrowing(observe_project):

@@ -265,6 +265,39 @@ def test_sessions_are_read_lean_and_every_one_kept(reads, monkeypatch):
     assert reads["picks"] == []
 
 
+# A Prompt version filter names a column the count statement's roots don't
+# carry; ClickHouse refused it and the whole read failed.
+def test_a_filter_the_count_statement_cannot_read_is_read_through_the_list(
+    reads, monkeypatch
+):
+    def ch(sql, params):
+        raise RuntimeError("Unknown expression identifier `prompt_version`")
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    reads["ids"] = ["row-1", "row-2"]
+    found = scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+    assert found == {"row-1", "row-2"}
+    [pick] = reads["picks"]
+    assert pick["n"] == scope.MAX_MATCHED + 1
+
+
+def test_a_lean_read_out_of_time_is_too_slow(reads, monkeypatch):
+    def ch(sql, params):
+        raise TimeoutError("statement cap")
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    with pytest.raises(scope.ScopeUnavailable) as raised:
+        scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+    assert str(raised.value) == scope.TOO_SLOW
+    assert reads["picks"] == []
+
+
 def test_filters_keeping_every_session_are_marked_as_all(reads, monkeypatch):
     monkeypatch.setattr(scope, "CACHE_MAX_IDS", 2)
     monkeypatch.setattr(

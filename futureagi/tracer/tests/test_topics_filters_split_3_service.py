@@ -625,6 +625,45 @@ def test_an_alias_filter_keeping_one_model_blocks_a_model_split(
     assert not {"model", "provider"} & set(keys)
 
 
+# A filter keeping one Model value offered only Prompt version, the one key
+# with a clear gap, though Channel and Country still varied.
+def test_a_blocked_live_split_suggests_up_to_three_keys_that_still_vary(
+    observe_project,
+):
+    refunds = topic(observe_project, "Refund status")
+    for i in range(90):
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={
+                "model": "gpt-5.1-mini",
+                "plan_tier": ["free", "business"][i % 2],
+                "region": ["us", "uk", "de"][i % 3],
+                "team": ["a", "b"][i % 2],
+                "one_value": "same",
+            },
+        )
+
+    result = split_service.split(
+        observe_project,
+        lens="want",
+        prop={"key": "model", "type": "system", "value_type": "string", "label": ""},
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        topic_ids=None,
+        source="live",
+        run_id=None,
+        filters=[wire("model", "in", ["gpt-5.1-mini"])],
+    )
+
+    blocked = result["blocked"]
+    assert blocked["reason"] == "single_value_filter"
+    keys = [s["key"] for s in blocked["suggestions"]]
+    assert sorted(keys) == ["plan_tier", "region", "team"]
+    assert all(s["label"] for s in blocked["suggestions"])
+
+
 def test_a_property_no_session_records_is_blocked(observe_project, monkeypatch):
     run = report_run(observe_project)
     bridge = Bridge(monkeypatch)

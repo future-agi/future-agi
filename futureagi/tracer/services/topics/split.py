@@ -2364,6 +2364,37 @@ def _result(prop_out: dict, rule: str, **fields) -> dict:
     return result
 
 
+def _padded(found, project, lens, window, unit_ids, topic_ids, exclude) -> list:
+    """A blocked split's suggestions, up to SUGGEST_LIMIT: the scored ones,
+    then the attributes that still hold two or more values in the scope,
+    most held first. A filter keeping one Model value left one suggestion
+    (Prompt version) where Channel and Country still varied: only keys with
+    a clear gap are scored, but any key that varies can be split."""
+    named = {item["key"] for item in found}
+    topic_id = topic_ids[0] if topic_ids and len(topic_ids) == 1 else None
+    try:
+        held = attribute_keys(
+            project, lens=lens, window=window, unit_ids=unit_ids, topic_id=topic_id
+        )
+    except Exception:  # noqa: BLE001 - the scored suggestions still stand
+        logger.warning("topics_split_blocked_keys_unreadable", exc_info=True)
+        return found
+    padded = list(found)
+    for entry in held:
+        key = entry["key"]
+        if len(padded) >= SUGGEST_LIMIT:
+            break
+        if key in exclude or key in named or int(entry.get("distinct") or 0) < 2:
+            continue
+        ok, _ = eligible(
+            {"key": key, "type": "attribute", "value_type": entry["value_type"]}
+        )
+        if ok:
+            padded.append({"key": key, "label": property_label(key)})
+            named.add(key)
+    return padded
+
+
 def _blocked(reason: str, message: str, suggestions=None) -> dict:
     return {
         "reason": reason,
@@ -2405,7 +2436,7 @@ def split(
     unit_many = _unit_many(project, unit, source)
 
     def suggestions(exclude: set) -> list[dict]:
-        return _suggest(
+        found = _suggest(
             project,
             lens=lens,
             measure=measure,
@@ -2416,6 +2447,9 @@ def split(
             topic_ids=topic_ids,
             exclude=exclude,
         )
+        if source == BRIDGE or len(found) >= SUGGEST_LIMIT:
+            return found
+        return _padded(found, project, lens, window, unit_ids, topic_ids, exclude)
 
     if source == BRIDGE:
         loaded = (
