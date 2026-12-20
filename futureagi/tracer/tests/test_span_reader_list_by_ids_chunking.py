@@ -114,9 +114,10 @@ def test_dataset_project_resolution_uses_lightweight_non_final_column_read(monke
     )
 
     resolved = dataset_views._project_id_from_selected_ids(
-        organization=SimpleNamespace(id="org-1"),
-        workspace=MagicMock(),
-        span_ids=["s1", "s2"],
+        None,
+        ["s1", "s2"],
+        SimpleNamespace(id="org-1"),
+        MagicMock(),
     )
 
     assert resolved == "proj-123"
