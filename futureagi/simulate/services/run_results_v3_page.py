@@ -78,7 +78,11 @@ from simulate.services.run_results_v3_scoring import (
     live_eval_specs,
     live_eval_specs_by_run_test,
 )
-from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_values
+from simulate.services.scoring_status import (
+    CALL_SCORING_OPEN_Q,
+    SCORING_ROW_FIELDS,
+    scoring_values,
+)
 from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 logger = logging.getLogger(__name__)
@@ -135,13 +139,13 @@ CONFIG_KEY_FIELDS = ("id", "updated_at", "config", "eval_template__updated_at")
 # without moving anything in the cache key, so a cached pass stays short-lived.
 CACHE_TIMEOUT = 5 * 60
 FACETS_CACHE_TIMEOUT = 60 * 60
-# FAILED and CANCELLED runs can still have calls in flight. Once none are, they
-# are cached like a completed run, keyed on a cheap call watermark so a call that
-# settles, is added or is removed misses. The same late per-call writes (CSAT,
-# metrics) that leave updated_at alone can sit stale up to CACHE_TIMEOUT, as for
-# completed runs. Running, cancelling and evaluating runs are never cached: many
-# writes that feed the page skip updated_at, so a watermark cannot prove a live
-# page is current.
+# FAILED and CANCELLED runs can still have calls in flight, or finished calls
+# still scoring (a runner can fail or stop a run while evals are open, and eval
+# writes leave updated_at alone). Once neither is true they are cached like a
+# completed run, keyed on a call watermark so a call that settles, starts or
+# closes scoring, is added or is removed misses. Running, cancelling and
+# evaluating runs are never cached: many writes that feed the page skip
+# updated_at, so a watermark cannot prove a live page is current.
 WATERMARK_CACHED_STATUSES = frozenset(
     {
         TestExecution.ExecutionStatus.FAILED,
@@ -160,41 +164,65 @@ ACTIVE_CALL_STATUSES = frozenset(
 
 @dataclass(frozen=True)
 class CallWatermark:
-    """Cheap aggregate over CallExecution rows without detoasting call_metadata."""
+    """One aggregate over a run's CallExecution rows: counts and latest update.
+
+    ``scoring`` counts completed calls whose evals or CSAT are still open.
+    """
 
     total: int = 0
     active: int = 0
     completed: int = 0
     failed: int = 0
     cancelled: int = 0
+    scoring: int = 0
     max_updated_at: Any = None
+
+    @property
+    def settled(self) -> bool:
+        return self.active == 0 and self.scoring == 0
 
     @property
     def token(self) -> str:
         ts = self.max_updated_at.timestamp() if self.max_updated_at is not None else 0
         return (
             f"{self.total}:{self.active}:{self.completed}:"
-            f"{self.failed}:{self.cancelled}:{ts}"
+            f"{self.failed}:{self.cancelled}:{self.scoring}:{ts}"
         )
+
+
+def _watermark_aggregates() -> dict[str, Any]:
+    return {
+        "total": Count("id"),
+        "active": Count("id", filter=Q(status__in=ACTIVE_CALL_STATUSES)),
+        "completed": Count("id", filter=Q(status=CallExecution.CallStatus.COMPLETED)),
+        "failed": Count("id", filter=Q(status=CallExecution.CallStatus.FAILED)),
+        "cancelled": Count("id", filter=Q(status=CallExecution.CallStatus.CANCELLED)),
+        "scoring": Count(
+            "id",
+            filter=Q(status=CallExecution.CallStatus.COMPLETED) & CALL_SCORING_OPEN_Q,
+        ),
+        "max_updated_at": Max("updated_at"),
+    }
+
+
+def _watermark(row: dict[str, Any]) -> CallWatermark:
+    return CallWatermark(
+        total=row["total"] or 0,
+        active=row["active"] or 0,
+        completed=row["completed"] or 0,
+        failed=row["failed"] or 0,
+        cancelled=row["cancelled"] or 0,
+        scoring=row["scoring"] or 0,
+        max_updated_at=row["max_updated_at"],
+    )
 
 
 def run_call_watermark(execution: TestExecution) -> CallWatermark:
     """Single aggregate query for a run's call counts and latest update timestamp."""
-    agg = CallExecution.objects.filter(test_execution=execution).aggregate(
-        total=Count("id"),
-        active=Count("id", filter=Q(status__in=ACTIVE_CALL_STATUSES)),
-        completed=Count("id", filter=Q(status=CallExecution.CallStatus.COMPLETED)),
-        failed=Count("id", filter=Q(status=CallExecution.CallStatus.FAILED)),
-        cancelled=Count("id", filter=Q(status=CallExecution.CallStatus.CANCELLED)),
-        max_updated_at=Max("updated_at"),
-    )
-    return CallWatermark(
-        total=agg["total"] or 0,
-        active=agg["active"] or 0,
-        completed=agg["completed"] or 0,
-        failed=agg["failed"] or 0,
-        cancelled=agg["cancelled"] or 0,
-        max_updated_at=agg["max_updated_at"],
+    return _watermark(
+        CallExecution.objects.filter(test_execution=execution).aggregate(
+            **_watermark_aggregates()
+        )
     )
 
 
@@ -207,26 +235,9 @@ def _run_call_watermarks(executions: list[TestExecution]) -> dict[Any, CallWater
         )
         .order_by()
         .values("test_execution_id")
-        .annotate(
-            total=Count("id"),
-            active=Count("id", filter=Q(status__in=ACTIVE_CALL_STATUSES)),
-            completed=Count("id", filter=Q(status=CallExecution.CallStatus.COMPLETED)),
-            failed=Count("id", filter=Q(status=CallExecution.CallStatus.FAILED)),
-            cancelled=Count("id", filter=Q(status=CallExecution.CallStatus.CANCELLED)),
-            max_updated_at=Max("updated_at"),
-        )
+        .annotate(**_watermark_aggregates())
     )
-    return {
-        row["test_execution_id"]: CallWatermark(
-            total=row["total"] or 0,
-            active=row["active"] or 0,
-            completed=row["completed"] or 0,
-            failed=row["failed"] or 0,
-            cancelled=row["cancelled"] or 0,
-            max_updated_at=row["max_updated_at"],
-        )
-        for row in rows
-    }
+    return {row["test_execution_id"]: _watermark(row) for row in rows}
 
 
 def _keys_on_watermark(execution: TestExecution) -> bool:
@@ -241,7 +252,7 @@ def _settled_watermark(
     if not _keys_on_watermark(execution):
         return None
     wm = watermark if watermark is not None else run_call_watermark(execution)
-    return wm if wm.active == 0 else None
+    return wm if wm.settled else None
 
 
 def facets_cache_spec(
@@ -402,8 +413,8 @@ def _cache_key(
     ``completed_at``. A write that changes a call's ``eval_outputs`` without that
     leaves the cached rows, summary and trial pass stale.
 
-    Settled FAILED/CANCELLED runs (no call in flight) also key on their call
-    watermark. Any other run gets no key and is read fresh on every request.
+    Settled FAILED/CANCELLED runs (no call in flight, no finished call still
+    scoring) also key on their call watermark. Any other run gets no key and is read fresh on every request.
     """
     is_completed = execution.status == TestExecution.ExecutionStatus.COMPLETED
     wm = None if is_completed else _settled_watermark(execution, watermark)

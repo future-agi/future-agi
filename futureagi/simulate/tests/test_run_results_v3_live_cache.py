@@ -31,7 +31,14 @@ def _clear_cache():
     cache.clear()
 
 
-def _make_execution(organization, workspace, *, status: str, call_statuses: list[str]):
+def _make_execution(
+    organization,
+    workspace,
+    *,
+    status: str,
+    call_statuses: list[str],
+    scoring_closed: bool = True,
+):
     scenario = Scenarios.objects.create(
         name=f"Scenario-{status}",
         source="test",
@@ -66,7 +73,10 @@ def _make_execution(organization, workspace, *, status: str, call_statuses: list
                 scenario=scenario,
                 phone_number=f"+1230001{idx:03d}",
                 status=call_status,
-                call_metadata={"harness_outcome_status": "passed"},
+                call_metadata={
+                    "harness_outcome_status": "passed",
+                    "eval_completed": scoring_closed,
+                },
             )
         )
     return execution, calls
@@ -185,6 +195,45 @@ def test_failed_run_with_calls_in_flight_is_never_cached(organization, workspace
     assert facet_spy.call_count == 2
     key, _timeout = run_results_v3_page.facets_cache_spec(execution)
     assert key is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        TestExecution.ExecutionStatus.FAILED,
+        TestExecution.ExecutionStatus.CANCELLED,
+    ],
+)
+def test_stopped_run_with_finished_calls_still_scoring_is_never_cached(
+    organization, workspace, status
+):
+    # A runner can fail or stop a run while evals of its finished calls are
+    # open; those eval writes leave updated_at alone, so the page must not cache.
+    execution, calls = _make_execution(
+        organization,
+        workspace,
+        status=status,
+        call_statuses=[CallExecution.CallStatus.COMPLETED],
+        scoring_closed=False,
+    )
+    scan, facet = _spies()
+    with scan as scan_spy, facet as facet_spy:
+        _poll_page_and_facets(execution)
+        _poll_page_and_facets(execution)
+        assert scan_spy.call_count == 2
+        assert facet_spy.call_count == 2
+        assert run_results_v3_page.facets_cache_spec(execution)[0] is None
+
+        # Scoring closes the way the eval writer does it: no updated_at move.
+        call = calls[0]
+        call.call_metadata = {**call.call_metadata, "eval_completed": True}
+        call.save(update_fields=["call_metadata"])
+
+        page3, _ = _poll_page_and_facets(execution)
+        page4, _ = _poll_page_and_facets(execution)
+    assert page3["execution_rows_fresh"] is True
+    assert page4["execution_rows_fresh"] is False
+    assert scan_spy.call_count == 3
 
 
 @pytest.mark.parametrize(
