@@ -76,6 +76,7 @@ import {
   compactCount,
   errorFeedRange,
   featureRequest,
+  simulateTip,
 } from "./liveModel";
 
 const row = {
@@ -1752,7 +1753,7 @@ const fixChips = (item) =>
 // The one action a Fix first row offers, by the kind of fix: Simulate fix
 // for a topic that got worse, Copy feature request for one with no tool,
 // Ask these sessions for one failing with no error, else Open topic.
-function FixAction({ item, open, ask }) {
+function FixAction({ item, open, ask, units }) {
   const id = item.action?.id;
   const silent = id === "ask" || (item.chips ?? []).includes("silent_failure");
   const sx = { flexShrink: 0, whiteSpace: "nowrap" };
@@ -1765,7 +1766,7 @@ function FixAction({ item, open, ask }) {
   // shows what to set up.
   if (id === "simulate_fix")
     return (
-      <Tooltip title="Replays 200 sessions in Simulate" arrow describeChild>
+      <Tooltip title={simulateTip(units)} arrow describeChild>
         <Button
           size="small"
           color="inherit"
@@ -1816,6 +1817,7 @@ FixAction.propTypes = {
   item: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
   ask: PropTypes.func,
+  units: PropTypes.object,
 };
 
 // What a Fix first row's kind of fix means, for its hover.
@@ -1910,7 +1912,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
         </ButtonBase>
       </RowTip>
       <Box sx={actionColumn}>
-        <FixAction item={item} open={open} ask={ask} />
+        <FixAction item={item} open={open} ask={ask} units={units} />
       </Box>
     </Box>
   );

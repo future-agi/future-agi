@@ -37,6 +37,7 @@ import {
   opensSavedWhy,
   opensUnfilteredWhy,
   shownChips,
+  simulateTip,
   smoothPath,
   strongChange,
   wholeDays,
@@ -1857,11 +1858,7 @@ export default function TopicAttention({
             sx={{ mt: 1.5 }}
           >
             {simulate && (
-              <Tooltip
-                title="Replays 200 sessions in Simulate"
-                arrow
-                describeChild
-              >
+              <Tooltip title={simulateTip(units)} arrow describeChild>
                 <Box component="span" sx={{ mr: "auto" }}>
                   <Button
                     size="small"

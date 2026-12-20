@@ -26,6 +26,7 @@ import {
   reportWindow,
   scopeParams,
   shownChips,
+  simulateTip,
   smoothPath,
   splitOrder,
   splitTone,
@@ -203,7 +204,15 @@ describe("live Topics", () => {
       headline: "Shipping peaks on reschedule",
       countValue: { unit: "count", now: 14.3, before: 23.1 },
       countGoal: 10,
+      goalWhy: null,
     });
+    // A count hero's goal says why, as a rate hero's does.
+    const why = "the level of the week before: 10 a day";
+    const [, said] = liveRows(overview, {
+      hero_id: "c2",
+      cards: [{ ...peak, goal_why: why }],
+    });
+    expect(said.goalWhy).toBe(why);
     // As a side card it keeps its own figure.
     const [, side] = liveRows(overview, { hero_id: null, cards: [peak] });
     expect(side.countValue).toBeNull();
@@ -660,6 +669,15 @@ describe("attention side cards", () => {
     // A window that ended before today keeps every day.
     expect(wholeDays(series, "2026-12-21")).toEqual(series);
     expect(wholeDays(null)).toEqual([]);
+  });
+
+  it("says Simulate fix replays as many cases as its step does", () => {
+    expect(simulateTip({ one: "run", many: "runs" })).toBe(
+      "Replays up to 50 of this topic's failing runs in Simulate",
+    );
+    expect(simulateTip(null)).toBe(
+      "Replays up to 50 of this topic's failing sessions in Simulate",
+    );
   });
 
   it("reads a new topic's last day and its days since it appeared", () => {
