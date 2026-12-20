@@ -5550,6 +5550,7 @@ function FilterRow({
 
       <IconButton
         size="small"
+        aria-label="Remove filter"
         onClick={() => onRemove(index)}
         sx={{ p: 0.25, flexShrink: 0, ml: "auto" }}
       >
@@ -6558,13 +6559,17 @@ const TraceFilterPanel = ({
 
   const handleRemove = useCallback(
     (idx) => {
-      setRows((prev) => {
-        const next = prev.filter((_, i) => i !== idx);
-        return next.length ? next : [{ ...effectiveDefaultRow }];
-      });
+      const next = rows.filter((_, i) => i !== idx);
+      const nextRows = next.length ? next : [{ ...effectiveDefaultRow }];
+      setRows(nextRows);
       setAiNotice("");
+      if (autoApplyTimerRef.current) {
+        clearTimeout(autoApplyTimerRef.current);
+        autoApplyTimerRef.current = null;
+      }
+      applyIfChanged(nextRows);
     },
-    [effectiveDefaultRow],
+    [applyIfChanged, effectiveDefaultRow, rows],
   );
 
   useEffect(() => {
