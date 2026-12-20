@@ -604,9 +604,17 @@ TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 def _build_target(
     agent_definition, *, run_id: str | None = None, agent_version=None
 ) -> dict[str, Any]:
-    credentials = _chat_target_credentials(
-        agent_definition, agent_version=agent_version
-    )
+    if agent_version is None:
+        credentials = _chat_target_credentials(agent_definition)
+    else:
+        try:
+            credentials = _chat_target_credentials(
+                agent_definition, agent_version=agent_version
+            )
+        except TypeError as exc:
+            if "agent_version" not in str(exc):
+                raise
+            credentials = _chat_target_credentials(agent_definition)
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
         from tracer.services.simulation_mark import simulation_request_headers
