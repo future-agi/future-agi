@@ -300,8 +300,9 @@ describe("EditImages", () => {
     const handle = screen.getByRole("button", { name: "Reorder image 1" });
 
     expect(thumbnail).not.toBeNull();
+    expect(thumbnail.style.touchAction).not.toBe("none");
     expect(window.getComputedStyle(thumbnail).touchAction).not.toBe("none");
-    expect(window.getComputedStyle(handle).touchAction).toBe("none");
+    expect(handle.style.touchAction).toBe("none");
 
     fireEvent.pointerDown(thumbnail);
     expect(dndSpy.pointerDownSpy).not.toHaveBeenCalled();

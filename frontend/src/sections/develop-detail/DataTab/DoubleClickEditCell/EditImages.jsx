@@ -68,6 +68,7 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
         role="button"
         tabIndex={0}
         aria-label={`Reorder image ${index + 1}`}
+        style={{ touchAction: "none" }}
         {...listeners}
         sx={{
           position: "absolute",
@@ -81,7 +82,6 @@ const SortableImageItem = ({ id, url, index, onDelete }) => {
           borderRadius: 0.5,
           p: 0.25,
           cursor: isDragging ? "grabbing" : "grab",
-          touchAction: "none",
           transition: "opacity 0.2s",
           zIndex: 2,
           display: "flex",
