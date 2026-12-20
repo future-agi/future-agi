@@ -95,6 +95,7 @@ import {
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
 import { joinSelection } from "./live/mapPanelModel";
+import { reviewDecisions, useReviewDecisions } from "./live/reviewDecisions";
 import { metric } from "./exploreModel";
 
 const reducedMotion = () =>
@@ -1044,18 +1045,39 @@ export function MapView({
   // Suggestions added as topics here draw as just added (a solid ring and
   // "Sorting") at once: island id → the new topic's id.
   const [added, setAdded] = useState(() => new Map());
+  // Decisions made in the Review drawer draw at once too, as the map's own
+  // do, rather than on the map's next read.
+  const decisions = useReviewDecisions();
+  const fromReview = useMemo(
+    () => reviewDecisions(decisions, model.groups, projectId),
+    [decisions, model.groups, projectId],
+  );
+  const shownDecided = useMemo(() => {
+    const out = new Set([...decided, ...fromReview.decided]);
+    for (const id of fromReview.reopened) out.delete(id);
+    return out;
+  }, [decided, fromReview]);
+  const shownAdded = useMemo(() => {
+    const out = new Map([...added, ...fromReview.added]);
+    for (const id of fromReview.reopened) out.delete(id);
+    return out;
+  }, [added, fromReview]);
   // The islands merged here: their sessions go to the target, not Other.
   const mergedIslands = useMemo(
-    () => new Set(moves.map((move) => move.island).filter(Boolean)),
-    [moves],
+    () =>
+      new Set([
+        ...moves.map((move) => move.island).filter(Boolean),
+        ...fromReview.merged,
+      ]),
+    [moves, fromReview],
   );
   const groups = useMemo(
     () =>
       withAdded(
-        withoutIslands(regroup(sources, field), decided, mergedIslands),
-        added,
+        withoutIslands(regroup(sources, field), shownDecided, mergedIslands),
+        shownAdded,
       ),
-    [sources, field, decided, added, mergedIslands],
+    [sources, field, shownDecided, shownAdded, mergedIslands],
   );
   // The live map frames every dot it has, those a filter leaves out too,
   // so filtering fades dots in place and the map stays put.

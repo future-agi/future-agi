@@ -26,6 +26,7 @@ import {
 } from "../mapScale";
 import { leadersCross, placeLabels } from "../mapLabels";
 import { capNewHalos } from "../mapDisplay";
+import { reviewDecisions } from "../reviewDecisions";
 import {
   DOUBLE_CLICK_MS,
   cardSpot,
@@ -382,6 +383,35 @@ describe("labels and marks", () => {
     );
     expect(under.length).toBeLessThanOrEqual(2);
     expect(label.lead).toHaveLength(4);
+  });
+
+  // QA: an Ignore in the Review drawer reached the map only on its next
+  // read. Each island takes the latest decision on its suggestion, made
+  // anywhere, at once.
+  it("draws the latest decision on each island, from the drawer too", () => {
+    const island = (id, review) => ({
+      topic: { id, kind: "emerging", emerging: { review_id: review } },
+    });
+    const groups = [
+      island("sug:a", "ra"),
+      island("sug:b", "rb"),
+      island("sug:c", "rc"),
+      island("sug:d", "rd"),
+      { topic: { id: "t1", kind: "topic" } },
+    ];
+    const made = [
+      { projectId: "p1", itemId: "ra", action: "ignore" },
+      { projectId: "p1", itemId: "rb", action: "merge" },
+      { projectId: "p1", itemId: "rc", action: "accept", topicId: "t9" },
+      { projectId: "p1", itemId: "rd", action: "ignore" },
+      { projectId: "p1", itemId: "rd", action: "reopen" },
+      { projectId: "p2", itemId: "ra", action: "accept" },
+    ];
+    const out = reviewDecisions(made, groups, "p1");
+    expect([...out.decided]).toEqual(["sug:a", "sug:b"]);
+    expect([...out.merged]).toEqual(["sug:b"]);
+    expect([...out.added]).toEqual([["sug:c", "t9"]]);
+    expect([...out.reopened]).toEqual(["sug:d"]);
   });
 
   // QA: Loyalty's callout leader crossed Cancel subscription's.

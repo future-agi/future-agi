@@ -3,6 +3,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { invalidateTopics, topicsKeys } from "./topicsKeys";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
+import { REVIEW_DECISION_KEY } from "../live/reviewDecisions";
 
 // Review new topics: the open suggestions (E23), a decision on one (E24) and
 // a suggestion's mini-map (E35). Errors are the axios customError
@@ -39,6 +40,8 @@ export function useTopicReview(projectId, lens = null) {
 export function useReviewDecision() {
   const queryClient = useQueryClient();
   return useMutation({
+    // The map draws a decision made anywhere (the Review drawer too) at once.
+    mutationKey: REVIEW_DECISION_KEY,
     mutationFn: async ({ itemId, action, into = null, name = null }) =>
       result(
         await axios.post(
