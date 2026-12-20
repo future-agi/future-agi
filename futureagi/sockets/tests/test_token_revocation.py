@@ -1109,17 +1109,13 @@ def test_undecryptable_token_names_no_access_row():
 
 
 def test_authtoken_bulk_delete_uses_fast_delete_and_notifies_once_per_user():
+    from django.db import connection
     from django.db.models.signals import post_delete
     from django.test.utils import CaptureQueriesContext
-    from django.db import connection
-    from unittest.mock import patch
 
     assert not post_delete.has_listeners(AuthToken)
 
-    user = User.objects.create(
-        email=f"fast-del-{uuid.uuid4().hex[:8]}@example.com",
-        name="Fast Delete User",
-    )
+    _, user, _, _ = create_organization()
     for _ in range(5):
         AuthToken.objects.create(
             user=user,
@@ -1142,22 +1138,16 @@ def test_authtoken_bulk_delete_uses_fast_delete_and_notifies_once_per_user():
 
 
 def test_logout_sends_single_socket_close_notice():
-    from unittest.mock import patch
-
-    user = User.objects.create(
-        email=f"single-notice-{uuid.uuid4().hex[:8]}@example.com",
-        name="Single Notice User",
-    )
-    access_token, _ = _issue_access(user)
-    client = Client()
+    _, user, _, _ = create_organization()
+    token = access_token(user)
 
     with (
         patch("sockets.membership.close_sockets_for_tokens") as mock_close,
         patch("sockets.membership.revalidate_user_sockets") as mock_revalidate,
     ):
-        resp = client.post(
+        resp = api_client().post(
             "/accounts/logout/",
-            HTTP_AUTHORIZATION="Bearer " + access_token,
+            HTTP_AUTHORIZATION="Bearer " + token,
         )
 
     assert resp.status_code == 200
