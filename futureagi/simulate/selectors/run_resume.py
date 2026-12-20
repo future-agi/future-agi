@@ -1,11 +1,19 @@
-"""What an interrupted Run left unfinished, and whether it can be resumed."""
+"""What a settled Run left unfinished, and whether it can be resumed."""
 
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from django.db.models import OuterRef, QuerySet, Subquery
+from django.db.models import (
+    BooleanField,
+    Case,
+    OuterRef,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
 from simulate.constants.hosted_harness import USER_CANCELED
@@ -24,11 +32,6 @@ from simulate.services.harness_usage import (
 )
 from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
-# A Run that ended before every call finished: stopped, over its limit, or lost to a crash.
-INTERRUPTED_JOB_STATES = (
-    HostedHarnessJob.State.FAILED,
-    HostedHarnessJob.State.CANCELED,
-)
 TERMINAL_JOB_STATES = (
     HostedHarnessJob.State.COMPLETED,
     HostedHarnessJob.State.FAILED,
@@ -231,6 +234,11 @@ def _settled_job_rows(
             usage_limit_error_code=KeyTextTransform(
                 "error_code", usage_limit_transform
             ),
+            has_policy_endpoint=Case(
+                When(payload__metadata__has_key="policy_endpoint", then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
             attempt_reason=Subquery(attempt_reason_subquery),
         )
         .values(
@@ -243,6 +251,11 @@ def _settled_job_rows(
             "failure_code",
             "usage_limit_allowed",
             "usage_limit_error_code",
+            "has_policy_endpoint",
+            "agent_version__deleted",
+            "environment_version__deleted",
+            "suite_version__deleted",
+            "assembled_bundle__deleted",
             "attempt_reason",
             *extra_fields,
         )
@@ -255,6 +268,16 @@ def _is_resumable_scope_row(row: dict[str, Any]) -> bool:
         row.get("environment_id") is not None
         and row.get("fix_run_id") is None
         and row.get("evidence_reproducing") is None
+        and not row.get("has_policy_endpoint")
+    )
+
+
+def _job_row_has_deleted_pin(row: dict[str, Any]) -> bool:
+    return bool(
+        row.get("agent_version__deleted")
+        or row.get("environment_version__deleted")
+        or row.get("suite_version__deleted")
+        or row.get("assembled_bundle__deleted")
     )
 
 
@@ -268,7 +291,11 @@ def _unfinished_from_job_rows(
     if not job_rows:
         return summaries
 
-    jobs_by_id = {row["id"]: row for row in job_rows}
+    jobs_by_id = {
+        row["id"]: row for row in job_rows if not row.get("has_policy_endpoint")
+    }
+    if not jobs_by_id:
+        return summaries
     job_fallback_reason = {
         job_id: _job_unfinished_reason(row) for job_id, row in jobs_by_id.items()
     }
@@ -319,7 +346,10 @@ def _unfinished_from_job_rows(
             count=sum(reason_counts.values()),
             total=total,
             reasons=ordered_reasons,
-            resumable=job_row["state"] in TERMINAL_JOB_STATES,
+            resumable=(
+                job_row["state"] in TERMINAL_JOB_STATES
+                and not _job_row_has_deleted_pin(job_row)
+            ),
         )
     return summaries
 
@@ -502,13 +532,31 @@ def native_unfinished_calls(test_execution: TestExecution) -> list[CallExecution
     )
 
 
+def _job_has_policy_endpoint(job: HostedHarnessJob) -> bool:
+    metadata = (job.payload or {}).get("metadata")
+    return isinstance(metadata, dict) and "policy_endpoint" in metadata
+
+
+def _job_can_resume(
+    test_execution: TestExecution, job: HostedHarnessJob | None
+) -> bool:
+    """Shared eligibility predicate used by both ``check_resume`` and ``resume_states``."""
+    return (
+        test_execution.status in SETTLED_RUN_STATUSES
+        and job is not None
+        and job.state in TERMINAL_JOB_STATES
+        and not _job_has_policy_endpoint(job)
+    )
+
+
 def check_resume(
     test_execution: TestExecution, job: HostedHarnessJob | None = _READ_JOB
 ) -> Resumable | ResumeRefused:
     """Whether a run can resume, the one rule its read and the POST share. Its transport and
     grading have ended, its job reached a terminal state (completed, failed, or canceled),
-    and some call was not charged. The job decides, not the run: after an in-run re-run the
-    run settles from its calls, so a resume that was itself cut short leaves a completed run."""
+    it is not an outside-trainer run, and some call was not charged. The job decides, not
+    the run: after an in-run re-run the run settles from its calls, so a resume that was
+    itself cut short leaves a completed run."""
     if test_execution.status not in SETTLED_RUN_STATUSES:
         return ResumeRefused(
             "rerun_in_progress",
@@ -518,6 +566,11 @@ def check_resume(
         job = resumable_job(test_execution)
     if job is None:
         return ResumeRefused("run_not_resumable", "this run cannot be resumed")
+    if _job_has_policy_endpoint(job):
+        return ResumeRefused(
+            "run_not_rerunnable",
+            "this run's agent called an outside trainer's model; start a new run instead",
+        )
     if job.state not in TERMINAL_JOB_STATES:
         return ResumeRefused(
             "run_not_interrupted",
@@ -572,19 +625,14 @@ def resume_states(executions: list[TestExecution]) -> dict[Any, ResumeState]:
     terminal_job_ids = [
         run_job.id
         for execution in executions
-        if execution.status in SETTLED_RUN_STATUSES
-        and (run_job := jobs.get(execution.id)) is not None
-        and run_job.state in TERMINAL_JOB_STATES
+        if (run_job := jobs.get(execution.id)) is not None
+        and _job_can_resume(execution, run_job)
     ]
     totals, finished_counts = _batched_job_execution_counts(terminal_job_ids)
     states: dict[Any, ResumeState] = {}
     for execution in executions:
         run_job = jobs.get(execution.id)
-        if (
-            execution.status in SETTLED_RUN_STATUSES
-            and run_job is not None
-            and run_job.state in TERMINAL_JOB_STATES
-        ):
+        if run_job is not None and _job_can_resume(execution, run_job):
             history = list((execution.execution_metadata or {}).get(RESUMES) or [])
             total = totals.get(run_job.id, 0)
             finished = finished_counts.get(run_job.id, 0)
@@ -603,7 +651,7 @@ def resume_state(
     test_execution: TestExecution, job: HostedHarnessJob | None = _READ_JOB
 ) -> ResumeState:
     """How far a resumable run got, and its resumes. A live run costs no queries here, and
-    the counts are read only for a job that stopped or failed."""
+    the counts are read only for a settled terminal job."""
     history = list((test_execution.execution_metadata or {}).get(RESUMES) or [])
     check = check_resume(test_execution, job)
     if isinstance(check, ResumeRefused):

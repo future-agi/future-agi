@@ -458,3 +458,79 @@ def test_resume_states_batches_execution_checks_in_constant_queries(
     assert states[execution.id] == ResumeState(
         resumable=True, finished=1, unfinished=1, history=[]
     )
+
+
+@pytest.mark.django_db
+def test_completed_policy_endpoint_run_with_unfinished_call_is_not_resumable(
+    auth_client,
+    finished_run,  # noqa: F811
+    calls,  # noqa: F811
+    workflow,  # noqa: F811
+):
+    from simulate.selectors.run_resume import resume_states, unfinished_summaries
+
+    first, second = calls
+    _, start = workflow
+    payload = dict(finished_run.payload or {})
+    meta = dict(payload.get("metadata") or {})
+    meta["policy_endpoint"] = "https://trainer.example.com/v1"
+    payload["metadata"] = meta
+    HostedHarnessJob.no_workspace_objects.filter(id=finished_run.id).update(
+        payload=payload
+    )
+    _result(finished_run, first, status="passed")
+    _result(
+        finished_run,
+        second,
+        status="errored",
+        body={
+            "call": CALL,
+            "failure": _failure("platform_sync", "result_not_received"),
+        },
+    )
+    execution = finished_run.test_execution
+
+    assert _read(auth_client, finished_run)["resumable"] is False
+    assert resume_states([execution])[execution.id].resumable is False
+    assert unfinished_summaries([execution])[execution.id] is None
+
+    response = _resume(auth_client, finished_run)
+
+    assert response.status_code == 409, response.content
+    assert response.json()["error"] == "run_not_rerunnable"
+    assert "outside trainer's model" in response.json()["message"]
+    start.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_unfinished_summary_marks_deleted_pin_non_resumable(
+    organization,
+    workspace,
+    interrupted_run,
+    calls,  # noqa: F811
+):
+    from simulate.selectors.run_resume import unfinished_summaries
+
+    agent = AgentDefinition.objects.create(
+        agent_name="Deleted pin agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        languages=["en"],
+    )
+    pinned = agent.create_version(
+        description="Pinned",
+        commit_message="Pinned",
+        status=AgentVersion.StatusChoices.ACTIVE,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=interrupted_run.id).update(
+        agent_version=pinned
+    )
+    AgentVersion.all_objects.filter(id=pinned.id).update(deleted=True)
+
+    summary = unfinished_summaries([interrupted_run.test_execution])[
+        interrupted_run.test_execution_id
+    ]
+    assert summary is not None
+    assert summary.resumable is False
