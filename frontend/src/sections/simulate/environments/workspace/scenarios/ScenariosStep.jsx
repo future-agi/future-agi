@@ -564,9 +564,12 @@ export default function ScenariosStep({
   // over the searched suite so an OR stays buildable; it drops into the shared
   // FilterPanel unchanged.
   const hasStates = Boolean(pageData.proofCounts);
+  // Benchmark tasks are graded by the benchmark, so they get no proof State
+  // filter, no not-proved count and no validation poll.
+  const showProofStates = hasStates && !isBenchmark;
   const filterFields = useMemo(
     () => [
-      ...(hasStates
+      ...(showProofStates
         ? [
             {
               value: STATE_FIELD,
@@ -620,7 +623,7 @@ export default function ScenariosStep({
       ...withServedLabels(pageData.fields || [], pageData.levelLabels),
     ],
     [
-      hasStates,
+      showProofStates,
       namedSuites,
       versioningEnabled,
       pageData.fields,
@@ -680,7 +683,7 @@ export default function ScenariosStep({
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
-    versioningEnabled && pageData.proofCounts ? env?.id : null,
+    versioningEnabled && showProofStates ? env?.id : null,
   );
   // Every scenario not archived, which is what Re-prove all proves again.
   const reproveCount = pageData.proofCounts
@@ -1734,13 +1737,15 @@ export default function ScenariosStep({
                         (versioningEnabled || draftImports.length > 0) && (
                           <NeedsReviewMenu
                             notProvedCount={
-                              pageData.proofCounts?.not_proved ?? 0
+                              showProofStates
+                                ? (pageData.proofCounts?.not_proved ?? 0)
+                                : 0
                             }
                             validatableCount={validatableNotProvedCount}
                             validating={Boolean(runningValidation?.job_id)}
                             onReviewNotProved={handleFilterNotProved}
                             onValidateNotProved={
-                              versioningEnabled && !editLocked
+                              versioningEnabled && !editLocked && !isBenchmark
                                 ? () => void handleValidateNotProved()
                                 : undefined
                             }
@@ -1797,7 +1802,10 @@ export default function ScenariosStep({
                       }
                       allMustPass={allSelectedMustPass}
                       onBulkValidate={
-                        editLocked || !pageData.proofCounts || showingArchived
+                        editLocked ||
+                        isBenchmark ||
+                        !pageData.proofCounts ||
+                        showingArchived
                           ? undefined
                           : openBulkValidate
                       }
@@ -1938,7 +1946,7 @@ export default function ScenariosStep({
               mustPassFilterActive={mustPassFilterActive}
               onToggleMustPassFilter={handleToggleMustPassFilter}
               onFilterNotProved={
-                hasStates && !isBenchmark ? handleFilterNotProved : undefined
+                showProofStates ? handleFilterNotProved : undefined
               }
               showValidateControls={Boolean(
                 !isBenchmark &&
@@ -1995,7 +2003,7 @@ export default function ScenariosStep({
                   pageData.proofCounts ? archiveRowAction : undefined
                 }
                 onFilterNotProved={
-                  hasStates ? handleFilterNotProved : undefined
+                  showProofStates ? handleFilterNotProved : undefined
                 }
                 mustPassDisabled={amend.isPending}
                 page={page}
