@@ -10,7 +10,11 @@ from uuid import uuid4
 import pytest
 from django.db import OperationalError
 
-from sockets.membership import DEFAULT_REVALIDATE_SECONDS, MembershipSocketGuard
+from sockets.membership import (
+    DEFAULT_REVALIDATE_SECONDS,
+    TEMPLATE_REVALIDATE_SECONDS,
+    MembershipSocketGuard,
+)
 from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     FakeClock,
     create_member,
@@ -21,6 +25,7 @@ from sockets.tests.test_membership_revalidation import (  # noqa: F401 - fixture
     process_channel_layer,
 )
 from sockets.tests.test_socket_check_outages import (
+    Credential,
     membership_outage,
     receive_frames,
     until_failed_checks,
@@ -28,7 +33,7 @@ from sockets.tests.test_socket_check_outages import (
 
 
 def test_unavailable_membership_read_marks_pending_and_forces_fresh_read():
-    """A non-forced unavailable read must set revalidation_pending so SAML/cached reuse is skipped."""
+    """A non-forced unavailable read sets revalidation_pending so cached reuse is skipped."""
     org_id = uuid4()
     user_id = uuid4()
     consumer = types.SimpleNamespace(
@@ -116,5 +121,65 @@ def test_subscribe_after_unavailable_membership_read_waits_for_fresh_read():
         finally:
             await socket.disconnect()
 
-    with patch("sockets.membership.time.monotonic", clock.monotonic), membership:
+    with patch("sockets.membership.time", clock.module), membership:
+        asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_saml_subscribe_after_unavailable_read_waits_for_fresh_read():
+    """A SAML socket with an unavailable template check must re-read before answering."""
+    org, _, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    target_a = create_template(org, workspace)
+    target_b = create_template(org, workspace)
+    credential = Credential()
+    clock = FakeClock()
+    state = {"available": True, "failed": 0}
+
+    from sockets.template_scope import template_workspace_access as real_access
+
+    async def guarded_access(user_id, organization_id, template_id):
+        if not state["available"]:
+            state["failed"] += 1
+            raise OperationalError("database unavailable")
+        return await real_access(user_id, organization_id, template_id)
+
+    async def run():
+        socket = await open_direct_socket(member, org, saml=True)
+        try:
+            await socket.send_json_to({"type": "subscribe", "uuid": target_a})
+            (initial,) = frames(await receive_frames(socket, 1))
+            assert initial["type"] == "subscription_confirmed"
+
+            clock.advance(TEMPLATE_REVALIDATE_SECONDS + 1)
+            state["available"] = False
+
+            await socket.send_json_to({"type": "subscribe", "uuid": target_b})
+            assert await socket.receive_nothing(timeout=0.2)
+            assert state["failed"] >= 1
+
+            # Still inside the reuse window: another frame must retry the read.
+            failed_before = state["failed"]
+            await socket.send_json_to({"type": "ping"})
+            assert await socket.receive_nothing(timeout=0.2)
+            assert state["failed"] > failed_before
+
+            # Once reads recover, the kept subscribe is answered on a fresh read.
+            state["available"] = True
+            await socket.send_json_to({"type": "ping"})
+            confirmed, pong = frames(await receive_frames(socket, 2))
+            assert confirmed == {
+                "type": "subscription_confirmed",
+                "uuid": target_b,
+                "current_subscription": f"ws2.{org.pk}.{target_b}",
+            }
+            assert pong == {"type": "pong"}
+        finally:
+            await socket.disconnect()
+
+    with (
+        credential.patch(),
+        patch("sockets.membership.time", clock.module),
+        patch("sockets.membership.template_workspace_access", guarded_access),
+    ):
         asyncio.run(run())
