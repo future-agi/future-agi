@@ -1,4 +1,4 @@
-"""The database trigger that owns each API key's sync_version (migration 0056).
+"""The database trigger that owns each API key's sync_version (migration 0057).
 
 Every writer goes through it: the ORM, raw SQL, the admin, an older release.
 A change to a column the gateway loads, or to whether it serves the key at
@@ -26,7 +26,7 @@ from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.services import auth_bridge, key_notices
 
 guard_migration = importlib.import_module(
-    "agentcc.migrations.0056_agentccapikey_version_guard"
+    "agentcc.migrations.0057_agentccapikey_version_guard"
 )
 
 # The longest a thread or lock wait in these tests may take. Each is joined,

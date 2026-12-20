@@ -2017,6 +2017,11 @@ export const endpoints = {
         apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
           template_id: templateId,
         }),
+      // A composite's read-only jury report
+      compositeJury: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/composite/jury/", {
+          template_id: templateId,
+        }),
       // Remote scorers: create, GET · PATCH, Test on one row, Score a run,
       // the job's progress
       createRemote: apiPath("/model-hub/eval-templates/create-remote/"),
@@ -3067,7 +3072,7 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
     mcpServedTools: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
+      apiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id: id }),
     // Public RFC 8414 metadata of the MCP client OAuth server; the Universal
     // MCP dialog reads its authorize and token URLs for the Omega CLI command.
     mcpOAuthServerMetadata: uncontractedApiPath(
@@ -3190,7 +3195,7 @@ export const endpoints = {
         session_id: sessionId,
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
-    requestLogVolume: uncontractedApiPath("/agentcc/request-logs/volume/"),
+    requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

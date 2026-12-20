@@ -88,7 +88,7 @@ class AgentccAPIKey(BaseModel):
     is_platform_key = models.BooleanField(default=False, db_default=False)
     encrypted_raw_key = models.BinaryField(null=True, blank=True)
     # The key's version as the gateway loads it. A database trigger owns it
-    # (migration 0056): a change to any column the gateway loads, or to
+    # (migration 0057): a change to any column the gateway loads, or to
     # whether it serves the key at all, raises it in the same statement,
     # above every version any row with this gateway_key_id has had, and
     # nothing lowers it. Writers never set it, except to raise it on purpose

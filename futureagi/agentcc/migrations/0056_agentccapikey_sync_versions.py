@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0054_api_key_secret_rotation"),
+        ("prism", "0055_agentcc_managed_upstream_key"),
     ]
 
     operations = [

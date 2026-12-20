@@ -1,7 +1,7 @@
 """Versioned API key notices: every key change reaches the gateway, in order.
 
 The database raises a key's ``sync_version`` with every change to what the
-gateway loads (migration 0056), whichever writer makes it. A row whose
+gateway loads (migration 0057), whichever writer makes it. A row whose
 ``sync_version`` is above its ``gateway_notified_version`` is a change the
 gateway has not confirmed. ``sweep_gateway_key_notices`` sends each such key
 to the gateway at its version, built from the key's row as read now, and

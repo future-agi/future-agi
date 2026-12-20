@@ -138,7 +138,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("prism", "0055_agentccapikey_sync_versions"),
+        ("prism", "0056_agentccapikey_sync_versions"),
     ]
 
     operations = [
