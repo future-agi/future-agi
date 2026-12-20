@@ -521,7 +521,7 @@ class TestOnALockedPair:
 
         chosen = ensure_held_back(environment)
 
-        assert chosen.scenario_keys == (KEYS[1],)
+        assert chosen.scenario_keys == tuple(sorted((KEYS[0], KEYS[1])))
         assert chosen.locked_version_id is None
 
     def test_an_unlock_keeps_the_test_split_held_back(self, environment):
