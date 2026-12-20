@@ -112,6 +112,7 @@ def test_environment_storage_prefixes_include_org_keyed_harness_roots():
         "harness-sources/",
         "harness-conversations/",
         "harness-diagnostics/",
+        "harness-build-checkpoints/",
         "harness-design-documents/",
         "harness-trial-media/",
         "alk-harness/",
@@ -314,3 +315,42 @@ def test_purge_lists_one_bucket_when_private_storage_shares_the_upload_bucket(
     assert listed_buckets == {UPLOAD_BUCKET}
     prefixes = [prefix for _, prefix in fake_client.listed]
     assert len(prefixes) == len(set(prefixes))
+
+
+def test_purge_reaches_the_upload_bucket_when_the_private_bucket_is_missing():
+    """minio lists lazily, so a missing private bucket is reported while iterating;
+    the purge still removes the older copies in the upload bucket."""
+    from minio.error import S3Error
+
+    from simulate.services.erasure import purge_organization_environment_storage
+
+    org_a = uuid.uuid4()
+    legacy = f"harness-releases/{org_a}/release-1.tar.gz"
+
+    class _NoPrivateBucket(_FakeStorageClient):
+        def list_objects(self, bucket_name, prefix="", recursive=True):
+            listed = super().list_objects(bucket_name, prefix, recursive)
+            if bucket_name != PRIVATE_BUCKET:
+                return listed
+
+            def missing():
+                raise S3Error(
+                    code="NoSuchBucket",
+                    message="missing",
+                    resource=bucket_name,
+                    request_id="req",
+                    host_id="host",
+                    response=None,
+                )
+                yield  # pragma: no cover - makes this a lazy generator
+
+            return missing()
+
+    fake_client = _NoPrivateBucket([], legacy_keys=[legacy])
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(org_a)
+
+    assert result == {"removed": 1, "errors": 0, "has_more": False}
+    assert fake_client.keys == set()

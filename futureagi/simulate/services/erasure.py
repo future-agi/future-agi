@@ -14,6 +14,7 @@ Note on non-org-keyed paths:
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import Any
 
 from django.conf import settings
@@ -51,6 +52,7 @@ ENVIRONMENT_STORAGE_PREFIXES: tuple[str, ...] = (
     "harness-sources/",
     "harness-conversations/",
     "harness-diagnostics/",
+    "harness-build-checkpoints/",
     "harness-design-documents/",
     "harness-trial-media/",
     "alk-harness/",
@@ -104,6 +106,20 @@ def _erasure_targets(prefixes: tuple[str, ...]) -> list[tuple[str, str]]:
             buckets = [upload_bucket] if upload_bucket else []
         targets.extend((bucket, prefix) for bucket in buckets)
     return targets
+
+
+def _listed_objects(client: Any, bucket: str, prefix: str) -> Iterator[Any]:
+    """Objects under ``prefix``; none when the bucket or prefix is missing.
+
+    The listing is lazy, so a missing bucket is reported while iterating: catch
+    it there, so a private bucket that does not exist yet does not stop the
+    purge before it reaches the upload bucket.
+    """
+    try:
+        yield from client.list_objects(bucket, prefix=prefix, recursive=True)
+    except S3Error as exc:
+        if exc.code not in _MISSING_OBJECT_CODES:
+            raise
 
 
 def _delete_batch(
@@ -162,15 +178,8 @@ def purge_organization_environment_storage(
             has_more = True
             break
 
-        try:
-            objects = client.list_objects(bucket, prefix=prefix, recursive=True)
-        except S3Error as exc:
-            if exc.code in _MISSING_OBJECT_CODES:
-                continue
-            raise
-
         chunk: list[str] = []
-        for item in objects:
+        for item in _listed_objects(client, bucket, prefix):
             object_name = getattr(item, "object_name", None)
             if not isinstance(object_name, str) or not object_name.startswith(prefix):
                 continue

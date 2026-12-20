@@ -155,6 +155,10 @@ def _is_production_module(relative: Path) -> bool:
     parts = relative.parts
     return not (
         relative == FACADE_MODULE
+        # Virtualenvs, caches and other tool directories.
+        or any(part.startswith(".") or part == "node_modules" for part in parts)
+        # The private enterprise overlay is checked out here only in some builds.
+        or parts[:2] == ("ee", "cloud")
         or "tests" in parts
         or "migrations" in parts
         or relative.name.startswith("test_")
