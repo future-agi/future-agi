@@ -29,6 +29,8 @@ import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import { useOrganization } from "src/contexts/OrganizationContext";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
@@ -67,6 +69,8 @@ import useAgentRoute from "./useAgentRoute";
 
 const SUITE_SIZED = "";
 const MUST_PASS_COLLAPSED = 4;
+const ORG_CATALOG_PAGE_LIMIT = 200;
+const ORG_CATALOG_MAX_PAGES = 5;
 
 const selectSx = {
   height: 30,
@@ -364,6 +368,12 @@ export default function AgentConstraintsTab() {
   const { agentId, agent, query, versionId } = useAgentRoute();
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext() as { role?: string };
+  const { currentOrganizationId } = useOrganization() as {
+    currentOrganizationId?: string | null;
+  };
+  const { currentWorkspaceId } = useWorkspace() as {
+    currentWorkspaceId?: string | null;
+  };
   const canEdit = Boolean(
     role && RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role],
   );
@@ -414,8 +424,46 @@ export default function AgentConstraintsTab() {
     endpoints as { develop?: { modelList?: string } } | undefined
   )?.develop?.modelList;
   const orgModelCatalogQuery = useQuery({
-    queryKey: ["agent-constraints-model-catalog"],
-    queryFn: () => axios.get(modelListUrl!).then((res) => res.data),
+    queryKey: [
+      "agent-constraints-model-catalog",
+      currentOrganizationId ?? null,
+      currentWorkspaceId ?? null,
+    ],
+    queryFn: async ({ signal }) => {
+      const firstRes = await axios.get(modelListUrl!, {
+        params: { model_type: "llm", limit: ORG_CATALOG_PAGE_LIMIT },
+        signal,
+      });
+      const firstData = firstRes.data;
+      if (!firstData || !Array.isArray(firstData.results)) {
+        return firstData;
+      }
+      const results: unknown[] = [...firstData.results];
+      let next = firstData.next;
+      let page = 1;
+      while (
+        next &&
+        page < ORG_CATALOG_MAX_PAGES &&
+        !results.some((row) =>
+          Boolean(
+            row &&
+              typeof row === "object" &&
+              (row as Record<string, unknown>).is_available === false,
+          ),
+        )
+      ) {
+        page += 1;
+        const nextRes = await axios.get(modelListUrl!, {
+          params: { model_type: "llm", limit: ORG_CATALOG_PAGE_LIMIT, page },
+          signal,
+        });
+        const pageRows = nextRes.data?.results;
+        if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+        results.push(...pageRows);
+        next = nextRes.data?.next;
+      }
+      return { results };
+    },
     enabled: wantProviderModels && Boolean(modelListUrl),
     staleTime: 30 * 60 * 1000,
     retry: false,
@@ -499,6 +547,11 @@ export default function AgentConstraintsTab() {
   const custom = isCustomConstraints(constraints);
   const currentModelKey = agent.model ? modelKey(agent.model) : null;
   const approvedKeySet = new Set(constraints.model.approved.map(modelKey));
+  const suggestionsPending =
+    wantProviderModels &&
+    (versionValuesQuery.isLoading ||
+      storedAgentQuery.isLoading ||
+      (Boolean(modelListUrl) && orgModelCatalogQuery.isLoading));
   const suggestedModels = suggestedModelsForProviders(
     detectedProviders,
     catalogByProvider,
@@ -588,7 +641,9 @@ export default function AgentConstraintsTab() {
     if (
       exists &&
       key !== currentModelKey &&
-      (!suggestedKeySet.has(key) || detectedProviders.length === 0)
+      (!suggestedKeySet.has(key) ||
+        detectedProviders.length === 0 ||
+        suggestionsPending)
     ) {
       keepTypedModel(name);
     }
@@ -607,7 +662,7 @@ export default function AgentConstraintsTab() {
     setDebouncedCustomModel("");
     const key = modelKey(trimmed);
     if (key === currentModelKey) return;
-    if (!suggestedKeySet.has(key)) {
+    if (!suggestedKeySet.has(key) || suggestionsPending) {
       keepTypedModel(trimmed);
     }
     if (approvedKeySet.has(key)) return;

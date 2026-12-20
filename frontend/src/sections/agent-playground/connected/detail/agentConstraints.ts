@@ -277,6 +277,7 @@ const PROVIDER_ALIASES: Record<string, LlmProviderId> = {
   mistralai: "mistral",
   deepseek: "deepseek",
   cohere: "cohere",
+  cohere_chat: "cohere",
   xai: "xai",
   "x-ai": "xai",
   bedrock: "bedrock",
@@ -412,18 +413,36 @@ export function extractCatalogModelsByProvider(
       }
       if (!entry || typeof entry !== "object") continue;
       const item = entry as Record<string, unknown>;
+      if ("is_available" in item && item.is_available !== true) continue;
+      const rawMode =
+        (typeof item.type === "string" && item.type) ||
+        (typeof item.mode === "string" && item.mode) ||
+        "";
+      if (rawMode && rawMode.trim().toLowerCase() !== "chat") continue;
       const name =
         (typeof item.model === "string" && item.model) ||
         (typeof item.model_name === "string" && item.model_name) ||
         (typeof item.name === "string" && item.name) ||
         (typeof item.id === "string" && item.id) ||
         "";
-      const provider =
-        normalizeLlmProvider(
-          (typeof item.provider === "string" && item.provider) ||
-            (typeof item.model_provider === "string" && item.model_provider) ||
-            null,
-        ) || providerFromModelName(name);
+      const rawProviders =
+        typeof item.providers === "string"
+          ? item.providers.trim()
+          : Array.isArray(item.providers)
+            ? (item.providers.find(
+                (p): p is string =>
+                  typeof p === "string" && p.trim().length > 0,
+              ) ?? "")
+            : "";
+      const explicitProvider =
+        rawProviders ||
+        (typeof item.provider === "string" && item.provider.trim()) ||
+        (typeof item.model_provider === "string" &&
+          item.model_provider.trim()) ||
+        "";
+      const provider = explicitProvider
+        ? normalizeLlmProvider(explicitProvider)
+        : providerFromModelName(name);
       add(provider, name);
     }
     return grouped;

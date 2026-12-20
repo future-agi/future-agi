@@ -26,6 +26,9 @@ vi.mock("src/utils/axios", () => ({
       storedAgent: (id: string, versionId: string) =>
         `/simulate/agent-definitions/${id}/versions/${versionId}/agent/`,
     },
+    develop: {
+      modelList: "/model-hub/api/models_list/",
+    },
   },
 }));
 
@@ -79,25 +82,51 @@ const EMPTY_VERSION_VALUES = {
   made_by_environment: [],
 };
 
+const EMPTY_MODEL_CATALOG = {
+  count: 0,
+  next: null,
+  previous: null,
+  results: [],
+};
+
+type ModelCatalogMock =
+  | Record<string, unknown>
+  | ((config?: { params?: Record<string, unknown> }) => Promise<{
+      data: unknown;
+    }>);
+
 function serveAgent(
   overrides: Record<string, unknown> = {},
   codeTree: unknown = CODE_TREE_RESPONSE,
   versionValues: unknown = EMPTY_VERSION_VALUES,
   storedAgent: unknown = null,
+  modelCatalog: ModelCatalogMock = EMPTY_MODEL_CATALOG,
 ) {
   let current: Record<string, unknown> = { ...BASE_CODE_AGENT, ...overrides };
-  axiosGet.mockImplementation((url: string) => {
-    if (url.includes("/code/tree/")) {
-      return Promise.resolve({ data: codeTree });
-    }
-    if (url.includes("/values/")) {
-      return Promise.resolve({ data: { result: versionValues } });
-    }
-    if (url.includes("/agent/")) {
-      return Promise.resolve({ data: { result: storedAgent } });
-    }
-    return Promise.resolve({ data: { result: current } });
-  });
+  axiosGet.mockImplementation(
+    (url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url.includes("/code/tree/")) {
+        return Promise.resolve({ data: codeTree });
+      }
+      if (url.includes("/values/")) {
+        return Promise.resolve({ data: { result: versionValues } });
+      }
+      if (url.includes("/agent/")) {
+        return Promise.resolve({ data: { result: storedAgent } });
+      }
+      if (url.includes("/models_list/")) {
+        if (typeof modelCatalog === "function") {
+          return (
+            modelCatalog as (cfg?: {
+              params?: Record<string, unknown>;
+            }) => Promise<{ data: unknown }>
+          )(config);
+        }
+        return Promise.resolve({ data: modelCatalog });
+      }
+      return Promise.resolve({ data: { result: current } });
+    },
+  );
   axiosPut.mockImplementation((_url: string, body: Record<string, unknown>) => {
     const patch = body.epoch_constraints as Record<string, unknown> | null;
     if (patch === null) {
@@ -475,6 +504,262 @@ describe("AgentConstraintsTab", () => {
     expect(
       screen.queryByTestId("approved-model-chip-gemini-2.5-pro"),
     ).toBeNull();
+  });
+
+  it("queries llm models with limit 200, keeps only available chat rows grouped by providers, and filters out mixed-mode rows", async () => {
+    serveAgent(
+      {
+        model: "openai/gpt-4o-mini",
+        epoch_constraints: {
+          ...DEFAULT_EPOCH_CONSTRAINTS,
+          model: { mode: "approved", approved: [] },
+        },
+      },
+      CODE_TREE_RESPONSE,
+      {
+        ...EMPTY_VERSION_VALUES,
+        names: [
+          {
+            name: "OPENAI_API_KEY",
+            required: true,
+            made_by_environment: false,
+            provider_key: true,
+          },
+          {
+            name: "GROQ_API_KEY",
+            required: false,
+            made_by_environment: false,
+            provider_key: true,
+          },
+        ],
+      },
+      null,
+      (config) => {
+        const params = config?.params ?? {};
+        if (params.model_type !== "llm" || Number(params.limit ?? 10) <= 10) {
+          return Promise.resolve({
+            data: {
+              count: 2,
+              next: null,
+              previous: null,
+              results: [
+                {
+                  model_name: "gpt-4o-transcribe",
+                  providers: "openai",
+                  is_available: true,
+                  type: "audio_transcription",
+                },
+                {
+                  model_name: "tts-1",
+                  providers: "openai",
+                  is_available: true,
+                  type: "audio",
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            count: 6,
+            next: null,
+            previous: null,
+            results: [
+              {
+                model_name: "gpt-4o-transcribe",
+                providers: "openai",
+                is_available: true,
+                type: "audio_transcription",
+              },
+              {
+                model_name: "tts-1",
+                providers: "openai",
+                is_available: true,
+                type: "audio",
+              },
+              {
+                model_name: "gpt-5.4-preview",
+                providers: "openai",
+                is_available: true,
+                type: "chat",
+              },
+              {
+                model_name: "gpt-5-unavailable",
+                providers: "openai",
+                is_available: false,
+                type: "chat",
+              },
+              {
+                model_name: "llama-3.3-70b-versatile",
+                providers: "groq",
+                is_available: true,
+                type: "chat",
+              },
+              {
+                model_name: "claude-sonnet-4-6",
+                providers: "anthropic",
+                is_available: true,
+                type: "chat",
+              },
+            ],
+          },
+        });
+      },
+    );
+    renderTab();
+
+    expect(
+      await screen.findByTestId("approved-model-chip-gpt-5.4-preview"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("approved-model-chip-llama-3.3-70b-versatile"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("approved-model-chip-gpt-4o-transcribe"),
+    ).toBeNull();
+    expect(screen.queryByTestId("approved-model-chip-tts-1")).toBeNull();
+    expect(
+      screen.queryByTestId("approved-model-chip-gpt-5-unavailable"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("approved-model-chip-claude-sonnet-4-6"),
+    ).toBeNull();
+
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/model-hub/api/models_list/",
+      expect.objectContaining({
+        params: { model_type: "llm", limit: 200 },
+      }),
+    );
+  });
+
+  it("pages through next catalog pages while available llm rows remain", async () => {
+    serveAgent(
+      {
+        model: "openai/gpt-4o-mini",
+        epoch_constraints: {
+          ...DEFAULT_EPOCH_CONSTRAINTS,
+          model: { mode: "approved", approved: [] },
+        },
+      },
+      CODE_TREE_RESPONSE,
+      EMPTY_VERSION_VALUES,
+      null,
+      (config) => {
+        const page = Number(config?.params?.page ?? 1);
+        if (page === 1) {
+          return Promise.resolve({
+            data: {
+              count: 3,
+              next: "/model-hub/api/models_list/?model_type=llm&limit=200&page=2",
+              previous: null,
+              results: [
+                {
+                  model_name: "gpt-5.4-page1",
+                  providers: "openai",
+                  is_available: true,
+                  type: "chat",
+                },
+              ],
+            },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            count: 3,
+            next: null,
+            previous: "/model-hub/api/models_list/?model_type=llm&limit=200",
+            results: [
+              {
+                model_name: "gpt-5.4-page2",
+                providers: "openai",
+                is_available: true,
+                type: "chat",
+              },
+              {
+                model_name: "gpt-5-unavailable",
+                providers: "openai",
+                is_available: false,
+                type: "chat",
+              },
+            ],
+          },
+        });
+      },
+    );
+    renderTab();
+
+    expect(
+      await screen.findByTestId("approved-model-chip-gpt-5.4-page1"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("approved-model-chip-gpt-5.4-page2"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("approved-model-chip-gpt-5-unavailable"),
+    ).toBeNull();
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/model-hub/api/models_list/",
+      expect.objectContaining({
+        params: { model_type: "llm", limit: 200, page: 2 },
+      }),
+    );
+  });
+
+  it("keeps a static suggestion visible when unticked while the org catalog is still pending", async () => {
+    const user = userEvent.setup();
+    let resolveCatalog!: (value: { data: unknown }) => void;
+    serveAgent(
+      {
+        model: "openai/gpt-4o-mini",
+        epoch_constraints: {
+          ...DEFAULT_EPOCH_CONSTRAINTS,
+          model: { mode: "approved", approved: ["gpt-4.1"] },
+        },
+      },
+      CODE_TREE_RESPONSE,
+      EMPTY_VERSION_VALUES,
+      null,
+      () =>
+        new Promise<{ data: unknown }>((resolve) => {
+          resolveCatalog = resolve;
+        }),
+    );
+    renderTab();
+
+    const staticChip = await screen.findByTestId("approved-model-chip-gpt-4.1");
+    await user.click(staticChip);
+
+    await waitFor(() =>
+      expect(axiosPut).toHaveBeenLastCalledWith(
+        "/simulate/agent-definitions/agent-1/edit/",
+        { epoch_constraints: { model: { mode: "approved", approved: [] } } },
+      ),
+    );
+
+    await waitFor(() => expect(resolveCatalog).toBeDefined());
+    resolveCatalog({
+      data: {
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            model_name: "gpt-5.4-preview",
+            providers: "openai",
+            is_available: true,
+            type: "chat",
+          },
+        ],
+      },
+    });
+
+    expect(
+      await screen.findByTestId("approved-model-chip-gpt-5.4-preview"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("approved-model-chip-gpt-4.1"),
+    ).toBeInTheDocument();
   });
 
   it("warns when a typed model name does not match a known model for the detected provider", async () => {

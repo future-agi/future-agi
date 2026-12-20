@@ -41,6 +41,62 @@ describe("approved model provider detection and validation", () => {
     expect(fallback).not.toContain("gpt-4o");
   });
 
+  it("extracts only available chat models using the providers field from LiteLLMModelListView payloads", () => {
+    const catalog = extractCatalogModelsByProvider({
+      count: 7,
+      next: null,
+      previous: null,
+      results: [
+        {
+          model_name: "gpt-4o-transcribe",
+          providers: "openai",
+          is_available: true,
+          type: "audio_transcription",
+        },
+        {
+          model_name: "tts-1",
+          providers: "openai",
+          is_available: true,
+          type: "audio",
+        },
+        {
+          model_name: "gpt-5.4-preview",
+          providers: "openai",
+          is_available: true,
+          type: "chat",
+        },
+        {
+          model_name: "gpt-5-unavailable",
+          providers: "openai",
+          is_available: false,
+          type: "chat",
+        },
+        {
+          model_name: "llama-3.3-70b-versatile",
+          providers: "groq",
+          is_available: true,
+          type: "chat",
+        },
+        {
+          model_name: "gemini-2.5-pro",
+          providers: "gemini",
+          is_available: true,
+          type: "chat",
+        },
+        {
+          model_name: "openai/gpt-4o",
+          providers: "openrouter",
+          is_available: true,
+          type: "chat",
+        },
+      ],
+    });
+
+    expect(catalog.openai).toEqual(["gpt-5.4-preview"]);
+    expect(catalog.groq).toEqual(["llama-3.3-70b-versatile"]);
+    expect(catalog.google).toEqual(["gemini-2.5-pro"]);
+  });
+
   it("deduplicates provider-prefixed and bare names via modelKey while retaining custom typed models", () => {
     expect(modelKey("openai/gpt-4o-mini")).toBe("gpt-4o-mini");
     const options = modelOptionsFor("openai/gpt-4o-mini", ["gpt-4o-mini"], {
