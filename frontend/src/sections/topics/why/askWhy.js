@@ -2,6 +2,9 @@ import {
   ERROR_ANSWER,
   SKIPPED_ANSWER,
 } from "src/sections/projects/LLMTracing/InstantEval/instantEvalAnswers";
+import { ANSWER_TYPES } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
+import { problemAnswer } from "src/sections/topics/explore/track/problemAnswer";
+import { formatPair } from "./whyApi";
 
 // When an Ask answer's share stepped on a day inside the run, for the
 // timeline's "Why “No” rose" link. Only an honest step counts: the share
@@ -150,11 +153,59 @@ export function askExplanationOf(explanations, taskId) {
 // resolution question, whose answers move with the project's resolution
 // rate.
 const RESOLUTION_WORDS = /\bresol(?:ve|ved|ves|ving|ution)\b/i;
+// One asking the other way round ("Was it not resolved?", "Did it fail to
+// resolve the issue?") has "Yes" for its problem, so which way its answers
+// move with the rate is not known from the words.
+const NEGATED_RESOLUTION =
+  /(?:\b(?:not|never|fail(?:s|ed|ing)?\s+to)|n't)\s+(?:\w+\s+){0,2}resol/i;
+
+const questionText = (question) =>
+  question?.fullQuestion || question?.question || "";
 
 /** Whether an Ask question asks if the issue was resolved. */
 export function isResolutionQuestion(question) {
-  const text = question?.fullQuestion || question?.question || "";
-  return isText(text) && RESOLUTION_WORDS.test(text);
+  const text = questionText(question);
+  return (
+    isText(text) &&
+    RESOLUTION_WORDS.test(text) &&
+    !NEGATED_RESOLUTION.test(text)
+  );
+}
+
+// A run needs this many answers before its timeline says why anything
+// moved, as the design's does.
+export const ASK_MIN_ANSWERS = 60;
+
+/**
+ * The answer a resolution question's "since last week" link asks about:
+ * the question's problem answer, never the one in focus, as the design
+ * always reads it (its "No"). Only for a yes/no question whose problem
+ * answer is "No", so it rises as the resolution rate falls; "" otherwise.
+ */
+export function resolutionAnswer(question) {
+  if (!isResolutionQuestion(question)) return "";
+  if (question.answerType === ANSWER_TYPES.CATEGORY) return "";
+  const problem = problemAnswer({
+    origin: question.problemAnswer ?? null,
+    question: questionText(question),
+  });
+  if (problem !== "No") return "";
+  return askWhyAnswer(question.labels, null);
+}
+
+/**
+ * The resolution rate's two levels in the link's tooltip, as the design
+ * writes them: a rate at one decimal, "75.2%" and "70.1%" (and "70.0%");
+ * any other unit, or two levels that meet at one decimal, as the page
+ * writes a pair.
+ */
+export function sinceLevels(move, unit) {
+  const tenth = (value) => `${(Math.round(value * 10) / 10).toFixed(1)}%`;
+  if (unit === "%") {
+    const levels = [tenth(move.before), tenth(move.after)];
+    if (levels[0] !== levels[1]) return levels;
+  }
+  return formatPair(move.before, move.after, unit);
 }
 
 // The whole project's resolution rate, as Topics measures it over every
@@ -166,13 +217,21 @@ const RESOLUTION_MEASURE = "resolution_rate";
  * that found a move (not normal ups and downs) that still holds, from the
  * project's saved list, for a resolution question's 'Why “No” rose' when
  * no day inside the run stands out (the design's "since last week" link).
- * With `since` (ms), only one whose days reach past it, so the link's "last
- * week … this week" is about the run's own days. Null with none.
+ * Only one whose days end inside the run's last week, after `since` and no
+ * later than `until` (ms), so the link's "last week … this week" is about
+ * the run's own days, never weeks after it. Null with none, or without both
+ * bounds.
  */
-export function resolutionExplanationOf(explanations, { since = null } = {}) {
+export function resolutionExplanationOf(
+  explanations,
+  { since = null, until = null } = {},
+) {
+  if (!Number.isFinite(since) || !Number.isFinite(until)) return null;
   const rows = Array.isArray(explanations) ? explanations : [];
-  const recent = (row) =>
-    !Number.isFinite(since) || Date.parse(row?.window?.end ?? "") > since;
+  const recent = (row) => {
+    const end = Date.parse(row?.window?.end ?? "");
+    return end > since && end <= until;
+  };
   const moved = (row) => {
     const metric = row?.metric;
     return (

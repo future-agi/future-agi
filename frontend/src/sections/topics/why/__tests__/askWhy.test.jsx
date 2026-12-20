@@ -41,7 +41,9 @@ import {
   askStepWords,
   askWhyAnswer,
   isResolutionQuestion,
+  resolutionAnswer,
   resolutionExplanationOf,
+  sinceLevels,
 } from "../askWhy";
 import { startExplanation } from "../whyApi";
 
@@ -128,9 +130,11 @@ describe("the timeline's Why link", () => {
       <div data-testid="landed">{`${pathname} ${JSON.stringify(opened)}`}</div>
     );
   }
+  const RUN_WINDOW = ["2026-11-24T00:00:00Z", "2026-11-30T00:00:00Z"];
   const renderLink = (
     summary = { timeline: timeline() },
     question = { configId: CONFIG, labels: ["Yes", "No"] },
+    { focusAnswer = null, runWindow = RUN_WINDOW } = {},
   ) =>
     render(
       <ThemeProvider theme={theme}>
@@ -143,8 +147,9 @@ describe("the timeline's Why link", () => {
                   projectId="p1"
                   taskId="t1"
                   question={question}
+                  focusAnswer={focusAnswer}
                   summary={summary}
-                  runWindow={["2026-11-24T00:00:00Z", "2026-11-30T00:00:00Z"]}
+                  runWindow={runWindow}
                 />
               }
             />
@@ -248,6 +253,11 @@ describe("the timeline's Why link", () => {
       const link = screen.getByTestId("ask-why-since");
       // The rate fell, so "No" rose.
       expect(link).toHaveTextContent("Why “No” rose");
+      // Its tooltip writes the rate at one decimal, as the design does.
+      expect(link).toHaveAttribute(
+        "title",
+        "Why did “No” go up since last week? Resolution rate went from 75.2% last week to 70.1% this week. Cancel subscription · Likely",
+      );
       fireEvent.click(link);
       // It opens the saved explanation; it starts none.
       expect(await screen.findByTestId("landed")).toHaveTextContent(
@@ -291,6 +301,82 @@ describe("the timeline's Why link", () => {
       state.details = {};
     }
   });
+
+  it("asks the fallback only of a yes/no run with 60 answers, and about its No", () => {
+    state.flag = true;
+    state.saved = [RESOLUTION_ROW];
+    state.details = { mix1: RESOLUTION_DETAIL };
+    try {
+      // 54 answers (18 bins of 3) are too few to say why anything moved.
+      let shown = renderLink({ timeline: timeline(0.12, 3) }, RESOLVE);
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      shown.unmount();
+      // A question with categories has no "No" that moves with the rate.
+      shown = renderLink(
+        { timeline: timeline(0.12) },
+        {
+          ...RESOLVE,
+          answerType: "category",
+          labels: ["Resolved", "Escalated", "No"],
+        },
+      );
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      shown.unmount();
+      // Asked the other way round, its "No" would not rise as the rate
+      // falls, so no direction is guessed.
+      shown = renderLink(
+        { timeline: timeline(0.12) },
+        {
+          ...RESOLVE,
+          question: "Did the assistant fail to resolve the issue?",
+          fullQuestion: "Did the assistant fail to resolve the issue?",
+        },
+      );
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      shown.unmount();
+      // With "Yes" in focus it still asks about the question's "No".
+      shown = renderLink({ timeline: timeline(0.12) }, RESOLVE, {
+        focusAnswer: "Yes",
+      });
+      expect(screen.getByTestId("ask-why-since")).toHaveTextContent(
+        "Why “No” rose",
+      );
+      shown.unmount();
+    } finally {
+      state.saved = [];
+      state.details = {};
+    }
+  });
+
+  it("links no move from weeks after the run, nor one for a run with no end", () => {
+    state.flag = true;
+    state.details = { mix1: RESOLUTION_DETAIL };
+    try {
+      // The run ends Nov 30; this explanation's days end Dec 19.
+      state.saved = [
+        {
+          ...RESOLUTION_ROW,
+          window: {
+            start: "2026-12-05T00:00:00Z",
+            end: "2026-12-19T00:00:00Z",
+          },
+          snapshot_at: "2026-12-19T01:00:00Z",
+        },
+      ];
+      let shown = renderLink({ timeline: timeline(0.12) }, RESOLVE);
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      shown.unmount();
+      state.saved = [RESOLUTION_ROW];
+      shown = renderLink({ timeline: timeline(0.12) }, RESOLVE, {
+        runWindow: ["2026-11-24T00:00:00Z", null],
+      });
+      expect(screen.queryByTestId("ask-why-since")).toBeNull();
+      shown.unmount();
+    } finally {
+      state.saved = [];
+      state.details = {};
+    }
+  });
 });
 
 describe("the resolution question's fallback words", () => {
@@ -305,56 +391,95 @@ describe("the resolution question's fallback words", () => {
       false,
     );
     expect(isResolutionQuestion(null)).toBe(false);
+    // Asked the other way round, it is not the design's resolution
+    // question.
+    [
+      "Was the issue not resolved?",
+      "Didn't the assistant resolve it?",
+      "Did the agent fail to fully resolve the issue?",
+      "Was the issue unresolved?",
+    ].forEach((question) =>
+      expect(isResolutionQuestion({ question })).toBe(false),
+    );
   });
 
-  it("takes the newest finished move of the project's resolution rate", () => {
-    const row = (id, at, extra = {}) => ({
+  it("asks about the question's No, only for a yes/no question", () => {
+    const resolve = {
+      question: "Did the assistant resolve the customer's issue?",
+      labels: ["Yes", "No"],
+      answerType: "yes_no",
+    };
+    expect(resolutionAnswer(resolve)).toBe("No");
+    // Saved before questions had a type: yes/no.
+    expect(resolutionAnswer({ ...resolve, answerType: undefined })).toBe("No");
+    expect(resolutionAnswer({ ...resolve, answerType: "category" })).toBe("");
+    // A question that names "Yes" as its problem moves the other way.
+    expect(resolutionAnswer({ ...resolve, problemAnswer: "Yes" })).toBe("");
+    expect(resolutionAnswer({ question: "Was the tone polite?" })).toBe("");
+  });
+
+  it("writes the rate at one decimal, as the design does", () => {
+    expect(sinceLevels({ before: 75.17, after: 70.06 }, "%")).toEqual([
+      "75.2%",
+      "70.1%",
+    ]);
+    expect(sinceLevels({ before: 70, after: 65 }, "%")).toEqual([
+      "70.0%",
+      "65.0%",
+    ]);
+    // Levels that meet at a tenth take the decimals that part them.
+    expect(sinceLevels({ before: 70.04, after: 70.01 }, "%")).toEqual([
+      "70.04%",
+      "70.01%",
+    ]);
+  });
+
+  it("takes the newest finished move of the project's resolution rate in the run's last week", () => {
+    // The run's last week: after Nov 23, up to a day past its end, Nov 30.
+    const since = Date.parse("2026-11-23T00:00:00Z");
+    const until = Date.parse("2026-12-01T00:00:00Z");
+    const ended = (end) => ({ start: "2026-11-01T00:00:00Z", end });
+    const row = (id, end, extra = {}) => ({
       id,
       status: "completed",
       family: "users",
       metric: { type: "topic_measure", id: "resolution_rate", lens: "want" },
-      snapshot_at: at,
+      window: ended(end),
+      snapshot_at: end,
       ...extra,
     });
     expect(
-      resolutionExplanationOf([
-        row("old", "2026-12-10T00:00:00Z"),
-        row("new", "2026-12-19T00:00:00Z"),
-        row("running", "2026-12-20T00:00:00Z", { status: "running" }),
-      ])?.id,
-    ).toBe("new");
-    expect(resolutionExplanationOf(undefined)).toBeNull();
-    // A move that has since gone back, or one whose days end before the
-    // run's last week, says nothing about "this week".
-    const since = Date.parse("2026-11-23T00:00:00Z");
-    expect(
-      resolutionExplanationOf([
-        row("back", "2026-12-19T00:00:00Z", { truth_status: "recovered" }),
-      ]),
-    ).toBeNull();
-    const ended = (end) => ({ start: "2026-11-01T00:00:00Z", end });
-    expect(
       resolutionExplanationOf(
         [
-          row("old", "2026-11-15T00:00:00Z", {
-            window: ended("2026-11-15T00:00:00Z"),
-          }),
-          row("now", "2026-11-30T00:00:00Z", {
-            window: ended("2026-11-30T00:00:00Z"),
-          }),
+          row("old", "2026-11-26T00:00:00Z"),
+          row("new", "2026-11-30T00:00:00Z"),
+          row("running", "2026-11-30T06:00:00Z", { status: "running" }),
         ],
-        { since },
+        { since, until },
       )?.id,
-    ).toBe("now");
+    ).toBe("new");
+    expect(resolutionExplanationOf(undefined, { since, until })).toBeNull();
+    // A move that has since gone back says nothing about "this week".
+    expect(
+      resolutionExplanationOf(
+        [row("back", "2026-11-30T00:00:00Z", { truth_status: "recovered" })],
+        { since, until },
+      ),
+    ).toBeNull();
+    // Nor one whose days end before the run's last week, or weeks after
+    // the run.
     expect(
       resolutionExplanationOf(
         [
-          row("old", "2026-11-15T00:00:00Z", {
-            window: ended("2026-11-15T00:00:00Z"),
-          }),
+          row("before", "2026-11-15T00:00:00Z"),
+          row("after", "2026-12-19T00:00:00Z"),
         ],
-        { since },
+        { since, until },
       ),
+    ).toBeNull();
+    // Without the run's days, none.
+    expect(
+      resolutionExplanationOf([row("new", "2026-11-30T00:00:00Z")]),
     ).toBeNull();
   });
 

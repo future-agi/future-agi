@@ -8,20 +8,21 @@ import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
+  ASK_MIN_ANSWERS,
   askAnswered,
   askSinceWords,
   askStep,
   askStepWords,
   askWhyAnswer,
-  isResolutionQuestion,
+  resolutionAnswer,
   resolutionExplanationOf,
+  sinceLevels,
 } from "./askWhy";
 import { useWhyExplanations } from "./whyList";
 import {
   CONFIDENCE_WORD,
   askExplanationRequest,
   changeOf,
-  formatPair,
   startExplanation,
   unitOf,
   useWhyExplanation,
@@ -34,12 +35,15 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 // and the explanation's first crumb leads back to this run. Only with the
 // explainer on, for those who can start one.
 //
-// When no day inside the run stands out, a question about whether the
-// issue was resolved still links to the project's own explanation of its
-// resolution rate, when one found a move: "since last week", as the
-// design's fallback does. That only opens a saved explanation.
+// When no day inside the run stands out, a yes/no question about whether
+// the issue was resolved, with 60 or more answers, still links to the
+// project's own explanation of its resolution rate, when one found a move
+// over the run's last week: "since last week", as the design's fallback
+// does, always about the question's "No". That only opens a saved
+// explanation.
 
-const WEEK_MS = 7 * 24 * 3600 * 1000;
+const DAY_MS = 24 * 3600 * 1000;
+const WEEK_MS = 7 * DAY_MS;
 
 // The saved explanation's cause and how sure, from its list row:
 // "Cancel subscription · Likely".
@@ -61,7 +65,7 @@ function SinceLastWeekLink({ projectId, answer, row }) {
     ? askSinceWords(
         answer,
         move,
-        formatPair(move.before, move.after, unitOf(result)),
+        sinceLevels(move, unitOf(result)),
         causeLine(row),
       )
     : null;
@@ -119,16 +123,19 @@ export default function AskWhyLink({
   const to = Date.parse(runWindow?.[1] ?? "");
   // Without a step, a resolution question reads the project's saved
   // explanations for its own resolution rate.
+  const sinceAnswer = resolutionAnswer(question);
   const sinceAsked =
     flag.enabled &&
     !step &&
-    Boolean(answer && projectId) &&
-    isResolutionQuestion(question);
+    Boolean(sinceAnswer && projectId) &&
+    Number.isFinite(to) &&
+    askAnswered(summary?.timeline, question?.configId) >= ASK_MIN_ANSWERS;
   const saved = useWhyExplanations(projectId, { enabled: sinceAsked });
-  // Only one whose days reach into the run's last week.
+  // Only one whose days end in the run's last week.
   const since = sinceAsked
     ? resolutionExplanationOf(saved.data, {
-        since: Number.isFinite(to) ? to - WEEK_MS : null,
+        since: to - WEEK_MS,
+        until: to + DAY_MS,
       })
     : null;
   const ready =
@@ -140,7 +147,11 @@ export default function AskWhyLink({
     Number.isFinite(to);
   if (!ready) {
     return since ? (
-      <SinceLastWeekLink projectId={projectId} answer={answer} row={since} />
+      <SinceLastWeekLink
+        projectId={projectId}
+        answer={sinceAnswer}
+        row={since}
+      />
     ) : null;
   }
   const words = askStepWords(answer, step);
