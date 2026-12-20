@@ -1087,7 +1087,9 @@ class TestNotIndexed:
             assert numbered[key] == offset
 
     def test_number_unnumbered_flag_requires_releases(self):
-        with pytest.raises(CommandError, match="--number-unnumbered requires --releases"):
+        with pytest.raises(
+            CommandError, match="--number-unnumbered requires --releases"
+        ):
             call_command("harness_versions_backfill", "--number-unnumbered")
 
     def test_the_migration_lands_one_pair_per_copy_and_skips_a_malformed_one(
