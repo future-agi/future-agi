@@ -146,9 +146,13 @@ def jury_result_column_type(metric, fallback):
         return fallback
     binding_version = (metric.config or {}).get("config", {}).get("jury_version_id")
     # Select the version the runner will run (resolve_jury_runtime): the
-    # metric's pin counts only while evaluators build from saved versions.
+    # metric's pin counts only while evaluators build from saved versions, and
+    # an unpinned binding runs the composite's current definition.
     pinned = metric.pinned_version_id if build_from_version_enabled() else None
-    version, uses_jury = select_composite_version(template, pinned or binding_version)
+    selected = pinned or binding_version
+    if not selected:
+        return fallback
+    version, uses_jury = select_composite_version(template, selected)
     if not version or not uses_jury:
         return fallback
     from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
