@@ -833,13 +833,14 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         span_names_sql = self._tag_names_array_sql(effective_span_tags)
         trace_names_sql = self._tag_names_array_sql(effective_trace_tags)
         return f"""(
-                    SELECT base_sp.* REPLACE(
+                    SELECT
+                        base_sp.project_id AS project_id,
+                        base_sp.* EXCEPT (project_id, tags),
                         toJSONString(
                             arrayDistinct(
                                 arrayConcat({span_names_sql}, {trace_names_sql})
                             )
                         ) AS tags
-                    )
                     FROM {inner_from}
                     LEFT ANY JOIN (
                         {saved_span_sql}
