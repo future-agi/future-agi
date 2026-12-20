@@ -2966,8 +2966,8 @@ class TestWorkspaceAdminScope:
         # be read through row locks, the account row first, or a removal
         # that commits a moment later is still missed.
         sql = [query["sql"] for query in queries.captured_queries]
-        account_locks = _row_locks(queries, User)
-        membership_locks = _row_locks(queries, OrganizationMembership)
+        account_locks = _main_table_row_locks(queries, User)
+        membership_locks = _main_table_row_locks(queries, OrganizationMembership)
         assert account_locks, sql
         assert membership_locks, sql
         assert account_locks[0] < membership_locks[0], sql
@@ -3609,6 +3609,20 @@ def _row_locks(queries, model):
         for i, query in enumerate(queries.captured_queries)
         if table in query["sql"]
         and ("FOR UPDATE" in query["sql"] or "FOR NO KEY UPDATE" in query["sql"])
+    ]
+
+
+def _main_table_row_locks(queries, model):
+    """Positions of the captured statements whose locked rows are ``model``'s:
+    its table is the statement's main FROM table, so an account lock that
+    only reads the membership table in an EXISTS subquery is not counted as
+    a membership lock."""
+    table = f'"{model._meta.db_table}"'
+    return [
+        i
+        for i, query in enumerate(queries.captured_queries)
+        if ("FOR UPDATE" in query["sql"] or "FOR NO KEY UPDATE" in query["sql"])
+        and query["sql"].split(" FROM ", 1)[-1].startswith(table)
     ]
 
 
