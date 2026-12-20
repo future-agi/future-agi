@@ -99,10 +99,19 @@ from tfc.utils.serializer_fields import JsonValueField, StringOrArrayField
 
 class _Labelled(serializers.Serializer):
     """A serializer with a `label` field. `label` is also an attribute every Field has, so the field is added in
-    `get_fields` rather than declared on the class."""
+    `get_fields` rather than declared on the class: right after `id` when there is one (where the API contract and
+    its generated client expect it), otherwise last."""
 
     def get_fields(self) -> dict[str, serializers.Field]:
-        return {**super().get_fields(), "label": serializers.CharField()}
+        fields = super().get_fields()
+        if "id" not in fields:
+            return {**fields, "label": serializers.CharField()}
+        ordered: dict[str, serializers.Field] = {}
+        for name, field in fields.items():
+            ordered[name] = field
+            if name == "id":
+                ordered["label"] = serializers.CharField()
+        return ordered
 
 
 class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
