@@ -76,20 +76,3 @@ def close_sockets_when_token_turned_off(sender, instance, created, **kwargs):
         return
     revalidate_user_sockets(instance.user_id)
 
-
-@receiver(
-    post_delete,
-    sender="accounts.AuthToken",
-    dispatch_uid="sockets_close_on_token_deleted",
-)
-def close_sockets_when_token_deleted(sender, instance, **kwargs):
-    """Sockets opened with an access token close once its row is removed
-    (``QuerySet.delete``, for example the admin's bulk delete action).
-
-    A removed token that was already inactive cannot hold an open socket, so
-    it sends nothing; removing a user's history of tokens stays quiet.
-    """
-
-    if not instance.is_active or instance.deleted or not _is_access_token(instance):
-        return
-    revalidate_user_sockets(instance.user_id)
