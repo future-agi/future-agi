@@ -1159,10 +1159,10 @@ def _dev_legacy_wrap_json(val, sk: str):
     return val
 
 
-def test_phase1_rolling_deploy_default_writes_legacy_and_rollback_reverse(
+def test_phase1_rolling_deploy_opt_out_writes_legacy_and_rollback_reverse(
     auth_client, ctx, settings, monkeypatch
 ):
-    """Phase 1 default writes legacy-salted values readable by old dev; Phase 2 and --reverse round-trip cleanly."""
+    """The explicit opt-out writes legacy-salted values readable by old dev; Phase 2 and --reverse round-trip cleanly."""
     from tfc.middleware.workspace_context import restored_workspace_context
 
     org, ws, user = ctx
@@ -1171,7 +1171,9 @@ def test_phase1_rolling_deploy_default_writes_legacy_and_rollback_reverse(
     monkeypatch.setattr(
         "model_hub.views.custom_model.validate_model_working", lambda **kw: "ok"
     )
-    monkeypatch.delenv("FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", raising=False)
+    # Fernet writes are the default; a rolling upgrade from a release older than
+    # the enc:: reader opts out explicitly with the env flag.
+    monkeypatch.setenv("FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", "false")
     with restored_workspace_context(workspace=ws, organization=org):
         _run_phase1_rolling_deploy_and_rollback_assertions(
             auth_client, ctx, settings, monkeypatch
@@ -1184,8 +1186,7 @@ def _run_phase1_rolling_deploy_and_rollback_assertions(
     org, ws, user = ctx
     sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
 
-    # Default rolling-deploy mode must be Phase 1 (Fernet writes OFF).
-    assert settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET is False
+    # The explicit opt-out puts the rolling deploy in Phase 1 (Fernet writes OFF).
     assert should_write_fernet_credentials() is False
 
     # Seed one pre-existing enc:: row (e.g., partial rollout or prior Phase 2) and
@@ -1305,7 +1306,7 @@ def _run_phase1_rolling_deploy_and_rollback_assertions(
     assert SecretModel.objects.get(id=sec_lit.id).actual_key == literal_enc_pref
     assert CustomAIModel.objects.get(id=cm1.id).actual_json == cm_plain
 
-    # Reconcile must NOT convert legacy rows while Phase 1 write flag is off (expand, all, or post-rollout).
+    # Reconcile must NOT convert legacy rows while the opt-out is set (expand, all, or post-rollout).
     assert "model_hub_credentials" not in reconcile_all(phase="expand")
     assert (
         reconcile_all(phase="all")["model_hub_credentials"]["status"]

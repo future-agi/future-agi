@@ -2872,9 +2872,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
-    default = "`false`"
+    default = "unset: Fernet writes (legacy encoding only without a persistent key)"
     setups = ["S", "D", "H"]
-    text = "Write Model Hub provider, secret and custom model credentials as `enc::` Fernet ciphertext sealed with `INTEGRATION_ENCRYPTION_KEY` instead of legacy salted base64. Both formats remain readable regardless of this flag. Keep `false` during a rolling upgrade while older pods still run; turn on only after every backend and worker pod runs this release, then run `manage.py encrypt_provider_credentials` or `manage.py reconcile_oss_upgrade_data --phase post-rollout`. Before rolling back to an earlier release, turn it off and run `manage.py encrypt_provider_credentials --reverse`."
+    text = "Model Hub provider, secret and custom model credentials are written as `enc::` Fernet ciphertext sealed with `INTEGRATION_ENCRYPTION_KEY` by default, and the post-rollout step (`manage.py reconcile_oss_upgrade_data --phase post-rollout`, run by every install) converts credentials stored in the legacy salted base64. Both formats remain readable. Set `false` only as an opt-out while pods from a release that cannot read `enc::` still run during a rolling upgrade, then unset it. `true` forces Fernet writes and refuses to save a credential without a persistent, valid key; unset, a missing or invalid key keeps the legacy encoding and logs a warning. Before rolling back to a release that cannot read `enc::`, set `false` and run `manage.py encrypt_provider_credentials --reverse`."
 
     [[part.section.row]]
     keys = ["ERROR_LOCALIZER_BACKEND"]
