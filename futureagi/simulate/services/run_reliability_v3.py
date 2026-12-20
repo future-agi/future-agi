@@ -601,7 +601,9 @@ def build_reliability(
             failure_code,
             *rest,
         ) = row
-        env_error = bool(rest[0]) if rest else False
+        # Legacy 7-tuple callers omit result_environment_error; treat errors
+        # in those rows as environment errors so they stay unscored.
+        env_error = bool(rest[0]) if rest else True
         code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
