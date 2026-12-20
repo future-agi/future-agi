@@ -17,6 +17,11 @@ from simulate.tests.test_rl_front_door import _key
 
 pytestmark = pytest.mark.django_db
 
+@pytest.fixture(autouse=True)
+def _enable_harness_versioning(settings) -> None:
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
 
 class _FakeEphemeralGatewayAdmin:
     def __init__(self) -> None:
