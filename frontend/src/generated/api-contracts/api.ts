@@ -114395,7 +114395,7 @@ export const simulateApiAgentFixEngineReport = async (
 };
 
 export type simulateApiAgentFixEngineSourceResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
 };
 
@@ -114440,23 +114440,30 @@ export const simulateApiAgentFixEngineSource = async (
 };
 
 export type simulateApiAgentFixEngineSubmittedResponse200 = {
-  data: void;
+  data: Blob;
   status: 200;
+};
+
+export type simulateApiAgentFixEngineSubmittedResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
 };
 
 export type simulateApiAgentFixEngineSubmittedResponseSuccess =
   simulateApiAgentFixEngineSubmittedResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiAgentFixEngineSubmittedResponseError =
-  simulateApiAgentFixEngineSubmittedResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiAgentFixEngineSubmittedResponseError = (
+  | simulateApiAgentFixEngineSubmittedResponse404
+  | simulateApiAgentFixEngineSubmittedResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiAgentFixEngineSubmittedResponse =
   | simulateApiAgentFixEngineSubmittedResponseSuccess

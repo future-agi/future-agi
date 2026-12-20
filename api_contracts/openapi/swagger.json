@@ -102987,7 +102987,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the fix run's base source tree.",
+                        "schema": {
+                            "type": "file"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102996,6 +102999,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -103016,7 +103022,16 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the submitted candidate tree.",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -103025,6 +103040,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -313900,7 +313918,6 @@
         "HarnessLockedVersion": {
             "required": [
                 "id",
-                "label",
                 "environment_version_id",
                 "environment_label",
                 "suite_version_id",
@@ -313912,7 +313929,8 @@
                 "train",
                 "test",
                 "ready_release",
-                "comparable_with_ready"
+                "comparable_with_ready",
+                "label"
             ],
             "type": "object",
             "properties": {
@@ -313920,11 +313938,6 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
                 },
                 "environment_version_id": {
                     "title": "Environment version id",
@@ -313981,6 +313994,11 @@
                     "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -366990,6 +367008,19 @@
                 "metadata": {
                     "title": "Metadata",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "last_fetched_at": {
+                    "title": "Last fetched at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sync_health": {
+                    "title": "Sync health",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "created_at": {

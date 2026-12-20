@@ -53265,8 +53265,6 @@ export interface HarnessReadyReleaseApi {
 
 export interface HarnessLockedVersionApi {
   id: string;
-  /** @minLength 1 */
-  label: string;
   environment_version_id: string;
   environment_label: string | null;
   suite_version_id: string;
@@ -53279,6 +53277,8 @@ export interface HarnessLockedVersionApi {
   test: number;
   ready_release: HarnessReadyReleaseApi | null;
   comparable_with_ready: boolean | null;
+  /** @minLength 1 */
+  label: string;
 }
 
 export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
@@ -75618,6 +75618,8 @@ export const ObservabilityProviderApiProvider = {
 
 export type ObservabilityProviderApiMetadata = { [key: string]: unknown };
 
+export type ObservabilityProviderApiSyncHealth = { [key: string]: unknown };
+
 export interface ObservabilityProviderApi {
   readonly id?: string;
   readonly project?: string;
@@ -75631,6 +75633,8 @@ export interface ObservabilityProviderApi {
   readonly organization?: string;
   readonly workspace?: string;
   metadata?: ObservabilityProviderApiMetadata;
+  readonly last_fetched_at?: string;
+  readonly sync_health?: ObservabilityProviderApiSyncHealth;
   readonly created_at?: string;
   readonly updated_at?: string;
 }

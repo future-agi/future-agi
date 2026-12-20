@@ -89699,12 +89699,16 @@ export const SimulateApiAgentFixEngineSourceParams = zod.object({
   id: zod.string(),
 });
 
+export const SimulateApiAgentFixEngineSourceResponse = zod.instanceof(File);
+
 /**
  * The tree an outside attempt verifies, `source/`-rooted like ``source``.
  */
 export const SimulateApiAgentFixEngineSubmittedParams = zod.object({
   id: zod.string(),
 });
+
+export const SimulateApiAgentFixEngineSubmittedResponse = zod.instanceof(File);
 
 /**
  * The engine's model calls, at the path an OpenAI-compatible client builds from its
@@ -111342,7 +111346,6 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
       locked_versions: zod.array(
         zod.object({
           id: zod.guid(),
-          label: zod.string().min(1),
           environment_version_id: zod.guid(),
           environment_label: zod.union([zod.string().min(1), zod.null()]),
           suite_version_id: zod.guid(),
@@ -111385,6 +111388,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
               ),
             zod.null(),
           ]),
+          label: zod.string().min(1),
         }),
       ),
       benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -123205,7 +123209,6 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
   locked_versions: zod.array(
     zod.object({
       id: zod.guid(),
-      label: zod.string().min(1),
       environment_version_id: zod.guid(),
       environment_label: zod.union([zod.string().min(1), zod.null()]),
       suite_version_id: zod.guid(),
@@ -123245,6 +123248,7 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
           ),
         zod.null(),
       ]),
+      label: zod.string().min(1),
     }),
   ),
   benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -123707,7 +123711,6 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -123750,6 +123753,7 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -124393,7 +124397,6 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -124436,6 +124439,7 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -124970,7 +124974,6 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -125013,6 +125016,7 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -125427,7 +125431,6 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
     locked_versions: zod.array(
       zod.object({
         id: zod.guid(),
-        label: zod.string().min(1),
         environment_version_id: zod.guid(),
         environment_label: zod.union([zod.string().min(1), zod.null()]),
         suite_version_id: zod.guid(),
@@ -125470,6 +125473,7 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
             ),
           zod.null(),
         ]),
+        label: zod.string().min(1),
       }),
     ),
     benchmark_release: zod.record(zod.string(), zod.string()).optional(),
@@ -179127,6 +179131,8 @@ export const TracerObservabilityProviderListResponse = zod.object({
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       metadata: zod.looseObject({}).optional(),
+      last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+      sync_health: zod.looseObject({}).optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -179223,6 +179229,8 @@ export const TracerObservabilityProviderReadResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   metadata: zod.looseObject({}).optional(),
+  last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+  sync_health: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -179274,6 +179282,8 @@ export const TracerObservabilityProviderUpdateResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   metadata: zod.looseObject({}).optional(),
+  last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+  sync_health: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -179325,6 +179335,8 @@ export const TracerObservabilityProviderPartialUpdateResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   metadata: zod.looseObject({}).optional(),
+  last_fetched_at: zod.iso.datetime({ offset: true }).optional(),
+  sync_health: zod.looseObject({}).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
