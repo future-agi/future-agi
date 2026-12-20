@@ -92,6 +92,24 @@ def test_any_other_number_is_tested_on_its_paired_buckets():
     few = groups.read(points(slow[:3]), points(fast[:3]), SPLIT, unit="ms")
     assert few["is_noise"] is True
     assert few["groups"]["p"] is None
+    assert few["groups"]["buckets"] == 3
+    assert found["groups"]["buckets"] == 14
+
+
+def test_a_handful_of_paired_buckets_needs_a_t_tail_not_a_normal_one():
+    # Five buckets whose gaps average three of their standard errors: a
+    # normal tail would read p 0.003, under ALPHA; a t with 4 df reads 0.04.
+    gaps = [1.0, 2.0, 3.0, 4.0, 5.0]
+    mean = sum(gaps) / 5
+    spread = (sum((gap - mean) ** 2 for gap in gaps) / 4) ** 0.5
+    shift = 3 * spread / 5**0.5 - mean
+    a = points([100.0 + gap + shift for gap in gaps])
+    b = points([100.0] * 5)
+    p = groups.paired_p(a, b)
+    assert p == pytest.approx(0.0400, abs=0.001)
+    found = groups.read(a, b, SPLIT, unit="ms")
+    assert found["onset"] is None
+    assert found["is_noise"] is True
 
 
 def test_a_two_proportion_test_separates_clear_gaps_only():
@@ -232,6 +250,53 @@ def test_a_gap_chance_could_make_is_normal_ups_and_downs():
     assert result["family"] == explain.NOISE
     checks = {check["id"]: check for check in result["checks"]}
     assert checks["same_days"]["state"] == explain.FAIL
+
+
+def test_groups_too_small_to_test_say_so_not_that_chance_made_it():
+    small = groups.read(points([10.0], n=5), points([90.0], n=5), SPLIT, unit="%")
+    result = groups.decide(small, None, every_lane(), [], unit="%")
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.UNKNOWN
+    assert verdict["headline"] == "Too few readings yet"
+    assert verdict["sentence"].startswith("Too few sessions to tell the groups")
+    assert "chance" not in verdict["sentence"]
+    assert result["family"] is None
+    assert result["odds"] is None
+    checks = {check["id"]: check for check in result["checks"]}
+    assert checks["same_days"]["state"] == explain.NOT_AVAILABLE
+
+
+def test_too_few_shared_buckets_to_pair_is_no_test_not_chance():
+    slow = [1200.0, 1210.0, 1220.0]
+    fast = [800.0, 810.0, 800.0]
+    few = groups.read(points(slow, n=40), points(fast, n=40), SPLIT, unit="ms")
+    assert few["groups"]["p"] is None
+    result = groups.decide(few, None, every_lane(), [], metric="latency", unit="ms")
+    verdict = result["verdict"]
+    assert verdict["kind"] == explain.UNKNOWN
+    assert verdict["headline"] == "Too few readings yet"
+    assert "only 3 of the window's time buckets" in verdict["sentence"]
+    assert "chance" not in verdict["sentence"]
+    assert result["family"] is None
+    checks = {check["id"]: check for check in result["checks"]}
+    assert checks["same_days"]["state"] == explain.NOT_AVAILABLE
+
+
+def test_the_lane_whose_mix_goes_the_gaps_way_is_picked():
+    # A gap of -35: the model's mix carries -30 of it, the release's +32
+    # pulls against it, so the model is the lane that explains the gap.
+    def lane(key, mix):
+        split = {"delta": -35.0, "mix_part": mix, "shared": True, "values": 2}
+        return {"key": key, "lane": key, "word": key, "split": split}
+
+    model, release = lane("model", -30.0), lane("service_version", 32.0)
+    assert groups.pick_lane([release, model]) is model
+    # A lane that only pulls against the gap explains none of it.
+    assert groups.pick_lane([release]) is None
+    # A lane the groups share no value of is never picked.
+    apart = lane("prompt_version", -34.0)
+    apart["split"]["shared"] = False
+    assert groups.pick_lane([apart, model]) is model
 
 
 def test_a_group_with_nothing_measured_has_nothing_to_compare():

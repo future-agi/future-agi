@@ -65,6 +65,9 @@ PART_SHARE = explain.LEADS_SHARE
 # A lane with more values than this in the window is not split.
 MAX_VALUES = 200
 SAME_TEXT = "Same days, side by side"
+# The headline when no test could run, as the explainer's own
+# (``explanations.TOO_FEW_HEADLINE``).
+TOO_FEW_HEADLINE = "Too few readings yet"
 # A split row of one value (``decompose.VALUE``).
 VALUE = "value"
 
@@ -140,15 +143,23 @@ def rate_p(
     return math.erfc(z / math.sqrt(2))
 
 
-def paired_p(points_a: list[dict], points_b: list[dict]) -> float | None:
-    """The two-sided p of the mean gap over the buckets both groups have,
-    against the spread of those gaps; None with fewer than MIN_BUCKETS."""
+def shared_buckets(points_a: list[dict], points_b: list[dict]) -> list[float]:
+    """Each bucket both groups have, as group ``a``'s value less ``b``'s."""
     by_time = {lanes.utc(point["t"]): float(point["value"]) for point in points_b}
-    gaps = [
+    return [
         float(point["value"]) - by_time[lanes.utc(point["t"])]
         for point in points_a
         if lanes.utc(point["t"]) in by_time
     ]
+
+
+def paired_p(points_a: list[dict], points_b: list[dict]) -> float | None:
+    """The two-sided p of a paired t-test of the mean gap over the buckets
+    both groups have, against the spread of those gaps, with one fewer
+    degree of freedom than buckets (as the change-point test reads a t, not
+    a normal tail: a handful of buckets needs a wider gap); None with fewer
+    than MIN_BUCKETS."""
+    gaps = shared_buckets(points_a, points_b)
     count = len(gaps)
     if count < MIN_BUCKETS:
         return None
@@ -156,8 +167,10 @@ def paired_p(points_a: list[dict], points_b: list[dict]) -> float | None:
     variance = sum((gap - mean) ** 2 for gap in gaps) / (count - 1)
     if variance <= 0:
         return 1.0 if mean == 0 else 0.0
-    z = abs(mean) / math.sqrt(variance / count)
-    return math.erfc(z / math.sqrt(2))
+    from scipy import stats
+
+    t = abs(mean) / math.sqrt(variance / count)
+    return float(2 * stats.t.sf(t, count - 1))
 
 
 def read(
@@ -172,7 +185,9 @@ def read(
     units as ``n`` and its value; an onset with the gap as ``delta`` and the
     same-days test's ``p`` when the gap is real, at the first point either
     group has; and ``groups``, each group's value, level and units with the
-    test's ``p``. A group with fewer than MIN_UNITS units has no real gap."""
+    test's ``p`` (None when no test could run) and, for any number but a
+    rate, the ``buckets`` both groups have. A group with fewer than
+    MIN_UNITS units has no real gap."""
     level_a, units_a = level(points_a, totals)
     level_b, units_b = level(points_b, totals)
     segments = []
@@ -193,11 +208,15 @@ def read(
                 }
             )
     p: float | None = None
+    # The buckets both groups have, which a test of any number but a rate
+    # pairs; None for a rate, tested on its pooled counts instead.
+    buckets: int | None = None
     if level_a is not None and level_b is not None:
         if unit == "%" and not totals:
             p = rate_p(level_a, units_a, level_b, units_b)
         else:
             p = paired_p(points_a, points_b)
+            buckets = len(shared_buckets(points_a, points_b))
     enough = units_a >= MIN_UNITS and units_b >= MIN_UNITS
     onset = None
     if enough and p is not None and p < ALPHA and level_a != level_b:
@@ -217,6 +236,7 @@ def read(
         "groups": {
             "key": split.get("key"),
             "p": p,
+            "buckets": buckets,
             "a": {"value": split.get("a"), "level": level_a, "n": units_a},
             "b": {"value": split.get("b"), "level": level_b, "n": units_b},
         },
@@ -299,6 +319,26 @@ def lane_split(cells: dict, rate: bool = False) -> dict | None:
     return {**found, "shared": shared, "values": values}
 
 
+def pick_lane(read_lanes: list[dict]) -> dict | None:
+    """The lane that explains most of the gap by its mix, the way the gap
+    goes, of the lanes the groups share a value of and that hold two values
+    or more; None when none carries any of it that way. A lane whose mix
+    pulls against the gap explains none of it, however large. Every lane
+    splits the same sessions, so each split's ``delta`` is the gap."""
+
+    def toward(row: dict) -> float:
+        split = row["split"]
+        sign = -1.0 if float(split["delta"]) < 0 else 1.0
+        return sign * float(split["mix_part"])
+
+    usable = [
+        row
+        for row in read_lanes
+        if row["split"]["shared"] and row["split"]["values"] >= 2 and toward(row) > 0
+    ]
+    return max(usable, key=toward, default=None)
+
+
 def attribute(project, metric: dict, asked: dict, window) -> dict:
     """``{segment_key, split, lanes, lane, word, reason}``: the gap between
     the groups split by the lane that explains most of it by its mix, of the
@@ -332,12 +372,7 @@ def attribute(project, metric: dict, asked: dict, window) -> dict:
         }
         for row in read_lanes
     ]
-    usable = [
-        row
-        for row in read_lanes
-        if row["split"]["shared"] and row["split"]["values"] >= 2
-    ]
-    best = max(usable, key=lambda row: abs(row["split"]["mix_part"]), default=None)
+    best = pick_lane(read_lanes)
     if best is None:
         return {**empty, "lanes": listed, "reason": explanations.NO_SEGMENTS}
     return {
@@ -392,8 +427,10 @@ def decide(
     """``explain.explain``'s result for a group comparison: the gap named by
     the lane that explains it (``attribute``), as a cause when it carries
     CAUSE_SHARE of the gap and as a part from PART_SHARE; a real gap no lane
-    explains is not known; a gap the same-days test does not separate, or
-    groups too small to test, is normal ups and downs. The waterfall runs
+    explains is not known; a gap the same-days test does not separate is
+    normal ups and downs; groups too small to test, or with too few buckets
+    both have to pair, read "Too few readings yet" and say nothing of
+    chance, as no test ran. The waterfall runs
     from group ``b``'s level to group ``a``'s, its ends named by the
     groups. No change is timed, so every lane row reads its last change."""
     found = change.get("groups") or {}
@@ -448,18 +485,42 @@ def decide(
     shown_a = explain._in_unit(level_a, unit)
     shown_b = explain._in_unit(level_b, unit)
     sides = f"{name_a} {shown_a} vs {name_b} {shown_b}, same days, {counts}."
+    untested = None
+    if units_a < MIN_UNITS or units_b < MIN_UNITS:
+        untested = (
+            f"Too few {units} to tell the groups apart: {counts} over the "
+            f"same days, and each group needs {MIN_UNITS}."
+        )
+    elif p is None:
+        shared = int(found.get("buckets") or 0)
+        untested = (
+            f"{_capital(metric)} is {shown_a} on {name_a} and {shown_b} on "
+            f"{name_b}, but only {shared} of the window's time buckets have "
+            f"readings on both groups, too few to test the gap (it needs "
+            f"{MIN_BUCKETS})."
+        )
+    if untested is not None:
+        # No test ran, so nothing is said of chance either way.
+        return {
+            **base,
+            "family": None,
+            "verdict": {
+                "kind": explain.UNKNOWN,
+                "headline": TOO_FEW_HEADLINE,
+                "sentence": untested,
+            },
+            "confidence": None,
+            "odds": None,
+            "checks": explain._items(
+                timing, (SAME_TEXT, explain.NOT_AVAILABLE, sides), replay
+            ),
+            "waterfall": [],
+        }
     if change.get("is_noise") or not onset.get("delta"):
-        small = units_a < MIN_UNITS or units_b < MIN_UNITS
-        if small:
-            sentence = (
-                f"Too few {units} to tell the groups apart: {counts} over the "
-                "same days."
-            )
-        else:
-            sentence = (
-                f"{_capital(metric)} is {shown_a} on {name_a} and {shown_b} on "
-                f"{name_b} over the same days, a gap chance alone could make."
-            )
+        sentence = (
+            f"{_capital(metric)} is {shown_a} on {name_a} and {shown_b} on "
+            f"{name_b} over the same days, a gap chance alone could make."
+        )
         return {
             **base,
             "family": explain.NOISE,
