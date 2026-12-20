@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import uuid
 from contextlib import nullcontext
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from simulate.models import AgentFixRun
+from simulate.models import AgentFixRun, HostedHarnessJob
 from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
     FixRequest,
@@ -23,6 +24,7 @@ from simulate.services.agent_fix_verify import (
     _RunSpanMetrics,
     _score_and_finish,
     _verify_trials,
+    start_recheck_fix_run,
 )
 from simulate.services.run_traces_v3 import CallUsage
 
@@ -446,23 +448,64 @@ def test_recheck_and_single_trial_skip_target_noise_gate() -> None:
     assert single_trial.candidate.outcome == CandidateOutcome.WINNER.value
 
 
-def test_repeats_tier_fails_when_candidate_repeat_drops_below_baseline_floor() -> None:
-    req = _request(target_keys=["a", "b", "c"])
+def test_repeats_tier_rejects_large_pooled_held_back_drop() -> None:
+    req = _request(target_keys=["t"], held_back_keys=["h1", "h2", "h3"])
+    # Each held-back case still passes 2/3 (held_ok=True), but pooled held-back
+    # trials drop from 9/9 to 6/9 (p = 0.103 <= 0.30).
     out = _run_score(
-        base_rows=[_trials("a", "pff"), _trials("b", "fpf"), _trials("c", "ffp")],
-        cand_rows=[_trials("a", "ppf"), _trials("b", "ppf"), _trials("c", "ppf")],
+        base_rows=[
+            _trials("t", "fff"),
+            _trials("h1", "ppp"),
+            _trials("h2", "ppp"),
+            _trials("h3", "ppp"),
+        ],
+        cand_rows=[
+            _trials("t", "ppp"),
+            _trials("h1", "fpp"),
+            _trials("h2", "pfp"),
+            _trials("h3", "ppf"),
+        ],
         req=req,
     )
     by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["held-back"]["status"] == "passed"
     assert by_name["repeats"]["status"] == "failed"
     assert out.candidate.outcome == CandidateOutcome.REJECTED.value
     reason = out.candidate.verdict["reason"]
-    assert "candidate repeat dropped below baseline floor" in reason
+    assert "candidate repeat pass rate dropped below baseline" in reason
+
+
+def test_held_back_single_flake_on_clean_baseline_stays_winner() -> None:
+    req = _request(target_keys=["t"], held_back_keys=["h1", "h2"])
+    # Clean baseline [100%, 100%, 100%] (6/6) vs one flake [100%, 100%, 50%] (5/6):
+    # pooled one-sided exact test p = 0.500 > 0.30, so a clear fix stays WINNER.
+    out = _run_score(
+        base_rows=[_trials("t", "fff"), _trials("h1", "ppp"), _trials("h2", "ppp")],
+        cand_rows=[_trials("t", "ppp"), _trials("h1", "ppf"), _trials("h2", "ppp")],
+        req=req,
+    )
+    assert out.candidate.outcome == CandidateOutcome.WINNER.value
+    by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["held-back"]["status"] == "passed"
+    assert by_name["repeats"]["status"] == "passed"
+
+
+def test_repeats_tier_stays_passed_when_target_does_not_improve() -> None:
+    req = _request(target_keys=["t"])
+    out = _run_score(
+        base_rows=[_trials("t", "fff")],
+        cand_rows=[_trials("t", "fff")],
+        req=req,
+    )
+    assert out.candidate.outcome == CandidateOutcome.REJECTED.value
+    by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["target"]["status"] == "failed"
+    assert by_name["repeats"]["status"] == "passed"
 
 
 def test_held_back_single_flake_within_baseline_spread_stays_winner() -> None:
     req = _request(target_keys=["t"], held_back_keys=["h1", "h2"])
-    # Baseline held-back repeats: [50%, 100%, 50%] (min 50%, spread 50% -> floor 0%).
+    # Baseline held-back repeats: [50%, 100%, 50%] (4/6).
     # Candidate held-back repeats: [100%, 100%, 50%] (one flake on h2, rate 5/6 > 4/6).
     out = _run_score(
         base_rows=[_trials("t", "fff"), _trials("h1", "ppf"), _trials("h2", "fpp")],
@@ -501,6 +544,10 @@ def test_recheck_model_lock_allows_baseline_version_model_switch() -> None:
         cand_metrics=cand_ok,
     )
     assert ok_out.candidate.outcome == CandidateOutcome.WINNER.value
+    ok_tiers = {t["name"]: t for t in ok_out.candidate.verdict["tiers"]}
+    assert ok_tiers["model-lock"]["status"] == "passed"
+    assert "gpt-4o" in ok_tiers["model-lock"]["detail"]
+    assert "gpt-4.1" in ok_tiers["model-lock"]["detail"]
 
     cand_bad = _RunSpanMetrics(
         call_scenario_key={"c1": "a"},
@@ -516,6 +563,133 @@ def test_recheck_model_lock_allows_baseline_version_model_switch() -> None:
     assert bad_out.candidate.outcome == CandidateOutcome.REJECTED.value
     by_name = {t["name"]: t for t in bad_out.candidate.verdict["tiers"]}
     assert by_name["model-lock"]["status"] == "failed"
+
+
+def test_recheck_model_lock_skips_when_baseline_spans_unreadable() -> None:
+    req = _request(
+        target_keys=["a"],
+        allowed_models=["gpt-4o"],
+        observes_models=True,
+        recheck=RecheckSpec(
+            source_fix_run_id=uuid.uuid4(),
+            source_candidate_id=uuid.uuid4(),
+            target_agent_version_id=uuid.uuid4(),
+        ),
+    )
+    base_metrics = _RunSpanMetrics(
+        call_scenario_key={"b1": "a"},
+        usage={},
+        usage_unreadable=True,
+    )
+    cand_metrics = _RunSpanMetrics(
+        call_scenario_key={"c1": "a"},
+        usage={"c1": CallUsage(cost_usd=0.01, llm_spans=1, models=["gpt-4.1"])},
+    )
+    out = _run_score(
+        base_rows=[_trials("a", "f")],
+        cand_rows=[_trials("a", "p")],
+        req=req,
+        base_metrics=base_metrics,
+        cand_metrics=cand_metrics,
+    )
+    assert out.candidate.outcome == CandidateOutcome.WINNER.value
+    by_name = {t["name"]: t for t in out.candidate.verdict["tiers"]}
+    assert by_name["model-lock"]["status"] == "skipped"
+    assert "baseline run's spans" in by_name["model-lock"]["detail"]
+
+
+def test_start_recheck_fix_run_copies_model_and_ceiling_constraints() -> None:
+    orig_req = _request(
+        target_keys=["a"],
+        held_back_keys=["h"],
+        protected_keys=["m"],
+        allowed_models=["gpt-4o", "claude-sonnet-4-5"],
+        observes_models=True,
+        meters_agent_cost=True,
+        reply_latency_margin_pct=15,
+        cost_margin_pct=30,
+        cost_limit_usd=0.25,
+    )
+    current_version = SimpleNamespace(
+        id=uuid.uuid4(),
+        deleted=False,
+        version_number=9,
+    )
+    env = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        workspace_id=None,
+        deleted=False,
+        state=HostedHarnessJob.State.COMPLETED,
+        agent_version=current_version,
+        suite_version_id=uuid.uuid4(),
+        run_test_id=None,
+    )
+    original = SimpleNamespace(
+        id=uuid.uuid4(),
+        state=AgentFixRun.State.READY,
+        closed_as="",
+        request=orig_req.model_dump(mode="json"),
+        environment=env,
+        suite_version_id=env.suite_version_id,
+        source_run_id=None,
+        source_run=None,
+        created_at=None,
+    )
+    winner = SimpleNamespace(
+        id=uuid.uuid4(),
+        patch_object_key="patches/winner.diff",
+        pull_request_url="",
+    )
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    run_mgr = MagicMock()
+    run_mgr.filter.return_value.count.return_value = 1
+
+    def fake_create(**kwargs):
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            request=kwargs["request"],
+            refresh_from_db=MagicMock(),
+        )
+
+    run_mgr.create.side_effect = fake_create
+
+    with (
+        patch(f"{SERVICE}.fix_winner", return_value=winner),
+        patch(f"{SERVICE}.agent_kind", return_value="code"),
+        patch(f"{SERVICE}.agent_moved_on", return_value=True),
+        patch(f"{SERVICE}.active_fix_blocker", return_value=None),
+        patch(f"{SERVICE}.recheck_required_keys", return_value=["a", "h", "m"]),
+        patch(f"{SERVICE}.max_executions_per_run", return_value=50),
+        patch(f"{SERVICE}.reusable_recheck_baseline", return_value=None),
+        patch(f"{SERVICE}.require_harness_call_usage"),
+        patch(f"{SERVICE}._estimated_verify_budget_usd", return_value=Decimal("2.50")),
+        patch(f"{SERVICE}.transaction.atomic", return_value=nullcontext()),
+        patch(f"{SERVICE}.advisory_xact_lock"),
+        patch(f"{SERVICE}.enforce_org_epoch_admission"),
+        patch(f"{SERVICE}.schedule_epoch_update"),
+        patch(f"{SERVICE}.transaction.on_commit"),
+        patch(
+            f"{SERVICE}.AgentFixRun",
+            SimpleNamespace(
+                no_workspace_objects=run_mgr,
+                State=AgentFixRun.State,
+                ACTIVE_STATES=AgentFixRun.ACTIVE_STATES,
+            ),
+        ),
+    ):
+        fix_run = start_recheck_fix_run(original, user=user)
+
+    copied = FixRequest.model_validate(fix_run.request)
+    assert copied.allowed_models == ["gpt-4o", "claude-sonnet-4-5"]
+    assert copied.reply_latency_margin_pct == 15
+    assert copied.cost_margin_pct == 30
+    assert copied.cost_limit_usd == 0.25
+    assert copied.observes_models is True
+    assert copied.meters_agent_cost is True
+    assert copied.recheck is not None
+    assert copied.recheck.source_fix_run_id == original.id
 
 
 def test_merge_allowed_models_dedups_by_model_key_and_enforces_cap() -> None:

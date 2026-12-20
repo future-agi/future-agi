@@ -271,7 +271,7 @@ def _exact_improvement_p(
 def _exact_regression_p(
     base_judged: Sequence[str], cand_judged: Sequence[str]
 ) -> float:
-    """One-sided exact hypergeometric p-value for a pass-rate drop on one case."""
+    """One-sided exact hypergeometric p-value for a drop across judged trials."""
     m = len(base_judged)
     k = len(cand_judged)
     if m == 0 or k == 0:
@@ -576,10 +576,22 @@ def _model_lock_tier(
             status="skipped",
             detail="not verified: could not read the candidate run's spans",
         )
-    allowed_names = list(req.allowed_models)
+    if req.recheck is not None and base_metrics.usage_unreadable:
+        return VerdictTier(
+            name="model-lock",
+            status="skipped",
+            detail="not verified: could not read the baseline run's spans",
+        )
+    raw_allowed = list(req.allowed_models)
     if req.recheck is not None:
-        allowed_names.extend(models_called(base_metrics.usage))
-    allowed = {model_key(model) for model in allowed_names}
+        raw_allowed.extend(models_called(base_metrics.usage))
+    allowed_names: list[str] = []
+    allowed: set[str] = set()
+    for model in raw_allowed:
+        key = model_key(model)
+        if key not in allowed:
+            allowed.add(key)
+            allowed_names.append(model)
     outside = sorted(
         {
             model
@@ -589,13 +601,12 @@ def _model_lock_tier(
         }
     )
     if outside:
-        shown_allowed = list(dict.fromkeys(allowed_names))
         return VerdictTier(
             name="model-lock",
             status="failed",
             detail=(
                 f"model lock broken: calls went to {', '.join(outside)};"
-                f" allowed: {', '.join(shown_allowed)}"
+                f" allowed: {', '.join(allowed_names)}"
             ),
         )
     traced_keys = {
@@ -629,7 +640,7 @@ def _model_lock_tier(
         status="passed",
         detail=(
             f"every model call in {len(cand_metrics.usage)} conversation(s) named an"
-            f" allowed model ({', '.join(req.allowed_models)})"
+            f" allowed model ({', '.join(allowed_names)})"
         ),
     )
 
@@ -2043,22 +2054,33 @@ def _score_and_finish(
     repeat_keys = held_keys or target_eval_keys
     cand_repeat_rates = _repeat_pass_rates(repeat_keys, cand_by_key)
     base_repeat_rates = _repeat_pass_rates(repeat_keys, base_by_key)
-    base_spread = (
-        max(base_repeat_rates) - min(base_repeat_rates)
-        if len(base_repeat_rates) >= 2
-        else 0.0
-    )
-    repeat_dropped = (
-        bool(cand_repeat_rates)
-        and bool(base_repeat_rates)
-        and min(cand_repeat_rates) < min(base_repeat_rates) - base_spread - 1e-9
-    )
-    repeats_ok = (held_ok if held_keys else target_ok) and not repeat_dropped
+    base_repeat_judged = [
+        o
+        for key in repeat_keys
+        if (row := base_by_key.get(key)) is not None
+        for o in row.trial_outcomes
+        if o in ("passed", "failed")
+    ]
+    cand_repeat_judged = [
+        o
+        for key in repeat_keys
+        if (row := cand_by_key.get(key)) is not None
+        for o in row.trial_outcomes
+        if o in ("passed", "failed")
+    ]
+    repeat_p: float | None = None
+    repeat_dropped = False
+    if base_repeat_judged and cand_repeat_judged:
+        repeat_p = _exact_regression_p(base_repeat_judged, cand_repeat_judged)
+        repeat_dropped = repeat_p <= VERIFY_SCREEN_P
+    repeats_ok = not repeat_dropped
     cand_rep_str = ", ".join(f"{round(r * 100)}%" for r in cand_repeat_rates) or "n/a"
     base_rep_str = ", ".join(f"{round(r * 100)}%" for r in base_repeat_rates) or "n/a"
     repeats_detail = (
         f"candidate repeats {cand_rep_str}, baseline repeats {base_rep_str}"
     )
+    if repeat_p is not None:
+        repeats_detail = f"{repeats_detail}; p = {repeat_p:.3f}"
 
     read_spans = req.observes_models or req.meters_agent_cost
     base_metrics = _collect_run_span_metrics(source_run, read_spans=read_spans)
@@ -2116,7 +2138,7 @@ def _score_and_finish(
             ),
             VerdictTier(
                 name="repeats",
-                status="passed" if repeats_ok else "failed",
+                status="failed" if repeat_dropped else "passed",
                 detail=repeats_detail,
             ),
             ceilings_tier,
@@ -2139,7 +2161,7 @@ def _score_and_finish(
         if not must_pass_ok:
             reasons.append(f"{len(must_pass_regressions)} must-pass regression(s)")
         if repeat_dropped:
-            reasons.append("candidate repeat dropped below baseline floor")
+            reasons.append("candidate repeat pass rate dropped below baseline")
         if not ceilings_ok:
             reasons.append("latency or cost ceiling exceeded")
         if not model_lock_ok:
