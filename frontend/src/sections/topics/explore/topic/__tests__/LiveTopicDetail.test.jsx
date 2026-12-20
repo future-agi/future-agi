@@ -1067,6 +1067,30 @@ describe("live topic facts", () => {
     );
   });
 
+  it("keeps a topic being split on its normal page, with a note", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          sessions: 122,
+          chips: ["sorting"],
+          sorting: { done: 0, total: 1726, pct: 0 },
+          origin_ref: { split_into: ["p1a", "p1b", "p1c"] },
+        },
+      }),
+    });
+    mount();
+    expect(screen.getByTestId("topic-splitting")).toHaveTextContent(
+      "Splitting into 3 topics. “Refund status” keeps its sessions and numbers until they finish sorting.",
+    );
+    // Not the added-topic progress: its numbers stay.
+    expect(
+      screen.queryByRole("region", { name: "Sorting this topic" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Topic metrics" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a topic just tracked from Ask as sorting, not live", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -1394,6 +1418,46 @@ describe("live topic changes", () => {
       ),
     );
     expect(pathname()).toBe("/dashboard/insights/p1/topics/want/t1");
+  });
+
+  it("shows the new name in the title and crumb before the re-read, and takes it back on a failure", async () => {
+    let settle;
+    h.edit.mockReturnValue(
+      new Promise((resolve, reject) => {
+        settle = { resolve, reject };
+      }),
+    );
+    mount();
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename topic" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "Refund state" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    // Still waiting on the server (the dialog is still open, so the page
+    // behind it is hidden from the accessibility tree): the page already
+    // reads the new name.
+    expect(
+      await screen.findByRole("heading", {
+        name: "Refund state",
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole("navigation", { name: "Breadcrumb", hidden: true }),
+      ).getByText("Refund state"),
+    ).toBeInTheDocument();
+    await act(async () => {
+      settle.reject({ response: { status: 409 } });
+    });
+    expect(
+      await screen.findByRole("heading", {
+        name: "Refund status",
+        hidden: true,
+      }),
+    ).toBeInTheDocument();
   });
 
   it("merges into another top-level topic and follows it there, and Undo comes back", async () => {

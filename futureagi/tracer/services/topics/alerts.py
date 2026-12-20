@@ -177,6 +177,19 @@ def lens_name(config, lens: str) -> str:
     return BUILTIN_LENS_NAMES.get(lens, lens)
 
 
+def above_word(measure_id: str | None) -> str:
+    """How an above-the-line alert reads: "back above" for a measure where
+    higher is better (resolution climbs back to its goal), "rises above" for
+    one where higher is worse (ended badly crossing its line is bad news)."""
+    try:
+        from tracer.services.topics import measures
+
+        higher = measures.higher_is_better(measure_id or DEFAULT_MEASURE)
+    except (ImportError, ValueError):
+        higher = True
+    return "back above" if higher else "rises above"
+
+
 def alert_name(
     kind,
     *,
@@ -190,9 +203,12 @@ def alert_name(
     label = measure_label(measure).lower()
     where = f"Topic · {topic_name}" if topic_name else "Topics"
     if kind == "measure_below":
-        return f"{where} · {label} below {pct(threshold)}"
+        # Below the line is the drop on a rate where higher is better, and
+        # the way back to the goal on one where higher is worse.
+        below = "below" if above_word(measure) == "back above" else "back below"
+        return f"{where} · {label} {below} {pct(threshold)}"
     if kind == "measure_above":
-        return f"{where} · {label} back above {pct(threshold)}"
+        return f"{where} · {label} {above_word(measure)} {pct(threshold)}"
     if kind == "volume_jump":
         return f"{where} · {unit_many} up {whole(threshold)}% in a day"
     if kind == "volume_below":
@@ -487,6 +503,10 @@ def save_alert(
     metric = str(topic.id) if topic is not None else ""
     lens = topic.lens if topic is not None else lens
     measure = measure or DEFAULT_MEASURE
+    if kind == "volume_below":
+        # A count a day watches the topic's volume, not a rate: store it so,
+        # whatever measure the page was showing when it was saved.
+        measure = TOPIC_VOLUME
     threshold = 0.0 if kind == "new_topic" else float(threshold)
     auto = not name
     label = name or alert_name(
@@ -853,8 +873,13 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
             _append(monitor, {"state": state, "value": value, "at": now.isoformat()})
             if not (previous and previous.get("state") == "below" and state == "above"):
                 return None
+            crossed = (
+                "is back above"
+                if above_word(measure_id) == "back above"
+                else "rose above"
+            )
             message = (
-                f"{where}: {label} is back above {fmt_value(measure_id, threshold)} "
+                f"{where}: {label} {crossed} {fmt_value(measure_id, threshold)} "
                 f"at {fmt_value(measure_id, value)} over the last 24 hours. "
                 f"{n:,} {many}.\n{link}"
             )

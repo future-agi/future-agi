@@ -678,12 +678,22 @@ class _Context:
             return None
         return start, end
 
+    @_read_once
+    def member_ids(self) -> list[str]:
+        """The topics whose units the page reads: the topic, and while a
+        split of it sorts, its parts too. Its units sort into the parts at
+        once, so the page keeps its numbers (its own and its parts'), as the
+        Topics list keeps its count (``analytics._keep_split_counts``)."""
+        if _splitting(self.topic):
+            return [self.tid, *_split_parts(self.topic)]
+        return [self.tid]
+
     def _assignments(self, window):
         return self.store.assignments(
             self.project,
             self.lens,
             window=window,
-            topic_ids=[self.tid],
+            topic_ids=self.member_ids,
             unit_ids=self.unit_ids,
             include_other=False,
         )
@@ -931,6 +941,19 @@ def _sorting(topic):
     return {"done": done, "total": total, "pct": pct}
 
 
+def _split_parts(topic) -> list[str]:
+    """The parts a split of the topic made, while it is being split."""
+    ref = getattr(topic, "origin_ref", None)
+    parts = ref.get("split_into") if isinstance(ref, dict) else None
+    return [str(part) for part in parts or []]
+
+
+def _splitting(topic) -> bool:
+    """A topic split into parts that are still sorting: it stays on the
+    list, sorting, until they finish (``resort._finish_splits``)."""
+    return bool(_split_parts(topic)) and _sorting(topic) is not None
+
+
 # The chip that names where a person's topic came from (``analytics``).
 ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
 
@@ -1061,7 +1084,14 @@ def _analytics_row(ctx):
 
 
 def _topic_row(ctx) -> dict:
-    row = _safe("topic_row", None, _analytics_row, ctx) or _fallback_row(ctx)
+    # A topic being split reads its own and its parts' units (``member_ids``):
+    # its row is built from those, as the list's one-topic read would see
+    # only its own, which have already sorted into the parts.
+    row = (
+        _fallback_row(ctx)
+        if len(ctx.member_ids) > 1
+        else _safe("topic_row", None, _analytics_row, ctx) or _fallback_row(ctx)
+    )
     root_cause = getattr(ctx.topic, "root_cause", None) or None
     row.update(
         description=ctx.topic.description or "",
@@ -1594,19 +1624,16 @@ def _goal_previous(ctx):
     return measure_value(ctx.measure_id, facts) if facts.exists() else None
 
 
-def _goal_before(ctx) -> str:
-    """The level a goal goes back to, as its reason names it: "before
-    Prompt v2.4" against a release, "of the previous 7 days" against a
-    window, and with no compare the period the goal reads ("of the 7 days
-    before")."""
+def _goal_before(ctx, changes) -> str:
+    """The level a goal goes back to, as its reason names it, in the change
+    cards' words (``changes.goal_before_words``) so the overview and this
+    page say the same: "before Prompt v2.4" against a release, "of the week
+    before" against the 7 days before, and with no compare the period the
+    goal reads ("of the 7 days before")."""
     if ctx.compare != "none":
-        cw = ctx.cw
-        marker = cw.get("marker")
-        if isinstance(marker, dict) and marker.get("name"):
-            return f"before {marker['name']}"
-        label = str(cw.get("label") or "").strip()
-        if label:
-            return f"of the {label[:1].lower()}{label[1:]}"
+        words = getattr(changes, "goal_before_words", None)
+        if words is not None:
+            return str(words(ctx.window, ctx.cw))
     return f"of the {COMPARE_DAYS[goal_compare(ctx.window)]} days before"
 
 
@@ -1642,7 +1669,7 @@ def _count_goal(ctx, changes) -> dict | None:
         "now": round(per, 2),
         "previous": round(previous, 2) if previous is not None else None,
         "goal": changes.count_goal(per, previous),
-        "why": changes.count_goal_why(per, previous, before=_goal_before(ctx)),
+        "why": changes.count_goal_why(per, previous, before=_goal_before(ctx, changes)),
     }
 
 
@@ -1685,7 +1712,7 @@ def _goal(ctx) -> dict:
         average,
         higher,
         many=ctx.unit_label["many"],
-        before=_goal_before(ctx),
+        before=_goal_before(ctx, changes),
     )
     return out
 
@@ -1962,13 +1989,15 @@ def _page_chips(row: dict) -> list:
     return chips
 
 
-def _errors(ctx) -> int | None:
+def _errors(ctx, silent: bool = False) -> int | None:
     """How many of the topic's units logged an error (a failed step or an
     error count), from the page's one pass: Close the loop's "N with
-    errors" line. None with no units."""
+    errors" line. On a silent failure only the units that logged one, the
+    count the silent rule reads (at most 2% of them), so the number agrees
+    with its "No errors" chip. None with no units."""
     if not ctx.n_now:
         return None
-    return int(ctx.summary_now["erroring"])
+    return int(ctx.summary_now["errored" if silent else "erroring"])
 
 
 def _route(ctx, row: dict) -> dict | None:
@@ -2095,7 +2124,7 @@ def _card_batch(ctx, props: list[dict]):
         measure_id=ctx.measure_id,
         window=ctx.window,
         unit_ids=ctx.unit_ids,
-        topic_ids=[ctx.tid],
+        topic_ids=ctx.member_ids,
     )
 
 
@@ -2115,7 +2144,7 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
             measure_id=ctx.measure_id,
             window=ctx.window,
             unit_ids=ctx.unit_ids,
-            topic_ids=[ctx.tid],
+            topic_ids=ctx.member_ids,
             source="live",
             run_id=None,
             filters=list(filters or []),
@@ -2833,7 +2862,6 @@ def _detail_body(ctx) -> dict:
     parts.update(
         signals=_safe("signals", {}, _signals, ctx),
         goal=_safe("goal", {}, _goal, ctx),
-        errors=_safe("errors", None, _errors, ctx),
     )
     row = parts["row"]
     signals = parts["signals"]
@@ -2857,7 +2885,7 @@ def _detail_body(ctx) -> dict:
         goal_why=goal.get("goal_why"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
-        errors=parts["errors"],
+        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
         route=late["route"],
         metrics=late["metrics"],
         series=late["series"],
@@ -2901,7 +2929,7 @@ def _detail_head(ctx) -> dict:
     row["silent_failure"] = late["silent_failure"]
     row["chips"] = _page_chips(row)
     result.update(
-        errors=_safe("errors", None, _errors, ctx),
+        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
         route=late["route"],
         metrics=late["metrics"],
         signals=signals,
@@ -3062,20 +3090,31 @@ def concentration_card(
 def topic_units(
     project, topic: Topic, *, window, unit_ids, limit: int = UNITS_LIMIT
 ) -> dict:
-    """The topic's unit ids in the window, newest first (E10u)."""
+    """The topic's unit ids in the window, newest first (E10u). A topic
+    being split reads its parts' units too, as its strip counts them
+    (``_Context.member_ids``), so the list and the picks agree with it."""
     store = _store()
     config = TopicConfig.objects.filter(project=project).first()
+    members = (
+        [str(topic.id), *_split_parts(topic)] if _splitting(topic) else [str(topic.id)]
+    )
     rows = store.assignments(
         project,
         topic.lens,
         window=window,
-        topic_ids=[str(topic.id)],
+        topic_ids=members,
         unit_ids=unit_ids,
         include_other=False,
     ).order_by("-started_at")
-    ids = [
-        str(unit_id) for unit_id in rows.values_list("unit_id", flat=True)[: limit + 1]
-    ]
+    # A unit read under the source and again under a part counts once; the
+    # dict keeps the newest-first order.
+    scan = (limit + 1) * len(members)
+    seen: dict[str, None] = {}
+    for unit_id in rows.values_list("unit_id", flat=True)[:scan]:
+        seen.setdefault(str(unit_id), None)
+        if len(seen) > limit:
+            break
+    ids = list(seen)
     return {
         "unit": _config_unit(config),
         "unit_ids": ids[:limit],

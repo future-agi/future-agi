@@ -231,3 +231,60 @@ def test_topic_pages_are_read_ahead_once_per_turn(live_project, monkeypatch):
     assert not warm.details_due(live_project)
     assert warm.warm_ahead(live_project, config, now) == 0
     assert warmed == [live_project.pk]
+
+
+def test_the_biggest_topics_are_read_ahead_with_the_pages_read_lately(
+    live_project, monkeypatch
+):
+    # The biggest topic's first read is the slowest, so it is read ahead
+    # though nobody opened it; Other and a sub-topic are not.
+    from django.utils import timezone
+
+    from tracer.services.topics import detail_warm, topic_detail
+    from tracer.tests.test_topics_topic_page_1_detail_service import add_facts
+
+    monkeypatch.setattr(detail_warm, "BIG_PER_LENS", 2)
+    now = timezone.now()
+    (window, *_) = org_overview.hour_windows(now)
+    track = topic(live_project, "Track an order")
+    refunds = topic(live_project, "Refund status")
+    small = topic(live_project, "Gift cards")
+    other = topic(live_project, "Other")
+    child = topic(live_project, "Where is it", parent=track)
+    failed = topic(live_project, "Said done, tool failed", lens="short")
+    add_facts(live_project, track, 30)
+    add_facts(live_project, refunds, 20)
+    add_facts(live_project, small, 5)
+    add_facts(live_project, other, 50)
+    add_facts(live_project, child, 40)
+    add_facts(live_project, failed, 8)
+
+    big = detail_warm.biggest(live_project, now)
+
+    assert [(e["topic"], e["measure"]) for e in big] == [
+        (str(track.id), "resolution_rate"),
+        (str(refunds.id), "resolution_rate"),
+        (str(failed.id), "ended_badly"),
+    ]
+    assert all(e["compare"] == "prev7" for e in big)
+
+    # Read ahead beside the page read lately, each once.
+    detail_warm.note_read(
+        live_project,
+        refunds,
+        window=window,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    calls = []
+    monkeypatch.setattr(
+        topic_detail,
+        "detail",
+        lambda project, topic, **kwargs: calls.append(topic.id) or {},
+    )
+    windows = len(org_overview.hour_windows(now))
+    assert detail_warm.warm(live_project, now) == 3 * windows
+    assert sorted(map(str, set(calls))) == sorted(
+        [str(track.id), str(refunds.id), str(failed.id)]
+    )

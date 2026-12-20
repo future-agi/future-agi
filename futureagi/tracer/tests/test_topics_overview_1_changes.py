@@ -517,6 +517,100 @@ def test_the_cost_card_without_a_cheaper_model_has_no_estimate(observe_project):
     assert card["value"]["before"] is None
 
 
+def test_the_cheaper_route_comes_before_worst_on_cards(observe_project, monkeypatch):
+    # The design's coding overview: a drop, a new topic, then the cost card
+    # (data.js whatChanged). Two "worst on" topics filled the last slots
+    # before, so the cheaper route never showed.
+    live(observe_project)
+    fresh = topic(observe_project, "Fix CI", first_seen_at=NOW - timedelta(days=2))
+    many(observe_project, fresh, 40, 30)
+    for name, resolved in (("Speak to a nurse", 20), ("Billing question", 30)):
+        worse = topic(observe_project, name)
+        many(observe_project, worse, 100, resolved)
+        many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
+    status = topic(observe_project, "Order status")
+    many(
+        observe_project,
+        status,
+        200,
+        200,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.11,
+                "why": "language = English is 11 points lower than the rest",
+                "label": "English",
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+
+    assert [card["kind"] for card in result["cards"]] == [
+        "new",
+        "cost",
+        "concentration",
+    ]
+    assert by_topic(result)[str(status.id)]["chip"] == "costs_most"
+
+
+def test_the_coding_overview_reads_a_drop_a_new_topic_and_the_cost_card(
+    observe_project, monkeypatch
+):
+    # The design's coding set (data.js codingContent): a drop, a new topic,
+    # then the cost card, with two "worst on" topics left out. The live
+    # coding project has that shape: Upgrade a dependency dropped, Fix CI is
+    # new, and Explain this code is the well-served, high-volume spend.
+    live(observe_project)
+    upgrade = topic(observe_project, "Upgrade a dependency")
+    many(observe_project, upgrade, 100, 40)
+    many(observe_project, upgrade, 100, 90, started_at=LAST_WEEK)
+    fresh = topic(observe_project, "Fix CI", first_seen_at=NOW - timedelta(days=2))
+    many(observe_project, fresh, 40, 30)
+    for name, resolved in (("Write a DB migration", 20), ("Add an endpoint", 30)):
+        worse = topic(observe_project, name)
+        many(observe_project, worse, 100, resolved)
+        many(observe_project, worse, 100, resolved, started_at=LAST_WEEK)
+    explain = topic(observe_project, "Explain this code")
+    many(
+        observe_project,
+        explain,
+        200,
+        200,
+        metrics={"cost_usd": 0.1},
+        attrs={"model": "big"},
+    )
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {
+                "gap": -0.11,
+                "why": "repo = Go is 11 points lower than the rest",
+                "label": "Go",
+            }
+        ],
+    )
+
+    result = cards(observe_project)
+
+    assert [card["kind"] for card in result["cards"]] == [
+        "regression",
+        "new",
+        "cost",
+    ]
+    assert [card["topic_id"] for card in result["cards"]] == [
+        str(upgrade.id),
+        str(fresh.id),
+        str(explain.id),
+    ]
+
+
 def test_a_count_story_leads_though_its_rate_fell(observe_project):
     # Two and a half times as many a day, though fewer of them end badly:
     # on falls short the count is the story, so it still leads with

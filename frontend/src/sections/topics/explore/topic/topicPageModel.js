@@ -156,14 +156,47 @@ export function brokeReason(turn, turns = [], shortName = null) {
   return "the request was not met here";
 }
 
-// An alert's condition in words, by its kind.
+// An alert's condition in words, by its kind. Above the line is the way
+// back on a rate where higher is better, and bad news on one where higher
+// is worse (Ended badly "rises above 35%"); below it the other way round.
 const WORDS = {
-  measure_below: (label, t) => `${label} below ${metric(t, "pct")}`,
-  measure_above: (label, t) => `${label} back above ${metric(t, "pct")}`,
+  measure_below: (label, t, units, worse) =>
+    `${label} ${worse ? "back below" : "below"} ${metric(t, "pct")}`,
+  measure_above: (label, t, units, worse) =>
+    `${label} ${worse ? "rises above" : "back above"} ${metric(t, "pct")}`,
   measure_drop_points: (label, t) =>
     `${label} drops ${Math.round((t ?? 0) * 100)} points`,
   volume_jump: (label, t, units) => `${units} up more than ${t}% in a day`,
+  volume_below: (label, t, units) =>
+    `back under ${Math.round(t ?? 0).toLocaleString("en-US")} ${units} a day`,
 };
+
+// The built-in measures the alert names read as lower-is-better beyond the
+// ones the Measure menu lists (measures.py BUILTIN), so the When line and
+// the alert's name agree.
+const LOWER_BUILTIN = new Set([
+  "unresolved_rate",
+  "thumbs_down_rate",
+  "signal_reasked",
+  "signal_corrected",
+  "signal_left_mid",
+  "signal_asked_human",
+  "frustrated_share",
+  "confused_share",
+]);
+// An attribute measure is lower-is-better when its key names an error, a
+// cost or a wait, as the backend reads it (measures.higher_is_better).
+const LOWER_ATTR =
+  /(error|fail|latency|cost|thumbs.?down|escalat|retry|timeout|abandon)/i;
+
+// Whether a higher value of the measure is worse (Ended badly, error share).
+export function higherIsWorse(measureId) {
+  const id = String(measureId ?? "");
+  if (id.startsWith("attr:")) return LOWER_ATTR.test(id.slice(5));
+  if (id.startsWith("eval:")) return false;
+  if (LOWER_BUILTIN.has(id)) return true;
+  return MEASURES.find((m) => m.id === id)?.higher_is_better === false;
+}
 
 /** A measure's name from its id, for an alert that watches another one. */
 export function alertMeasureLabel(measureId) {
@@ -180,7 +213,9 @@ export function alertMeasureLabel(measureId) {
 /** "Resolution rate below 85%", as the design's alert view words it. */
 export function alertWhen(alert, label, units = "sessions") {
   const word = WORDS[alert?.kind];
-  return word ? word(label, alert.threshold, units) : "";
+  return word
+    ? word(label, alert.threshold, units, higherIsWorse(alert.measure))
+    : "";
 }
 
 // The kinds that draw a line on the measure, before the volume ones.

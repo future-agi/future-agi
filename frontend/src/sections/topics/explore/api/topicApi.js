@@ -126,12 +126,18 @@ export function useTopicDetail(projectId, topicId, opts = {}) {
     !params.filters.length && bigTopic(client, projectId, topicId);
   const refetchInterval = useTopicsRefetchInterval(projectId);
   const forget = params.filters.length ? { gcTime: 0 } : {};
+  // The early read (prefetchTopicDetail) already found no such topic: the
+  // page shows its not-found state from that answer rather than asking
+  // again when it mounts, which no retry could change.
+  const key = pageKey(projectId, topicId, params);
+  const gone = topicErrorStatus(client.getQueryState(key)?.error) === 404;
   const page = useQuery({
-    queryKey: pageKey(projectId, topicId, params),
+    queryKey: key,
     ...forget,
     queryFn: ({ signal }) =>
       fetchTopicDetail(projectId, topicId, params, signal),
     enabled: on,
+    retryOnMount: !gone,
     refetchInterval,
     retry: topicRetry,
     meta: { errorHandled: true },

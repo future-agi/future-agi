@@ -468,6 +468,13 @@ describe("Error Feed and the silent failure", () => {
     );
   });
 
+  it("explains a silent failure though a few of its sessions logged one", () => {
+    // The silent rule allows errors on up to 2% of the topic.
+    mount({ lens: "short", errors: 12, silent: true });
+    expect(screen.queryByTestId("close-loop-errors")).toBeNull();
+    expect(screen.getByTestId("close-loop-silent")).toBeInTheDocument();
+  });
+
   it("says nothing of errors on a request topic that is not silent", () => {
     mount({ errors: 30 });
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();
@@ -871,6 +878,8 @@ describe("Watch after release", () => {
     expect(h.save.mock.calls[0][0].body).toMatchObject({
       lens: "short",
       kind: "volume_below",
+      // A count alert is stored on the topic's volume, not a rate.
+      measure: "topic_volume",
       threshold: 640,
     });
     expect(lastToast()[0]).toBe(

@@ -200,7 +200,9 @@ export default function LiveCloseLoop({
     navigate(paths.dashboard.errorFeed.root);
   };
   const watchable = !filtered;
-  const showErrors = lens === "short" && errors > 0;
+  // A silent failure explains itself: the few errors its rule allows (2%)
+  // are not the story.
+  const showErrors = lens === "short" && errors > 0 && !silent;
   const listName = topicListName(unit);
   const showSilent =
     !showErrors && (silent || (lens === "short" && errors === 0));

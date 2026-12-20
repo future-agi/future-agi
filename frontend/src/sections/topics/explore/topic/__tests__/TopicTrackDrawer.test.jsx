@@ -111,6 +111,11 @@ describe("the Track drawer", () => {
     );
   });
 
+  it("titles the chart with the topic's own measure", () => {
+    mount({ measure: "ended_badly", measureLabel: "Ended badly" });
+    expect(h.chart.mock.calls.at(-1)[0].title).toBe("Ended badly over time");
+  });
+
   it("needs a condition before it can be created", () => {
     mount();
     for (const name of [

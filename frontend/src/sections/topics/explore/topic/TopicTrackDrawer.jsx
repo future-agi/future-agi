@@ -245,6 +245,7 @@ export default function TopicTrackDrawer({
         <DetailChart
           series={series}
           marker={marker}
+          title={`${measureLabel} over time`}
           lineName={measureLabel}
           threshold={line}
           endpoints={false}

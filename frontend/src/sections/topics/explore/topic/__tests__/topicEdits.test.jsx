@@ -24,7 +24,7 @@ vi.mock("../../api/topicsKeys", async (importOriginal) => ({
   invalidateTopics: (...args) => h.invalidate(...args),
 }));
 
-import { runTopicEdit, undoTopicChange } from "../topicEdits";
+import { LASTING_MS, runTopicEdit, undoTopicChange } from "../topicEdits";
 
 const RESULT = {
   edit_id: "e1",
@@ -197,6 +197,24 @@ describe("runTopicEdit", () => {
       optimistic,
     });
     expect(steps).toEqual(["apply", "revert"]);
+  });
+
+  it("keeps a split's or a merge's Undo up while the topics re-sort", async () => {
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "split", topic_ids: ["t1"], parts: [] },
+      message: "Split into 3 topics.",
+      lasting: true,
+    });
+    expect(h.snack.mock.calls[0][1].autoHideDuration).toBe(LASTING_MS);
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "rename", topic_ids: ["t1"], name: "Refund state" },
+      message: "Renamed",
+    });
+    expect(h.snack.mock.calls[1][1]).not.toHaveProperty("autoHideDuration");
   });
 
   it("offers no Undo when the change can't be undone", async () => {

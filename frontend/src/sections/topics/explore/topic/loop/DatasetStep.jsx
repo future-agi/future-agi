@@ -105,6 +105,9 @@ export default function DatasetStep({
         columns: DATASET_COLUMNS,
       });
       onClose();
+      // The design's toast (topic.js:417): it names the sessions the
+      // dataset was built from; the rows it holds (one per turn) are in the
+      // drawer and the created view's Rows.
       enqueueSnackbar(
         `Dataset built: ${formatCount(picked.ids.length)} ${units.many} in “${name}”.`,
         {
@@ -203,8 +206,9 @@ export default function DatasetStep({
           onConfirm={confirm}
         >
           <Typography variant="s1" color="text.secondary">
-            Copies each case&apos;s root inputs and outputs, with its model,
-            trace, cost and latency.
+            {unit === "sessions"
+              ? "Copies each turn of these sessions as a row: its root inputs and outputs, with its model, trace, cost and latency."
+              : "Copies each case's root inputs and outputs, with its model, trace, cost and latency."}
           </Typography>
         </ConfirmStepDrawer>
       )}

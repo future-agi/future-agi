@@ -201,6 +201,21 @@ def test_a_topic_page_answers_for_its_one_topic_in_the_designs_words():
     assert both_low["items"][0]["chip"] == "both_low"
     assert both_low["answer"]["text"] == "No gap · eval tracks outcomes"
 
+    # The page takes the overview's verdict for its topic (the prototype's
+    # t2Card reads the same evalRows flag): 3% resolved against an eval
+    # passing 54% fell with users, so both say "Both low", never one a miss.
+    wide = _shape(
+        {"t1": _row(400, 0.03, 0.54)},
+        {"t1": {"name": "Said it was done but the tool failed"}},
+        topic_scoped=True,
+    )
+    overview = _shape(
+        {"t1": _row(400, 0.03, 0.54)},
+        {"t1": {"name": "Said it was done but the tool failed"}},
+    )
+    assert wide["items"][0]["chip"] == overview["items"][0]["chip"] == "both_low"
+    assert wide["answer"]["text"] == "No gap · eval tracks outcomes"
+
     handoff = _shape(
         {"t1": _row(400, 0.2, 0.9)},
         {"t1": {"name": "Speak to a nurse", "expected_handoff": True}},
