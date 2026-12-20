@@ -474,7 +474,7 @@ describe("TraceFilterPanel auto-apply behavior", () => {
 
     // Commits immediately without waiting for the debounce timer.
     expect(onApply).toHaveBeenCalledTimes(1);
-    expect(onApply.mock.calls[0][0]).toEqual([]);
+    expect(onApply.mock.calls[0][0]).toBeNull();
 
     // Debounce settling afterwards must not fire a duplicate apply.
     act(() => {
