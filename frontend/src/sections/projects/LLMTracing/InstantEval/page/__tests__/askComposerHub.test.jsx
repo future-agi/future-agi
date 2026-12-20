@@ -859,6 +859,20 @@ describe("what Jev reads", () => {
     expect(fakes.snackbar).toHaveBeenCalledTimes(1);
   });
 
+  it("gives no sample toast for a view no larger than the sample", async () => {
+    fakes.estimate.mockResolvedValue({ ...SMALL, population: 400 });
+    renderComposer({
+      hub: true,
+      unit: "sessions",
+      seed: { unit: "sessions", sampleNotice: 1000 },
+    });
+    await waitFor(() => expect(fakes.estimate).toHaveBeenCalled());
+    await settle();
+    expect(fakes.snackbar).not.toHaveBeenCalledWith(
+      expect.stringMatching(/^Same question, on a random/),
+    );
+  });
+
   // The design's tip on the "Reads" label says what Jev looks at.
   it("says on the Reads label what Jev looks at in each unit", async () => {
     renderComposer({ hub: true, unit: "sessions" });

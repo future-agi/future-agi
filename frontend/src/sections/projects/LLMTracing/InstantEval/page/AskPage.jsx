@@ -245,7 +245,11 @@ export default function AskPage() {
   const { observeId } = useParams();
   // The hub's word for the project's unit ("session", "run", "call"), not
   // the unitWord helper, which words a count of a unit.
-  const { inHub, unitWord: hubUnitWord } = useInsightsHub();
+  const {
+    inHub,
+    unitWord: hubUnitWord,
+    unitKnown: hubUnitKnown = true,
+  } = useInsightsHub();
   const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -924,10 +928,10 @@ export default function AskPage() {
               {startError}
             </Alert>
           )}
-          {/* Until the project is read, a voice project would be worded
-              as traces with another project's examples: the composer
-              waits for it. */}
-          {composer && inHub && projectLoading ? (
+          {/* Until the project and its unit word are read, a voice project
+              would be worded as traces with another project's examples:
+              the composer waits for them. */}
+          {composer && inHub && (projectLoading || !hubUnitKnown) ? (
             <Box
               data-testid="ask-composer-wait"
               role="status"

@@ -114,16 +114,23 @@ export function runTime(run, lead) {
   return `${lead}${formatElapsed(ms)}${shown}`;
 }
 
+// The server's step of active time: a minute in which answers landed.
+const ACTIVE_STEP_MS = 60_000;
+
 /**
- * The time a run has answered, in ms, as its status line shows it: the
- * server's active time (`activeS`, read at `readAt`), and while it is live,
- * the time since that read too, so it ticks between reads, never below what
- * was already shown (`floor`). Null before the server says.
+ * The time a run has answered, in ms, as its status line shows it. The
+ * server counts a minute for each minute in which answers landed
+ * (`activeS`, last changed at `changedAt`), so while the run is live the
+ * time since that change is added, up to the minute it can stand for, so it
+ * ticks between the server's steps, never below what was already shown
+ * (`floor`). Null before the server says.
  */
-export function activeTime({ activeS, readAt, now, live, floor = 0 }) {
+export function activeTime({ activeS, changedAt, now, live, floor = 0 }) {
   if (activeS == null) return null;
   const server = activeS * 1000;
   if (!live) return server;
-  const since = readAt ? Math.max(0, now - readAt) : 0;
+  const since = changedAt
+    ? Math.min(ACTIVE_STEP_MS, Math.max(0, now - changedAt))
+    : 0;
   return Math.max(server + since, floor);
 }

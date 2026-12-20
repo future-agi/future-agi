@@ -1324,6 +1324,8 @@ export default function AskComposer({
   useEffect(() => {
     if (!sampleNotice || toldSample.current || noticeTotal == null) return;
     toldSample.current = true;
+    // A view no larger than the sample is read whole, not sampled.
+    if (noticeTotal <= sampleNotice) return;
     enqueueSnackbar(
       `Same question, on a random ${sampleNotice.toLocaleString()} of all ${noticeTotal.toLocaleString()} ${noticeTotal === 1 ? meta.noun : meta.plural}. Check it and press Ask.`,
     );

@@ -927,9 +927,17 @@ describe("how long a run took", () => {
   });
 
   it("ticks between reads while it runs and never goes back", () => {
-    // 60 s answered at the last read, 45 s ago: 1 min 45 s, with seconds.
-    const live = { activeS: 60, readAt: 1_000_000, now: 1_045_000, live: true };
+    // 60 s answered when the server's value last changed, 45 s ago: 1 min
+    // 45 s, with seconds.
+    const live = {
+      activeS: 60,
+      changedAt: 1_000_000,
+      now: 1_045_000,
+      live: true,
+    };
     expect(activeTime(live)).toBe(105_000);
+    // No more than the minute the server's step stands for.
+    expect(activeTime({ ...live, now: 1_200_000 })).toBe(120_000);
     expect(
       runTime({ activeMs: 105_000, summary: { active_s: 60 } }, "running "),
     ).toBe("running 1 min 45 s");

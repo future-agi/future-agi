@@ -284,7 +284,10 @@ const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
 // `hub`: mounted as the Insights hub mounts it, at any path.
 // `client`: a query client the test seeds and reads itself.
 // `unitWord`: the hub's word for the project's unit ("run" for an agent).
-function renderAt(path, { hub = false, client: given, unitWord } = {}) {
+function renderAt(
+  path,
+  { hub = false, client: given, unitWord, unitKnown = true } = {},
+) {
   const client =
     given ??
     new QueryClient({
@@ -295,6 +298,7 @@ function renderAt(path, { hub = false, client: given, unitWord } = {}) {
     projectId: hub ? PROJECT : null,
     setProject: () => {},
     unitWord,
+    unitKnown,
   };
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
@@ -540,6 +544,18 @@ describe("a new question in a voice project's hub", () => {
     expect(
       screen.queryByRole("group", { name: "What to ask about" }),
     ).toBeNull();
+  });
+
+  // The project read, but not yet the list that gives its unit word ("call"):
+  // the composer still waits rather than say "traces".
+  it("waits for the project's unit word before showing the composer", async () => {
+    fakes.projectSource = "simulator";
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, {
+      hub: true,
+      unitKnown: false,
+    });
+    expect(await screen.findByTestId("ask-composer-wait")).toBeInTheDocument();
+    expect(screen.queryByText(/Ask about these traces/)).toBeNull();
   });
 
   it("offers Traces and Spans only, and starts on Traces", async () => {

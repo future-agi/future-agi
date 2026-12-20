@@ -147,6 +147,13 @@ function useProjectUnit(projectId) {
   return projectUnitWord(row?.kind, row?.source);
 }
 
+// Whether the project's unit word is settled: with a project, once the
+// project list has been read (or failed, when the default word stays).
+function useProjectUnitKnown(projectId) {
+  const projects = useObserveProjectList();
+  return !projectId || !projects.isLoading;
+}
+
 function FitTab({
   tab,
   projectId,
@@ -920,6 +927,7 @@ export default function HubFrame({
   }, [projectId, trackView]);
 
   const unit = useProjectUnit(projectId);
+  const unitKnown = useProjectUnitKnown(projectId);
 
   const setProject = useCallback(
     (id) => {
@@ -995,10 +1003,19 @@ export default function HubFrame({
       scopeActions,
       sourceActions,
       // What one of the project's units is called: "session", "run" (an
-      // agent) or "call" (voice).
+      // agent) or "call" (voice), and whether that is settled yet.
       unitWord: unit,
+      unitKnown,
     }),
-    [projectId, hasReports, setProject, scopeActions, sourceActions, unit],
+    [
+      projectId,
+      hasReports,
+      setProject,
+      scopeActions,
+      sourceActions,
+      unit,
+      unitKnown,
+    ],
   );
 
   // Session Replay records the hub as an empty box, portals included.
