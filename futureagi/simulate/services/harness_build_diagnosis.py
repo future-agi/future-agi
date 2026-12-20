@@ -444,14 +444,30 @@ def diagnose_build_failure(
         }
 
     from simulate.services.harness_failure_attribution import (
+        GuestFailureRecord,
+        enrich_guest_from_failure_dict,
+        failure_seed_texts,
         parse_world_seed_failure,
         render_code_sentence,
+        seed_preempted_by_cause,
     )
 
-    seed_fields = parse_world_seed_failure(
-        *raw_sources,
-        harness_failure=harness_failure,
-        code=code,
+    reason_code = str(failure.get("reason_code") or "").strip() or None
+    guest_for_seed = enrich_guest_from_failure_dict(
+        GuestFailureRecord(cause=cause or "unknown", reason_code=reason_code)
+        if cause or reason_code
+        else None,
+        failure,
+    )
+    seed_fields = (
+        None
+        if seed_preempted_by_cause(cause, guest_for_seed)
+        or seed_preempted_by_cause(code, None)
+        else parse_world_seed_failure(
+            *failure_seed_texts(failure),
+            harness_failure=harness_failure,
+            code=code,
+        )
     )
     if seed_fields is not None:
         return {

@@ -691,6 +691,46 @@ def authoring_validation_log_tail(failure: Mapping[str, Any]) -> str:
     )
 
 
+def failure_seed_texts(failure: Mapping[str, Any]) -> list[str]:
+    """Return the canonical ordered text sources scanned for world seed failures."""
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    raw_hf = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] = raw_hf if isinstance(raw_hf, Mapping) else {}
+    return [
+        text
+        for text in (
+            _flatten_log_value(details.get("process_logs")),
+            str(harness_failure.get("message") or ""),
+            str(harness_failure.get("detail") or ""),
+            str(failure.get("message") or ""),
+            _flatten_log_value(details.get("guest_log_tail")),
+        )
+        if text
+    ]
+
+
+def seed_preempted_by_cause(
+    cause: str | None = None,
+    guest: GuestFailureRecord | None = None,
+) -> bool:
+    """Return True when a known failure cause or guest reason takes precedence
+    over world seed classification."""
+    from simulate.services.harness_build_diagnosis import _CAUSE_DIAGNOSES
+
+    known_causes = (
+        set(_CAUSE_DIAGNOSES) | set(_PLATFORM_CAUSE_MAP) | set(_GUEST_V1_CAUSE_MAP)
+    )
+    if (cause or "").strip() in known_causes:
+        return True
+    if guest is not None:
+        if guest.reason_code not in (None, "repair_exhausted"):
+            return True
+        if (guest.cause or "").strip() in known_causes:
+            return True
+    return False
+
+
 def _strip_agent_suffixes(line: str) -> tuple[str, bool]:
     from simulate.services.harness_versioning.validation import _AGENT_OUTPUT
 
@@ -726,7 +766,7 @@ def _match_seed_candidate(candidate: str) -> tuple[str, str | None, bool]:
     candidates = [candidate]
     if ": " in candidate:
         prefix, rest = candidate.split(": ", 1)
-        if "/" not in prefix and not prefix.endswith("Error"):
+        if "/" not in prefix and not prefix.endswith("Error") and not prefix.isupper():
             candidates.append(rest.strip())
 
     for item in candidates:
@@ -748,10 +788,11 @@ def _match_seed_candidate(candidate: str) -> tuple[str, str | None, bool]:
 
         typed = _TYPED.fullmatch(item)
         if typed is not None:
-            line_code, _process, detail = typed.groups()
+            line_code, process, detail = typed.groups()
             if line_code in _WORLD_SEED_FAILURE_CODES:
                 return "seed", detail.strip(), False
-            return "other_terminal", None, False
+            if item.startswith("ProcessRuntimeError: ") or process is not None:
+                return "other_terminal", None, False
 
         generic = _GENERIC_WORLD_IMPORT_LINE_RE.fullmatch(item)
         if generic is not None:
@@ -1552,6 +1593,7 @@ def attribute(
     agent_domain: bool = False,
     code: str | None = None,
     harness_failure: Mapping[str, Any] | None = None,
+    seed_texts: Sequence[str] | None = None,
 ) -> FailureVerdict:
     """Compute a deterministic FailureVerdict following D1/D3 precedence.
     ``message`` (and optional ``log_tail``) is an authoring validation failure's
@@ -1582,27 +1624,37 @@ def attribute(
     # world seed failures, or customer dependency install failures) so Step 1b's
     # bare nonzero-exit guard does not swallow them when ALK exits 78 without a
     # structured guest record.
+    if seed_texts is not None:
+        ordered_seed_texts = tuple(text for text in seed_texts if text)
+    else:
+        hf_message = (
+            str(harness_failure.get("message") or "")
+            if isinstance(harness_failure, Mapping)
+            else ""
+        )
+        hf_detail = (
+            str(harness_failure.get("detail") or "")
+            if isinstance(harness_failure, Mapping)
+            else ""
+        )
+        ordered_seed_texts = tuple(
+            text
+            for text in (log_tail or "", hf_message, hf_detail, message or "")
+            if text
+        )
     can_check_seed = (
         exit_code != 2
         and not harness_owned
         and (
-            bool(message)
-            or bool(log_tail)
+            bool(ordered_seed_texts)
             or (code or "") in _WORLD_SEED_FAILURE_CODES
             or bool(harness_failure)
         )
-        and (
-            guest is None
-            or (
-                guest.reason_code in (None, "repair_exhausted")
-                and guest.cause not in _GUEST_V1_CAUSE_MAP
-            )
-        )
+        and not seed_preempted_by_cause(platform_cause, guest)
     )
     seed_fields = (
         parse_world_seed_failure(
-            message or "",
-            log_tail or "",
+            *ordered_seed_texts,
             harness_failure=harness_failure,
             code=code,
         )
@@ -2058,6 +2110,9 @@ def _verdict_from_failure_dict(
         code=raw_code or None,
         harness_failure=(
             _harness_failure_dict(safe_failure) if is_authoring_validation else None
+        ),
+        seed_texts=(
+            failure_seed_texts(safe_failure) if is_authoring_validation else None
         ),
     )
 

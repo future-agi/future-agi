@@ -8,12 +8,19 @@ from typing import Any
 from django.test import override_settings
 
 from simulate.selectors.held_back import person_failure_message
-from simulate.services.harness_build_diagnosis import diagnose_build_failure
+from simulate.services.harness_build_diagnosis import (
+    _CAUSE_DIAGNOSES,
+    diagnose_build_failure,
+)
 from simulate.services.harness_failure_attribution import (
+    _GUEST_V1_CAUSE_MAP,
+    _PLATFORM_CAUSE_MAP,
     Attribution,
+    GuestFailureRecord,
     attribute,
     parse_world_seed_failure,
     public_failure_for_dict,
+    seed_preempted_by_cause,
 )
 from simulate.services.hosted_harness_gateway import _apply_failure_attribution
 
@@ -303,7 +310,7 @@ def test_apply_failure_attribution_reads_process_logs_seed_failure():
     assert "orders.placed_at" in pub["message"]
 
 
-def test_seed_diagnosis_does_not_leak_raw_row_values():
+def test_seed_diagnosis_omits_raw_row_values():
     failure = {
         "code": "authoring_runtime_validation_failed",
         "cause": "unknown",
@@ -328,3 +335,219 @@ def test_seed_diagnosis_does_not_leak_raw_row_values():
     assert "customers.email" in diag["message"]
     assert "alice@example.com" not in diag["message"]
     assert diag["evidence_excerpt"] is None
+
+
+def test_seed_preempted_by_cause_parity_across_all_known_causes():
+    known_causes = sorted(
+        set(_CAUSE_DIAGNOSES) | set(_PLATFORM_CAUSE_MAP) | set(_GUEST_V1_CAUSE_MAP)
+    )
+    assert known_causes
+    assert seed_preempted_by_cause("unknown") is False
+    assert seed_preempted_by_cause(None) is False
+    repair_guest = GuestFailureRecord(cause="unknown", reason_code="repair_exhausted")
+    assert seed_preempted_by_cause(None, repair_guest) is False
+    tool_guest = GuestFailureRecord(cause="unknown", reason_code="tool_not_bound")
+    assert seed_preempted_by_cause(None, tool_guest) is True
+
+    for cause in known_causes:
+        assert seed_preempted_by_cause(cause) is True
+        failure = {
+            "code": "authoring_runtime_validation_failed",
+            "cause": cause,
+            "message": "validation failed",
+            "details": {
+                "process_logs": (
+                    "ProcessRuntimeError: seed/seed_failed (world-db): "
+                    "value_shape_mismatch at orders.placed_at "
+                    "(reason=timestamp_value_invalid)"
+                ),
+            },
+        }
+        pub = public_failure_for_dict(failure)
+        assert pub is not None
+        assert pub["code"] != "world_seed_failed", cause
+
+        diag = diagnose_build_failure(failure)
+        assert diag is not None
+        assert diag["code"] != "world_seed_failed", cause
+        assert diag["cause"] != "world_seed_failed", cause
+
+
+def test_attribute_and_diagnose_share_ordered_text_parsing_across_split_logs():
+    seed_line = (
+        "ProcessRuntimeError: seed/seed_failed (world-db): "
+        "value_shape_mismatch at orders.placed_at "
+        "(reason=timestamp_value_invalid)"
+    )
+    other_line = "ProcessRuntimeError: build/build_failed (agent): exit 1"
+    ending_agent_line = (
+        "runtime validation: runtime: ProcessRuntimeError: "
+        "agent/agent_exited_before_ready (agent): exited 1"
+    )
+
+    other_then_seed = {
+        "code": "authoring_runtime_validation_failed",
+        "cause": "unknown",
+        "message": "validation failed",
+        "details": {
+            "process_logs": other_line,
+            "guest_log_tail": seed_line,
+        },
+    }
+    pub_other_then_seed = public_failure_for_dict(other_then_seed)
+    diag_other_then_seed = diagnose_build_failure(other_then_seed)
+    assert pub_other_then_seed is not None
+    assert diag_other_then_seed is not None
+    assert pub_other_then_seed["code"] != "world_seed_failed"
+    assert diag_other_then_seed["code"] != "world_seed_failed"
+
+    seed_then_other = {
+        "code": "authoring_runtime_validation_failed",
+        "cause": "unknown",
+        "message": "validation failed",
+        "details": {
+            "process_logs": seed_line,
+            "guest_log_tail": ending_agent_line,
+        },
+    }
+    pub_seed_then_other = public_failure_for_dict(seed_then_other)
+    diag_seed_then_other = diagnose_build_failure(seed_then_other)
+    assert pub_seed_then_other is not None
+    assert diag_seed_then_other is not None
+    assert pub_seed_then_other["code"] != "world_seed_failed"
+    assert diag_seed_then_other["code"] != "world_seed_failed"
+
+    from_harness_failure_message = {
+        "code": "authoring_runtime_validation_failed",
+        "cause": "unknown",
+        "message": "validation failed",
+        "details": {
+            "harness_failure": {
+                "message": seed_line,
+            },
+        },
+    }
+    pub_hf = public_failure_for_dict(from_harness_failure_message)
+    diag_hf = diagnose_build_failure(from_harness_failure_message)
+    assert pub_hf is not None
+    assert diag_hf is not None
+    assert pub_hf["code"] == "world_seed_failed"
+    assert diag_hf["code"] == "world_seed_failed"
+    assert "orders.placed_at" in pub_hf["message"]
+    assert "orders.placed_at" in diag_hf["message"]
+
+
+def test_apply_failure_attribution_forwards_harness_failure_seed_code():
+    attempt: Any = SimpleNamespace(
+        state="failed",
+        terminal_failure={
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "authoring_runtime_validation_failed",
+            "cause": "unknown",
+            "message": "We couldn't run this agent version in its environment",
+            "details": {
+                "harness_failure": {
+                    "process": "world-db",
+                    "code": "seed_failed",
+                    "message": (
+                        "value_shape_mismatch at orders.placed_at "
+                        "(reason=timestamp_value_invalid)"
+                    ),
+                },
+            },
+        },
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+    )
+
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=True):
+        verdict, updated = _apply_failure_attribution(attempt, exit_code=78)
+
+    assert verdict is not None
+    assert "failure_attribution" in updated
+    assert verdict.attribution == Attribution.USER_ACTIONABLE
+    assert verdict.code == "world_seed_failed"
+    assert verdict.fields == {
+        "table": "orders",
+        "column": "placed_at",
+        "seed_reason": "timestamp_value_invalid",
+    }
+    assert attempt.terminal_failure["public_code"] == "world_seed_failed"
+    assert attempt.terminal_failure["public_fields"] == verdict.fields
+
+
+def test_apply_failure_attribution_forwards_raw_seed_code():
+    bare_attempt: Any = SimpleNamespace(
+        state="failed",
+        terminal_failure={"code": "seed_failed"},
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+    )
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=True):
+        bare_verdict, _ = _apply_failure_attribution(bare_attempt, exit_code=78)
+
+    assert bare_verdict is not None
+    assert bare_verdict.attribution == Attribution.USER_ACTIONABLE
+    assert bare_verdict.code == "world_seed_failed"
+    assert bare_verdict.fields == {}
+    assert bare_attempt.terminal_failure["public_code"] == "world_seed_failed"
+
+    logged_attempt: Any = SimpleNamespace(
+        state="failed",
+        terminal_failure={
+            "domain": "environment",
+            "code": "generic_world_import_failed",
+            "details": {
+                "process_logs": (
+                    "generic_world_import_failed: "
+                    "value_shape_mismatch at invoices.due_date "
+                    "(reason=date_value_invalid)"
+                ),
+            },
+        },
+        failure_attribution=None,
+        failure_signature=None,
+        incident_ref=None,
+    )
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=True):
+        logged_verdict, _ = _apply_failure_attribution(logged_attempt, exit_code=78)
+
+    assert logged_verdict is not None
+    assert logged_verdict.attribution == Attribution.USER_ACTIONABLE
+    assert logged_verdict.code == "world_seed_failed"
+    assert logged_verdict.fields == {
+        "table": "invoices",
+        "column": "due_date",
+        "seed_reason": "date_value_invalid",
+    }
+    assert logged_attempt.terminal_failure["public_code"] == "world_seed_failed"
+    assert logged_attempt.terminal_failure["public_fields"] == logged_verdict.fields
+
+
+def test_stray_slash_colon_output_does_not_mask_seed_failure():
+    failure = {
+        "code": "authoring_runtime_validation_failed",
+        "cause": "unknown",
+        "details": {
+            "process_logs": (
+                "ProcessRuntimeError: seed/seed_failed (world-db): "
+                "value_shape_mismatch at orders.placed_at "
+                "(reason=timestamp_value_invalid)\n"
+                "content/type: application/json\n"
+                "INFO: app/main: cleanup complete"
+            ),
+        },
+    }
+
+    pub = public_failure_for_dict(failure)
+    assert pub is not None
+    assert pub["code"] == "world_seed_failed"
+    assert "orders.placed_at" in pub["message"]
+
+    diag = diagnose_build_failure(failure)
+    assert diag is not None
+    assert diag["code"] == "world_seed_failed"
+    assert "orders.placed_at" in diag["message"]

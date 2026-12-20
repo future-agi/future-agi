@@ -4274,6 +4274,7 @@ def _apply_failure_attribution(
         attribution_enabled,
         authoring_validation_log_tail,
         enrich_guest_from_failure_dict,
+        failure_seed_texts,
         harness_owned_failure,
         is_authoring_validation_code,
         new_incident_ref,
@@ -4307,6 +4308,7 @@ def _apply_failure_attribution(
         agent_domain=agent_domain_failure(failure),
         code=raw_code or None,
         harness_failure=harness_failure if is_authoring_validation else None,
+        seed_texts=failure_seed_texts(failure) if is_authoring_validation else None,
     )
     attempt.failure_attribution = verdict.attribution
     attempt.failure_signature = verdict.signature
