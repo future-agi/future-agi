@@ -87,23 +87,28 @@ describe("libraryTemplateUtils", () => {
     });
   });
 
-  it.each(["text", "string", "json"])("accepts the %s response format with string output", (responseFormat) => {
-    const config = toDetachedLibraryTemplateConfig({
-      ...baseTemplate,
-      prompt_config_snapshot: {
-        ...baseTemplate.prompt_config_snapshot,
-        configuration: {
-          ...baseTemplate.prompt_config_snapshot.configuration,
-          response_format: responseFormat,
-          response_schema: responseSchema,
+  it.each(["text", "string", "json"])(
+    "accepts the %s response format with string output",
+    (responseFormat) => {
+      const config = toDetachedLibraryTemplateConfig({
+        ...baseTemplate,
+        prompt_config_snapshot: {
+          ...baseTemplate.prompt_config_snapshot,
+          configuration: {
+            ...baseTemplate.prompt_config_snapshot.configuration,
+            response_format: responseFormat,
+            response_schema: responseSchema,
+          },
         },
-      },
-    });
+      });
 
-    expect(config.outputFormat).toBe("string");
-    expect(config.modelConfig.responseFormat).toBe(responseFormat === "string" ? "text" : responseFormat);
-    expect(config.modelConfig.responseSchema).toBeNull();
-  });
+      expect(config.outputFormat).toBe("string");
+      expect(config.modelConfig.responseFormat).toBe(
+        responseFormat === "string" ? "text" : responseFormat,
+      );
+      expect(config.modelConfig.responseSchema).toBeNull();
+    },
+  );
 
   it("rejects unsupported execution-affecting response and template settings", () => {
     expect(
@@ -140,18 +145,21 @@ describe("libraryTemplateUtils", () => {
     { model: "" },
     { model: "   " },
     { model: undefined },
-  ])("rejects a template the existing drawer cannot save: %o", (configuration) => {
-    expect(
-      toDetachedLibraryTemplateConfig({
-        ...baseTemplate,
-        prompt_config_snapshot: {
-          ...baseTemplate.prompt_config_snapshot,
-          configuration: {
-            ...baseTemplate.prompt_config_snapshot.configuration,
-            ...configuration,
+  ])(
+    "rejects a template the existing drawer cannot save: %o",
+    (configuration) => {
+      expect(
+        toDetachedLibraryTemplateConfig({
+          ...baseTemplate,
+          prompt_config_snapshot: {
+            ...baseTemplate.prompt_config_snapshot,
+            configuration: {
+              ...baseTemplate.prompt_config_snapshot.configuration,
+              ...configuration,
+            },
           },
-        },
-      }),
-    ).toBeNull();
-  });
+        }),
+      ).toBeNull();
+    },
+  );
 });
