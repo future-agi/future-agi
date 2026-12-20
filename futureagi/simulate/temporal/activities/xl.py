@@ -1453,8 +1453,7 @@ def _run_single_evaluation(
             )
 
         eval_result = run_with_rate_limit_retry(
-            partial(
-                run_eval_func,
+            lambda: run_eval_func(
                 config=config,
                 mappings=updated_mapping,
                 template=eval_template,
