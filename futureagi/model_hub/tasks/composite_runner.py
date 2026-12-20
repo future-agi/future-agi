@@ -170,6 +170,7 @@ class CompositeEvaluationRunner:
         experiment_dataset=None,
         column: Column | None = None,
         optimize=None,
+        template: EvalTemplate | None = None,
     ) -> dict:
         """Build the result-column config for a composite metric.
 
@@ -180,8 +181,10 @@ class CompositeEvaluationRunner:
         Aggregation on → numeric score column. Aggregation off → text
         (the cell carries the summary string; individual child values
         live on the child Evaluation rows linked via `parent_evaluation`).
+
+        A jury binding's column follows the aggregation of the jury version
+        it runs; the runner passes the template it resolved.
         """
-        template = user_eval_metric.template
         source = SourceChoices.EVALUATION.value
         source_id = str(user_eval_metric.id)
         name = user_eval_metric.name
@@ -197,7 +200,15 @@ class CompositeEvaluationRunner:
             source_id = f"{optimize.id}-sourceid-{user_eval_metric.id}"
             name = f"{user_eval_metric.name}-{column.name}"
 
-        data_type = infer_eval_result_column_data_type(template)
+        if template is not None:
+            data_type = infer_eval_result_column_data_type(template)
+        else:
+            from model_hub.services.jury_versions import jury_result_column_type
+
+            data_type = jury_result_column_type(
+                user_eval_metric,
+                infer_eval_result_column_data_type(user_eval_metric.template),
+            )
 
         return {
             "name": name,
@@ -214,6 +225,7 @@ class CompositeEvaluationRunner:
             experiment_dataset=self.experiment_dataset,
             column=self.column,
             optimize=self.optimize,
+            template=self.template,
         )
 
     def _get_or_create_column(self) -> Column:
@@ -276,7 +288,13 @@ class CompositeEvaluationRunner:
             eval_template_name=self.template.name,
         )
 
-        return dict(zip(required_field, mapping_values, strict=False))
+        mapping = dict(zip(required_field, mapping_values, strict=False))
+        if (self.template.config or {}).get("jury"):
+            # A jury reads its steps and checks columns as JSON arrays.
+            from model_hub.services.jury_dataset_reports import decode_jury_mapping
+
+            return decode_jury_mapping(mapping)
+        return mapping
 
     # ------------------------------------------------------------------
     # Persistence

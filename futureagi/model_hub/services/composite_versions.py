@@ -571,6 +571,8 @@ def restore_composite_as_new_version(
             ),
             choices=copy.deepcopy(locked_version.choices),
             multi_choice=locked_version.multi_choice,
+            # The mirror keeps the saved snapshot as given (its jury or none).
+            created_source="restore",
             make_default=True,
         )
         return new_version

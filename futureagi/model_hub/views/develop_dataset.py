@@ -10015,14 +10015,6 @@ class AddUserEvalView(CreateAPIView):
         if not dataset:
             return self._gm.not_found("Dataset not found")
 
-        # Validate a jury binding's mapping and version before any write.
-        from model_hub.services.jury_binding import prepare_jury_binding
-
-        try:
-            prepare_jury_binding(request, dataset, request_data)
-        except serializers.ValidationError as exc:
-            return self._gm.bad_request(_validation_error_message(exc))
-
         experiment_id = request_data.get("experiment_id")
         target_experiment = None
         if experiment_id:
@@ -10112,6 +10104,26 @@ class AddUserEvalView(CreateAPIView):
                     return self._gm.bad_request(
                         f"Missing required mapping keys: {', '.join(missing_keys)}"
                     )
+
+            if is_composite_eval:
+                # Validate a jury binding's mapping and version before any
+                # write (including the save-as-template copy below).
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                jury_payload = {
+                    "template_id": str(template.id),
+                    "config": validated_data.get("config", {}),
+                    "save_as_template": save_as_template,
+                }
+                if "pinned_version_id" in request_data:
+                    jury_payload["pinned_version_id"] = request_data[
+                        "pinned_version_id"
+                    ]
+                try:
+                    prepare_jury_binding(request, dataset, jury_payload)
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
+                validated_data["config"] = jury_payload["config"]
 
             try:
                 normalized_runtime_config = normalize_eval_runtime_config(
