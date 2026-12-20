@@ -24,7 +24,7 @@ from tfc.migration_database import executor_alias_scope
 
 UPDATE_SAFETY = {
     "schema_version": 1,
-    "risk_classes": ["data_migration", "index", "constraint"],
+    "risk_classes": ["data_migration"],
     "tables": [
         "postgres:omega_hub_audit_event",
         "postgres:omega_hub_check_job",

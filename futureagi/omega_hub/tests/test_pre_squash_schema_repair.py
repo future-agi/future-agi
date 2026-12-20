@@ -76,8 +76,13 @@ def _catalog():
 
 
 def _without_validation(catalog, name):
+    """The catalog with constraint `name` compared by definition only, validated or NOT VALID."""
     columns, constraints, indexes = catalog
-    return columns, {row[:4] if row[1] == name else row for row in constraints}, indexes
+    constraints = {
+        (*row[:3], row[3].removesuffix(" NOT VALID")) if row[1] == name else row
+        for row in constraints
+    }
+    return columns, constraints, indexes
 
 
 def _drop_hub():
