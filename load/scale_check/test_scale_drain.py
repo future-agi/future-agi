@@ -233,29 +233,26 @@ class Collect(unittest.TestCase):
         }
         out = drain.collect("j1", [ORG_A], FakeFetch(counts, {"default": 0}))
         self.assertEqual(out["total_terminal"], 900)
-        self.assertEqual(out["failed_unexpected"], 7)
+        self.assertEqual(out["failed_count"], 7)
         self.assertEqual(out["reaped_count"], 6)
 
-    def test_intentional_failures_are_taken_off_the_failed_count(self):
+    def test_the_adapter_reports_the_failed_count_as_it_found_it(self):
         out = drain.collect(
-            "j1",
-            [ORG_A],
-            FakeFetch({"work.failed.0": 7}, {"default": 0}),
-            intentional_failures=5,
+            "j1", [ORG_A], FakeFetch({"work.failed.0": 7}, {"default": 0})
         )
-        self.assertEqual(out["failed_unexpected"], 2)
-        floor = drain.collect(
-            "j1",
-            [ORG_A],
-            FakeFetch({"work.failed.0": 1}, {"default": 0}),
-            intentional_failures=5,
-        )
-        self.assertEqual(floor["failed_unexpected"], 0)
+        self.assertEqual(out["failed_count"], 7)
+        self.assertNotIn("failed_unexpected", out)
+        with self.assertRaises(TypeError):
+            drain.collect("j1", [ORG_A], FakeFetch(), intentional_failures=5)
+
+    def test_a_command_that_exits_one_stops_the_adapter(self):
+        with self.assertRaises(drain.DrainError):
+            drain.run_command([sys.executable, "-c", "import sys; sys.exit(1)"])
 
     def test_a_journey_with_no_work_spec_reports_zero_work(self):
         out = drain.collect("j5", [ORG_A], FakeFetch(infra={"default": 0}))
         self.assertEqual(
-            (out["total_terminal"], out["failed_unexpected"], out["reaped_count"]),
+            (out["total_terminal"], out["failed_count"], out["reaped_count"]),
             (0, 0, 0),
         )
 
@@ -493,10 +490,20 @@ class EveryFinishedSetIsPinned(unittest.TestCase):
         "HostedHarnessAttempt.state": {"completed", "failed", "canceled", "superseded"},
         "HostedHarnessConversationLease.state": {"expired", "released"},
         "TestExecution.status": {"completed", "failed", "cancelled"},
-        "TestExecution.eval_explanation_summary_status": {"completed", "failed"},
+        "TestExecution.eval_explanation_summary_status": {
+            "pending",
+            "completed",
+            "failed",
+        },
         "CallExecution.status": {"completed", "failed", "cancelled"},
         "Scenarios.status": {"Completed", "Failed", "Error", "Cancelled"},
-        "Column.status": {"Completed", "Failed", "Error", "Cancelled"},
+        "Column.status": {
+            "Completed",
+            "Failed",
+            "Error",
+            "Cancelled",
+            "PartialCompleted",
+        },
         "Cell.status": {"pass", "error"},
         "TraceInvestigationJob.state": {"completed", "cancelled"},
         "TraceInvestigationAttempt.status": {"completed", "cancelled", "expired"},

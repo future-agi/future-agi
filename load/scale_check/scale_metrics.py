@@ -37,6 +37,12 @@ def latency(load, min_samples):
     return out
 
 
+def failed_unexpected(bundle):
+    """Failed work less the failures the run was told to cause on purpose."""
+    intended = bundle["run"].get("intentional_failures", 0)
+    return max(0, bundle["drain"]["failed_count"] - intended)
+
+
 def extract(bundle, min_samples=DEFAULT_MIN_SAMPLES):
     out = {}
     for (phase, cls), p95 in latency(bundle["load"], min_samples).items():
@@ -46,7 +52,7 @@ def extract(bundle, min_samples=DEFAULT_MIN_SAMPLES):
         bundle["resources"]["postgres"]["total_connections_peak"]
     )
     out["drain.seconds"] = float(drain["drain_seconds"])
-    out["work.failed_pct"] = rate(drain["failed_unexpected"], drain)
+    out["work.failed_pct"] = rate(failed_unexpected(bundle), drain)
     out["work.reaped_pct"] = rate(drain["reaped_count"], drain)
     return out
 

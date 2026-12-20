@@ -96,7 +96,7 @@ def bundle(journey="j1", mode=None):
             "schema": "scale-drain/1",
             "journey": journey,
             "in_flight": 0,
-            "failed_unexpected": 2,
+            "failed_count": 2,
             "reaped_count": 1,
             "total_terminal": 1000,
             "drain_seconds": 60.0,

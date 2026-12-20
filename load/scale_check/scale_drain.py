@@ -114,7 +114,7 @@ def work_query(name, check, org_ids, values, extra):
     return sql
 
 
-def collect(journey, org_ids, fetch, sets=None, intentional_failures=0):
+def collect(journey, org_ids, fetch, sets=None):
     """Read one snapshot of everything the journey could have left behind."""
     sets = sets or load_sets()
     checks = [(n, c) for n, c in sets["checks"].items() if journey in c["journeys"]]
@@ -152,7 +152,7 @@ def collect(journey, org_ids, fetch, sets=None, intentional_failures=0):
         "schema": SCHEMA,
         "journey": journey,
         "in_flight": in_flight,
-        "failed_unexpected": max(0, failed - intentional_failures),
+        "failed_count": failed,
         "reaped_count": reaped,
         "total_terminal": terminal,
         "drain_seconds": 0.0,

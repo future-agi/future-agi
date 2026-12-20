@@ -10,6 +10,7 @@ import scale_budgets
 import scale_fixtures as fx
 import scale_gates as gates
 import scale_inputs as inputs
+import scale_metrics as metrics_module
 
 B = scale_budgets.load()
 
@@ -291,8 +292,8 @@ class Drain(unittest.TestCase):
 
     def test_unexpected_failed_rate_is_one_percent_of_submitted_work(self):
         # submitted = in_flight + total_terminal = 1000
-        ok = fx.mutate(fx.bundle("j1"), "drain.failed_unexpected", 10)
-        bad = fx.mutate(fx.bundle("j1"), "drain.failed_unexpected", 11)
+        ok = fx.mutate(fx.bundle("j1"), "drain.failed_count", 10)
+        bad = fx.mutate(fx.bundle("j1"), "drain.failed_count", 11)
         self.assertEqual(status(run(ok), "work.failed_pct"), "pass")
         self.assertEqual(status(run(bad), "work.failed_pct"), "fail")
 
@@ -892,6 +893,39 @@ class Edges(unittest.TestCase):
         report = run(with_p95(1250.0), baseline_for())
         self.assertEqual(status(report, HOLD), "retry")
         self.assertNotEqual(report["verdict"], "PASS")
+
+
+class IntentionalFailures(unittest.TestCase):
+    """Work a run fails on purpose is named in run.json and is not a failure."""
+
+    def bundle(self, failed, intentional, terminal=1000):
+        b = fx.mutate(fx.bundle("j1"), "drain.failed_count", failed)
+        b = fx.mutate(b, "drain.total_terminal", terminal)
+        return fx.mutate(b, "run.intentional_failures", intentional)
+
+    def test_failures_that_were_intended_do_not_count(self):
+        report = run(self.bundle(failed=50, intentional=50))
+        self.assertEqual(status(report, "work.failed_pct"), "pass")
+        self.assertEqual(report["verdict"], "PASS")
+
+    def test_only_the_failures_over_the_intended_number_count(self):
+        # 60 failed, 50 intended: 10 of 1000 submitted is the 1.0% limit.
+        self.assertEqual(status(run(self.bundle(60, 50)), "work.failed_pct"), "pass")
+        self.assertEqual(status(run(self.bundle(61, 50)), "work.failed_pct"), "fail")
+
+    def test_more_intended_than_failed_counts_as_none(self):
+        report = run(self.bundle(failed=3, intentional=50))
+        self.assertEqual(status(report, "work.failed_pct"), "pass")
+        self.assertEqual(
+            metrics_module.extract(self.bundle(3, 50))["work.failed_pct"], 0.0
+        )
+
+    def test_without_an_intended_number_every_failure_counts(self):
+        self.assertEqual(status(run(self.bundle(50, 0)), "work.failed_pct"), "fail")
+
+    def test_the_baseline_stores_the_rate_after_the_intended_failures(self):
+        metrics = metrics_module.extract(self.bundle(failed=50, intentional=40))
+        self.assertAlmostEqual(metrics["work.failed_pct"], 1.0)
 
 
 if __name__ == "__main__":

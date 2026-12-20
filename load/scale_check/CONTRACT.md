@@ -29,7 +29,7 @@ Journeys: `j1` … `j7` and `smoke`.
 **`run.json`** (`scale-run/1`): `journey`, `mode` (`full` or `smoke`), `run_id`, `head` (commit
 under test), `implementation` and `version` (labels for the baseline, for example
 `python-django`), `outcome` (`completed` or `interrupted`), `exit_code` (75 means interrupted, and
-only then), `intentional_failures` (work the run failed on purpose, taken off the failed count),
+only then), `intentional_failures` (work the run failed on purpose; the checker takes it off `drain.failed_count`, and nothing else does),
 `phases` (timings, informational).
 
 **`load.json`** (`scale-load/1`): `phases.hold` and, when the journey has one, `phases.burst`. Each
@@ -42,7 +42,7 @@ intentional backpressure. Optional: `series` (`gateway_overhead_ms`, `relay_over
 (`normal_p95_ms`, `quiet_p95_ms`, journey 4).
 
 **`drain.json`** (`scale-drain/1`, written by `scale_check.py drain`): `in_flight`,
-`failed_unexpected`, `reaped_count`, `total_terminal`, `drain_seconds`, and `details`: `checks`
+`failed_count`, `reaped_count`, `total_terminal`, `drain_seconds`, and `details`: `checks`
 (`{name, violations}`), `infra` (`{name, value}`), `timed_out`.
 
 **`resources.json`** (`scale-resources/1`): per container `name`, `oom_killed`, `restart_count`,
@@ -101,8 +101,12 @@ An existing baseline is only replaced with `--replace`.
    how it takes the quiet reading is its design.
 6. A p95 row with fewer than 20 samples is recorded and listed, never gated; a hold with nothing
    gated is a failure.
-7. `eval_explanation_summary_status` defaults to `pending`: journey 2's drain fails if nothing in
-   the stack ever completes that summary.
+7. `eval_explanation_summary_status` rests at `pending` after grading, because the summary runs only
+   when someone asks for it. Journey 2's drain therefore treats `pending` as finished and still waits
+   for `running`. (The plan listed `pending` as unfinished; that would never drain on a real run.)
+8. A column that ends `PartialCompleted` (some cells errored) is terminal and counts as finished.
+   Scenarios keep `PartialCompleted` as unfinished: no code path was found that ends one there.
+   `Editing` and `Inactive` stay unfinished for both.
 
 ## What is unproven until the scale stack exists
 

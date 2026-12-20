@@ -358,5 +358,59 @@ class Edges(unittest.TestCase):
         )
 
 
+class ProcessExitCodes(unittest.TestCase):
+    """The exit code of the real script, as the runner sees it."""
+
+    def run_script(self, bundle):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = fx.write_bundle(pathlib.Path(tmp) / "run", bundle)
+            return subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    str(pathlib.Path(__file__).with_name("scale_check.py")),
+                    "check",
+                    str(folder),
+                    "--baseline-dir",
+                    str(pathlib.Path(tmp) / "none"),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).returncode
+
+    def test_a_passing_run_exits_zero(self):
+        self.assertEqual(self.run_script(fx.bundle("j1")), 0)
+
+    def test_a_failing_run_exits_one(self):
+        self.assertEqual(
+            self.run_script(fx.mutate(fx.bundle("j1"), "drain.in_flight", 1)), 1
+        )
+
+    def test_a_run_whose_failures_were_all_intended_exits_zero(self):
+        b = fx.mutate(fx.bundle("j1"), "drain.failed_count", 50)
+        b = fx.mutate(b, "run.intentional_failures", 50)
+        self.assertEqual(self.run_script(b), 0)
+
+    def test_the_old_intentional_option_of_the_drain_command_is_gone(self):
+        code, _, _ = call(
+            [
+                "drain",
+                "--journey",
+                "j1",
+                "--config",
+                "c",
+                "--out",
+                "o",
+                "--intentional",
+                "5",
+            ]
+        )
+        self.assertEqual(code, 3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@
 
     scale_check.py check RUN_DIR [--baseline-dir D] [--attempt N] [--out D] [--budgets F]
     scale_check.py lock RUN_DIR x5 [--baseline-dir D] [--now ISO] [--replace]
-    scale_check.py drain --journey J --config FILE --out FILE [--intentional N]
+    scale_check.py drain --journey J --config FILE --out FILE
 
 Exit codes: 0 PASS, 1 FAIL, 2 RETRY (run the journey once more and check with --attempt 2),
 3 the bundle or arguments could not be read, 4 a baseline lock was refused, 5 the drain adapter
@@ -109,7 +109,6 @@ def cmd_drain(args, runner, opener, clock, sleep):
                 args.journey,
                 config["orgs"],
                 fetch,
-                intentional_failures=args.intentional,
             ),
             clock,
             sleep,
@@ -148,7 +147,6 @@ def parser():
     d.add_argument("--journey", required=True)
     d.add_argument("--config", required=True)
     d.add_argument("--out", required=True)
-    d.add_argument("--intentional", type=int, default=0)
     return p
 
 

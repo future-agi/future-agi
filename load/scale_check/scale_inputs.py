@@ -179,7 +179,7 @@ def validate_load(load):
 def validate_drain(drain):
     _schema("drain", drain)
     _journey("drain", drain)
-    for field in ("in_flight", "failed_unexpected", "reaped_count", "total_terminal"):
+    for field in ("in_flight", "failed_count", "reaped_count", "total_terminal"):
         _integer(f"drain.{field}", _key("drain", drain, field))
     _number("drain.drain_seconds", _key("drain", drain, "drain_seconds"))
     details = _object("drain.details", _key("drain", drain, "details"))

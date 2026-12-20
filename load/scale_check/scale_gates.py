@@ -188,7 +188,7 @@ def _drain_gates(gates, bundle, budgets, sets):
             "work.submitted", total > 0, total, "> 0", "work the journey submitted"
         )
         work = budgets["work"]
-        failed = metrics.rate(drain["failed_unexpected"], drain)
+        failed = metrics.rate(metrics.failed_unexpected(bundle), drain)
         gates.add(
             "work.failed_pct",
             failed <= work["failed_unexpected_max_pct"] + EPS,

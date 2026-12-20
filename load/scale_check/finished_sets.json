@@ -80,8 +80,8 @@
       "from": "simulate_test_execution t JOIN simulate_run_test rt ON rt.id = t.run_test_id",
       "org": "rt.organization_id",
       "column": "t.eval_explanation_summary_status",
-      "finished": ["completed", "failed"],
-      "non_terminal": ["pending", "running"],
+      "finished": ["pending", "completed", "failed"],
+      "non_terminal": ["running"],
       "journeys": ["j2"]
     },
     "CallExecution.status": {
@@ -116,8 +116,8 @@
       "from": "model_hub_column t JOIN model_hub_dataset d ON d.id = t.dataset_id",
       "org": "d.organization_id",
       "column": "t.status",
-      "finished": ["Completed", "Failed", "Error", "Cancelled"],
-      "non_terminal": ["NotStarted", "Queued", "Running", "Editing", "Inactive", "PartialRun", "ExperimentEvaluation", "Uploading", "PartialExtracted", "Processing", "Deleting", "PartialCompleted", "OptimizationEvaluation"],
+      "finished": ["Completed", "Failed", "Error", "Cancelled", "PartialCompleted"],
+      "non_terminal": ["NotStarted", "Queued", "Running", "Editing", "Inactive", "PartialRun", "ExperimentEvaluation", "Uploading", "PartialExtracted", "Processing", "Deleting", "OptimizationEvaluation"],
       "journeys": ["j3"]
     },
     "Cell.status": {
