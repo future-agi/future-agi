@@ -443,7 +443,16 @@ def test_snapshot_regressed_detects_equal_dollar_reset_on_unpriced_turns_and_tok
     reset_unpriced = {
         "total_usd": 0.0,
         "unpriced_turns": 0,
-        "stages": [],
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 500,
+                "tokens_out": 150,
+                "tokens_cached": 60,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
     }
     assert _snapshot_regressed(reset_unpriced, kept_unpriced) is True
 
@@ -463,22 +472,6 @@ def test_snapshot_regressed_detects_equal_dollar_reset_on_unpriced_turns_and_tok
     }
     assert _snapshot_regressed(same_read, kept_unpriced) is False
 
-    fewer_tokens_same_usd = {
-        "total_usd": 0.0,
-        "unpriced_turns": 2,
-        "stages": [
-            {
-                "stage": "build",
-                "tokens_in": 100,
-                "tokens_out": 120,
-                "tokens_cached": 50,
-                "usd": 0.0,
-                "turns": 2,
-            }
-        ],
-    }
-    assert _snapshot_regressed(fewer_tokens_same_usd, kept_unpriced) is True
-
     grown_read = {
         "total_usd": 0.0,
         "unpriced_turns": 3,
@@ -496,9 +489,42 @@ def test_snapshot_regressed_detects_equal_dollar_reset_on_unpriced_turns_and_tok
     assert _snapshot_regressed(grown_read, kept_unpriced) is False
 
 
+@pytest.mark.parametrize(
+    ("counter", "lower_value"),
+    [
+        ("tokens_in", 100),
+        ("tokens_out", 40),
+        ("tokens_cached", 10),
+    ],
+)
+def test_snapshot_regressed_detects_equal_dollar_token_counter_drop(
+    counter, lower_value
+):
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept = {
+        "total_usd": 0.5,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    regressed_stage = {**kept["stages"][0], counter: lower_value}
+    regressed = {**kept, "stages": [regressed_stage]}
+    assert _snapshot_regressed(regressed, kept) is True
+
+
 @pytest.mark.django_db
 def test_record_harness_spend_archives_equal_total_resets(organization):
-    # (a) Equal $0 total with unpriced_turns 2 -> 0 archives prior snapshot.
+    # (a) Equal $0 total with unpriced_turns 2 -> 0 and the same non-empty stage
+    # list (even with higher tokens on the second read) archives prior snapshot.
     job_unpriced = _job(organization)
     first_unpriced = {
         "total_usd": 0.0,
@@ -514,11 +540,22 @@ def test_record_harness_spend_archives_equal_total_resets(organization):
             }
         ],
     }
+    second_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 600,
+                "tokens_out": 180,
+                "tokens_cached": 20,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
     _record_harness_spend(job_unpriced, cli=first_unpriced)
-    _record_harness_spend(
-        job_unpriced,
-        cli={"total_usd": 0.0, "unpriced_turns": 0, "stages": []},
-    )
+    _record_harness_spend(job_unpriced, cli=second_unpriced)
     spend_unpriced = _spend(job_unpriced)
     assert spend_unpriced["total_usd"] == 0.0
     assert spend_unpriced["unpriced_turns"] == 2
@@ -565,6 +602,16 @@ def test_record_harness_spend_archives_equal_total_resets(organization):
     spend_tokens = _spend(job_tokens)
     assert spend_tokens["total_usd"] == 1.0
     assert spend_tokens["attempts"]["1"]["completed_sources"]["cli"] == [first_tokens]
+    assert spend_tokens["attempts"]["1"]["stages"] == [
+        {
+            "stage": "understand-agent",
+            "tokens_in": 600,
+            "tokens_out": 200,
+            "tokens_cached": 0,
+            "usd": 1.0,
+            "turns": 6,
+        }
+    ]
 
     # (c) Isolated missing-stage-only case (same total_usd and same unpriced_turns).
     job_missing, _ = create_hosted_job(
