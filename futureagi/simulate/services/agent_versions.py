@@ -1049,7 +1049,7 @@ def manual_version(
         parent=parent,
         env=None,
         prompt=edit.prompt,
-        trigger=edit.trigger if edit.changed else Trigger.MANUAL,
+        trigger=edit.trigger,
         user=user,
         **changes,
     )
