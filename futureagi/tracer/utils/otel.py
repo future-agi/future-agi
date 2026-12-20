@@ -2514,19 +2514,29 @@ _ARCHIVED_MODEL_COST: dict[str, dict[str, Any]] = {
     "gemini-1.0-pro": {
         "input_cost_per_token": 0.0000005,
         "output_cost_per_token": 0.0000015,
-        "litellm_provider": "gemini",
+        "litellm_provider": "vertex_ai-language-models",
     },
     "gemini-1.0-pro-001": {
         "input_cost_per_token": 0.0000005,
         "output_cost_per_token": 0.0000015,
-        "litellm_provider": "gemini",
+        "litellm_provider": "vertex_ai-language-models",
     },
     "gemini-1.5-pro-001": {
         "input_cost_per_token": 0.00000125,
         "output_cost_per_token": 0.000005,
-        "litellm_provider": "gemini",
+        "litellm_provider": "vertex_ai-language-models",
     },
     "gemini-1.5-flash-001": {
+        "input_cost_per_token": 0.000000075,
+        "output_cost_per_token": 0.0000003,
+        "litellm_provider": "vertex_ai-language-models",
+    },
+    "gemini/gemini-1.5-pro-001": {
+        "input_cost_per_token": 0.0000035,
+        "output_cost_per_token": 0.0000105,
+        "litellm_provider": "gemini",
+    },
+    "gemini/gemini-1.5-flash-001": {
         "input_cost_per_token": 0.000000075,
         "output_cost_per_token": 0.0000003,
         "litellm_provider": "gemini",

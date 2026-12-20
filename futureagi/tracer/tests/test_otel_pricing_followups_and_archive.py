@@ -204,17 +204,72 @@ def test_archived_model_cost_matches_bundled_collector_model_prices_json() -> No
 
     checked = 0
     for model_name, archived in otel._ARCHIVED_MODEL_COST.items():
-        if model_name not in bundled:
-            continue
-        checked += 1
-        live = bundled[model_name]
-        assert archived["input_cost_per_token"] == pytest.approx(
-            live["input_cost_per_token"]
-        ), f"input rate mismatch for {model_name}"
-        assert archived["output_cost_per_token"] == pytest.approx(
-            live["output_cost_per_token"]
-        ), f"output rate mismatch for {model_name}"
-    assert checked >= 20
+        if model_name in bundled:
+            checked += 1
+            live = bundled[model_name]
+            assert archived["input_cost_per_token"] == pytest.approx(
+                live["input_cost_per_token"]
+            ), f"input rate mismatch for {model_name}"
+            assert archived["output_cost_per_token"] == pytest.approx(
+                live["output_cost_per_token"]
+            ), f"output rate mismatch for {model_name}"
+            assert archived["litellm_provider"] == live["litellm_provider"], (
+                f"provider mismatch for {model_name}"
+            )
+        if "/" not in model_name and archived.get("litellm_provider"):
+            prefixed = f"{archived['litellm_provider']}/{model_name}"
+            if prefixed in bundled and prefixed not in otel._ARCHIVED_MODEL_COST:
+                live_prefixed = bundled[prefixed]
+                assert archived["input_cost_per_token"] == pytest.approx(
+                    live_prefixed["input_cost_per_token"]
+                ), f"prefixed input rate mismatch for {prefixed}"
+                assert archived["output_cost_per_token"] == pytest.approx(
+                    live_prefixed["output_cost_per_token"]
+                ), f"prefixed output rate mismatch for {prefixed}"
+    assert checked >= 30
+
+
+def test_archived_gemini_1x_prefix_rates_match_collector() -> None:
+    with patch.object(otel, "model_cost", {}):
+        gemini_pro = otel.calculate_cost_from_tokens(
+            prompt_tokens=100_000,
+            completion_tokens=100_000,
+            model="gemini/gemini-1.5-pro-001",
+        )
+        vertex_pro = otel.calculate_cost_from_tokens(
+            prompt_tokens=100_000,
+            completion_tokens=100_000,
+            model="gemini-1.5-pro-001",
+        )
+        gemini_flash = otel.calculate_cost_from_tokens(
+            prompt_tokens=100_000,
+            completion_tokens=100_000,
+            model="gemini/gemini-1.5-flash-001",
+        )
+        gemini_10_cost, gemini_10_avail = otel.calculate_cost_with_availability(
+            attributes={},
+            prompt_tokens=100_000,
+            completion_tokens=100_000,
+            model="gemini/gemini-1.0-pro",
+        )
+        gemini_10_001 = otel.calculate_cost_from_tokens(
+            prompt_tokens=100_000,
+            completion_tokens=100_000,
+            model="gemini/gemini-1.0-pro-001",
+        )
+        vertex_10 = otel.calculate_cost_from_tokens(
+            prompt_tokens=100_000,
+            completion_tokens=100_000,
+            model="vertex_ai-language-models/gemini-1.0-pro",
+        )
+
+    assert gemini_pro == pytest.approx(1.40)
+    assert vertex_pro == pytest.approx(0.625)
+    assert gemini_flash == pytest.approx(0.0375)
+    assert gemini_10_cost == 0.0
+    assert gemini_10_avail is False
+    assert gemini_10_001 == 0.0
+    assert vertex_10 == pytest.approx(0.20)
 
 
 def test_archived_model_fallback_matches_dotted_claude_2_names() -> None:
