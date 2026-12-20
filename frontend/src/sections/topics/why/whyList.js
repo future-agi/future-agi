@@ -518,9 +518,17 @@ export function rowLine(row, group = null) {
  * the headline already says it ("Can't separate yet: 2 changes…"). Null
  * with nothing to add.
  */
-export function rowChip(row) {
-  const word = CONFIDENCE_WORD[row?.confidence];
-  if (!word || row.confidence === CONFIDENCE.VERY_LIKELY) return null;
+export function rowChip(row, snapshot = null) {
+  // A finished re-score that backs an eval change makes its page say
+  // "Likely" (rescoredResult), so its card says the same word, not the
+  // saved "Only timing so far".
+  const rescored = snapshot?.result ? rescoredResult(snapshot) : null;
+  const confidence =
+    rescored && rescored !== snapshot.result
+      ? rescored.confidence
+      : row?.confidence;
+  const word = CONFIDENCE_WORD[confidence];
+  if (!word || confidence === CONFIDENCE.VERY_LIKELY) return null;
   return saysAlready(row.headline, word) ? null : word;
 }
 

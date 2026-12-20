@@ -39,6 +39,8 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 // resolution rate, when one found a move: "since last week", as the
 // design's fallback does. That only opens a saved explanation.
 
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
 // The saved explanation's cause and how sure, from its list row:
 // "Cancel subscription · Likely".
 function causeLine(row) {
@@ -123,7 +125,12 @@ export default function AskWhyLink({
     Boolean(answer && projectId) &&
     isResolutionQuestion(question);
   const saved = useWhyExplanations(projectId, { enabled: sinceAsked });
-  const since = sinceAsked ? resolutionExplanationOf(saved.data) : null;
+  // Only one whose days reach into the run's last week.
+  const since = sinceAsked
+    ? resolutionExplanationOf(saved.data, {
+        since: Number.isFinite(to) ? to - WEEK_MS : null,
+      })
+    : null;
   const ready =
     flag.enabled &&
     canRun &&

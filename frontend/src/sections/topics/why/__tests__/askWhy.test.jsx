@@ -212,7 +212,10 @@ describe("the timeline's Why link", () => {
       lens: "want",
       name: "All topics",
     },
-    snapshot_at: "2026-12-19T17:55:17Z",
+    // Its days reach into the run's last week (the run ends Nov 30).
+    window: { start: "2026-11-16T00:00:00Z", end: "2026-11-30T00:00:00Z" },
+    truth_status: "still_true",
+    snapshot_at: "2026-11-30T01:00:00Z",
   };
   const RESOLUTION_DETAIL = {
     id: "mix1",
@@ -321,6 +324,38 @@ describe("the resolution question's fallback words", () => {
       ])?.id,
     ).toBe("new");
     expect(resolutionExplanationOf(undefined)).toBeNull();
+    // A move that has since gone back, or one whose days end before the
+    // run's last week, says nothing about "this week".
+    const since = Date.parse("2026-11-23T00:00:00Z");
+    expect(
+      resolutionExplanationOf([
+        row("back", "2026-12-19T00:00:00Z", { truth_status: "recovered" }),
+      ]),
+    ).toBeNull();
+    const ended = (end) => ({ start: "2026-11-01T00:00:00Z", end });
+    expect(
+      resolutionExplanationOf(
+        [
+          row("old", "2026-11-15T00:00:00Z", {
+            window: ended("2026-11-15T00:00:00Z"),
+          }),
+          row("now", "2026-11-30T00:00:00Z", {
+            window: ended("2026-11-30T00:00:00Z"),
+          }),
+        ],
+        { since },
+      )?.id,
+    ).toBe("now");
+    expect(
+      resolutionExplanationOf(
+        [
+          row("old", "2026-11-15T00:00:00Z", {
+            window: ended("2026-11-15T00:00:00Z"),
+          }),
+        ],
+        { since },
+      ),
+    ).toBeNull();
   });
 
   it("words the move as the design does, No rising as the rate falls", () => {

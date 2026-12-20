@@ -163,18 +163,24 @@ const RESOLUTION_MEASURE = "resolution_rate";
 
 /**
  * The newest finished explanation of the whole project's resolution rate
- * that found a move (not normal ups and downs), from the project's saved
- * list, for a resolution question's 'Why “No” rose' when no day inside the
- * run stands out (the design's "since last week" link). Null with none.
+ * that found a move (not normal ups and downs) that still holds, from the
+ * project's saved list, for a resolution question's 'Why “No” rose' when
+ * no day inside the run stands out (the design's "since last week" link).
+ * With `since` (ms), only one whose days reach past it, so the link's "last
+ * week … this week" is about the run's own days. Null with none.
  */
-export function resolutionExplanationOf(explanations) {
+export function resolutionExplanationOf(explanations, { since = null } = {}) {
   const rows = Array.isArray(explanations) ? explanations : [];
+  const recent = (row) =>
+    !Number.isFinite(since) || Date.parse(row?.window?.end ?? "") > since;
   const moved = (row) => {
     const metric = row?.metric;
     return (
       row?.status === "completed" &&
       isText(row.family) &&
       row.family !== "noise" &&
+      row.truth_status !== "recovered" &&
+      recent(row) &&
       metric?.type === "topic_measure" &&
       String(metric.id ?? "").toLowerCase() === RESOLUTION_MEASURE &&
       !isText(metric.topic_id) &&

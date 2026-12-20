@@ -316,8 +316,8 @@ Frame.propTypes = {
 // confirmed the cause, then the run's state, or whether the change has held
 // and when the numbers are from, as small text. The row is a link, so
 // nothing here has a tooltip of its own: the visible text is its name.
-function RowEnd({ row, replayed = false }) {
-  const chip = rowChip(row);
+function RowEnd({ row, replayed = false, snapshot = null }) {
+  const chip = rowChip(row, snapshot);
   const badge = runBadge(row);
   const truth = badge ? null : truthNote(row);
   const asOf = badge
@@ -388,6 +388,8 @@ RowEnd.propTypes = {
   row: PropTypes.object.isRequired,
   /** A replay confirmed the cause (the snapshot's `replay_confirmed`). */
   replayed: PropTypes.bool,
+  /** The explanation as read, with its re-score: how sure the page says. */
+  snapshot: PropTypes.object,
 };
 
 // A run still working, or failed: a row, with its state at the end.
@@ -791,6 +793,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
           )}
           <RowEnd
             row={row}
+            snapshot={snapshot}
             replayed={snapshot?.result?.replay_confirmed === true}
           />
         </Stack>
