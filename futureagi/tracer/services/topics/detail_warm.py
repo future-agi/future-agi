@@ -9,7 +9,8 @@ The topic sweep's read ahead (``tracer.services.topics.warm``) then reads
 each one over the hour's windows (``org_overview.hour_windows``: this hour,
 and the next one within 10 minutes of it), at most every EVERY_S per
 project. Copies live in the shared cache only; a cache outage only skips the
-warm.
+warm. With them it reads the project's biggest topics (``biggest``), whose
+first read is the slowest, though nobody has opened them yet.
 """
 
 from __future__ import annotations
@@ -22,6 +23,10 @@ from django.core.cache import cache
 logger = structlog.get_logger(__name__)
 
 SEEN_PREFIX = "topics-detail-seen:v1"
+BIG_PREFIX = "topics-detail-big:v1"
+# The biggest topics read ahead per lens, beside the pages read lately.
+BIG_PER_LENS = 3
+BIG_LENSES = ("want", "short")
 SEEN_MAX = 12
 SEEN_HOURS = 24
 PAGE_DAYS = 7
@@ -99,16 +104,82 @@ def seen(project) -> list[dict]:
     return sorted(entries, key=lambda entry: entry["at"])
 
 
+def biggest(project, now: datetime) -> list[dict]:
+    """The biggest open topics of the built-in lenses over the page's window
+    (BIG_PER_LENS each), as ``seen`` entries on the page's defaults. Their
+    first read is the slowest (a 44,000-session topic reads in about 6 s
+    cold, a small one in about 1 s), so the sweep reads them ahead with the
+    pages read lately, though nobody opened them yet. One grouped count per
+    lens, kept for the hour; a cache outage reads it again."""
+    from django.db.models import Count
+
+    from tracer.models.topics import TopicConfig, TopicStatus
+    from tracer.services.topics import org_overview, store, topic_detail
+
+    window = org_overview.hour_windows(now)[0]
+    config = TopicConfig.objects.filter(project=project).first()
+    # A project read without a model opens its pages on the error share.
+    basic = getattr(config, "reading_mode", "") == "basic"
+    key = f"{BIG_PREFIX}:{project.id}:{window[1].isoformat()}"
+    try:
+        found = cache.get(key)
+    except Exception:  # noqa: BLE001 - read it again
+        found = None
+    if isinstance(found, list):
+        return found
+    out: list[dict] = []
+    for lens in BIG_LENSES:
+        other = store.catch_all_ids(project, lens)
+        rows = (
+            store.assignments(project, lens, window=window, include_other=False)
+            .filter(
+                topic__parent__isnull=True,
+                topic__status__in=(TopicStatus.ACTIVE, TopicStatus.CANDIDATE),
+            )
+            .exclude(topic_id__in=other)
+            .values("topic_id")
+            .annotate(n=Count("id"))
+            .order_by("-n", "topic_id")[:BIG_PER_LENS]
+        )
+        out.extend(
+            {
+                "topic": str(row["topic_id"]),
+                "compare": "prev7",
+                "measure": (
+                    "error_share" if basic else topic_detail.default_measure(lens)
+                ),
+            }
+            for row in rows
+        )
+    try:
+        cache.set(key, out, 3600)
+    except Exception:  # noqa: BLE001 - read it again next turn
+        logger.warning("topics_detail_big_unwritable", exc_info=True)
+    return out
+
+
 def warm(project, now: datetime) -> int:
-    """Reads every topic page of ``project`` read lately over the hour's
-    windows; how many reads ran. A topic gone, hidden into another or merged
-    since is skipped, and one read that fails skips only itself."""
+    """Reads every topic page of ``project`` read lately, and its biggest
+    topics' pages (``biggest``), over the hour's windows; how many reads
+    ran. A topic gone, hidden into another or merged since is skipped, and
+    one read that fails skips only itself."""
     from tracer.models.topics import Topic, TopicStatus
     from tracer.services.topics import org_overview, topic_detail
 
     entries = seen(project)
     if not entries:
         return 0
+    try:
+        big = biggest(project, now)
+    except Exception:  # noqa: BLE001 - the pages read lately still warm
+        logger.warning("topics_detail_big_unread", exc_info=True)
+        big = []
+    keys = {(e["topic"], e.get("compare"), e.get("measure")) for e in entries}
+    entries += [
+        entry
+        for entry in big
+        if (entry["topic"], entry["compare"], entry["measure"]) not in keys
+    ]
     topics = {
         str(found.id): found
         for found in Topic.objects.filter(
