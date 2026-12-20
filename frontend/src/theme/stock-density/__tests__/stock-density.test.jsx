@@ -84,7 +84,7 @@ describe("StockDensity", () => {
 
   it("a dedicated loader renders at stock density", () => {
     // The list column pads itself with px: 1: 8px at stock density (6px compact).
-    renderApp(<DatasetListSkeleton />);
+    renderApp(<DatasetListSkeleton bars={3} />);
     const column = screen.getByRole("status").parentElement;
     expect(getComputedStyle(column).paddingLeft).toBe("8px");
   });
