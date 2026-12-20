@@ -444,6 +444,136 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
     )
 
 
+def _active_slack_connection(
+    rule: ErrorFeedAlertRule,
+) -> IntegrationConnection | None:
+    if not rule.slack_connection_id:
+        return None
+    return IntegrationConnection.no_workspace_objects.filter(
+        pk=rule.slack_connection_id,
+        organization_id=rule.organization_id,
+        workspace_id=rule.workspace_id,
+        platform=IntegrationPlatform.SLACK,
+        status=ConnectionStatus.ACTIVE,
+        deleted=False,
+    ).first()
+
+
+def _epoch_ended_slack_line(
+    *,
+    ending: str,
+    epoch_url: str = "",
+    pr_url: str = "",
+    epoch_label: str = "Epoch",
+) -> str:
+    label = _escape_slack(" ".join(str(epoch_label or "Epoch").split())[:80])
+    outcome = _escape_slack(" ".join(str(ending or "Finished").split())[:120])
+    parts = [f"{label} ended: {outcome}"]
+    if pr_url:
+        parts.append(f"<{pr_url}|View PR>")
+    if epoch_url:
+        parts.append(f"<{epoch_url}|View epoch>")
+    return " · ".join(parts)
+
+
+def notify_issue_epoch_ended(
+    *,
+    cluster,
+    ending: str,
+    epoch_url: str = "",
+    pr_url: str = "",
+    epoch_label: str = "Epoch",
+) -> bool:
+    """Post a one-line epoch-finished notice to the issue's Slack alert thread, or to
+    the alert rule's channel when no alert thread exists. Fails open."""
+    if cluster is None:
+        return False
+    channel_id = ""
+    thread_ts: str | None = None
+    connection: IntegrationConnection | None = None
+
+    deliveries = (
+        ErrorFeedAlertDelivery.no_workspace_objects.select_related("rule")
+        .filter(
+            cluster=cluster,
+            status=FeedAlertDeliveryStatus.SENT,
+            rule__enabled=True,
+            rule__deleted=False,
+            rule__slack_enabled=True,
+            rule__slack_connection_id__isnull=False,
+        )
+        .exclude(channel_id=EMAIL_DELIVERY_CHANNEL_ID)
+        .exclude(slack_ts="")
+        .order_by("-sent_at", "-created_at")[:5]
+    )
+    for delivery in deliveries:
+        conn = _active_slack_connection(delivery.rule)
+        if conn is not None and delivery.channel_id and delivery.slack_ts:
+            connection = conn
+            channel_id = delivery.channel_id
+            thread_ts = delivery.slack_ts
+            break
+
+    if connection is None:
+        project = getattr(cluster, "project", None)
+        org_id = getattr(project, "organization_id", None)
+        ws_id = getattr(project, "workspace_id", None)
+        project_id = getattr(cluster, "project_id", None)
+        if org_id is None or ws_id is None:
+            return False
+        rules = (
+            ErrorFeedAlertRule.no_workspace_objects.filter(
+                organization_id=org_id,
+                workspace_id=ws_id,
+                enabled=True,
+                deleted=False,
+                slack_enabled=True,
+                slack_connection_id__isnull=False,
+            )
+            .filter(Q(project_id=project_id) | Q(project__isnull=True))
+            .exclude(slack_channel_id="")
+            .order_by("project_id", "-created_at")[:5]
+        )
+        for rule in rules:
+            conn = _active_slack_connection(rule)
+            if conn is not None and rule.slack_channel_id:
+                connection = conn
+                channel_id = rule.slack_channel_id
+                thread_ts = None
+                break
+
+    if connection is None or not channel_id:
+        return False
+
+    from integrations.services.slack_service import SlackApiError, SlackService
+
+    text = _epoch_ended_slack_line(
+        ending=ending,
+        epoch_url=epoch_url,
+        pr_url=pr_url,
+        epoch_label=epoch_label,
+    )
+    try:
+        credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
+        SlackService().post_message(
+            credentials, channel_id, text, thread_ts=thread_ts
+        )
+        return True
+    except SlackApiError as exc:
+        logger.warning(
+            "feed_alert_epoch_ended_slack_api_error",
+            cluster_id=str(getattr(cluster, "id", "")),
+            error_code=str(exc.code)[:100],
+        )
+        return False
+    except Exception:  # noqa: BLE001 - Slack notice never blocks epoch completion
+        logger.exception(
+            "feed_alert_epoch_ended_slack_failed",
+            cluster_id=str(getattr(cluster, "id", "")),
+        )
+        return False
+
+
 DRAIN_BUDGET_SECONDS = 90
 # Budget is checked between items; one Slack call or query may run past it.
 DRAIN_TIME_LIMIT_SECONDS = 180
