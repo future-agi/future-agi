@@ -1112,13 +1112,17 @@ func TestNoExperimentProjectNegativeCachePerWorkspace(t *testing.T) {
 		t.Fatalf("after ws-2 request: primaryCalls=%d, want 2", resolver.primaryCalls)
 	}
 
-	// Project invalidation for the org immediately clears ws-1's negative cache
-	// without waiting for TTL expiry.
+	// Project invalidation with the new Experiment project's ID leaves "p" ->
+	// obsWS1.ID in result1's positive cache, so only the epoch fence clears
+	// ws-1's negative cache before TTL expiry.
 	resolver.mu.Lock()
 	resolver.read["ws-1"]["p"][ProjectTypeExperiment] = expWS1
 	resolver.primary["ws-1"]["p"][ProjectTypeExperiment] = expWS1
 	resolver.mu.Unlock()
-	a.cache.invalidateProjectIDs("org-1", []string{obsWS1.ID})
+	a.cache.invalidateProjectIDs("org-1", []string{expWS1.ID})
+	if got, ok := result1.GetProjectInWorkspace("ws-1", "p"); !ok || got != obsWS1.ID {
+		t.Fatalf("positive cache after new-experiment invalidation = (%q, %v), want (%q, true)", got, ok, obsWS1.ID)
+	}
 	attrs = stampOne(t, a, key1, result1, "p", withType(ProjectTypeExperiment))
 	if got := getStrAttr(attrs, "fi.project_id"); got != expWS1.ID {
 		t.Fatalf("after invalidation ws-1 stamped %q, want %q", got, expWS1.ID)

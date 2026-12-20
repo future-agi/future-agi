@@ -12,8 +12,8 @@ import (
 // never request strings, and entries are bounded per workspace and globally.
 const (
 	noExperimentProjectTTL      = 30 * time.Second
-	maxNoExperimentPerWorkspace = 1024
-	maxNoExperimentWorkspaces   = 4096
+	maxNoExperimentPerWorkspace = 256
+	maxNoExperimentWorkspaces   = 1024
 )
 
 type noExperimentEntry struct {
@@ -133,10 +133,14 @@ func (a *Authenticator) markNoExperimentProject(cacheKey string, result *Resolve
 	if a == nil || a.cache == nil || result == nil {
 		return false
 	}
-	return a.cache.publishForProjectEpoch(cacheKey, result, epoch, func() bool {
-		a.noExperiment.mark(result.OrgID, result.WorkspaceID, name, a.now(), epoch)
-		return true
-	})
+	if a.cache.projectEntry(cacheKey, result) == nil || !a.cache.projectEpochMatches(result.OrgID, epoch) {
+		return false
+	}
+	// Record outside projectGenMu so pruning never stalls other tenants.
+	// Because the entry carries epoch, any concurrent invalidation bumping
+	// the organization's project generation makes it invisible on read.
+	a.noExperiment.mark(result.OrgID, result.WorkspaceID, name, a.now(), epoch)
+	return a.cache.projectEntry(cacheKey, result) != nil && a.cache.projectEpochMatches(result.OrgID, epoch)
 }
 
 func (a *Authenticator) clearNoExperimentProject(workspaceID, name string) {
