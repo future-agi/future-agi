@@ -133,10 +133,9 @@ class BulkDeleteEvalsView(APIView):
                         )
 
                         for eval_metric in cancellable_evals:
-                            with transaction.atomic():
-                                mark_eval_cells_stopped(
-                                    eval_metric, reason="Evaluation deleted by user"
-                                )
+                            mark_eval_cells_stopped(
+                                eval_metric, reason="Evaluation deleted by user"
+                            )
 
                     if experiment_id:
                         from model_hub.services.column_service import (

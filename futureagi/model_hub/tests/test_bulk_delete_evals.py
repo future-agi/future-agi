@@ -279,25 +279,17 @@ class TestBulkDeleteEvalsView:
         events = []
         on_commit_callbacks = []
 
-        depth = 0
-
         @contextmanager
         def fake_atomic():
-            nonlocal depth
-            is_outer = depth == 0
-            depth += 1
-            events.append("atomic_enter" if is_outer else "savepoint_enter")
+            events.append("atomic_enter")
             try:
                 yield
             except Exception:
-                events.append("atomic_rollback" if is_outer else "savepoint_rollback")
+                events.append("atomic_rollback")
                 raise
-            finally:
-                depth -= 1
-            events.append("atomic_exit" if is_outer else "savepoint_exit")
-            if is_outer:
-                for callback in on_commit_callbacks:
-                    callback()
+            events.append("atomic_exit")
+            for callback in on_commit_callbacks:
+                callback()
 
         def record_mark_stopped(*args, **kwargs):
             events.append("mark_stopped")
@@ -347,9 +339,7 @@ class TestBulkDeleteEvalsView:
         mock_mark_stopped.assert_called_once()
         assert events == [
             "atomic_enter",
-            "savepoint_enter",
             "mark_stopped",
-            "savepoint_exit",
             "atomic_exit",
             "request_cancel",
         ]
@@ -375,25 +365,17 @@ class TestBulkDeleteEvalsView:
         events = []
         on_commit_callbacks = []
 
-        depth = 0
-
         @contextmanager
         def fake_atomic():
-            nonlocal depth
-            is_outer = depth == 0
-            depth += 1
-            events.append("atomic_enter" if is_outer else "savepoint_enter")
+            events.append("atomic_enter")
             try:
                 yield
             except Exception:
-                events.append("atomic_rollback" if is_outer else "savepoint_rollback")
+                events.append("atomic_rollback")
                 raise
-            finally:
-                depth -= 1
-            events.append("atomic_exit" if is_outer else "savepoint_exit")
-            if is_outer:
-                for callback in on_commit_callbacks:
-                    callback()
+            events.append("atomic_exit")
+            for callback in on_commit_callbacks:
+                callback()
 
         def record_mark_stopped(*args, **kwargs):
             events.append("mark_stopped")
@@ -439,13 +421,7 @@ class TestBulkDeleteEvalsView:
         mock_mark_stopped.assert_called_once()
         mock_tracker.request_cancel.assert_not_called()
         assert on_commit_callbacks == []
-        assert events == [
-            "atomic_enter",
-            "savepoint_enter",
-            "mark_stopped",
-            "savepoint_exit",
-            "atomic_rollback",
-        ]
+        assert events == ["atomic_enter", "mark_stopped", "atomic_rollback"]
 
     def test_bulk_delete_experiment_columns_enforces_org_and_workspace_scope(self):
         factory = APIRequestFactory()
